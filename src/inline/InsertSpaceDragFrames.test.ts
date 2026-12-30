@@ -1,22 +1,3 @@
-/**
- * An insert-space drag does the work of one draw per pen sample, and a hover
- * frame asks the rows cache at most once.
- *
- * During a drag the hover feedback frame used to ask the rows cache for the
- * note's rows (the cache misses, because the drag has just moved the strokes,
- * and rebuilds the rows of the whole note), plan a seam it never uses, and
- * draw the selection layer a second time for the same sample. The set of moving
- * strokes is frozen at pen-down, so none of that is read. (The drag now moves
- * only its picture and moves the strokes at the lift; the cells hold the frame
- * to no ask and one draw all the same.)
- *
- * Cells count calls and never time. Real `spaceMove`, `queueSpaceFeedback`,
- * `previewSpace`, `moveLive` and `InsertSpaceRows`, driven the way
- * A2-1-lasso-drag-above-top drives them: an overlay built with Object.create
- * holding only the fields those methods read. Substituted: the draw itself
- * (`redrawSelectionUI` is a counter that keeps its one rows-cache ask, skipped when the frame hands it the rows), `planSpace`, and the animation frame,
- * which the cells run by hand.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Text } from "@codemirror/state";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
@@ -47,7 +28,6 @@ function stroke(id: string, y: number): InkStroke {
 	} as InkStroke;
 }
 
-/** Twelve short lines of ink, 30 apart, the first at y = 40. */
 const LINES = Array.from({ length: 12 }, (_, i) => stroke(`l${i}`, 40 + i * 30));
 
 const doc = Text.of(["one line of text"]);
@@ -87,14 +67,10 @@ function overlay(extra: Record<string, unknown> = {}) {
 		stampInkIdentity: (op: unknown) => op,
 		...extra,
 	});
-	// `winRef` is a getter on the prototype: shadow it with the frame queue.
 	Object.defineProperty(o, "winRef", {
 		value: { requestAnimationFrame: (cb: () => void) => frames.push(cb), cancelAnimationFrame: () => {} },
 	});
 	const draws = { n: 0 };
-	// The draw is a counter, but it keeps the one line of the real draw that
-	// reaches the rows cache (the hover preview is dropped when the ink changed
-	// under it), so the asks it makes are counted with the frame's own.
 	o.redrawSelectionUI = (rows?: unknown) => {
 		draws.n++;
 		if (o.spacePreview && !o.spacePlan) rows ?? cache.get(inlineInk.strokes(NOTE));
@@ -122,7 +98,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** What spaceDown leaves behind for a seam at y = 30 above all twelve lines. */
 function dragging(o: Record<string, any>): void {
 	const plan = { y: 30, from: doc.length, lineHeight: 24, text: false };
 	const ids = LINES.map((l) => l.id);
@@ -139,7 +114,6 @@ function dragging(o: Record<string, any>): void {
 	});
 }
 
-/** One pen sample of the drag as `penRaw` runs it: the move, then the cursor, which queues the hover frame. */
 function sample(o: Record<string, any>, y: number): void {
 	proto.spaceMove!.call(o, [s(130, y)]);
 	proto.queueSpaceFeedback!.call(o, y);
@@ -174,7 +148,6 @@ describe("an insert-space drag that is live", () => {
 		const applied = o.spaceTotalDy as number;
 		expect(applied, "premise: the drag moved").toBeGreaterThan(0);
 		o.spaceTextChange = () => ({ dy: applied, changes: null });
-		// What the pen up reaches besides the insert space: stubbed, so the cell counts only the space branch's draws.
 		Object.assign(o, { frame: { end() {} }, retryCanvasOffReset() {}, releaseHeldFontRef() {}, replayDeferredResize() {},
 			updateExtent() {}, penCursorEl: null, clearHoverWatchdog() {} });
 		o.view.scrollDOM = { classList: { remove() {} } };

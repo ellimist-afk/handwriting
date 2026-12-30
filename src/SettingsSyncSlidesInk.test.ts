@@ -1,16 +1,3 @@
-/**
- * A SLIDES INK SETTING THAT SYNCS IN FROM ANOTHER DEVICE REACHES THE LIVE SLIDES INK.
- *
- * `slidesInk` is read at startup (startSlidesInk when it is on) and flipped live by the "Toggle slides ink" command, which also
- * starts or stops the live deck (setSlidesInk) and retires its writer. When data.json syncs in with the other device's
- * `slidesInk` the value lands in this.settings through takeMergedSettings, and nothing starts or stops the deck, so this device's
- * presentations keep drawing, or keep refusing to draw, by the old value until the plugin reloads.
- *
- * Drives the real onExternalSettingsChange over a fake data.json, as SettingsSyncSurfaces.test.ts does. The slides module's setter
- * is spied; startSlidesInk is a spy on the instance.
- *
- * Oracle: after the value syncs in, an ON value has started the slides ink and an OFF value has stopped it (setSlidesInk(false)).
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("./inline/InkOverlay", async (importOriginal) => {
@@ -77,7 +64,6 @@ function plugin(disk: Record<string, unknown>): Record<string, unknown> {
 beforeEach(() => { vi.useFakeTimers(); vi.mocked(setSlidesInk).mockClear(); });
 afterEach(() => vi.useRealTimers());
 
-/** Load with slidesInk at `from`, sync `to` in from disk through the change report, and say what the slides ink was told. */
 async function sync(from: unknown, to: unknown, key = "slidesInk"): Promise<{ started: number; stopped: number; settings: Record<string, unknown> }> {
 	const h = plugin({ [key]: from, toolbarCorner: "top-right" });
 	await proto.loadSettings.call(h);

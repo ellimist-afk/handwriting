@@ -1,22 +1,3 @@
-/**
- * Audit probe R5-L-async-2 (1.4.21, tag 1a05f62c). Read-only verifier probe.
- *
- * Claim: a note closed and reopened later in the session is served from its
- * cached InlineInkStore record (ensureLoaded returns early for load="yes"), so
- * another device's newer sidecar is not read on reopen; a stroke committed
- * before the next live-reload check queues a write, the poll refuses while it
- * is queued, and writeNow's external guard renames the other device's file to
- * a conflict copy while the stale record plus the new stroke becomes live.
- *
- * Production pieces: the REAL PageStore over the house FakeAdapter, the REAL
- * InlineInkStore wired as main.ts:2036-2037 wires it, and the REAL live-reload
- * poll extracted from main.ts by LiveReloadTestHarness. The only thing modelled
- * is which notes have a mounted editor (inlineReloadCandidates): [] while the
- * note is closed, [PATH] after it is reopened. Reopen = what InkOverlay.loadInk
- * (InkOverlay.ts:2721) does for the new plugin instance: inlineInk.ensureLoaded.
- *
- * Assertions state the CORRECT behaviour, so a red means the bug is real.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -65,7 +46,6 @@ let pending: Promise<void> = Promise.resolve();
 let pollErrors: unknown[][] = [];
 let conflicts: Array<[string, string]> = [];
 let livePath!: string;
-/** Which notes have a mounted editor right now (InkOverlay instances). */
 let mounted: string[] = [];
 
 function idsInSession(): string[] {
@@ -112,7 +92,6 @@ beforeEach(async () => {
 			store.prepareExternalAdoption(pageId, outgoing),
 		acceptExternalAdoption: (prepared: PreparedExternalAdoption) =>
 			store.acceptExternalAdoption(prepared),
-		// As main.ts wires it: a reopened note asks whether its sidecar changed.
 		sidecarChanged: (pageId: string) => store.externallyChanged(pageId),
 		notify: () => {},
 	} as never);
@@ -150,8 +129,6 @@ beforeEach(async () => {
 		() => () => true
 	);
 
-	// Device A: the note's sidecar exists and the note is opened, so its ink
-	// loads into the module-level session record.
 	store.schedule(PAGE_ID, pageWith("s1"));
 	await vi.runAllTimersAsync();
 	livePath = [...fake.files.keys()].find((k) => k.includes(PAGE_ID) && !k.endsWith(".tmp"))!;
@@ -161,21 +138,16 @@ beforeEach(async () => {
 	expect(idsInSession()).toEqual(["s1"]);
 	expect(inlineInk.isLoaded(PATH)).toBe(true);
 
-	// Device A leaves the note (tab switch / close): no mounted editor. The
-	// record is NOT dropped (only rename/delete/declaim remove it).
 	mounted = [];
-	// Device B, on the same synced vault, adds s3; sync delivers the file.
 	fake.externalWrite(livePath, serializePage(pageWith("s1", "s3")));
-	// The poll keeps running while the note is closed: no candidate, no read.
 	for (let i = 0; i < 6; i++) await tick();
-	expect(idsOnDisk(livePath)).toEqual(["s1", "s3"]); // precondition: newer ink is on disk
-	expect(idsInSession()).toEqual(["s1"]); // still closed; nothing adopted yet
+	expect(idsOnDisk(livePath)).toEqual(["s1", "s3"]);
+	expect(idsInSession()).toEqual(["s1"]);
 });
 
 describe("R5-L-async-2: reopening a note after another device wrote its sidecar", () => {
 	it("reopen shows the other device's newer ink (ensureLoaded re-reads or checks freshness)", async () => {
 		mounted = [PATH];
-		// What InkOverlay.loadInk does for the rebuilt plugin on reopen.
 		await inlineInk.ensureLoaded(PATH);
 		expect(pollErrors).toEqual([]);
 		expect(idsInSession()).toContain("s3");
@@ -184,18 +156,13 @@ describe("R5-L-async-2: reopening a note after another device wrote its sidecar"
 	it("a stroke drawn right after reopen does not push the other device's ink into a conflict copy", async () => {
 		mounted = [PATH];
 		await inlineInk.ensureLoaded(PATH);
-		// User writes before the next live-reload check lands.
 		inlineInk.commit(PATH, stroke("s2"));
-		expect(store.hasQueuedWrite(PAGE_ID)).toBe(true); // precondition: a write is queued
-		// A poll tick in the debounce window (a check refuses on hasQueuedWrite,
-		// or it is a spaced tick): either way it must not be what saves s3.
+		expect(store.hasQueuedWrite(PAGE_ID)).toBe(true);
 		await tick();
 		await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 1);
 		await vi.runAllTimersAsync();
 		expect(pollErrors).toEqual([]);
-		expect(store.hasQueuedWrite(PAGE_ID)).toBe(false); // the write landed
-		// Correct: the live sidecar holds both devices' ink and nothing was
-		// shunted aside into a conflict file.
+		expect(store.hasQueuedWrite(PAGE_ID)).toBe(false);
 		const live = idsOnDisk(livePath);
 		const copies = conflictCopies().map((k) => ({ k, ids: idsOnDisk(k) }));
 		expect(
@@ -207,7 +174,6 @@ describe("R5-L-async-2: reopening a note after another device wrote its sidecar"
 	it("CONTROL (expected green): if the poll checks before the stroke, the same stroke keeps both devices' ink", async () => {
 		mounted = [PATH];
 		await inlineInk.ensureLoaded(PATH);
-		// Let the poll reach a real check while the record is clean.
 		for (let i = 0; i < 6 && !idsInSession().includes("s3"); i++) await tick();
 		expect(idsInSession()).toContain("s3");
 		inlineInk.commit(PATH, stroke("s2"));

@@ -1,4 +1,3 @@
-/** A PDF moved by a sync while its claim waits, then a quit: a file put at the old name while the app is closed opens on its own, not on the moved PDF's ink. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => [] as string[]);
@@ -24,7 +23,6 @@ import type { InkStroke } from "../ink/Stroke";
 const OLD = "Old.pdf";
 const NEW = "New.pdf";
 
-// The production host registration, run as written.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -49,7 +47,6 @@ function stroke(x: number, id: string): InkStroke {
 	};
 }
 
-/** The bytes of one small document. */
 function doc(tag: string): Uint8Array {
 	return new TextEncoder().encode(`%PDF-1.4\n% ${tag}\n1 0 obj << /Type /Catalog >> endobj\n` + "x".repeat(5000) + "\n%%EOF\n");
 }
@@ -70,7 +67,6 @@ afterEach(() => {
 
 type Vault = ReturnType<typeof vault>;
 
-/** One device's vault: its PDFs, its ink folder `ink` and its local storage. */
 function vault(ink: string) {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -89,7 +85,6 @@ function vault(ink: string) {
 	const files = new Map<string, Uint8Array>();
 	const local = new Map<string, unknown>();
 	const stat = (path: string) => ({ size: files.get(path)?.length ?? 0, mtime: 1, ctime: 0 });
-	/** Every file in the ink folder, trash and recovery copies too, that holds `strokeId`. */
 	function holding(strokeId: string): string[] {
 		const out: string[] = [];
 		for (const [p, text] of adapter.files) {
@@ -99,7 +94,6 @@ function vault(ink: string) {
 		}
 		return out.sort();
 	}
-	/** The strokes and the names one ink file holds. */
 	function page(file: string): string {
 		const text = adapter.files.get(file);
 		if (text === undefined) return "no file";
@@ -119,13 +113,11 @@ function pdfFile(v: Vault, path: string) {
 	});
 }
 
-/** A turn of the event loop, on the fake clock while it runs. */
 async function tick() {
 	if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
 	else await new Promise((r) => setTimeout(r, 0));
 }
 
-/** One plugin session over a device's vault, with the plugin's own vault events, opens and closes; `late`: the layout waits for layout(). */
 function session(v: Vault, late = false) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never, v.ink);
 	const atLayout: (() => void)[] = [];
@@ -173,7 +165,6 @@ function session(v: Vault, late = false) {
 	plugin.onloadVaultEvents();
 	plugin.attachPdfPendingDeletes();
 	workspace.onLayoutReady(() => plugin.notePdfPathsListed());
-	/** Background saves and let-goes run to their end. */
 	async function drain() {
 		for (let i = 0; i < 5; i++) {
 			await tick();
@@ -194,7 +185,6 @@ function session(v: Vault, late = false) {
 		await store.flush();
 		return { root, id: plugin.pdfIds.get(root) as string | undefined, failed };
 	}
-	/** The pane closes as main.ts closes one. */
 	async function close(root: HTMLElement) {
 		(root as unknown as { isConnected: boolean }).isConnected = false;
 		const id = plugin.pdfIds.get(root) as string | undefined;
@@ -215,14 +205,12 @@ function session(v: Vault, late = false) {
 		v.files.set(path, bytes);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(v, path));
 	}
-	/** Open `path`, read the ink it shows, close it. */
 	async function inkAt(path: string): Promise<string> {
 		const o = await open(path);
 		const strokes = o.id === undefined ? [] : pdfStore.strokes(o.id).map((x) => x.id);
 		await close(o.root);
 		return o.failed ? "open failed" : strokes.length ? `ink [${strokes.join(",")}]` : "blank";
 	}
-	/** Quit, as the plugin's unload does for PDF ink: the timers stop, the saved deletions stay. */
 	function unload() {
 		plugin.unloaded = true;
 		pdfStore.cancelPendingDeletes();
@@ -232,7 +220,6 @@ function session(v: Vault, late = false) {
 
 type Session = ReturnType<typeof session>;
 
-/** The fake clock runs `ms` on; each retirement it started is waited for, and the store flushed. */
 async function clock(s: Session, ms: number) {
 	const seen = retirements.mock.results.length;
 	await vi.advanceTimersByTimeAsync(ms);
@@ -245,7 +232,6 @@ async function clock(s: Session, ms: number) {
 	}
 }
 
-/** Ink-0 saved on OLD; a sync moves OLD to NEW; quit 38 s on in the wait; `atOld` put at OLD while closed; relaunch, open both names inside the restored wait. */
 async function restartRoad(label: string, atOld: Uint8Array | null) {
 	const v = vault(SYNCED_INK_FOLDER);
 	v.files.set(OLD, doc("notes"));
@@ -311,7 +297,6 @@ describe("a PDF moved by a sync in its claim wait, then a quit and a relaunch in
 const MID = "Mid.pdf";
 const LAST = "Last.pdf";
 
-/** A sync move of `from` to `to`: a delete, a create of the same bytes 2 s later, then `ms` more. */
 async function syncMove(s: Session, from: string, to: string, ms: number) {
 	await s.deleteFile(from);
 	await clock(s, 2_000);
@@ -319,7 +304,6 @@ async function syncMove(s: Session, from: string, to: string, ms: number) {
 	await clock(s, ms);
 }
 
-/** Ink-0 saved on OLD and closed in a first session: the vault, the session, the ink file's path. */
 async function inkedOld() {
 	const v = vault(SYNCED_INK_FOLDER);
 	v.files.set(OLD, doc("notes"));
@@ -333,7 +317,6 @@ async function inkedOld() {
 	return { v, s, id, file, live: file.slice(SYNCED_INK_FOLDER.length + 1) };
 }
 
-/** No restart: the new name open in a pane, a file made at the old name, and the old name opened inside the save delay. */
 async function saveDelayRoad(label: string, atOld: Uint8Array) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -358,7 +341,6 @@ async function saveDelayRoad(label: string, atOld: Uint8Array) {
 	return seen;
 }
 
-/** OLD to MID, then MID to LAST, both in one wait; quit; `atOld` put at `name` while closed; relaunch, open `name` then LAST. */
 async function secondMoveRoad(label: string, name: string, atOld: Uint8Array) {
 	const { v, s, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -381,7 +363,6 @@ async function secondMoveRoad(label: string, name: string, atOld: Uint8Array) {
 	return seen;
 }
 
-/** The restart road, then ink-1 drawn on the old name inside the restored wait; the wait ends; a second relaunch opens both names. */
 async function drawnOnOldRoad(label: string, atOld: Uint8Array) {
 	const { v, s, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -424,7 +405,6 @@ async function drawnOnOldRoad(label: string, atOld: Uint8Array) {
 	return seen;
 }
 
-/** The restart road with the new name gone while closed and `atOld` at the old name; relaunch, open the old name. */
 async function newGoneRoad(label: string, atOld: Uint8Array) {
 	const { v, s, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -449,7 +429,6 @@ async function newGoneRoad(label: string, atOld: Uint8Array) {
 
 const CARRIED = "Handwriting: this PDF changed on disk. Your ink was carried over to its new version.";
 
-/** The save-delay road's row: the preconditions, then the old name blank and the ink in one file claiming the new name only. */
 async function saveDelayCell(label: string, bytes: string) {
 	const seen = await saveDelayRoad(label, doc(bytes));
 	expect(
@@ -469,7 +448,6 @@ describe("a moved PDF's old name opened inside the save delay of its claim move,
 	});
 });
 
-/** The second-move road's row: the old name blank, the last name on the ink, in one file claiming the last name only. */
 async function secondMoveCell(label: string, name: string, bytes: string) {
 	const seen = await secondMoveRoad(label, name, doc(bytes));
 	expect(seen.atQuit, "precondition: the move not yet written at the quit").toBe(`[ink-0] claims ${OLD}`);
@@ -500,7 +478,6 @@ describe("a PDF moved twice by a sync in one claim wait, then a quit and a relau
 	});
 });
 
-/** The drawn-on road's row: the blank's ink under its own id, in its own file claiming the old name, never in the moved PDF's file. */
 async function drawnOnOldCell(label: string, bytes: string) {
 	const seen = await drawnOnOldRoad(label, doc(bytes));
 	expect(seen).toEqual({
@@ -558,7 +535,6 @@ describe("control: the moved PDF's new name gone while closed, a file at the old
 	});
 });
 
-/** The restart road up to the relaunch: ink-0 on OLD moved to NEW by a sync, quit 38 s in, `put` done while closed. */
 async function relaunchedInWait(put: (v: Vault) => void, late = false) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -570,21 +546,14 @@ async function relaunchedInWait(put: (v: Vault) => void, late = false) {
 	return { v, id, file, live, after };
 }
 
-/** The end of a road: the clock past every wait, real timers, drained. */
 async function settled(s: Session) {
 	await clock(s, 150_000);
 	vi.useRealTimers();
 	await s.drain();
 }
 
-/**
- * Restored wait run to its end with no open, the disk slow: while the wait's write is still out, open the old name.
- * `landAfterRead`: the write lands just after the carry check's read of the ink's claim returns, before the check counts it.
- * `sameTick`: that write lands inside the ink file's time stamp tick, the file keeping the time stamp it had at that read.
- */
 async function waitEndHoleRoad(label: string, atOld: Uint8Array, acrossCarry: boolean, landAfterRead = false, sameTick = false) {
 	const { v, id, file, live, after } = await relaunchedInWait((v) => v.files.set(OLD, atOld));
-	// The ink file's first write lands only when let, the old file still in place till then.
 	const rename = v.adapter.rename.bind(v.adapter);
 	let land = () => {};
 	const landed = new Promise<void>((r) => (land = r));
@@ -599,7 +568,6 @@ async function waitEndHoleRoad(label: string, atOld: Uint8Array, acrossCarry: bo
 	await vi.advanceTimersByTimeAsync(89_900);
 	for (let i = 0; i < 40 && after.pdfStore.claimWaiting(id); i++) await vi.advanceTimersByTimeAsync(25);
 	const atOpen = { file: v.page(file), wait: after.pdfStore.claimWaiting(id), saveOut: after.store.hasQueuedWrite(id), held };
-	// The open's id may take real time (a digest); the road waits for the id set on the pane, or the open's end without one.
 	const ids = after.plugin.pdfIds as Map<unknown, string>;
 	const setId = ids.set.bind(ids);
 	let chose = () => {};
@@ -616,7 +584,6 @@ async function waitEndHoleRoad(label: string, atOld: Uint8Array, acrossCarry: bo
 		ended = run.catch(() => {});
 		return run;
 	};
-	// The old-version carry check counts the ink's claims after the id is set; whether the write was still out then.
 	const lessMovedOff = after.pdfStore.claimsLessMovedOff.bind(after.pdfStore);
 	let carryCountedWhileOut: boolean | null = null;
 	let carryCounted = () => {};
@@ -630,16 +597,13 @@ async function waitEndHoleRoad(label: string, atOld: Uint8Array, acrossCarry: bo
 		}
 		return counted;
 	};
-	// The first read of the ink's claim after the id is set: what it read, and whether the write was still out when it returned.
 	let readThenLanded: { read: string[] | null | undefined; out: boolean } | null = null;
-	// `sameTick`: the ink file's time stamp the landing write keeps, and whether it landed with that time stamp and size.
 	let tickStamp: number | undefined;
 	let sameTickLanded: { mtime: boolean; size: boolean } | null = null;
 	if (sameTick) {
 		const setMtime = v.adapter.mtimes.set.bind(v.adapter.mtimes);
 		v.adapter.mtimes.set = (p: string, m: number) => setMtime(p, p === file && tickStamp !== undefined ? tickStamp : m);
 	}
-	// The ink's claim reads from the id's set on, each one's paths, till the open ends.
 	const claimReads: (string[] | null | undefined)[] = [];
 	let opened = false;
 	if (landAfterRead) {
@@ -664,7 +628,6 @@ async function waitEndHoleRoad(label: string, atOld: Uint8Array, acrossCarry: bo
 	const opening = after.inkAt(OLD);
 	await Promise.race([chosen, ended]);
 	const choseWhileOut = after.plugin.pdfIds.size > 0 && after.store.hasQueuedWrite(id);
-	// The write held past that count too, or the open's end without one.
 	if (acrossCarry) await Promise.race([countedByCarry, ended]);
 	land();
 	const old = await opening;
@@ -676,10 +639,6 @@ async function waitEndHoleRoad(label: string, atOld: Uint8Array, acrossCarry: bo
 	return seen;
 }
 
-/**
- * Restored wait run to its end with no open: the ink's claim read while the wait's write is out, then that write lands
- * in the file's time stamp tick and size and is held before it ends; the claim read again then, and after the write ends.
- */
 async function writeOutReadRoad(label: string) {
 	const { v, id, file, after } = await relaunchedInWait((v) => v.files.set(OLD, doc("other")));
 	const rename = v.adapter.rename.bind(v.adapter);
@@ -697,7 +656,6 @@ async function writeOutReadRoad(label: string) {
 	for (let i = 0; i < 40 && after.pdfStore.claimWaiting(id); i++) await vi.advanceTimersByTimeAsync(25);
 	const atRead = { file: v.page(file), saveOut: after.store.hasQueuedWrite(id), held };
 	const first = (await after.store.readPdfClaim(id))?.paths;
-	// The write lands keeping the file's time stamp, and its own look at the file after the rename is held.
 	let tickStamp = v.adapter.mtimes.get(file);
 	const size = v.adapter.files.get(file)?.length;
 	const setMtime = v.adapter.mtimes.set.bind(v.adapter.mtimes);
@@ -727,10 +685,6 @@ async function writeOutReadRoad(label: string) {
 	return seen;
 }
 
-/**
- * Restored wait run to its end with no open: the ink's claim read while the wait's write is out; a second read starts,
- * and inside its look at the ink file that write lands in the file's time stamp tick and size and ends.
- */
 async function writeEndsInStatRoad(label: string) {
 	const { v, id, file, after } = await relaunchedInWait((v) => v.files.set(OLD, doc("other")));
 	const rename = v.adapter.rename.bind(v.adapter);
@@ -748,7 +702,6 @@ async function writeEndsInStatRoad(label: string) {
 	for (let i = 0; i < 40 && after.pdfStore.claimWaiting(id); i++) await vi.advanceTimersByTimeAsync(25);
 	const atRead = { file: v.page(file), saveOut: after.store.hasQueuedWrite(id), held };
 	const first = (await after.store.readPdfClaim(id))?.paths;
-	// The write lands keeping the file's time stamp, and ends while the second read's look at the file is held.
 	const tickStamp = v.adapter.mtimes.get(file);
 	const size = v.adapter.files.get(file)?.length;
 	const setMtime = v.adapter.mtimes.set.bind(v.adapter.mtimes);
@@ -774,11 +727,6 @@ async function writeEndsInStatRoad(label: string) {
 	return seen;
 }
 
-/**
- * Restored wait run to its end with no open: the ink's claim read while the wait's write is out, its read of the ink
- * file taking the old bytes and held while that write lands in the file's time stamp tick and size and ends; then the
- * claim read again.
- */
 async function readHeldWriteEndsRoad(label: string) {
 	const { v, id, file, after } = await relaunchedInWait((v) => v.files.set(OLD, doc("other")));
 	const rename = v.adapter.rename.bind(v.adapter);
@@ -795,7 +743,6 @@ async function readHeldWriteEndsRoad(label: string) {
 	await vi.advanceTimersByTimeAsync(89_900);
 	for (let i = 0; i < 40 && after.pdfStore.claimWaiting(id); i++) await vi.advanceTimersByTimeAsync(25);
 	const atRead = { file: v.page(file), saveOut: after.store.hasQueuedWrite(id), held };
-	// The write lands keeping the file's time stamp, and ends while the claim read's read of the file is held.
 	const tickStamp = v.adapter.mtimes.get(file);
 	const size = v.adapter.files.get(file)?.length;
 	const setMtime = v.adapter.mtimes.set.bind(v.adapter.mtimes);
@@ -822,7 +769,6 @@ async function readHeldWriteEndsRoad(label: string) {
 	return seen;
 }
 
-/** OLD to MID to LAST in one wait; quit; same-bytes copies at OLD and MID while closed; relaunch, open all three. */
 async function bothOldNamesRoad(label: string) {
 	const { v, s, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -844,7 +790,6 @@ async function bothOldNamesRoad(label: string) {
 	return seen;
 }
 
-/** NEW replaced by other bytes while closed, or its read failing, and a same-bytes copy at OLD; relaunch, open OLD. */
 async function newNotStandingRoad(label: string, how: "replaced" | "unread") {
 	const { v, file, live, after } = await relaunchedInWait((v) => {
 		v.files.set(OLD, doc("notes"));
@@ -867,7 +812,6 @@ async function newNotStandingRoad(label: string, how: "replaced" | "unread") {
 	return seen;
 }
 
-/** Restart road; OLD opened (and drawn on, when `draw`); then NEW deleted in the restored wait, as a sync moving the PDF back does. */
 async function movedBackAfterOpenRoad(label: string, draw: boolean) {
 	const { v, file, live, after } = await relaunchedInWait((v) => v.files.set(OLD, doc("notes")));
 	await clock(after, 5_000);
@@ -888,7 +832,6 @@ async function movedBackAfterOpenRoad(label: string, draw: boolean) {
 	return seen;
 }
 
-/** Restart road with the layout late: OLD opened before the vault is listed, then after; `newGone`: NEW gone while closed. */
 async function beforeListRoad(label: string, newGone: boolean) {
 	const { v, file, live, after } = await relaunchedInWait((v) => {
 		v.files.set(OLD, doc("notes"));
@@ -907,7 +850,6 @@ async function beforeListRoad(label: string, newGone: boolean) {
 	return seen;
 }
 
-/** Restart road; ink-1 drawn on OLD; `order` of the opens; a quit and relaunch inside the restored wait, then one after it. */
 async function drawnRestartsRoad(label: string, order: "old-first" | "new-first") {
 	const { v, id, file, live, after } = await relaunchedInWait((v) => v.files.set(OLD, doc("notes")));
 	await clock(after, 5_000);
@@ -948,14 +890,12 @@ async function drawnRestartsRoad(label: string, order: "old-first" | "new-first"
 	return seen;
 }
 
-/** Another device's save of ink-0's file: ink-2 added, the names it claims kept. */
 function otherDeviceSave(v: Vault, file: string) {
 	const page = JSON.parse(v.adapter.files.get(file)!) as { strokes: InkStroke[]; pdfPaths?: string[] };
 	page.strokes = [...page.strokes, { ...page.strokes[0]!, id: "ink-2" }];
 	v.adapter.files.set(file, JSON.stringify(page));
 }
 
-/** Restart road: another device rewrites ink-0's file in the restored wait; then quit, a copy at OLD, relaunch. */
 async function otherDeviceRoad(label: string, how: "open-after" | "pane-through", copyAtOld = true) {
 	const { v, id, file, live, after } = await relaunchedInWait(() => {});
 	await clock(after, 5_000);
@@ -966,7 +906,6 @@ async function otherDeviceRoad(label: string, how: "open-after" | "pane-through"
 	let adoption = "no pane";
 	let inPane: string[] = [];
 	if (pane) {
-		// The live-reload poll's steps for a PDF a pane shows.
 		const changed = await after.store.externallyChanged(id);
 		adoption = !changed ? "not seen changed" : after.store.hasQueuedWrite(id) ? "save out" : (await after.pdfStore.adoptExternal(id, () => !after.store.hasQueuedWrite(id))).outcome;
 		inPane = after.pdfStore.strokes(id).map((x) => x.id);
@@ -1208,7 +1147,6 @@ describe("another device saves the moved PDF's ink file inside the restored wait
 	});
 });
 
-/** The claim wait of `id` as saved for the next session: its claims and gone names. */
 function savedWait(v: Vault, id: string): { claims: string[]; gone: string[] } | "none saved" {
 	for (const value of v.local.values()) {
 		const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -1220,7 +1158,6 @@ function savedWait(v: Vault, id: string): { claims: string[]; gone: string[] } |
 	return "none saved";
 }
 
-/** OLD to MID, then back onto a name the wait took off (MID by way of LAST, or OLD), all in one wait; quit; a same-bytes copy at OLD while closed when OLD is free; relaunch, open OLD then the name the PDF stands at. `late`: the layout comes late, OLD opened once before it. */
 async function pairedBackRoad(label: string, back: "mid" | "old", late = false) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -1256,7 +1193,6 @@ async function pairedBackRoad(label: string, back: "mid" | "old", late = false) 
 	return seen;
 }
 
-/** OLD to MID to LAST and back to MID in one wait, no quit and no copy: MID opened inside the wait, then after it. */
 async function pairedBackNoQuitRoad(label: string) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -1312,13 +1248,11 @@ describe("a moved PDF paired back onto a name its claim wait took off", () => {
 	});
 });
 
-/** The opens of `id` that adopted its ink, by path: each claimPath an open makes for ink it adopts. */
 function adoptions(id: string): () => string[] {
 	const spy = vi.spyOn(PdfInkStore.prototype as never as { claimPath(...a: unknown[]): void }, "claimPath");
 	return () => spy.mock.calls.filter((c) => c[0] === id && c[3] === true).map((c) => String(c[1]));
 }
 
-/** OLD to MID to LAST and back to MID in one wait, no quit: MID opened, then a same-bytes copy made at `at` and opened, all inside the wait. */
 async function pairedBackInSessionRoad(label: string, at: string) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -1338,7 +1272,6 @@ async function pairedBackInSessionRoad(label: string, at: string) {
 	return seen;
 }
 
-/** OLD to MID to LAST and back to MID in one wait, no quit, no copy, nothing opened: the ink file read once the wait's write is in, then MID opened. */
 async function pairedBackNoOpenRoad(label: string) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -1356,7 +1289,6 @@ async function pairedBackNoOpenRoad(label: string) {
 	return seen;
 }
 
-/** OLD to MID to LAST, back to MID, then on to LAST again, in one wait; quit; same-bytes copies at OLD and MID while closed; relaunch, open all three. */
 async function leftAgainRoad(label: string) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -1381,7 +1313,6 @@ async function leftAgainRoad(label: string) {
 	return seen;
 }
 
-/** OLD to MID to LAST and back to MID in one wait; quit; a same-bytes copy at OLD while closed; relaunch, open MID before OLD; the wait run out; a second relaunch, both opened again. */
 async function midFirstRoad(label: string) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -1407,7 +1338,6 @@ async function midFirstRoad(label: string) {
 	return seen;
 }
 
-/** OLD to MID in a first session, quit in the wait; relaunch, and 1 s in, inside the restored wait, a sync moves MID back to OLD; OLD opened. */
 async function backOntoFirstAfterRelaunchRoad(label: string) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -1427,7 +1357,6 @@ async function backOntoFirstAfterRelaunchRoad(label: string) {
 	return seen;
 }
 
-/** The saved claim wait of `id` rewritten to `claims` and `gone`, as a build that loses the paired-back name saves it. */
 function writeSavedWait(v: Vault, id: string, claims: string[], gone: string[]): boolean {
 	for (const [key, value] of v.local) {
 		const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -1443,7 +1372,6 @@ function writeSavedWait(v: Vault, id: string, claims: string[], gone: string[]):
 	return false;
 }
 
-/** OLD to MID to LAST and back to MID in one wait; quit; the saved wait written as the 1.5.3 build saves it (claims none, all three names gone); a same-bytes copy at OLD; relaunch, both names opened in the wait, the ink file read at the wait's end, both opened again. */
 async function oldBuildWaitRoad(label: string) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -1469,7 +1397,6 @@ async function oldBuildWaitRoad(label: string) {
 	return seen;
 }
 
-/** The road of oldBuildWaitRoad, with OLD opened inside the wait and its pane kept open past the wait's end; a stroke drawn there then, and saved. */
 async function oldBuildWaitPaneRoad(label: string) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -1584,7 +1511,6 @@ describe("a moved PDF paired back onto a name its claim wait took off: the saved
 	});
 });
 
-/** The road of oldBuildWaitRoad with the layout late: the copy at OLD and MID opened before the vault is listed, then the layout, then both opened in the wait. */
 async function oldBuildWaitLateRoad(label: string) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
@@ -1625,7 +1551,6 @@ describe("a saved claim wait that names no name the PDF stands at, the layout la
 	});
 });
 
-/** Two PDFs moved by one sync: both deleted, then both made under their new names 2 s later, then `ms` more. */
 async function syncMoveBoth(s: Session, from: readonly string[], to: readonly string[], ms: number) {
 	for (const f of from) await s.deleteFile(f);
 	await clock(s, 2_000);
@@ -1633,7 +1558,6 @@ async function syncMoveBoth(s: Session, from: readonly string[], to: readonly st
 	await clock(s, ms);
 }
 
-/** x/A.pdf with ink-0 and x/B.pdf with ink-2, the same bytes, so only their names pair them: x to y to z and back to y in one wait; quit; a same-bytes copy at x/A.pdf while closed; relaunch, open x/A.pdf, then y/A.pdf and y/B.pdf. */
 async function pairedBackByNameRoad(label: string) {
 	const v = vault(SYNCED_INK_FOLDER);
 	const at = (folder: string) => [`${folder}/A.pdf`, `${folder}/B.pdf`];
@@ -1687,7 +1611,6 @@ describe("two same-bytes PDFs paired by name, paired back onto a name the claim 
 	});
 });
 
-/** Restart road: NEW open in a pane, another device rewrites ink-0's file naming OLD, the live reload not run; then quit, a copy at OLD, relaunch. */
 async function otherDeviceUnreadRoad(label: string, reopen: boolean) {
 	const { v, id, file, live, after } = await relaunchedInWait(() => {});
 	await clock(after, 5_000);
@@ -1753,7 +1676,6 @@ describe("another device saves the moved PDF's ink file inside the restored wait
 	});
 });
 
-/** Restart road with a copy at OLD: NEW moved on to LAST in the restored wait, another device's save naming OLD, OLD opened in the wait; then a relaunch. */
 async function movedOnOtherDeviceRoad(label: string) {
 	const { v, id, file, live, after } = await relaunchedInWait((w) => w.files.set(OLD, doc("notes")));
 	await clock(after, 5_000);

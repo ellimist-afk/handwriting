@@ -1,22 +1,3 @@
-/**
- * A word with attached ink is cut in the note's pane, then pasted into a section pop-up of the same note. The paste
- * handler finds the pop-up's overlay by its editor (overlayOf) and reaches pasteCutWord on that never-mounted
- * overlay, which places each group against the pop-up's text, the section alone; the overlay's update applies the step
- * before its mount check, and the attach step writes the session's list and saves the file.
- *
- * Premises: the pop-up's overlay never mounted (container null), names the note, its text is the section alone after the
- * cut; the cut took the word, its stroke and its group out of the session in one step and kept them for a paste.
- * Arm: a click into the pop-up, then the paste of the cut's own clipboard there. Red when the session's group list, the
- * saved groups or the session's strokes take the paste.
- * Control: the same paste in the note's own pane where the word was: the group and its stroke come back as now.
- *
- * Real: InkOverlayPlugin by its real constructor (the real mount refuses the pop-up), handleEditorPointerDown and
- * handleEditorMouseDown (armWordTint: the word pick only), the word edit handlers attachTargetExtension installs (their cut and paste) and overlayOf,
- * cutTintedWord, pasteCutWord, the pop-up overlay's own update, applyInkOp, the store and its save, real CodeMirror states.
- * Mirrored: the pop-up's element tree and fake view; the double-click's tint as pickTint gives it (wordGroups on the session's list, every group following its
- * text, each overlay's follow fed the session's list); the note pane's mount (a container set after an inert construction) and the ink half of its update (the loop
- * updateInner runs first, as overlayRig.testutil.ts copies it); the editor's own text paste when no handler takes it.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -55,7 +36,6 @@ const LINE_PX = 24;
 const WORD = "inside";
 const noop = (): void => undefined;
 
-/** The whole note. The section [[Note#Heading]] is the three lines under "## Heading"; a section pop-up drops the heading. */
 const NOTE_TEXT = [
 	"# Top",
 	"The outside word sits on this line, well above the section heading.",
@@ -71,7 +51,6 @@ const SECTION_FROM = NOTE_TEXT.indexOf("Section text runs");
 const SECTION_TO = NOTE_TEXT.indexOf("\n## Later");
 const WORD_FROM = NOTE_TEXT.indexOf(WORD);
 const WORD_TO = WORD_FROM + WORD.length;
-/** The note once the word is cut, and the section a pop-up then shows. */
 const NOTE_CUT = NOTE_TEXT.slice(0, WORD_FROM) + NOTE_TEXT.slice(WORD_TO);
 const SECTION_CUT = NOTE_CUT.slice(SECTION_FROM, SECTION_TO - WORD.length);
 
@@ -91,10 +70,8 @@ function group(id: string, strokeIds: string[], word: string, y: number): Attach
 	};
 }
 
-/** The groups as the file holds them: one on "inside" (in the section), one on "outside" (above it). */
 const fileGroups = (): AttachmentRecord[] => [group("g-in", ["in-a"], "inside", 96), group("g-out", ["out-a"], "outside", 24)];
 
-/** A small element tree with a real ancestor walk and class list, so the ownership gate decides for itself. */
 class Node {
 	readonly classes: Set<string>;
 	readonly children: Node[] = [];
@@ -144,7 +121,6 @@ class Node {
 
 const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
-/** The clipboard a cut fills and a paste reads. */
 class Clip {
 	private readonly m = new Map<string, string>();
 	getData(t: string): string { return this.m.get(t) ?? ""; }
@@ -152,13 +128,11 @@ class Clip {
 	clearData(): void { this.m.clear(); }
 }
 
-/** The word edit handlers (cut, paste) as attachTargetExtension installs them on every editor. */
 function wordEditHandler(name: "cut" | "paste"): (event: unknown, view: unknown) => boolean {
 	const ext = attachTargetExtension() as unknown as { inner?: { domEventHandlers?: Record<string, unknown> } }[];
 	return ext[2]?.inner?.domEventHandlers?.[name] as (event: unknown, view: unknown) => boolean;
 }
 
-/** The note's ink (two group members and a free stroke) and its groups in the store; what the store saves is kept. */
 async function loadNote(): Promise<PageData[]> {
 	const written: PageData[] = [];
 	inlineInk.attachHost({
@@ -180,7 +154,6 @@ async function loadNote(): Promise<PageData[]> {
 	return written;
 }
 
-/** Lets the store's save work that waits on a promise finish. */
 async function flush(): Promise<void> {
 	await Promise.resolve();
 	await Promise.resolve();
@@ -189,11 +162,6 @@ async function flush(): Promise<void> {
 
 type Overlay = InkOverlayPlugin & Record<string, unknown>;
 
-/**
- * An overlay on an editor holding `doc` with the caret at `caret`. `popup`: the editor sits in a section pop-up, its
- * update is the overlay's own; else it is the note's own pane, inert at construction, a container set after, and its
- * update the ink half of updateInner.
- */
 function editor(doc: string, caret: number, popup: boolean) {
 	const win = {
 		setTimeout: () => 0,
@@ -227,7 +195,6 @@ function editor(doc: string, caret: number, popup: boolean) {
 		selection: EditorSelection.cursor(caret),
 		extensions: [history(), inkHistorySupport(), editorInfoField.init(() => owner)],
 	});
-	// The note pane is built inert (no file info at construction), as TwoPaneUndoLaw builds its mounted panes.
 	let built = popup;
 	const inert = { field: () => undefined, doc: cm.doc, selection: cm.selection };
 	let measuresAsked = 0;
@@ -255,7 +222,6 @@ function editor(doc: string, caret: number, popup: boolean) {
 	const refusedAtMount = ov.container === null;
 	built = true;
 	if (!popup) Object.assign(ov, { container: { remove: noop }, refFontPx: FONT_REF, scheduleRepaint: noop, redrawSelectionUI: noop });
-	// The follow holds the session's list, so its groups follow their text.
 	ov.lineAnchors.follow.setList(inlineInk.attachments(NOTE));
 	const call = (name: string, ...a: unknown[]): unknown => (ov[name] as (...x: unknown[]) => unknown).apply(ov, a);
 	view.dispatch = (input: Transaction | TransactionSpec) => {
@@ -263,14 +229,12 @@ function editor(doc: string, caret: number, popup: boolean) {
 		const tr = input instanceof Transaction ? input : cm.update(input);
 		cm = tr.state;
 		if (popup) {
-			// The pop-up's overlay gets the update CodeMirror gives every plugin.
 			ov.update({
 				view, state: cm, startState, transactions: [tr], changes: tr.changes, docChanged: tr.docChanged,
 				selectionSet: tr.selection !== undefined, focusChanged: false, viewportChanged: false, geometryChanged: false, heightChanged: false,
 			} as never);
 			return;
 		}
-		// The ink half of updateInner, step for step.
 		if (tr.annotation(inkApplied)) return;
 		const ops = tr.effects.filter((e) => e.is(inkEffect)).map((e) => e.value as InkOp);
 		if (ops.length > 1) {
@@ -284,13 +248,11 @@ function editor(doc: string, caret: number, popup: boolean) {
 
 type Editor = ReturnType<typeof editor>;
 
-/** A mouse press into the editor, as the overlay's pointerdown and mousedown handlers see it. */
 function press(e: Editor, clicks: number): void {
 	e.ov.handleEditorPointerDown({ pointerType: "mouse" } as never);
 	e.ov.handleEditorMouseDown({ detail: clicks } as never);
 }
 
-/** A paste of `clip` through the word edit handler; the editor's own text paste when the handler does not take it. */
 function paste(e: Editor, clip: Clip): boolean {
 	const took = wordEditHandler("paste")({ clipboardData: clip, preventDefault: noop }, e.view);
 	if (!took) {
@@ -303,7 +265,6 @@ function paste(e: Editor, clip: Clip): boolean {
 const targets = (l: readonly object[]) => (l as AttachmentRecord[]).map((a) => `${a.id}:${a.target.from}-${a.target.to}`);
 const ids = () => inlineInk.strokes(NOTE).map((s) => s.id);
 
-/** The note pane double-clicks the word and cuts it; what the session and the file hold after. */
 async function cutInPane(written: PageData[]) {
 	const pane = editor(NOTE_TEXT, WORD_FROM, false);
 	press(pane, 2);

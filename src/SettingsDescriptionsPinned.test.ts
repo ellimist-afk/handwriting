@@ -2,18 +2,18 @@ import { describe, expect, it } from "vitest";
 import HandwritingPlugin, { HandwritingSettingTab } from "./main";
 import { AUTO_ATTACH_SHIPS, AUTO_SVG_COPY_SHIPS } from "./settings/HandwritingSettingTab";
 
-// Independent literal contract for the settings descriptions at the approved base.
-// Read the real definitions; no painter, plugin load, or persistence is needed.
 const pinned = [
-	{"name": "Infinite canvas", "key": "extendCanvasWhileScrolling", "descriptions": ["The note turns into an infinite canvas. You can zoom in and out. Global setting. Default off."]},
+	{"name": "Infinite canvas", "key": "extendCanvasWhileScrolling", "descriptions": ["The note turns into an infinite canvas. Scroll forever. Global setting. Default off."]},
 	{"name": "Hide status bar", "key": "hideStatusBarOnInkedNotes", "descriptions": ["Hide Obsidian's status bar on notes with handwriting. Default off."]},
 	{"name": "Paper background", "key": "paperStyle", "descriptions": ["Choose lined, grid, or dotted paper. Global setting. Default none."]},
 	{"name": "Page guides", "key": "pageGuides", "descriptions": ["Show faint lines where each page ends on Infinite canvas notes. Doesn't appear in exports. Default off."]},
 	{"name": "Ink color in notes and PDFs", "key": "inkReadableOnScreen", "descriptions": ["In notes and PDFs, show all black ink as white on dark backgrounds, and all white ink as black on light backgrounds. Default keep original colors."]},
-	{"name": "Toolbar visibility", "key": "penTools", "descriptions": ["Show or hide the toolbar while you write. Default auto."]},
-	{"name": "Zoom bar visibility", "key": "noteZoomControls", "descriptions": ["Zoom buttons on Infinite canvas notes. Auto hides the bar while you write. Default auto."]},
+	{"name": "Toolbar appearance", "key": "penTools", "descriptions": ["Show or hide the toolbar while you write. Default auto."]},
+	{"name": "Zoom bar appearance on Infinite canvas notes", "key": "noteZoomControls", "descriptions": ["Zoom button behavior on Infinite canvas notes. Auto hides the bar while you write. Off hides the bar. Default auto."]},
+	{"name": "Zoom on regular notes", "key": "zoomRegularNotes", "descriptions": ["Zoom in and out on regular notes. Notes with Infinite canvas always have zoom enabled. Default off."]},
+	{"name": "Zoom bar appearance on regular notes", "key": "noteZoomControlsRegular", "descriptions": ["Zoom button behavior on regular notes. Auto hides the bar while you write. Off hides the bar. Default off."]},
 	{"name": "Toolbar placement", "key": "toolbarCorner", "descriptions": ["Choose where the toolbar sits. Default top right."]},
-	{"name": "Ink color in flattened PDFs", "key": "inkPdfColorMode", "descriptions": ["In flattened PDFs, recolor white ink on white pages, or black ink on black pages. Default recolor white ink on white pages."]},
+	{"name": "Ink color in flattened PDFs", "key": "inkPdfColorMode", "descriptions": ["In flattened PDFs, show all white ink as black on light pages, and all black ink as white on dark pages. Default automatic."]},
 	{"name": "Ink color in exports", "key": "inkReadableInExports", "descriptions": ["In exports, prints, and snips, show all white ink as black on light pages, and all black ink as white on dark pages. Default automatic."]},
 	{"name": "Color of page background in exports", "key": "exportPage", "descriptions": ["Use a white or dark background for the handwriting-only PDF export and note snips. Default automatic."]},
 	{"name": "Auto-save ink as SVG (handwriting only)", "key": "autoSvgCopy", "descriptions": ["Save each note's ink as an SVG file next to the note. Default off."]},
@@ -22,14 +22,14 @@ const pinned = [
 	{"name": "Ink smoothing", "key": "inkSmoothing", "descriptions": ["Smooth and taper strokes. Default on."]},
 	{"name": "Pen reticle", "key": "penReticle", "descriptions": ["Show a dot at the pen tip. Default on."]},
 	{"name": "Shape snap", "key": "shapeSnap", "descriptions": ["Hold at the end of a stroke to snap it into a shape. Default on."]},
-	{"name": "Automatic ink attaching mode", "key": "autoAttach", "descriptions": ["Automatically attach ink to nearest text as you write so that ink will move with that text. Won't attach ink already on page before you toggle this setting. Default off."]},
+	{"name": "Automatic ink attach mode", "key": "autoAttach", "descriptions": ["Automatically attach ink to nearest text as you write so that ink will move with that text. Won't attach ink already on page. Default off."]},
 	{"name": "Extra commands for hotkeys", "key": "colorSizeCommands", "descriptions": ["Add tool, color, size, and quick pen commands for hotkeys. Default off.", "Add tool, color, size, and quick pen commands for hotkeys. Default off. Turning it off takes effect after the plugin reloads."]},
-	{"name": "Developer diagnostics", "key": "devDiagnostics", "descriptions": ["Show diagnostic commands. Reload after toggling on. Default off."]},
+	{"name": "Developer diagnostics", "key": "devDiagnostics", "descriptions": ["Show diagnostic commands. Reload after toggling on to see commands. Default off."]},
 	{"name": "Boox mode", "key": "booxMode", "descriptions": ["Tune pen input and animations for e-ink screens like Boox. Default off."]},
 	{"name": "Recalibrate pen pressure", "key": null, "descriptions": ["Reset pressure range if strokes feel off. This device only."]},
+	{"name": "Update dot", "key": null, "descriptions": ["Shows a blue dot on the toolbar when a new version of Handwriting is out. Checks GitHub periodically."]},
 ];
 
-/** A row whose feature does not ship is not on the page; its pinned words stay here for when it does. */
 const HELD: Readonly<Record<string, boolean>> = { autoSvgCopy: AUTO_SVG_COPY_SHIPS, autoAttach: AUTO_ATTACH_SHIPS };
 const contract = pinned.filter((row) => HELD[row.key ?? ""] ?? true);
 const ships = (name: string): boolean => contract.some((row) => row.name === name);
@@ -40,7 +40,6 @@ type Row = {
 	items?: Row[];
 	control?: { type: string; key: string };
 	render?: (setting: unknown) => void;
-	/** The stored key a picture row's drawing hands the picture. */
 	picture?: string;
 };
 
@@ -48,7 +47,6 @@ function definitions(canRemove: boolean): { rows: Row[]; available: boolean } {
 	const plugin = Object.create(HandwritingPlugin.prototype) as Record<string, unknown>;
 	plugin.manifest = { version: "1.4.23" };
 	plugin.settings = { booxMode: false, extendCanvasWhileScrolling: false };
-	// Shadow any inherited API so the false case has neither removal route.
 	plugin.removeCommand = undefined;
 	plugin.app = { commands: canRemove ? { removeCommand: () => {} } : {} };
 	const available = HandwritingPlugin.prototype.gatedCommandRemovalAvailable.call(
@@ -76,7 +74,7 @@ function definitions(canRemove: boolean): { rows: Row[]; available: boolean } {
 function targets(rows: Row[]): Row[] {
 	return rows.filter((row) =>
 		row.control?.type === "toggle" || row.control?.type === "dropdown" || row.picture !== undefined ||
-		row.name === "Recalibrate pen pressure",
+		row.name === "Recalibrate pen pressure" || row.name === "Update dot",
 	);
 }
 
@@ -91,16 +89,16 @@ describe.each([true, false])("settings descriptions with command removal %s", (c
 		expect(definitions(canRemove).available).toBe(canRemove);
 	});
 
-	it("has one unique control per shipping row (19 while auto attach and the svg copy do not ship) and the device recalibration action", () => {
+	it("has one unique control per shipping row (21 while auto attach and the svg copy do not ship) and the two rows with no control of their own, recalibration and the update dot", () => {
 		const rows = targets(definitions(canRemove).rows);
-		expect(pinned).toHaveLength(22);
-		expect(contract).toHaveLength(22 - Object.values(HELD).filter((s) => !s).length);
+		expect(pinned).toHaveLength(25);
+		expect(contract).toHaveLength(25 - Object.values(HELD).filter((s) => !s).length);
 		expect(rows).toHaveLength(contract.length);
 		expect(new Set(rows.map((row) => row.name)).size).toBe(contract.length);
 		expect(rows.map((row) => row.name).sort()).toEqual(contract.map((row) => row.name).sort());
 		const controls = rows.filter((row) => row.control || row.picture);
-		expect(controls).toHaveLength(contract.length - 1);
-		expect(new Set(controls.map((row) => row.control?.key ?? row.picture)).size).toBe(contract.length - 1);
+		expect(controls).toHaveLength(contract.length - 2);
+		expect(new Set(controls.map((row) => row.control?.key ?? row.picture)).size).toBe(contract.length - 2);
 		for (const expected of contract) {
 			const actual = uniqueRow(rows, expected.name);
 			expect(actual.control?.key ?? actual.picture ?? null, expected.name).toBe(expected.key);
@@ -119,7 +117,6 @@ describe.each([true, false])("settings descriptions with command removal %s", (c
 		(expected) => {
 			const actual = uniqueRow(targets(definitions(canRemove).rows), expected.name);
 			expect(actual.desc).toMatch(/^.+\S[\s\S]*\bDefault [a-z][a-z ]*\./);
-			// A row says "Global setting." only when a note can change that setting (Alan, 2026-12-11).
 			const sayGlobal = ["extendCanvasWhileScrolling", "paperStyle"].includes(expected.key ?? "");
 			if (sayGlobal) expect(actual.desc).toMatch(/^.+\S Global setting\. Default [a-z][a-z ]*\.$/);
 			else expect(actual.desc).not.toContain("Global setting.");
@@ -127,7 +124,6 @@ describe.each([true, false])("settings descriptions with command removal %s", (c
 	);
 });
 
-// Alan, 2026-12-11: "yeah only say it where a note can change it".
 it("says \"Global setting.\" only where a note can change the setting: Infinite canvas and Paper background keep it, Auto-save ink as SVG and the three ink color rows lose it", () => {
 	const rows = definitions(true).rows;
 	const keep = ["Infinite canvas", "Paper background"];

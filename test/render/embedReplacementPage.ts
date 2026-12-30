@@ -68,7 +68,7 @@ function run(kind: Kind): Picture[] {
 				const pieces = kind === "replace-pieces" ? [piece] : [];
 				inlineInk.applyAddLive(path, pieces, [0]); inlineInk.save(path);
 				op = kind === "remove" ? { type: "remove", path, strokes: [original], indices: [0] }
-					: { type: "replace", path, removed: [original], removedAt: [0], inserted: pieces, insertedAt: [0] };
+					: { type: "replace", path, removed: [original], removedAt: [0], inserted: pieces, insertedAt: pieces.map(() => 0) };
 			}
 			overlay.dispatchInk(op);
 		}
@@ -149,7 +149,6 @@ async function readingRecovery(popout: boolean) {
 		await settle();
 		const canvas = view.querySelector("canvas");
 		const initial = { parent: canvas?.parentElement?.className, gap: gap(canvas), watches: watchCount() };
-		// Obsidian owns the sizer's children. No second postprocessor call.
 		sizer.replaceChildren(doc.createElement("p"));
 		await settle();
 		const survivedEviction = canvas !== null && canvas.isConnected;
@@ -157,7 +156,6 @@ async function readingRecovery(popout: boolean) {
 		sizer.replaceWith(replacement); sizer = replacement;
 		await settle();
 		const replacementGap = gap(canvas);
-		// Root stays 600px wide: only the new sizer emits this ResizeObserver event.
 		sizer.style.width = "200px";
 		await settle();
 		const resizeGap = gap(canvas);

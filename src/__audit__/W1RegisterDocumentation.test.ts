@@ -12,12 +12,12 @@ it("does not label ordinary successful camera assertions as expected failures", 
 });
 
 it("privacy documentation describes the explicit diagnostic upload and its payload scope", () => {
-	// The command registrations live in commands/RegisterCommands.ts and RegisterDiagCommands.ts, read here with main.ts.
 	const main = [source("src/main.ts"), source("src/commands/RegisterCommands.ts"), source("src/commands/RegisterDiagCommands.ts")].join("\n");
 	const security = source("SECURITY.md");
 	const readme = source("README.md");
 	expect(main).toContain('method: "POST"');
-	expect(readme).toContain("unless you press `Upload` button");
+	expect(readme).toContain("no data will leave your device unless you press the Upload button.");
+	for (const page of [readme, security]) expect(page).toContain("you can turn this check off in Handwriting settings.");
 	expect.soft(security.includes("Handwriting makes no network requests")).toBe(false);
 	expect.soft(readme.includes("coordinates and timings- nothing else")).toBe(false);
 });
@@ -33,7 +33,6 @@ it("contributor prerequisites and test-scope copy match the actual toolchain", (
 });
 
 it("site and manual diagnostic instructions use the registered commands and Copy ID control", () => {
-	// The command registrations live in commands/RegisterCommands.ts and RegisterDiagCommands.ts, read here with main.ts.
 	const main = [source("src/main.ts"), source("src/commands/RegisterCommands.ts"), source("src/commands/RegisterDiagCommands.ts")].join("\n");
 	const site = source("docs/index.html");
 	const manual = source("docs/manual.md");

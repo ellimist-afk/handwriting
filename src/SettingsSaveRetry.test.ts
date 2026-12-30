@@ -1,13 +1,3 @@
-/**
- * A settings save that fails while another change waits behind it.
- *
- * persistSettings clears settingsDirty before it writes, and a change made
- * while a write is in flight only sets the one-deep "write again" latch. When
- * that write fails, the rejection drops the latch, so nothing remembered that
- * a change was still unsaved: flushSettings (the quit and hide path) skips
- * when not dirty, and the change was lost. A failed write now leaves the
- * settings dirty, so the next flush writes them.
- */
 import { describe, expect, it } from "vitest";
 import HandwritingPlugin from "./main";
 
@@ -35,7 +25,6 @@ interface Rig extends Rec {
 	failNext: boolean;
 }
 
-/** The plugin's own methods over a fake data.json whose writes the test releases by hand. */
 function rig(disk: Rec): Rig {
 	(globalThis as Rec).window ??= { clearTimeout: () => {}, setTimeout: () => 0 };
 	const p = Object.create(HandwritingPlugin.prototype) as Rig;
@@ -82,7 +71,6 @@ describe("a settings save that fails with a change waiting behind it", () => {
 		await settle();
 		expect(p.log, "precondition: the first write is in flight").toEqual(["read", "write"]);
 
-		// A change lands while that write is in flight: it only sets the latch.
 		p.settings.toolbarCorner = "bottom-left";
 		void proto.persistSettings.call(p);
 		expect(p.settingsWriteAgain, "precondition: the change waits on the latch").toBe(true);
@@ -94,7 +82,6 @@ describe("a settings save that fails with a change waiting behind it", () => {
 
 		expect(p.settingsDirty, "the failed save forgot the waiting change").toBe(true);
 
-		// Quit or hide: the flush must write it.
 		const flushed = proto.flushSettings.call(p);
 		await settle();
 		p.gate.shift()?.();
@@ -120,8 +107,6 @@ describe("a settings save that fails with nothing waiting behind it", () => {
 		await expect(first).rejects.toThrow("disk full");
 		expect(p.writes, "precondition: nothing reached the disk").toHaveLength(0);
 
-		// Dirty only when a change waited on the latch is not enough: the
-		// failed write's own change is unsaved too.
 		expect(p.settingsDirty, "the failed save forgot its own change").toBe(true);
 
 		const flushed = proto.flushSettings.call(p);

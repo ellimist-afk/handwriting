@@ -1,20 +1,8 @@
-/**
- * A REMEMBERED ZOOM IS NOT RESTORED ON A NOTE WHOSE INFINITE CANVAS IS OFF.
- *
- * Canvas off is stock Obsidian: no pinch zoom, no zoom bar (Alan, 2026-09-20). A note zoomed with the canvas on keeps its
- * camera when it closes; with the canvas then turned off, the reopened note used to come back zoomed, with no control
- * there to undo it. The canvas-off reset runs only for a note that is mounted when the canvas goes off, so the restore
- * itself must not bring the zoom back. A camera saved at 100 percent still gives its scroll back, canvas off or on; a
- * zoomed one gives nothing on a canvas-off note, since its scroll was taken at another zoom.
- *
- * Runs a real overlay, mounted all the way (mountRig.test.util.ts), with the commit's layout sinks stubbed as in
- * NoteCameraAtRest.test.ts; the restore and the commit are the real ones, run by hand since this rig's view has no
- * measure loop.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountOverlay, type MountedOverlay } from "./mountRig.test.util";
 import { noteCameras, setNoteCameraStore } from "./NoteCamera";
 import { resetTipModeForTest } from "./TipMode";
+import * as zoomBarModule from "./NoteZoomControlsMode";
 
 const KEY = "handwriting:note-cameras";
 
@@ -23,7 +11,6 @@ function storeWith(path: string, camera: { zoom: number; left: number; top: numb
 	return { load: (key: string) => values.get(key) ?? null, save: vi.fn((key: string, value: unknown) => void values.set(key, value)) };
 }
 
-/** Stub the commit's layout sinks, so the real commitCameraScale runs through to its success return; the layout is watched. */
 function commitReady(m: MountedOverlay): { prepare: ReturnType<typeof vi.fn> } {
 	const o = m.o;
 	const scroller = m.scrollDOM as unknown as { scrollLeft: number; scrollTop: number; scrollWidth: number; scrollHeight: number };
@@ -47,7 +34,6 @@ function commitReady(m: MountedOverlay): { prepare: ReturnType<typeof vi.fn> } {
 	return { prepare };
 }
 
-/** Mount `path` with `camera` kept for it and the canvas on or off, then run the armed restore. */
 function reopen(path: string, camera: { zoom: number; left: number; top: number }, canvas: boolean) {
 	const m = mountOverlay(path);
 	setNoteCameraStore(storeWith(path, camera));
@@ -95,6 +81,31 @@ describe("a remembered camera on a canvas-off note", () => {
 		const { m, o } = reopen("on-zoomed.md", { zoom: 2, left: 0, top: 600 }, true);
 		try {
 			expect([o.pinchScaleNow, m.scrollDOM.scrollLeft, m.scrollDOM.scrollTop]).toEqual([2, 0, 600]);
+		} finally {
+			m.destroy();
+		}
+	});
+});
+
+describe("a remembered camera on a regular note with regular-note zoom on", () => {
+	const setOn = (on: boolean) => (zoomBarModule as unknown as { setRegularNoteZoomOn?: (on: boolean) => void }).setRegularNoteZoomOn?.(on);
+	beforeEach(() => setOn(true));
+	afterEach(() => setOn(false));
+
+	it("a zoomed camera comes back as it was kept", () => {
+		const { m, o } = reopen("regular-zoomed.md", { zoom: 2, left: 0, top: 600 }, false);
+		try {
+			expect([o.pinchScaleNow, m.scrollDOM.scrollLeft, m.scrollDOM.scrollTop], "a regular note with zoom on dropped its kept zoom").toEqual([2, 0, 600]);
+			expect(o.noteCameraRestore).toBeNull();
+		} finally {
+			m.destroy();
+		}
+	});
+
+	it("control: a camera kept at 100 percent still gives its scroll back", () => {
+		const { m, o } = reopen("regular-plain.md", { zoom: 1, left: 0, top: 600 }, false);
+		try {
+			expect([o.pinchScaleNow, m.scrollDOM.scrollTop]).toEqual([1, 600]);
 		} finally {
 			m.destroy();
 		}

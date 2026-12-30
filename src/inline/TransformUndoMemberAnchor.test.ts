@@ -1,14 +1,3 @@
-/**
- * The undo and redo of a lasso resize or rotate on attached ink whose members carried no line anchor when the step was
- * taken (a file an older build saved without member anchors, or a member whose anchor a typed line above took away), and
- * that were anchored since (the quiet pass, anchorMeasured). The step's before and after copies hold no anchor. The store's
- * in-place rewrite (rewriteStrokes) puts each copy's shape back; a member's anchor is what a read-only view (Reading view,
- * an embed, Export to PDF) draws it by, so the anchor the member holds now must stay, its y following the shape, as it
- * does for a copy that carries one. Free ink keeps its rule: a stroke with no anchor before comes back with none
- * (LassoTransform.test.ts "the store's in-place rewrite").
- *
- * One store and the calls applyInkOp makes for a transform step (case "transform"); no editor, no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
 import { InlineInkStore } from "./InlineInkStore";
@@ -31,18 +20,8 @@ function group(id: string, strokeIds: string[]): AttachmentRecord {
 	};
 }
 
-/**
- * The anchor the quiet pass gives a member: on line 2, its top that line's top less the group's dy, y a quarter pixel under the
- * stroke's top (inside the anchor's y slack, so still a held anchor). The offset makes a kept y that never follows the shape
- * show in both cells: after a redo the shape's top is the one the anchor was taken at.
- */
 const anchorFor = (s: InkStroke) => ({ line: 2, top: 40 - 12, y: s.bbox.y + 0.25, key: 77, width: 892, fontPx: 26, above: 5 });
 
-/**
- * Two members of one group and one free stroke, none anchored. A lasso resize and rotate of all three is lifted
- * (rewriteStrokes with the after copies; the copies hold no anchor). Then each stroke is anchored, as the quiet pass does.
- * Then `steps`: "undo" puts the before copies back, "undo-redo" puts the after copies back after it.
- */
 function run(steps: "undo" | "undo-redo") {
 	const store = new InlineInkStore();
 	const src = store.record(PATH).strokes;

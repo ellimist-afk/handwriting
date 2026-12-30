@@ -1,15 +1,3 @@
-/**
- * A PDF paste goes by where the ink was copied from, not where it was first drawn.
- *
- * PDF ink keeps its page through a note: the clipboard's copy keeps it, the note paste stores it, the note's file
- * saves it and reads it back, and the note copy takes it again. Copied back out of the note it is note ink, in the
- * note's coordinates, so a PDF paste says "that ink was copied from a note - paste it on a note." and adds nothing.
- * Only a clipboard filled from a PDF pastes on a PDF.
- *
- * Real code: copySelection and pasteFromClipboard on a mounted PdfInkController, pasteInkHere and copySelectedInk on a
- * note overlay with its host chrome replaced (both built as PdfCtrlVPaste.test.ts builds them). The PDF's store is a
- * list the controller's ops are applied to; an op that reaches it is what a save would write.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../inline/MobileTools", () => {
@@ -50,14 +38,12 @@ function pdfStroke(id: string, x: number, page = 2): InkStroke {
 	return { id, points, bbox: computeBBox(points, 2), tool: "pen", color: "#112233", width: 2, createdAt: 0, page };
 }
 
-/** A stroke drawn in a note: no page. */
 function noteStroke(id: string, x: number): InkStroke {
 	const s = pdfStroke(id, x);
 	delete s.page;
 	return s;
 }
 
-/** Minimal element: attributes, a parent chain, and a record of its listeners. */
 class N {
 	attrs = new Map<string, string>();
 	parentElement: N | null = null;
@@ -104,7 +90,6 @@ type Pdf = { controller: PdfInkController; ink: () => InkStroke[]; ops: InkOp[];
 
 const mounted: PdfInkController[] = [];
 
-/** A mounted PDF controller on a stand-in leaf, its ink in a list the ops are applied to. */
 function mountPdf(id: string, first: InkStroke[] = [pdfStroke("on-page", 100)]): Pdf {
 	const leafContent = new N("DIV", "workspace-leaf-content");
 	leafContent.add(new N("DIV", "view-content")).add(new N("DIV", "pdf-container"));
@@ -138,7 +123,6 @@ function mountPdf(id: string, first: InkStroke[] = [pdfStroke("on-page", 100)]):
 	return { controller, ink: () => ink, ops, notices };
 }
 
-/** Lasso these ids on the page and copy, as the copy command does. */
 function copyFromPdf(pdf: Pdf, ids: string[], page = 2): void {
 	const c = pdf.controller as unknown as { selected: string[]; selectionPage: number };
 	c.selected = ids;
@@ -146,7 +130,6 @@ function copyFromPdf(pdf: Pdf, ids: string[], page = 2): void {
 	pdf.controller.copySelection();
 }
 
-/** A real note overlay with just its host chrome replaced (as PdfCtrlVPaste.test.ts builds it). */
 function noteOverlay(path: string): InkOverlayPlugin {
 	const noop = (): void => undefined;
 	let fileReady = false;
@@ -181,21 +164,18 @@ function noteOverlay(path: string): InkOverlayPlugin {
 let serial = 0;
 const notePath = (): string => `pdf-paste-copied-from-${++serial}.md`;
 
-/** Paste the clipboard into a note; the strokes that landed. */
 function pasteIntoNote(path: string): InkStroke[] {
 	const n = noteOverlay(path).pasteInkHere();
 	expect(n, "premise: the note took the paste").toBeGreaterThan(0);
 	return inlineInk.strokes(path).slice(-n);
 }
 
-/** Lasso these ids in the note and copy, as the note's copy command does. */
 function copyFromNote(path: string, ids: string[]): void {
 	const overlay = noteOverlay(path);
 	(overlay as unknown as { selection: { selectExactly(ids: string[]): void } }).selection.selectExactly(ids);
 	expect(overlay.copySelectedInk(), "premise: the note copy took the strokes").toBe(ids.length);
 }
 
-/** Note strokes as the note's file holds them, read back into the note store. */
 async function noteWith(strokes: InkStroke[]): Promise<string> {
 	const path = notePath();
 	await inlineInk.ensureLoaded(path);
@@ -298,7 +278,6 @@ describe("ink copied from a PDF still pastes on a PDF, and into a note as before
 		pdf.controller.pasteFromClipboard();
 		expect(pdf.notices.at(-1)).toBe("Handwriting: pasted 1 stroke");
 		const added = pdf.ink().filter((s) => s.id !== "on-page");
-		// The PDF's own stroke starts at x 100 and a paste back into its source steps 16 px off; the note's is at 200.
 		expect(added.map((s) => s.points[0]!.x), "the pasted stroke is the PDF's, a step off").toEqual([116]);
 	});
 

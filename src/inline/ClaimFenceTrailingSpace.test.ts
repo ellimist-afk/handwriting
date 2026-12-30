@@ -1,4 +1,3 @@
-/** A refused page id claim on a note whose fence line ends in a space runs again once the id key is fixed. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -8,7 +7,6 @@ vi.mock("obsidian", async (importOriginal) => {
 		normalizePath: (p: string) => p.replace(/\\/g, "/").replace(/\/+/g, "/"),
 		Notice: class {
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -58,7 +56,10 @@ function rig(path: string, fence: string) {
 					return next;
 				},
 			},
-			metadataCache: { getFileCache: () => ({ frontmatter: reads }) },
+			metadataCache: {
+				getFileCache: () => ({ frontmatter: reads }),
+				getCache: (p: string) => p === path && notes.has(p) ? { frontmatter: reads } : null,
+			},
 		},
 		pageIds: { register: () => ({ kind: "registered" }) },
 		pageIdWatchReady: false,
@@ -107,7 +108,6 @@ function rig(path: string, fence: string) {
 			const t = fake.files.get(FILE);
 			return t === undefined ? [] : parsePage(t, ID).data.strokes.map((s) => s.id);
 		},
-		/** The user rewrites the id key as a plain value; Obsidian reads it. */
 		fixKey: (): void => {
 			notes.set(path, notes.get(path)!.replace(`"handwriting-page-id": [${ID}]`, `handwriting-page-id: ${ID}`));
 			reads = { "handwriting-page-id": ID };
@@ -129,7 +129,6 @@ async function refusedThenFixed(path: string, fence: string) {
 	expect(r.outcomes, "premise: the claim refused on the id key").toEqual(["refused IdKeyNotWritableError"]);
 	expect(r.onDisk(), "premise: nothing written while refused").toEqual([]);
 	r.fixKey();
-	// The retry with the path and a read of the note.
 	inlineInk.retryRefusedClaim(path, async () => r.notes.get(path)!);
 	await r.drain();
 	console.log(`[fence space ${path} after retry] ` + JSON.stringify({

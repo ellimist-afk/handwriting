@@ -50,7 +50,6 @@ function rig() {
 	return { el, fire };
 }
 
-/** Pencil hovering beside the page, then a six-move upward finger swipe of contact size `size`, `step` px per 16 ms. */
 function swipeNearHoveringPencil(size: number, step = 10): number {
 	const r = rig();
 	r.el.scrollTop = 5000;
@@ -72,7 +71,6 @@ describe("J1A-20 palm parole for an iPad fingertip near a hovering Pencil", () =
 
 	it("control: on Windows a 70 px contact near a hovering pen that reaches 18 px after 50 ms stays swallowed", () => {
 		vi.stubGlobal("navigator", WINDOWS);
-		// 5 px per 16 ms from the landing: 15 px at 48 ms, 20 px at 64 ms.
 		expect(swipeNearHoveringPencil(70, 5)).toBe(0);
 	});
 

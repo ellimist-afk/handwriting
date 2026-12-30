@@ -1,9 +1,3 @@
-/**
- * Record: a note opened with no pen and no change, on each way its ink file can be read. Which of those ask the page
- * store for a save, and so mark the page owed a copy; then, for the heals that do, whether a copy is written. Real
- * InlineInkStore (the plugin's), real PageStore over FakeAdapter, the store wrapped as the plugin wraps it (saves and
- * reads), the real copier over a vault in memory with its marks counted.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -47,7 +41,6 @@ function fileBytes(file: FileKind): string {
 	return serializePage(page, file === "newer version" ? FUTURE_SCHEMA : undefined);
 }
 
-/** One note with an id and its ink file as `file` says; saves asked of the store and marks told the copier, counted. */
 function rig(file: FileKind) {
 	const fake = new FakeAdapter();
 	let throwing = false;
@@ -126,7 +119,6 @@ function rig(file: FileKind) {
 			metadataCache: { getCache: (p: string) => cache(p), getFileCache: (f: { path: string }) => cache(f.path) },
 		},
 	});
-	// As the plugin's own host (PluginOnload) hands the inline store's saves to the page store.
 	const host: InlineInkHost = {
 		readPageId: (path) => plugin.notePageId(path),
 		claimId: (path, proposedId) => plugin.claimNotePageId(path, proposedId),
@@ -145,7 +137,6 @@ function rig(file: FileKind) {
 	const throwNext = (): void => {
 		throwing = true;
 	};
-	/** The note shown to the copier, then every timer it starts run. */
 	const copyAtOpening = async (): Promise<void> => {
 		copier.opened(N);
 		for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(1000);

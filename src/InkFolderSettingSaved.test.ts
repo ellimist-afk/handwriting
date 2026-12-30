@@ -1,18 +1,3 @@
-/**
- * Changing the ink folder must not report success for a setting that was never saved.
- *
- * `changeInkFolder` moves the sidecar files, repoints the store, and then asks
- * for the new folder to be saved without waiting. Two ways that save does not
- * happen, both followed by the notice "ink folder is now ...":
- * - the settings file could not be read at launch, so the plugin writes
- *   nothing to it (settingsReadFailed): the next launch is back on the old
- *   folder and the ink sits in the new one;
- * - the write itself fails after the move.
- *
- * Real `changeInkFolder`, `changeFolder`, `migrateInkFolder`, `PageStore` and
- * settings save path on the plugin prototype, over a `FakeAdapter`. Substituted:
- * `Notice`, which records, and `loadData`/`saveData`.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const signals = vi.hoisted(() => ({ notices: [] as string[] }));
@@ -30,7 +15,6 @@ import { PageStore } from "./persistence/PageStore";
 import { FakeAdapter } from "./persistence/FakeAdapter";
 import { emptyPage, serializePage } from "./model/PageData";
 
-/** A FakeAdapter that can list a folder, as the vault adapter does. */
 class ListingAdapter extends FakeAdapter {
 	async list(path: string): Promise<{ files: string[]; folders: string[] }> {
 		const prefix = path.endsWith("/") ? path : `${path}/`;

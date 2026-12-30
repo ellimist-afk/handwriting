@@ -9,15 +9,12 @@ import { drawStroke, ribbonCacheStats } from "./StrokeRenderer";
 import { TailRenderer } from "./TailRenderer";
 import { WetInkRenderer } from "./WetInkRenderer";
 
-/** Older ink paints call for call as before; new ink above 100% takes the thin disc on note paints only. */
-
 const CAM: CameraState = { x: 0, y: 0, zoom: 1 };
 type Call = readonly unknown[];
 type Floor = { backing: number; dpr: number } | undefined;
 
 afterEach(() => setInkShaping(true));
 
-/** A context that records every call and every property set, in order. */
 function recCtx(): { ctx: CanvasRenderingContext2D; calls: Call[] } {
 	const calls: Call[] = [];
 	const canvas = { width: 800, height: 600 };
@@ -36,7 +33,6 @@ function recCtx(): { ctx: CanvasRenderingContext2D; calls: Call[] } {
 	return { ctx, calls };
 }
 
-/** A stroke from the builder: samples at 8 ms, pressure rising then falling. */
 function built(tool: "pen" | "highlighter", width: number, samples: readonly (readonly [number, number])[], widthMode?: StrokeWidthMode, device?: "mouse"): InkStroke {
 	const b = new StrokeBuilder(tool, "#123456", width, undefined, device, widthMode);
 	b.start(0);
@@ -44,7 +40,6 @@ function built(tool: "pen" | "highlighter", width: number, samples: readonly (re
 	return b.finish()!;
 }
 
-/** The same stroke as older builds saved it: no generation key. */
 function older(s: InkStroke): InkStroke {
 	const rest: InkStroke & { gen?: number } = { ...s };
 	delete rest.gen;
@@ -54,7 +49,6 @@ function older(s: InkStroke): InkStroke {
 const BENT: readonly (readonly [number, number])[] = [[10, 10], [11, 10], [12, 10.5], [12.5, 11.5], [12.5, 12.5], [12, 13.5], [11, 14], [9, 14.2]];
 const LONG: readonly (readonly [number, number])[] = [[0, 0], [600, 40], [1200, 0], [1900, 60]];
 
-/** Older strokes of every kind the builder makes. */
 const OLDER: readonly (readonly [string, () => InkStroke])[] = [
 	["thin pressure pen", () => older(built("pen", 0.1, BENT))],
 	["pressure pen 2.2", () => older(built("pen", 2.2, BENT))],
@@ -64,7 +58,6 @@ const OLDER: readonly (readonly [string, () => InkStroke])[] = [
 	["tap 0.2", () => older(built("pen", 0.2, [[5, 5]]))],
 ];
 
-/** Note paints at these screens, and no floor (export, PDF, slides, pen lab, clipboard). */
 const FLOORS: readonly (readonly [string, Floor])[] = [
 	["no floor", undefined],
 	["backing 0.5 dpr 2", { backing: 0.5, dpr: 2 }],
@@ -83,7 +76,6 @@ function paint(s: InkStroke, floor: Floor, cam = CAM, cache = false): Call[] {
 	return calls;
 }
 
-/** Each record as its call count and the first 32 hex of the SHA-256 of its calls as JSON. */
 async function digests(recs: Record<string, Call[]>): Promise<Record<string, string>> {
 	const out: Record<string, string> = {};
 	for (const [key, calls] of Object.entries(recs)) {
@@ -116,7 +108,6 @@ describe("older ink paints call for call as the build before", () => {
 	});
 });
 
-/** A canvas whose 2D context is `ctx`, on a dpr 2 window. */
 function canvasOf(ctx: CanvasRenderingContext2D): HTMLCanvasElement {
 	const win = { devicePixelRatio: 2, CSS: { supports: (p: string) => p === "translate" } };
 	return { width: 800, height: 600, style: {}, ownerDocument: { defaultView: win }, getContext: () => ctx } as unknown as HTMLCanvasElement;
@@ -124,7 +115,6 @@ function canvasOf(ctx: CanvasRenderingContext2D): HTMLCanvasElement {
 
 const PEN: PenStyle = { ...DEFAULT_PEN, color: "#000", baseWidth: 0.1 };
 
-/** One live stroke on a surface with no inline band (PDF, slides, pen lab): wet strip, head, end cut, finish. */
 function liveOffNote(backing: number, samples: readonly (readonly [number, number])[]): Call[] {
 	const wetRec = recCtx(), tailRec = recCtx();
 	const wet = new WetInkRenderer(canvasOf(wetRec.ctx), false);
@@ -176,7 +166,6 @@ describe("new ink", () => {
 				const s = built("pen", 0.02, BENT, widthMode, device);
 				const r = arcs(paint(s, { backing: 16, dpr: 2 }));
 				expect(r.length).toBeGreaterThan(1);
-				// A 0.02 line is under 0.5 css px wide at backing 16 over dpr 2 at any pressure, so 0.5 css px is the limit.
 				for (const x of r) expect(2 * x * 8).toBeLessThanOrEqual(0.5 + 1e-9);
 			});
 		}
@@ -196,7 +185,6 @@ describe("new ink", () => {
 		thin(paint(s, screen, CAM, true), "cache hit");
 		const hit = ribbonCacheStats();
 		expect([missed.misses - before.misses, hit.hits - missed.hits]).toEqual([1, 1]);
-		// The bent hairline stays on screen; one far point takes the ribbon past the raster limit.
 		const long = built("pen", 0.02, [...BENT, [17000, 14]]);
 		for (const route of ["long path, cache miss", "long path, cache hit"]) {
 			const calls = paint(long, screen, CAM, true);

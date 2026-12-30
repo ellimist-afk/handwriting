@@ -2,12 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachEmbedInk, disarmPrintSwaps, embedInkChanged, initEmbedInkRefresh, teardownEmbedInk } from "./EmbedInk";
 import { InkStroke } from "../ink/Stroke";
 
-/**
- * An export prints the reading view: the print swap replaces each embed's canvas with a vector layer built from
- * the ink at `beforeprint`. Ink that changes while the print is still running (a newer synced copy adopted late,
- * a stroke) repaints the canvas, which is hidden then, so the vector layer the export captures keeps the old ink.
- */
-
 function stroke(id: string, x1: number, y1: number): InkStroke {
 	return {
 		id,
@@ -105,7 +99,6 @@ class FDoc {
 			this.mqFns.splice(0, this.mqFns.length, ...this.mqFns.filter((f) => f !== fn));
 		},
 	};
-	/** The print media query changes, as it does on a print path that never dispatches beforeprint. */
 	media(matches: boolean): void {
 		for (const fn of [...this.mqFns]) fn({ matches });
 	}
@@ -152,7 +145,6 @@ describe("a print in progress and ink that changes under it", () => {
 		expect(svg, "premise: the print swap built a vector layer").not.toBeNull();
 		expect(svg!.getAttribute("viewBox"), "premise: it holds the one stroke").toBe("0 0 10 10");
 
-		// A newer synced copy is adopted while the print is still running.
 		current = [stroke("s1", 10, 10), stroke("s2", 200, 40)];
 		embedInkChanged("a.md");
 
@@ -165,7 +157,7 @@ describe("a print in progress and ink that changes under it", () => {
 		const early = new FEl("div", doc);
 		current = [stroke("s1", 10, 10)];
 		attachEmbedInk(early as unknown as HTMLElement, "a.md", current);
-		doc.fire("beforeprint"); // the print starts; the second embed's note is still being read
+		doc.fire("beforeprint");
 
 		const late = new FEl("div", doc);
 		attachEmbedInk(late as unknown as HTMLElement, "b.md", current);
@@ -209,8 +201,7 @@ describe("a print in progress and ink that changes under it", () => {
 		current = [stroke("s1", 10, 10)];
 		attachEmbedInk(root as unknown as HTMLElement, "a.md", current);
 		doc.fire("beforeprint");
-		doc.fire("pagehide"); // the window closes mid-print
-		// The window re-arms at its next embed (a kept back/forward page): it must not start out printing.
+		doc.fire("pagehide");
 		const next = new FEl("div", doc);
 		attachEmbedInk(next as unknown as HTMLElement, "b.md", current);
 		expect(next.querySelector(":scope > svg.handwriting-embed-ink")).toBeNull();

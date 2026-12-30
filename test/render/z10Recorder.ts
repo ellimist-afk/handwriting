@@ -1,30 +1,11 @@
-/**
- * Z10 RECORDER: every camera sync's ladder terms, as exact doubles, for the
- * offline reconstruction to be checked against live rows rather than against
- * two change records.
- *
- * Test-only and opt-in (`lagOptions.z10`). It wraps four overlay prototype
- * methods and reads, after each real call, the rects that call has just read.
- * No layout write happens between the product's read and the recorder's, so
- * the recorder's read returns the same double the product used. It adds rect
- * reads and so it is a CORRECTNESS instrument, never a timing one.
- *
- * The chain it records: `anchorCameraY` picks rung n and reads its rect,
- * `canonicalCameraY` adopts or holds the raw origin, `gateAnchorParity`
- * compares the ladder's implied top with `anchorTop` and may call
- * `refuseDocumentAnchor`, after which the next sync has no ladder.
- */
-
 import { anchorParityBar, anchorRefusals, documentAnchorLadder, documentAnchorRefused } from "../../src/inline/DocumentAnchor";
 import { anchorPaddingTop } from "../../src/inline/DocumentTop";
 
 export interface Z10Row {
-	/** Sync index since install, and which method opened the row. */
 	i: number;
 	t: number;
 	scrollTop: number;
 	scrollLeft: number;
-	/** The host's inline zoom and transform as written, and the computed zoom. */
 	hostZoomStyle: string;
 	hostTransform: string;
 	hostZoomComputed: string;
@@ -38,7 +19,6 @@ export interface Z10Row {
 	refusedAfter: boolean;
 	camYBefore: number;
 	camYAfter: number;
-	/** `anchorCameraY` calls inside this sync (the read-only twin is recorded apart). */
 	anchor: Array<{
 		overlayTop: number; bypass: boolean | null; dpr: number; result: { layout: number; rung: number; impliedTop: number } | null;
 		spacing: number | null; rungs: number | null; rungRectTop: number | null;
@@ -48,9 +28,7 @@ export interface Z10Row {
 	canonical: Array<{ raw: number; adopt: boolean; prior: number | null; returned: number }>;
 	gate: Array<{ reason: string; implied: number; rungTopLayout: number; shipped: number | null; contentTop: number; bar: number;
 		refusalsBefore: number; refusalsAfter: number; last: unknown }>;
-	/** Syncs that returned before the camera (deferred pinch, locked frame, invalid geometry). */
 	early: boolean;
-	/** `window.devicePixelRatio` at the sync: the layout zoom factor's public face. */
 	dpr: number;
 }
 
@@ -59,23 +37,15 @@ export interface Z10Recording {
 	rows: Z10Row[];
 	twin: Z10Row["anchor"];
 	refusalLog: Array<{ atSync: number; value: unknown; scrollTop: number }>;
-	/** C1's natural-column measurement (resize, theme refresh, takeover), per call, with the sync it landed in. */
 	measureCalls: Array<{ atSync: number; box: boolean; hostZoomBefore: string; hostZoomAfter: string }>;
 	stop: () => void;
 }
 
 export function installZ10Recorder(proto: Record<string, any>, view: any, overlay: any, options?: { transformHost?: boolean; plantLimit?: number }): Z10Recording {
-	// THE BASE CONTROL: the transform host on the same commit, chosen before any
-	// pinch writes a host form. `hostZoomSupport` is the per-overlay cache
-	// `hostZoomSupported()` fills once; setting it here is what that method
-	// would have answered on an engine without css zoom.
 	if (options?.transformHost) overlay.hostZoomSupport = false;
 	const realSync = proto.syncCamera, realAnchor = proto.anchorCameraY, realGate = proto.gateAnchorParity, realCanon = proto.canonicalCameraY;
-	// THE GUARD PLANT: a lower exact-range limit on the prototype, so the ladder path can be read taking over above it.
 	const realLimit = proto.zoomRectExactLimit;
 	if (options?.plantLimit !== undefined && realLimit) proto.zoomRectExactLimit = () => options.plantLimit;
-	// C1's measurement takes the plugin's zoom off the host and measures; the caller writes it back. Recorded so a
-	// resize cell shows the path ran, and whether a sync landed between the measure and the write-back.
 	const realMeasure = proto.measureNaturalColumn;
 	const measureCalls: Z10Recording["measureCalls"] = [];
 	if (realMeasure) proto.measureNaturalColumn = function z10Measure(this: any, box: unknown) {
@@ -91,7 +61,6 @@ export function installZ10Recorder(proto: Record<string, any>, view: any, overla
 	const host = () => view.dom as HTMLElement;
 	const rectTop = (el: Element | null | undefined) => el ? el.getBoundingClientRect().top : null;
 
-	// Every refusal from here on, whoever calls it, with the sync it landed in.
 	let lastValue: unknown = anchorRefusals.last;
 	Object.defineProperty(anchorRefusals, "last", {
 		configurable: true, enumerable: true,
@@ -104,7 +73,6 @@ export function installZ10Recorder(proto: Record<string, any>, view: any, overla
 
 	proto.anchorCameraY = function z10Anchor(this: any, overlayTop: number) {
 		const from = Number.isFinite(this.anchorCameraYLayout) ? this.anchorCameraYLayout : this.view.scrollDOM.scrollTop;
-		// The Z10 bypass decision, where the source has one (null before the fix).
 		const bypass = typeof this.anchorTopExactOnZoomHost === "function" ? this.anchorTopExactOnZoomHost(overlayTop) as boolean : null;
 		const result = realAnchor.call(this, overlayTop);
 		const held = documentAnchorLadder(this.view);

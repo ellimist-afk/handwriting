@@ -1,15 +1,3 @@
-/**
- * A first stroke on a new note can land after the layout is ready and
- * before Obsidian's metadata "resolved" event, so before the startup census
- * has run. The claim registers the new note in the ownership ledger. If it
- * also writes the ledger to the saved owner memory at that point, the saved
- * memory shrinks to that one claim, and the census that follows can no
- * longer tell which note of a copied pair is the original: the pair is
- * locked instead of the copy being repaired.
- *
- * These cells run the real claim, the real owner memory write and the real
- * census on a plugin built without its constructor.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -103,7 +91,6 @@ it("a claim before the census leaves the saved owner of a copied pair alone, and
 	expect(parseMarkdownPage(notes.get(NEW)!.text).pageId, "the new note was not stamped").toBe(FRESH);
 	expect.soft(plugin.settings.pageOwners[A], "the claim replaced the saved owner memory").toBe(ORIGINAL);
 
-	// The metadata index resolves: the census runs.
 	plugin.pageIdWatchReady = true;
 	plugin.buildPageIdIndex();
 

@@ -3,21 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrokeBuilder } from "../ink/StrokeBuilder";
 import { inkToSvg } from "../ink/SvgExport";
 
-/**
- * The website demo and the release tail.
- *
- * In a note, a pen that lifts with a light, travelling ending has that ending cut off at the lift (finishReleaseFiltered). The
- * demo says it runs the plugin's own ink path, and its Export button writes the same SVG a note's export would. This feeds the
- * same samples to both and compares what each keeps. A pen contact on the demo must keep what the note keeps; a mouse or touch contact
- * keeps its whole stroke, as it does in a note.
- *
- * The demo module wires itself to the page when it loads, so the cell stubs the few globals it touches, loads it fresh, drives
- * the canvas with pointer events, and reads the SVG the Export button writes.
- */
-
 const RECT = { left: 0, top: 0, width: 100, height: 50, right: 100, bottom: 50, x: 0, y: 0 };
 
-/** A confident pen contact followed by light, travelling samples: the shape the note's release filter cuts at the lift. */
 const SAMPLES: Array<[x: number, y: number, pressure: number, t: number]> = [
 	[0, 0, 0.403, 0],
 	[2, 0, 0.306, 4],
@@ -41,7 +28,6 @@ function fakeContext(): CanvasRenderingContext2D {
 	}) as unknown as CanvasRenderingContext2D;
 }
 
-/** Load the demo against a fake page, write SAMPLES, press Export, and return the SVG text it wrote. */
 async function demoSvg(pointerType: "pen" | "mouse" | "touch" = "pen"): Promise<string> {
 	const listeners = new Map<string, (ev: unknown) => void>();
 	const clicks = new Map<string, () => void>();
@@ -81,7 +67,6 @@ async function demoSvg(pointerType: "pen" | "mouse" | "touch" = "pen"): Promise<
 	return await written;
 }
 
-/** The SVG the same samples give through the plain finish, as a mouse or touch stroke is built (no release filter). */
 function plainFinishSvg(pointerType: "mouse" | "touch"): string {
 	const b = new StrokeBuilder("pen", "#6d3fc4", 2.6, 0.15, pointerType === "mouse" ? "mouse" : undefined);
 	b.start(1000);
@@ -92,14 +77,12 @@ function plainFinishSvg(pointerType: "mouse" | "touch"): string {
 	return inkToSvg([stroke!]);
 }
 
-/** The SVG a note's own export writes for the same samples through the release-filtered finish. */
 function noteSvg(): string {
 	const b = new StrokeBuilder("pen", "#6d3fc4", 2.6, 0.15);
 	b.start(1000);
 	for (const [x, y, p, t] of SAMPLES) b.add(x, y, p, 1000 + t);
 	const strokes = b.finishReleaseFiltered();
 	expect(strokes, "premise: the note keeps one stroke").toHaveLength(1);
-	// The tail is gone in the note: its last kept sample is the second one.
 	expect(strokes[0]!.points.length, "premise: the note cut the light travelling ending").toBeLessThan(SAMPLES.length);
 	return inkToSvg(strokes);
 }

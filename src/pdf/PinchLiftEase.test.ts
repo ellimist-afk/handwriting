@@ -1,12 +1,9 @@
-/** A pdf pinch out that ends where no scroll can hold the point: the page stays where the fingers left it, then eases to where the scroll holds it. */
-
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PdfViewerStub, type StubTimers } from "../testUtils/PdfViewerStub";
 import { LIFT_EASE_MS, PinchBridge } from "./PinchBridge";
 
-// Node has neither WheelEvent nor HTMLElement; the bridge builds wheels and the stub's elements need a prototype.
 const g = globalThis as unknown as Record<string, unknown>;
 g["WheelEvent"] ??= class {
 	constructor(type: string, init: Record<string, unknown>) {
@@ -21,7 +18,6 @@ const timers: StubTimers = {
 
 const FRAME = 16;
 
-/** The translate on the viewer's content, or null when there is none. */
 function shift(t: string): { x: number; y: number } | null {
 	const m = /^translate\((-?[\d.e+-]+)px, (-?[\d.e+-]+)px\)$/.exec(t);
 	return m ? { x: Number(m[1]), y: Number(m[2]) } : null;
@@ -43,7 +39,6 @@ describe("a pdf pinch that ends where no scroll can hold the point", () => {
 		vi.useRealTimers();
 	});
 
-	/** At 100%, scrolled to the top left, a pinch out to half about a point right of and below the page's centre. */
 	function liftUnreachable(): { x: number; y: number } {
 		v.scale = 1;
 		v.el.scrollLeft = 0;
@@ -52,7 +47,6 @@ describe("a pdf pinch that ends where no scroll can hold the point", () => {
 		const page = { x: (at.x - r0.left) / v.scale, y: (at.y - r0.top) / v.scale };
 		v.pinch(0.5, at.x, at.y);
 		const r = v.pageRect();
-		// Where the point sits with the scroll the browser kept, less where the fingers left it.
 		return { x: r.left + page.x * v.scale - at.x, y: r.top + page.y * v.scale - at.y };
 	}
 

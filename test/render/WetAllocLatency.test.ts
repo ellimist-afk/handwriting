@@ -1,54 +1,3 @@
-/**
- * THE WET CANVAS IS 0x0 WHILE THE PAGE BOUNCES, AND SIZING IT AGAIN AT THE NEXT PEN-DOWN COSTS UNDER 8 MS.
- *
- * What it looks like: on Orion a fling into the top of the page springs back laggy. Nothing is drawn during the bounce
- * (BounceCanvasWrites.test.ts); the cost is the compositor blending every full-size canvas layer each frame at device
- * pixel ratio 2. The pen wet canvas is blank at rest, so it now drops to a 0x0 backing when the page moves with no
- * stroke in flight, and gets its backing back at the next pen-down, before the stroke's first wet pixel (arm W). The
- * price is one backing allocation at the first pen-down after a scroll; this cell prices it.
- *
- * THE DRIVE: the T1 "alan" page (BounceCanvasWrites.test.ts: a fenced note in Minimal 9.0.2 at base font 19, paper
- * lines, dark theme), 1800x900 at device pixel ratio 2 with touch, diagnostics on. Mount, two pen strokes, then per
- * repeat: a touch fling into the top edge (sixteen 30 px moves 16 ms apart), every frame until the spring ends, then a
- * pen-down and three moves in one task, two frames, the lift. One untimed repeat first (traced, for the canvas
- * provider name), then ten timed ones. Repeat i's pen-down lands 1.6 * i ms after a frame callback (0 to 14.4 ms), the
- * same phases in both arms: right after a callback a cost under one frame hides inside the frame, and on the device a
- * pen-down lands anywhere in one.
- *
- * Per repeat: the wet canvas's width on every spring frame; the synchronous cost of the dispatched pointerdown; the
- * time from that dispatch to the first animation frame after the first wet draw (the first draw call on the wet canvas
- * or its tile that is not a clear), which is the frame that shows the stroke's first wet pixels. Printed, not claimed:
- * the lift's synchronous cost and its dispatch to the next frame (the lift's clear is the first write the new backing
- * takes when the stroke stayed inside the wet tile).
- *
- * THE CONTROL ARM: the same drive with the release off (window.HW_ARM_W_OFF, read once at mount).
- *
- * CLAIMS. (a) The wet canvas is 0x0 on every spring frame with the release on, and sized on every spring frame with it
- * off. (b) The median dispatch-to-first-wet-frame time, release on minus release off, is under 8 ms. (b2) The median
- * dispatch-to-first-wet-draw time, release on minus release off, is under 8 ms.
- *
- * Why (b2): headless Chromium runs the next frame as soon as the main thread is free, not on a fixed display grid, so a
- * stall at the pen-down shows in (b) only by what it overruns the next frame by. Measured with the 12 ms plant: (b)
- * read 5.05 ms with the phases spread, and 0 with every pen-down right after a frame callback; the plant never turned (b)
- * red. (b2) is the same path without the frame: the allocation and the handler work up to the first wet pixel drawn,
- * which the plant does turn red. (b) stays as the gate was first written.
- * PREMISES, each asserted: the wet canvas is sized after mount and two strokes (writing alone releases nothing); every
- * repeat played a spring of at least ten frames that ended; the wet canvas is sized right after each pointerdown; every
- * stroke is stored; every repeat saw a wet draw.
- *
- * Rig frame pacing is noisy: a red on (b) gets one rerun of this file alone.
- *
- * PLANTS. HW_WET_ALLOC_PLANT=1: a width setter on HTMLCanvasElement that busy-waits 12 ms whenever a non-zero width is
- * set, from the first timed repeat on; (b2) must go red. HW_WET_ALLOC_PLANT_NO_RELEASE=1: releaseWetIfIdle returns at
- * once, applied to InkOverlay.ts as the bundle is built (the anchor must match once); (a) must go red.
- *
- * On Windows the browser runs with the GPU (the lag rig's flags, LazyHighlightPairTrace.test.ts), so the allocation
- * is priced on a GPU canvas as on the device; the provider name read from the trace is printed (SharedImage = GPU
- * backed, Bitmap = a CPU canvas, which prices a different allocation).
- *
- * Run: npx vitest run --config vitest.render.mts test/render/WetAllocLatency.test.ts
- * HW_WET_ALLOC_OUT=<file> writes both arms' repeats as JSON.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -60,7 +9,6 @@ import { INK_TRACE_CATEGORIES } from "../../src/diag/InkTrace";
 
 declare const process: { env: Record<string, string | undefined>; platform: string };
 
-/** Minimal 9.0.2's theme.css, verbatim (the fixture MinimalCameraScale.test.ts loads): vault test 2's theme. */
 const MINIMAL_CSS = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
 
 const PAGE = `
@@ -77,7 +25,6 @@ import { parsePage, serializePage } from "../../src/model/PageData";
 
 installObsidianDom();
 
-// ---- the first wet draw: a draw call on the wet canvas or its tile, clears excluded, once armed --------------------
 const DRAW = ["fillRect", "strokeRect", "fillText", "strokeText", "fill", "stroke", "drawImage", "putImageData"];
 const watch = { armed: false, targets: new Map(), drawAt: 0, frameAt: 0, method: "", canvas: "" };
 const ctxProto = CanvasRenderingContext2D.prototype;
@@ -91,7 +38,6 @@ for (const k of DRAW) {
 		return orig.apply(this, a);
 	};
 }
-// ---- the plant: a slow backing allocation, 12 ms per non-zero width write, from the first timed repeat --------------
 const plant = { on: false, hits: 0 };
 {
 	const d = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "width");
@@ -151,13 +97,11 @@ window.wetAlloc = {
 		await settle(8);
 		return { strokes: inlineInk.strokes(path).length, wet: dims(overlay.wetCanvas), committed: dims(overlay.committedCanvas), releaseOff: overlay.wetReleaseOff };
 	},
-	/** One repeat: a top fling to the spring's end, then a pen stroke timed from its pointerdown to the first wet frame. */
 	async repeat(i, plantOn) {
 		const { view, overlay, path } = rig, router = overlay.router, sd = view.scrollDOM;
 		setPenInk(false);
 		sd.scrollTop = 0; sd.scrollLeft = 0;
 		await settle(4);
-		// The assist guard re-arms a second after the last lift, on a real timer (OverscrollBounce.test.ts, giveRegrab).
 		await new Promise(res => setTimeout(res, 1200));
 		await settle(4);
 		const r = sd.getBoundingClientRect(), x0 = r.left + r.width / 2, y0 = r.top + r.height / 2;
@@ -186,8 +130,6 @@ window.wetAlloc = {
 		const strokesBefore = inlineInk.strokes(path).length, reallocsBefore = inkCanvasReallocs();
 		plant.on = !!plantOn; plant.hits = 0;
 		watch.drawAt = watch.frameAt = 0; watch.method = watch.canvas = "";
-		// A pen-down lands anywhere in a frame on the device. Right after a frame callback, a cost under a frame hides
-		// inside it; so repeat i lands 1.6 * i ms into its frame (0 to 14.4 ms over ten), the same phases in both arms.
 		const frameAt = await new Promise(r => requestAnimationFrame(() => r(performance.now())));
 		const phase = Math.max(0, i) * 1.6;
 		while (performance.now() - frameAt < phase) await new Promise(r => setTimeout(r, 0));
@@ -201,7 +143,6 @@ window.wetAlloc = {
 		watch.armed = false;
 		plant.on = false;
 		await frame(); await frame();
-		// The lift, timed the same way: its synchronous cost, and its dispatch to the next frame. Printed, not claimed.
 		const u0 = performance.now();
 		pen("pointerup", x + 80, y + 6, 0);
 		const u1 = performance.now();
@@ -221,7 +162,6 @@ window.wetAlloc = {
 const PLANT_SLOW = !!process.env.HW_WET_ALLOC_PLANT;
 const PLANT_NO_RELEASE = !!process.env.HW_WET_ALLOC_PLANT_NO_RELEASE;
 const NO_RELEASE = { from: "\treleaseWetIfIdle(): void {\n", to: "\treleaseWetIfIdle(): void {\n\t\treturn;\n" };
-/** The lag rig's flags: a GPU canvas, the kind the device draws with. */
 const GPU_ARGS = process.platform === "win32" ? ["--ignore-gpu-blocklist", "--enable-gpu-rasterization", "--use-angle=d3d11"] : [];
 const REPEATS = 10;
 
@@ -255,7 +195,6 @@ type Repeat = { i: number; wetBefore: string; held: { pull: number; engaged: boo
 	wetAtRest: string; wetAfterDown: string; phaseMs: number; downMs: number; upMs: number; upFrameMs: number; firstWetFrameMs: number | null; firstDrawMs: number | null; drawMethod: string;
 	drawCanvas: string; plantHits: number; reallocs: number; stored: number; wetAfter: string };
 
-/** One arm: a page, the mount, one traced untimed repeat (the provider name), then the timed repeats. */
 async function arm(tag: string, releaseOff: boolean) {
 	const page = await browser.newPage({ viewport: { width: 1800, height: 900 }, deviceScaleFactor: 2, hasTouch: true });
 	const errors: string[] = [];
@@ -267,7 +206,6 @@ async function arm(tag: string, releaseOff: boolean) {
 		if (releaseOff) await page.evaluate(() => { (window as any).HW_ARM_W_OFF = true; });
 		await page.addScriptTag({ content: script });
 		const mounted = await call(page, "mount", tag) as any;
-		// The categories of the plugin's own ink trace, which named Orion's provider (CanvasResourceProviderSharedImage).
 		await browser.startTracing(page, { categories: INK_TRACE_CATEGORIES });
 		const warm = await call(page, "repeat", -1, false) as Repeat;
 		const buf = (await browser.stopTracing()).toString("utf8");
@@ -311,7 +249,6 @@ it("arm W: the wet canvas is 0x0 on every spring frame, and the first wet frame 
 	console.log(`WET-ALLOC ${brief}`);
 	for (const [name, a] of [["control", control], ["arm", armW]] as const) {
 		expect(a.errors, `${name}: page errors`).toEqual([]);
-		// PREMISES.
 		expect(a.mounted.releaseOff, `premise, ${name}: the release switch read at mount`).toBe(name === "control");
 		expect(a.mounted.strokes, `premise, ${name}: two strokes stored at mount`).toBe(2);
 		expect(a.mounted.wet, `premise, ${name}: writing alone leaves the wet canvas sized (${brief})`).toBe(a.mounted.committed);
@@ -324,13 +261,10 @@ it("arm W: the wet canvas is 0x0 on every spring frame, and the first wet frame 
 			expect(r.firstWetFrameMs, `premise, ${name} repeat ${r.i}: a wet draw was seen (${brief})`).not.toBeNull();
 		}
 	}
-	// (a) 0x0 on every spring frame with the release on; sized on every spring frame with it off.
 	const armSized = armW.repeats.flatMap(r => r.springWidths.filter(w => w !== 0).map(w => `repeat ${r.i}: ${w}`));
 	const controlZero = control.repeats.flatMap(r => r.springWidths.filter(w => !(w > 0)).map(w => `repeat ${r.i}: ${w}`));
 	expect.soft(armSized, `(a) spring frames with a sized wet canvas, release on (${brief})`).toEqual([]);
 	expect.soft(controlZero, `(a) spring frames with a 0x0 wet canvas, release off (${brief})`).toEqual([]);
-	// (b) The allocation's price at the median, over ten pen-downs.
 	expect.soft(diff, `(b) median pointerdown to first wet frame, release on minus release off, ms (${brief})`).toBeLessThan(8);
-	// (b2) The same path to the first wet draw, without the frame: the plant's 12 ms shows here whole.
 	expect.soft(diffDraw, `(b2) median pointerdown to first wet draw, release on minus release off, ms (${brief})`).toBeLessThan(8);
 }, 300_000);

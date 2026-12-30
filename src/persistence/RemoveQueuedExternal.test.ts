@@ -42,15 +42,12 @@ describe("recycling a page while a save is still queued", () => {
 		const store = new PageStore({ vault: { adapter: fake } }, ".handwriting", () => 5000);
 		await store.load("X");
 
-		// This device's newest stroke has not landed (the write failed and is queued for retry).
 		fake.failWriteTimes = 1;
 		await store.saveNow("X", pageOf("X", "base", "mine"));
 		expect(store.hasQueuedWrite("X")).toBe(true);
-		// Sync delivers the other device's revision; the poll will not adopt it while a save is queued.
 		fake.externalWrite(".handwriting/X.json", serializePage(pageOf("X", "base", "other-device")));
 		expect(await store.externallyChanged("X")).toBe(false);
 
-		// The note is deleted (main.ts recycleIfStillGone -> store.remove).
 		await store.remove("X");
 
 		const files = [...fake.files.entries()].map(([path, text]) => ({

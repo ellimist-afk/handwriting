@@ -15,22 +15,6 @@ const MINOR_GRID_WORLD = 40;
 const MAJOR_GRID_WORLD = 200;
 const OVERLAY_MS = 100;
 
-/**
- * The pen lab: the §86 spike surface, kept permanently.
- *
- * Nothing but the stroke pipeline: camera, pointer router, wet ink, committed
- * ink, and a diagnostics overlay. No file, no persistence, no text, no eraser,
- * no toolbar beyond what the ink comparison needs. Strokes live in memory for
- * the life of the view and are thrown away when it closes. That is the point.
- * If pen feel ever needs re-judging, it gets judged here, with none of the
- * application in the way.
- *
- * The one control that matters: Raw vs Smoothed. Raw is the original faceted
- * polyline. Smoothed (the default, and what ships in pages) draws the settled
- * tail as midpoint quadratics while a raw stub carries the line to the nib, so
- * curves stop looking polygonal without the tip losing a millisecond. Same
- * pressure mapping, same scheduling, same everything else.
- */
 export class PenLabView extends ItemView {
 	private camera = new Camera();
 	private router: PointerRouter | null = null;
@@ -52,7 +36,6 @@ export class PenLabView extends ItemView {
 	private penStyle: PenStyle = { ...DEFAULT_PEN };
 	private smooth = true;
 
-	// diagnostics
 	private status: PointerStatus | null = null;
 	private lastCoalesced = 0;
 	private rawSamples = 0;
@@ -99,7 +82,6 @@ export class PenLabView extends ItemView {
 		this.paperEl = this.rootEl.createDiv({ cls: "handwriting-paper" });
 		this.committedCanvas = this.rootEl.createEl("canvas", { cls: "handwriting-committed" });
 		this.wetCanvas = this.rootEl.createEl("canvas", { cls: "handwriting-wet" });
-		// Above the wet layer: the live head, redrawn every event.
 		this.headCanvas = this.rootEl.createEl("canvas", { cls: "handwriting-tail" });
 
 		this.buildToolbar();
@@ -108,21 +90,14 @@ export class PenLabView extends ItemView {
 		const ctx = this.committedCanvas.getContext("2d");
 		if (!ctx) throw new Error("Handwriting: no 2d context");
 		this.committedCtx = ctx;
-		// Frozen pipeline: synchronized canvas, sync draw in pointerrawupdate.
 		this.wetInk = new WetInkRenderer(this.wetCanvas, false);
 		this.wetInk.smooth = this.smooth;
-		// The lab's committed redraw shapes its strokes whenever the global
-		// switch is on (drawStroke: pen tool, no mouse device), so the wet layer
-		// has to as well. It set nothing, so the pair the lab exists to compare
-		// disagreed with itself (§5l/AE4).
 		this.wetInk.shape = true;
 		this.head = new TailRenderer(this.headCanvas);
 
 		this.router = new PointerRouter(this.rootEl, this.camera, {
 			onPenDown: (s) => this.penDown(s),
 			onPenMove: (_samples, _ev, count) => {
-				// Ink comes from pointerrawupdate; pointermove only reports how
-				// many samples it would have carried.
 				this.lastCoalesced = count;
 			},
 			onPenRaw: (samples) => this.penRaw(samples),
@@ -161,7 +136,7 @@ export class PenLabView extends ItemView {
 		const addMode = (label: string, isActive: () => boolean, apply: () => void) => {
 			const btn = toolbar.createEl("button", { text: label });
 			btn.addEventListener("click", () => {
-				if (this.builder) return; // never switch mid-stroke
+				if (this.builder) return;
 				apply();
 				this.refreshButtons();
 				this.requestRender();
@@ -198,8 +173,6 @@ export class PenLabView extends ItemView {
 		for (const { el, active } of this.modeButtons) el.toggleClass("is-active", active());
 	}
 
-	// ---- pen path -----------------------------------------------------------
-
 	private penDown(sample: PenSample): void {
 		this.builder = new StrokeBuilder("pen", this.penStyle.color, this.penStyle.baseWidth);
 		this.builder.start(sample.timestamp);
@@ -216,7 +189,6 @@ export class PenLabView extends ItemView {
 			sample.tiltY
 		);
 		if (point) {
-			// Pen only here, so never flat; the style is what the shaper needs.
 			this.wetInk.beginStroke(point, this.penStyle, false, this.builder.resolvedPressureProfile);
 			this.strokeAcceptedSamples++;
 			this.acceptedSamples++;
@@ -250,23 +222,6 @@ export class PenLabView extends ItemView {
 		this.drawHead();
 	}
 
-	/**
-	 * The unsmoothed stub that reaches the nib. Erased and redrawn on every
-	 * event, so the visible tip sits exactly where the raw build put it while
-	 * everything behind it is curved.
-	 *
-	 * DELIBERATELY LEFT ON RAW PRESSURE. Every other surface now passes
-	 * `wetInk.liveHalfWidth(...)` here so the stub matches the ribbon under
-	 * it; this one does not, and the omission is the point.
-	 *
-	 * The lab is a comparison instrument, not a writing surface - no user can
-	 * open it (nothing registers a command, a ribbon entry or a setViewState
-	 * for its view type), it has no file and no persistence, so it cannot
-	 * show anyone a wrong stroke. What it CAN show is the raw stub against
-	 * the shaped ribbon, side by side, which is the thing this fix removes
-	 * everywhere else. Matching them here would delete the measurement the
-	 * surface exists to make.
-	 */
 	private drawHead(): void {
 		this.head.clear();
 		const h = this.wetInk.head();
@@ -290,10 +245,6 @@ export class PenLabView extends ItemView {
 		this.updateOverlay(true);
 	}
 
-	/**
-	 * Runs only while a stroke is in flight. It measures frame rate and
-	 * refreshes the overlay, then stops. No permanent render loop (§63).
-	 */
 	private startTicker(): void {
 		if (this.tickerActive) return;
 		this.tickerActive = true;
@@ -341,13 +292,10 @@ export class PenLabView extends ItemView {
 		this.overlayEl.setText(lines.join("\n"));
 	}
 
-	// ---- rendering ----------------------------------------------------------
-
 	private handleResize(): void {
 		const rect = this.rootEl.getBoundingClientRect();
 		if (rect.width === 0 || rect.height === 0) return;
 		this.dpr = window.devicePixelRatio || 1;
-		// Exactly dpr backing pixels per CSS pixel, so no compositor resampling.
 		const size = computeCanvasSize(rect.width, rect.height, this.dpr);
 		this.cssWidth = size.cssW;
 		this.cssHeight = size.cssH;

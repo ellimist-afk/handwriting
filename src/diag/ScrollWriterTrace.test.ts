@@ -4,7 +4,6 @@ import { clearInlinePenTrace } from "../inline/InlinePenRouterTrace";
 import { scrollWriterTrace, type ScrollWriterWindow } from "./ScrollWriterTrace";
 import { fakeScrollWindow, scrollRows, writerSlots } from "./ScrollWriterTrace.fixture";
 
-/** The scroll-writer hook on its own: which writes leave a row, what a row says, and what it leaves behind. */
 afterEach(() => {
 	scrollWriterTrace(false);
 	setDiagnosticsEnabled(false);

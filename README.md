@@ -46,7 +46,7 @@ Here's a demonstration of some of the features: https://youtu.be/uWcOWixkxEk
 * movable pen toolbar with auto-hide
 * custom colors + RGB swatch picker for every pen and highlighter
 * true infinite canvas
-* pinch to zoom (pdfs always; notes with Infinite canvas on)
+* pinch to zoom (pdfs, infinite canvas notes, and regular notes if you turn it on)
 * lined, grid, and dotted paper background per note or global toggle
 * export/flatten ink as svg or pdf
 * page guides on infinite canvas notes
@@ -55,6 +55,11 @@ Here's a demonstration of some of the features: https://youtu.be/uWcOWixkxEk
 * handwriting to shape snap; resize and rotate, ten shapes
 * works on slides
 * attach ink to text
+* Obsidian .canvas boards: write on canvas files :)
+* handwriting blocks: drawings that sit between your paragraphs and move with them
+* image module: put images anywhere on a note and draw on them
+* automatic ink attach mode
+* pen only mode (touch off)
 
 ### works on
 
@@ -106,6 +111,8 @@ https://community.obsidian.md/plugins/handwriting
 
 the toolbar sits top right by default. you can drag and drop the toolbar. you can also collapse it by tapping the arrow. there are nine spots to choose from. location and visibility can also be changed in Handwriting settings.
 
+open the settings and customize the buttons in your own toolbar. vertical toolbar available.
+
 ![the Handwriting toolbar](docs/assets/toolbar.png)
 
 ![dragging the collapsed toolbar around the nine spots, then tapping it open](docs/assets/toolbar-spots.gif)
@@ -128,6 +135,10 @@ the keyboard button disables pen input so a tap can place the caret and open the
 
 ![keyboard button on](docs/assets/keyboard.gif)
 
+### pen only mode
+
+only your pen writes. touch is blocked, so you can rest your hand on the screen. you can still scroll in the margins, or on the edge strips if Infinite canvas is on.
+
 ### pen side button
 
 you can change what the side button does. this is useful for android and S pen users but others might find it useful. android users will get a "click while hovering to toggle eraser" function while everybody else get "hold to erase OneNote style" when changing this setting. this is due to a quirk in android
@@ -148,11 +159,15 @@ with infinite canvas on you can zoom out and keep writing past the edge of the n
 
 ![infinite canvas: zooming out to 20%, then Fit](docs/assets/canvas.gif)
 
+turn on `Zoom on regular notes` in Handwriting settings to zoom on regular notes. it's off by default. if you turn it off again, your note goes back to 100% zoom.
+
 turn on **Page guides** in Handwriting settings to see faint lines where each page ends on an infinite canvas note. these won't show up in exports. default off.
 
 ### mouse input
 
 to write with your mouse, run `Handwriting: Mouse on / off`.
+
+with mouse ink on, a click draws. on a pdf, Ctrl+click a link icon to open its note (Cmd+click on a Mac).
 
 ### extra commands for hotkeys
 
@@ -193,6 +208,10 @@ on a note you can also resize and rotate what you lassoed: drag a corner to resi
 
 ### attach ink to text
 
+if i circle a word, i want the circle to follow the word. use the lasso to attach ink, or turn on automatic ink attach mode.
+
+with automatic ink attach mode turned on, Handwriting will attempt to attach your ink to the nearest text automatically as you write. previously you had to do this manually with the lasso.
+
 lasso some ink next to your text, then tap the link button on the selection. the ink now moves with that text when that text moves. when you attach it initially, the hooked text will highlight itself. if your ink hooked the wrong text, drag the pin to the correct text.
 
 tap attached ink with your finger to select it. attached ink shows a small grey link icon at its top-left. 'group attach' will work when lassoing together different attached ink groups. 
@@ -208,6 +227,24 @@ both are also commands: `Handwriting: Lasso: attach ink to text` and `Handwritin
 tap insert space, press on a line and drag down. everything below the line follows your pen, so you get room to write.
 
 ![insert space: dragging down from a line to make room, then drawing in it](docs/assets/insert-space.gif)
+
+### images
+
+run `Handwriting: Insert image`, or paste after drawing.
+
+to put a picture out in space, *draw something with your pen first*, then paste right after. it will land in the middle of your screen. lasso all the way around it (get all four corners), or click it with a mouse, and you can drag or resize it from there. if you tap, click or type before you paste, it goes inline like normal. i did this because i still don't feel comfortable taking over native Obsidian functions. `Handwriting: Insert image` on the other hand always puts it out into space.
+
+out in space, Handwriting takes over image handling. which means nothing is written to your note, and now you can resize pictures and drag them from one end of a note to the other without worrying about modifying your note's text.
+
+with automatic ink attach mode on, anything you draw on the image will move with the image. with it off, you can select the image either by lasso or mouse click and tap the link button to attach any ink touching the image.
+
+### handwriting blocks
+
+run `Handwriting: Insert handwriting block`.
+
+Handwriting blocks grow as you draw, shrink as you erase, and move with your text. those of you who have used Ink should be familiar with the concept.
+
+if i draw a diagram between two paragraphs, i want the second paragraph to get out of my way. i use handwriting blocks here.
 
 ### boox and e-ink users
 
@@ -232,6 +269,10 @@ you can also use the native Obsidian Export to PDF command. the page is shrunk t
 
 ![a note exported with Export to PDF: the typed text, then the ink below it](docs/assets/export-pdf.gif)
 
+### link pdf ink to a note
+
+lasso some ink on a pdf, tap the link button and pick a note. a small link icon will appear at the top left of the ink. tap the icon with your finger, or click it, and the note opens.
+
 ### ink works on slides too
 
 `Handwriting: Toggle slides ink` turns it on while you present.
@@ -242,12 +283,18 @@ you can also use the native Obsidian Export to PDF command. the page is shrunk t
 * `Handwriting: Clear ink on this slide`
 * `Handwriting: Clear all presentation ink`
 
+### canvas boards
+
+open the canvas file and write anywhere on it, just like a note.
+
+draw on a card, tap the card, then tap the link button under it. now the drawing moves with the card.
+
 ### ink color
 
 different vaults have different themes. white ink is harder to see on white themes, black ink is harder to see on dark themes. these settings help with this issue.
 
 * **Ink color in notes and PDFs** shows black ink as white on dark backgrounds, and white ink as black on light ones, in notes and pdfs. setting this to default keeps your original colors.
-* **Ink color in flattened PDFs** does the same when you flatten ink into a pdf. default is darken for light pages.
+* **Ink color in flattened PDFs** does the same when you flatten ink into a pdf. default is automatic.
 * **Ink color in exports** does the same in exports, prints and snips. default is automatic.
 
 ### resetting a note
@@ -314,7 +361,7 @@ when you attach ink to text, the plugin saves that text's position in the docume
 
 this method is extremely cheap: each move or redrawing costs the same, bc typing doesnt rewrite the strokes. it's O(n); type above twenty drawings and the plugin updates twenty numbers.
 
-the attach to ink feature is intended as a workaround to fix ink sync between devices; if your desktop with a large screen doesn't wrap a paragraph, and your phone with its smaller screen does, ink might end up next to different text on your different devices. on the other hand if you use the attach ink feature, attached ink will just stay at a constant distance from its attached text, whatever screen you are on. granted, you still must manually lasso and attach. still working on something for this.
+the attach to ink feature is intended as a workaround to fix ink sync between devices; if your desktop with a large screen doesn't wrap a paragraph, and your phone with its smaller screen does, ink might end up next to different text on your different devices. on the other hand if you use the attach ink feature, attached ink will just stay at a constant distance from its attached text, whatever screen you are on. you still must manually lasso and attach, or turn on automatic ink attach mode.
 
 the attachment info lives as JSON in your vault’s .handwriting folder with everything else
 
@@ -344,7 +391,9 @@ press `Upload` on that window and the report comes straight to me 🙂 paste the
 
 for those of you nervous about sending bug reports: the report holds pen strokes (coordinates and timings) and a few other non-identifying info like cursor offset and the scroll position. it never holds your note's text. 
 
-and i guarantee nothing will leave your device unless you press `Upload` button. still uncomfortable with telemetry? `Copy` and `Save to Vault` buttons are offline ways to do bug reports
+no data will leave your device unless you press the Upload button. still uncomfortable with telemetry? `Copy` and `Save to Vault` buttons are offline ways to do bug reports
+
+periodically Handwriting will check in with GitHub to see if there is a new update. you can turn this check off in Handwriting settings.
 
 ## coming soon
 
@@ -355,10 +404,8 @@ and i guarantee nothing will leave your device unless you press `Upload` button.
 * movable text boxes
 * true OneNote import -> edit imported ink
 * scribble/cross out to erase
-* image integration
 * ruler + compass
 * laser pointer
-* drawing in native Obsidian canvas
 
 ## money
 

@@ -33,7 +33,6 @@ describe("screenToWorld / worldToScreen", () => {
 
 	it("matches the handoff formula", () => {
 		const c = cam(100, 200, 2);
-		// worldX = screenX / zoom + cameraX
 		expect(screenToWorld(c, 50, 30)).toEqual({ x: 125, y: 215 });
 	});
 
@@ -98,7 +97,6 @@ describe("pinchUpdate", () => {
 		const anchorWorld = screenToWorld(c, prevMid.x, prevMid.y);
 		const next = pinchUpdate(c, prevMid, 100, { x: 320, y: 280 }, 200);
 		expect(next.zoom).toBeCloseTo(2, 6);
-		// world point under old midpoint is now under new midpoint
 		const after = worldToScreen(next, anchorWorld.x, anchorWorld.y);
 		expect(after.x).toBeCloseTo(320, 6);
 		expect(after.y).toBeCloseTo(280, 6);

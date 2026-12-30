@@ -12,8 +12,6 @@ const PDF_ID = "pdf-a1b2c3d4";
 const PATH = `.handwriting/${PDF_ID}.json`;
 const MISSING_MESSAGE = "this PDF's ink file is missing.\n\nyour ink is still on screen. your next stroke saves it again.";
 
-// Exercise the callbacks installed by the plugin, including its block notice
-// and the real PageStore save, rather than replacing persistence with a spy.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStartMarker = "\t\tthis.pdfStore.attachHost({";
 const hostEndMarker = "\n\t\t});\n";

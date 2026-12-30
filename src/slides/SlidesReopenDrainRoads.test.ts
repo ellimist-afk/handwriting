@@ -1,4 +1,3 @@
-/** Measure: a presentation closed with ink waiting and opened again, while another device's ink file arrives; is that device's stroke still on disk. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -43,12 +42,9 @@ async function drainMicrotasks(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
 
-/** A step the row needs did not happen: the row did not reach its road. */
 function reach(ok: boolean, what: string): void {
 	if (!ok) throw new Error(`ROAD NOT REACHED: ${what}`);
 }
-
-// ---- a minimal presentation DOM (as in SlidesReloadNoPairKeepsBaseline.test.ts) ----
 
 interface Rect { left: number; top: number; width: number; height: number }
 
@@ -216,8 +212,6 @@ function liveDeck(): SlidesDeck {
 	return found;
 }
 
-// ---- one deck note, the real plugin's Slides host (startSlidesInk), the plugin's inline host wiring ----
-
 type Plugin = {
 	startSlidesInk(): void;
 	pageIds: PageIdIndex;
@@ -291,7 +285,6 @@ function vault() {
 	vi.spyOn(console, "info").mockImplementation(() => undefined);
 	return {
 		adapter, store, notices: noticeLog,
-		/** A slides ink file for the deck holding `strokes`, as a device writes it. */
 		slidesBytes(strokes: InkStroke[]): string {
 			const sid = slidesSidecarId(DECK_ID);
 			return serializePage({
@@ -300,7 +293,6 @@ function vault() {
 				strokes,
 			});
 		},
-		/** Present the deck note through the production host and return the live deck. */
 		async present() {
 			const show = presentation(3);
 			vi.stubGlobal("document", show.doc);
@@ -315,7 +307,6 @@ function vault() {
 
 type Vault = ReturnType<typeof vault>;
 
-/** Close the presentation and open it again on the same note: the old container leaves, a new one comes, the controller scans. */
 async function closeAndReopen(show: ReturnType<typeof presentation>) {
 	show.doc.container!.isConnected = false;
 	const again = presentation(3, show.doc);
@@ -324,7 +315,6 @@ async function closeAndReopen(show: ReturnType<typeof presentation>) {
 	return { deck: liveDeck(), show: again };
 }
 
-/** Every ink file on disk that holds stroke `id`, its own strokes or a nested capture, by raw text. */
 function filesHolding(adapter: FakeAdapter, id: string): string[] {
 	return [...adapter.files.entries()].filter(([p, text]) => p.startsWith(".handwriting/") && text.includes(`"${id}"`)).map(([p]) => p).sort();
 }
@@ -333,7 +323,6 @@ function inkFiles(adapter: FakeAdapter): string[] {
 	return [...adapter.files.keys()].filter((p) => p.startsWith(".handwriting/")).sort();
 }
 
-/** Each ink file on disk with the strokes it holds, long ids given short names. */
 function inkMap(adapter: FakeAdapter, named: Record<string, string>): string {
 	return inkFiles(adapter).map((p) => {
 		const parsed = parsePage(adapter.files.get(p)!, p.slice(".handwriting/".length, -".json".length));
@@ -347,7 +336,6 @@ async function settle(): Promise<void> {
 	await drainMicrotasks();
 }
 
-/** A slow disk read: the store reads at the call, the deck gets the answer when the row lets it go (while `hold` is on). */
 function heldReads(v: Vault, sid: string) {
 	const r = { hold: false, reads: [] as Array<{ release: () => void; saw: string[] }> };
 	const load = v.store.load.bind(v.store);
@@ -366,7 +354,6 @@ function heldReads(v: Vault, sid: string) {
 	return r;
 }
 
-/** Names for the files' content stamps, so a baseline reads as the file it sits on. */
 function stampNames() {
 	const names = new Map<string, string>();
 	return {
@@ -375,10 +362,6 @@ function stampNames() {
 	};
 }
 
-/**
- * Each pair step's look, the one after its path resolves, answers "no file" while the file stands (faked as in
- * SlidesReloadNoPairKeepsBaseline.test.ts). Each step is logged with the baseline when it was called and when it ended.
- */
 function blindPairLooks(v: Vault, sid: string, live: string, names: ReturnType<typeof stampNames>) {
 	const steps: Array<{ again: boolean; at: string; after: string; kind: string }> = [];
 	let looks = 0;
@@ -451,14 +434,12 @@ describe("a presentation closed with ink waiting and opened again, while another
 		const reads = heldReads(v, sid);
 		reads.hold = true;
 
-		// Presentation A opens; its first read is slow. One stroke is drawn on it and waits behind that read.
 		const { deck: a, show } = await v.present();
 		reach(reads.reads.length === 1, "A's first read is made and held");
 		show.draw(320, 260);
 		const drawnA = ids(a).find((id) => id !== "x");
 		reach(drawnA !== undefined && a.saveAfterLoad, "A's stroke waits behind its read");
 
-		// Closed and opened again at once: B. A's write stays parked on its read.
 		const opened = await closeAndReopen(show);
 		const b = opened.deck;
 		reach(b !== a && a.disposed && a.teardownDrain !== null && !a.stale(), "A is closed, its write parked, and it is draining");
@@ -467,13 +448,11 @@ describe("a presentation closed with ink waiting and opened again, while another
 		await drainMicrotasks();
 		reach(ids(b).join(",") === "x", `B loaded x (B holds [${ids(b).join(",")}])`);
 
-		// The other device's file lands: x and its stroke "remote", without A's stroke.
 		const f1 = v.slidesBytes([stroke("x", 100, 100, pageOfSlide(0)), stroke("remote", 200, 150, pageOfSlide(0))]);
 		names.add("F1 (x, remote)", f1);
 		v.adapter.externalWrite(live, f1);
 		reach(slidesReloadCandidate() === sid && (await v.store.externallyChanged(sid)) && !v.store.hasQueuedWrite(sid), "B's poll admits the reload");
 
-		// B's poll: its first look sees no file (faked), then its read lands on F1, held before its second step.
 		const blind = blindPairLooks(v, sid, live, names);
 		const tookB = reloadSlidesExternal(sid);
 		await drainMicrotasks();
@@ -482,7 +461,6 @@ describe("a presentation closed with ink waiting and opened again, while another
 		const baselineInWindow = names.of(v.store.knownHash.get(sid));
 		reach(baselineInWindow === "F1 (x, remote)" && v.adapter.files.get(live) === f1, `in the window the baseline sits on F1 and F1 is on disk (baseline ${baselineInWindow})`);
 
-		// A's read lands; its parked write runs before B's second step.
 		const drainA = a.teardownDrain!;
 		reads.reads[0]!.release();
 		await drainA;
@@ -494,7 +472,6 @@ describe("a presentation closed with ink waiting and opened again, while another
 		const inkAfterDrain = inkMap(v.adapter, { [drawnA!]: "A-stroke" });
 		reach(afterDrain !== null && afterDrain.includes(drawnA!), `A's parked write landed (live file [${afterDrain?.join(",")}])`);
 
-		// B's read goes on to its second step; then B draws one more stroke and it saves.
 		reads.reads[2]!.release();
 		const took = await tookB;
 		await settle();
@@ -528,12 +505,10 @@ describe("a presentation closed with ink waiting and opened again, while another
 		v.adapter.externalWrite(live, h0);
 		const reads = heldReads(v, sid);
 
-		// Presentation A opens and loads x.
 		const { deck: a, show } = await v.present();
 		await settle();
 		reach(ids(a).join(",") === "x" && a.loaded, `A loaded x (A holds [${ids(a).join(",")}])`);
 
-		// The other device's file F1 lands; A's poll: first look blind (faked), A holds the baseline, A's read on F1 is slow.
 		const f1 = v.slidesBytes([stroke("x", 100, 100, pageOfSlide(0)), stroke("r1", 200, 150, pageOfSlide(0))]);
 		names.add("F1 (x, r1)", f1);
 		v.adapter.externalWrite(live, f1);
@@ -545,7 +520,6 @@ describe("a presentation closed with ink waiting and opened again, while another
 		reach(blind.steps.length === 1 && !blind.steps[0]!.again, `A's first pair step ran (steps ${JSON.stringify(blind.steps)})`);
 		reach(reads.reads.length === 1, "A's read is made and held");
 
-		// One stroke is drawn on A while its read is out, and the presentation is closed and opened again: B.
 		show.draw(320, 260);
 		const drawnA = ids(a).find((id) => id !== "x");
 		reach(drawnA !== undefined && a.saveAfterLoad, "A's stroke waits behind its reload's read");
@@ -557,7 +531,6 @@ describe("a presentation closed with ink waiting and opened again, while another
 		await drainMicrotasks();
 		reach(ids(b).join(",") === "r1,x", `B loaded F1 (B holds [${ids(b).join(",")}])`);
 
-		// The file changes once more: F2 adds r2. B's poll: first look blind (faked), B's read on F2 is slow.
 		const f2 = v.slidesBytes([stroke("x", 100, 100, pageOfSlide(0)), stroke("r1", 200, 150, pageOfSlide(0)), stroke("r2", 260, 180, pageOfSlide(0))]);
 		names.add("F2 (x, r1, r2)", f2);
 		v.adapter.externalWrite(live, f2);
@@ -567,7 +540,6 @@ describe("a presentation closed with ink waiting and opened again, while another
 		reach(blind.steps.length === 2 && !blind.steps[1]!.again, `B's first pair step ran between A's two (steps ${JSON.stringify(blind.steps)})`);
 		reach(reads.reads.length === 3 && reads.reads[2]!.saw.join(",") === "r1,r2,x", "B's read is made on F2 and held");
 
-		// A's read lands: A's second step runs between B's two steps, then A's parked write.
 		const drainA = a.teardownDrain!;
 		reads.reads[0]!.release();
 		await tookA;
@@ -581,7 +553,6 @@ describe("a presentation closed with ink waiting and opened again, while another
 		const inkAfterDrain = inkMap(v.adapter, { [drawnA!]: "A-stroke" });
 		const crossTake = blind.steps[2]!.after;
 
-		// B's read goes on to its second step; then B draws one more stroke and it saves.
 		reads.reads[2]!.release();
 		const took = await tookB;
 		await settle();

@@ -1,21 +1,3 @@
-/**
- * Small pieces of overlay state that went stale across an edge.
- *
- * - A pane resize while a stroke held a zoomed note's layout was skipped and
- *   never replayed, leaving a blank strip or a clipped edge after the lift.
- * - A paper-pan reset cleared the scroller's pan but not the grid box's own
- *   copy, so the vertical grid rules kept an old offset.
- * - The band carried under a live stroke moved the tail canvas's pixels but
- *   not the prediction history drawn on it, so the next predicted tail was
- *   extrapolated from points one carry away.
- * - A pen landing within the quiet time of a ctrl+wheel or touchpad zoom left
- *   the run's timer to end it under the stroke.
- * - A hidden pen cursor took the insert-space guide with it mid-drag.
- * - The snap chip was clamped to the ink band, which reaches past the pane.
- *
- * Each rig is the real InkOverlayPlugin off its prototype, with only the
- * fields the method under test reads; every method named is the real one.
- */
 import { describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -68,8 +50,7 @@ describe("a pane resize held back by a stroke on a zoomed note", () => {
 			retryCanvasOffReset: noop, bandSyncDeferred: false, viewportStyleDirty: false,
 			handleResize: replay,
 		});
-		// endPenGesture's first lines, up to the replay; the rest of the lift is not the subject.
-		try { o.endPenGesture(); } catch { /* the lift's later branches need a full overlay */ }
+		try { o.endPenGesture(); } catch { }
 		expect(replay).toHaveBeenCalledTimes(1);
 	});
 });
@@ -193,7 +174,6 @@ describe("hiding the pen cursor mid insert-space drag", () => {
 describe("the snap chip stays inside the visible pane", () => {
 	it("clamps to the part of the band the scroller shows", () => {
 		const o = bare();
-		// Band 1000 x 1400 css px starting 200 px above and left of the scroller's box; the scroller shows 800 x 600.
 		const band = { getBoundingClientRect: () => ({ left: -200, top: -200, width: 1000, height: 1400 }) };
 		Object.assign(o, {
 			cssWidth: 1000, cssHeight: 1400,
@@ -204,16 +184,13 @@ describe("the snap chip stays inside the visible pane", () => {
 		});
 		const area = o.visibleBandArea(band);
 		expect(area).toEqual({ left: 200, top: 200, width: 800, height: 600 });
-		// A shape ending 10 px above the pane's bottom edge: the chip stays inside the pane.
 		const at = snapChipOrigin(500, 200 + 590, area);
 		expect(at.top + SNAP_CHIP_H).toBeLessThanOrEqual(area.top + area.height);
 		expect(at.top).toBe(area.top + area.height - SNAP_CHIP_H);
-		// Near the pane's top-left the offset applies as before, from the pane's corner.
 		expect(snapChipOrigin(210, 210, area)).toEqual({ left: 210 + SNAP_CHIP_OFFSET, top: 210 + SNAP_CHIP_OFFSET });
 		expect(snapChipOrigin(100, 100, area), "never above or left of the pane").toEqual({ left: 200, top: 200 });
 		expect(SNAP_CHIP_W).toBeGreaterThan(0);
 
-		// The real offer hands the chip that area, not the band's own box.
 		let offered: { pane: unknown } | null = null;
 		Object.assign(o, {
 			container: band, rawLastMoveX: 500, rawLastMoveY: 790,

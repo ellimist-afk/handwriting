@@ -1,38 +1,7 @@
-/**
- * ONE CEILING, FOUR SITES (MAXZOOM-6). Folded in from an independent,
- * uncoordinated draft (`maxzoom-6-cells-1420`, 12707122) written against the
- * two InkOverlay.ts sites known at the time; this version adds the third
- * InkOverlay.ts site and the MobileTools.ts button-disable site that this
- * branch's own fix touched.
- *
- * The note's maximum zoom is written in four places, and only one of them is
- * the named constant's definition:
- *
- *   src/inline/PinchScale.ts   MAX_PINCH_SCALE, the clamp every pinch goes through
- *   src/inline/InkOverlay.ts   applyPinchScale's preview-branch `next > MAX_PINCH_SCALE` guard
- *   src/inline/InkOverlay.ts   zoomNoteBy's `Math.min(MAX_PINCH_SCALE, ...)` clamp, the +/- buttons and commands
- *   src/inline/InkOverlay.ts   commitCameraScale's `next>MAX_PINCH_SCALE` refusal, the last gate before a commit
- *   src/inline/MobileTools.ts  the "+" button's `zoom>=MAX_PINCH_SCALE` disable check
- *
- * `ZoomFloorLock.test.ts` and `MobileTools.test.ts` already pin the BEHAVIOUR
- * at each of these sites (a commit/preview/button reaching the real ceiling,
- * the plus button disabling at the right point). That cannot tell the
- * constant from a literal that happens to equal today's ceiling: such a
- * literal would pass every behavioural test and drift silently the next time
- * the constant moves - which is exactly the gap review caught on 772960c7 (two
- * bare `4`s survived a change to the constant). So the three overlay sites are
- * driven here with MAX_PINCH_SCALE MOVED: the overlay is handed a different
- * ceiling, and each site must stop at that one. The plus button's check in
- * MobileTools.ts is still read from its source. Node only: no render, no
- * browser.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
 
-// The ceiling the overlay reads, movable per cell. Null means the real one;
-// every other export of PinchScale is the real module.
 const ceiling = vi.hoisted(() => ({ moved: null as number | null }));
 vi.mock("./PinchScale", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -61,12 +30,6 @@ interface OverlayMethods {
 	commitCameraScale(next: number, scroll?: { left: number; top: number }): boolean;
 }
 
-/**
- * The prototype rig from ZoomFloorLock.test.ts, trimmed to the three sites:
- * the real `pinch` (and its `applyPinchScale` preview branch), `zoomNoteBy`
- * and `commitCameraScale`, with only the DOM, the frame clock and layout sinks
- * stubbed.
- */
 function makeRig(start: number) {
 	let nextFrame = 1;
 	const frames = new Map<number, FrameRequestCallback>();
@@ -94,7 +57,6 @@ function makeRig(start: number) {
 	overlay.view = { dom: host, scrollDOM: scroller, contentDOM: { getBoundingClientRect: () => ({ left: 0, top: 0 }), children: [] as unknown[] }, posAtCoords: () => null, requestMeasure: vi.fn(), measure: vi.fn() };
 	overlay.container = { setCssStyles: vi.fn() };
 	overlay.frame = { locked: false };
-	// A canvas note: with the canvas off a two-finger gesture is not a zoom at all.
 	overlay.canvasMode = true;
 	overlay.cssScale = start; overlay.fontZoom = 1; overlay.scale = start;
 	overlay.pinchScaleNow = start;
@@ -136,7 +98,6 @@ function makeRig(start: number) {
 	const pinch = (phase: Phase, ratio: number): void => methods.pinch.call(overlay, phase, ratio, centroid);
 	const commit = (next: number): boolean => methods.commitCameraScale.call(overlay, next, { left: 0, top: 0 });
 	const button = (factor: number): boolean => methods.zoomNoteBy.call(overlay, factor);
-	/** A live preview frame, left hanging mid-gesture: the applyPinchScale preview branch only. */
 	const previewTo = (target: number): number => {
 		const from = scale();
 		pinch("start", 1);
@@ -147,7 +108,6 @@ function makeRig(start: number) {
 	return { scale, commit, button, previewTo };
 }
 
-/** The zoom-bar "+" button's disable check. */
 function plusButtonCeiling(): string {
 	const m = strip.match(/i\s*===\s*2\s*&&\s*state\.zoom\s*>=\s*(\w+)/);
 	expect(m, "the plus button's disable check was not found in MobileTools.ts or NoteZoomControls.ts; update this pin with it").not.toBeNull();
@@ -156,8 +116,6 @@ function plusButtonCeiling(): string {
 
 describe("the note's zoom ceiling is one constant, referenced everywhere", () => {
 	describe("with MAX_PINCH_SCALE moved to 5 for the overlay", () => {
-		// 5 is neither today's ceiling (8) nor an old one (6, 4), so a site that
-		// kept any of those numbers as a literal stops somewhere else.
 		const MOVED = 5;
 		beforeEach(() => {
 			ceiling.moved = MOVED;
@@ -168,8 +126,6 @@ describe("the note's zoom ceiling is one constant, referenced everywhere", () =>
 
 		it("applyPinchScale's preview guard reads MAX_PINCH_SCALE", () => {
 			expect(makeRig(4).previewTo(MOVED), "precondition: a preview frame under the moved ceiling paints").toBe(MOVED);
-			// 6 is inside the real ceiling's give, so only a guard reading the
-			// moved constant refuses it.
 			expect(
 				makeRig(4).previewTo(6),
 				"the preview branch painted past the moved ceiling; it still refuses at a literal"
@@ -202,51 +158,15 @@ describe("the note's zoom ceiling is one constant, referenced everywhere", () =>
 	});
 });
 
-/**
- * MAXZOOM-6 (Fleet 3 c2): does raising the ceiling put a wide, magnified note
- * out of MAX_VIEWPORT_LAYOUT's reach?
- *
- * MAX_VIEWPORT_LAYOUT (PinchScale.ts, 8,000,000) bounds the viewport's own
- * LAYOUT-px box - `handleResize`'s `width/this.pinchScaleNow<=MAX_VIEWPORT_LAYOUT`
- * (InkOverlay.ts ~3179), the preview/settle guards' `layout.width/next<=...`
- * (~5418, ~5572), and `commitCameraScale`'s own bound on `target.left/top`
- * (~7455) - never the note's ink-content width directly. Every one of these
- * divides a screen/pane dimension BY the scale before comparing it to the
- * constant, so a HIGHER scale can only shrink the tested quantity: whatever
- * passed at 400% passes at 600% by construction, and nothing that failed at
- * 400% can newly pass either. The cell below is that argument made concrete
- * with the actual arithmetic at both ceilings on a wide (3000 note-px) note,
- * rather than left as an assertion about the source.
- *
- * WHAT THIS DOES NOT COVER: whether the note's own SCROLL RANGE - the native
- * scrollWidth/scrollHeight a 3000-note-px-wide document's column-anchored
- * pinch actually lands on at 6x, and whether the x-anchor keeps the column
- * centred there the way tonight's RLL fix does at every OTHER scale - is
- * correct. That is `test/render/ScrollColumnAnchorPinch.test.ts` /
- * `scrollColumnAnchorPage.ts` territory: it needs the real column-measurement
- * and paint path the render harness drives, which no node-only cell can
- * stand in for honestly. Surveyed, not added tonight - see the handback notes
- * for the exact ramp/pauseAt extension this needs once render-suite time is
- * clear (the render suite launches a real browser; something else is already
- * using it tonight per the original brief, and `chrome-headless-shell` is
- * confirmed running as of this pin).
- */
 describe("MAX_VIEWPORT_LAYOUT only gets MORE permissive as the ceiling rises", () => {
 	it("a pane already representable at 400% stays representable at 600%, and the reverse never happens", () => {
 		const MAX_VIEWPORT_LAYOUT = 8_000_000;
-		// A wide note: 3000 note-px, plus headroom a real pane's own box could
-		// plausibly reach (well past anything a screen's own clientWidth is),
-		// checked at both ceilings.
 		for (const paneWidthLayoutPx of [3000, 100_000, 7_999_999, 8_000_000 * 4, 8_000_000 * 6]) {
 			const passesAt4 = paneWidthLayoutPx / 4 <= MAX_VIEWPORT_LAYOUT;
 			const passesAt6 = paneWidthLayoutPx / MAX_PINCH_SCALE <= MAX_VIEWPORT_LAYOUT;
-			// Dividing by a LARGER scale only shrinks the tested quantity.
 			if (passesAt4) expect(passesAt6, `${paneWidthLayoutPx} passed at 400% but not 600%`).toBe(true);
 			if (!passesAt6) expect(passesAt4, `${paneWidthLayoutPx} failed at 600% but passed at 400%`).toBe(false);
 		}
-		// The exact boundary case moves out, not in: exactly 8,000,000 * 4 layout
-		// px was the largest pane 400% could represent; at 600% it is smaller
-		// relative to the same cap, i.e. still representable with room to spare.
 		expect((8_000_000 * 4) / 4).toBe(MAX_VIEWPORT_LAYOUT);
 		expect((8_000_000 * 4) / MAX_PINCH_SCALE).toBeLessThan(MAX_VIEWPORT_LAYOUT);
 	});

@@ -1,9 +1,3 @@
-/**
- * J1C-76: pasting PDF ink copied from page 5 into a 2-page PDF. Real code:
- * PdfInkController.pasteFromClipboard, InkClipboard, applyOp, appendInkToPdf on a
- * real 2-page PDF from test/pdf-fixture.ts. Stubbed: PdfViewerProbe (2 pages),
- * minimal root/win (controller not mounted).
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const probe = vi.hoisted(() => ({ current: null as unknown }));

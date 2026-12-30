@@ -1,15 +1,5 @@
-/**
- * Ctrl+wheel is ours only when the note can zoom. `pinch` refuses a
- * start while the note is busy (loading, a non-ink tool, a locked frame), so a
- * wheel event prevented before that refusal is eaten with no zoom and blocks
- * the host's font nudge. The wheel listener asks readiness first and leaves a
- * refused event to the host; a run already under way stays ours.
- */
-
 import { describe, expect, it } from "vitest";
 
-// The overlay reaches for window's timers through winRef; the node test
-// environment has no window.
 (globalThis as { window?: unknown }).window = globalThis;
 
 import { InkOverlayPlugin } from "./InkOverlay";

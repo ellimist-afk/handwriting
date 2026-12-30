@@ -1,11 +1,3 @@
-/**
- * A history step with no read of this layout seeds its group at the correction the step carries (AttachFollow.seeded).
- * The seed's reference point and its correction must agree: every later reader takes the correction from the point (a
- * new list, a text change, the undo that frees the members), so a seed that keeps the carry beside the record's own
- * point loses it at the first new list, and saved ink moves. A zero carry must be the shared zero, as every other
- * correction is, or the surface shows a copy where it should show the stroke itself and the hit index keeps a stale
- * entry. Unit cells on a bare follow, overlay cells on bare overlays over the real ink load, a fake view; no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, EditorState, Text, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -25,8 +17,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	const points = [0, 1, 2, 3].map((i) => ({ x: x + i * 4, y: y + 4 + (i % 2) * 2, pressure: 0.5, t: i }));
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
-
-// ---- Unit: a bare follow, a fake layout (a line is 40 editor px, 2 px per world unit: 20 world units).
 
 const DOC = "Intro line here.\nThe word benzene sits in this line.\nLast line of the note.\n";
 const LH = 40, PX = 2;
@@ -51,8 +41,6 @@ function measureOver(doc: string, refAt: (pos: number) => { x: number; y: number
 
 describe("a seed's reference point and correction agree", () => {
 	it("F1 a new list after the seed keeps the carried correction", () => {
-		// Defect: the seed sets the correction alone and leaves the record's own point, so the new list's recompute takes
-		// the correction from that point: zero, and the group jumps back to its stored points.
 		const f = new AttachFollow();
 		const r = record();
 		f.setList([r]);
@@ -63,9 +51,6 @@ describe("a seed's reference point and correction agree", () => {
 	});
 
 	it("F2 a text change after the seed moves the group from the carried correction, by the block's move", () => {
-		// Defect: the text change's new list drops the carry, then adds the block's move to the record's own point, so the
-		// group shows at the move alone (here 40 up instead of at no correction). A cure that only keeps the carry through
-		// the recompute still adds the move to the record's own point and fails here.
 		const doc0 = "a\nb\n" + DOC;
 		const f = new AttachFollow();
 		const r = record(doc0);
@@ -81,8 +66,6 @@ describe("a seed's reference point and correction agree", () => {
 	});
 
 	it("F5 a zero carry shows the store's own stroke and moves nothing", () => {
-		// Defect: the zero carry is a new object, not the shared zero, so the surface shows a copy at no shift and counts
-		// the member as moved.
 		const f = new AttachFollow();
 		const r = record();
 		f.setList([r]);
@@ -118,13 +101,8 @@ describe("a seed's reference point and correction agree", () => {
 	});
 });
 
-// ---- Overlay: the hit index after a zero-carry seed (one bare overlay, the real index, followMoved and its rebuild).
-
 describe("the hit index after a zero-carry seed", () => {
 	it("F6 a text change after the seed leaves no entry of the member at its old place", () => {
-		// Defect: the seed's zero is a new object, so the index rebuild takes a shown copy of the member; the text change's
-		// move then takes the store's own stroke as the old object, which the index does not hold, and the copy stays at
-		// the old place beside the moved one: an eraser there takes a stroke shown a line lower.
 		const D = "Intro line.\nThe word benzene here.\nLast line.\n", H = 30, path = "attach-seed-carry-index.md";
 		const from = D.indexOf("benzene");
 		const r: AttachmentRecord = { v: 1, id: "att-1", strokeIds: ["s1"], target: targetAt(D, from, from + 7, "range"), ref: { x: 0, y: H }, layout: { width: 600, font: 16 }, probe: { id: "s1", x: 1, y: 40 } };
@@ -160,15 +138,11 @@ describe("the hit index after a zero-carry seed", () => {
 	});
 });
 
-// ---- Overlay: the user's steps (one pane, its own editor history over the real ink load).
-
 const NOTE = "Intro line with many more words so the context ends here.\nParagraph A has its own words.\nParagraph B has other words.\nLast line.\n";
 const RH = 30;
 const ID = "att-seed-carry";
-/** Two lines typed at the top, above the group's words. */
 const TWO_TOP = "Top.\nTop.\n";
 
-/** One pane over the note: the real overlay methods, a fake view whose drawn range can be moved off the group's words. */
 function pane(path: string) {
 	let state = EditorState.create({ doc: NOTE, extensions: [history(), inkHistorySupport()] });
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
@@ -198,7 +172,6 @@ function pane(path: string) {
 			const top = (state.doc.lineAt(pos).number - 1) * RH;
 			return { left: 0, right: 0, top, bottom: top + RH };
 		},
-		// The measure runs its read and write at once.
 		requestMeasure: (req: { read: () => unknown; write: (m: unknown) => void }) => req.write(req.read()),
 		hasFocus: true,
 		focus() {},
@@ -214,7 +187,6 @@ function pane(path: string) {
 	});
 	Object.assign(overlay.winRef, { setTimeout: () => 1, clearTimeout() {} });
 	anchors.tracks(path, inlineInk.strokes(path));
-	// Each answer of the follow's seed (true: no read of this layout, the group seeded at the step's carry).
 	const seeds: boolean[] = [];
 	const seeded = anchors.follow.seeded.bind(anchors.follow);
 	anchors.follow.seeded = (rec, top, carry) => {
@@ -228,13 +200,11 @@ function pane(path: string) {
 		get doc() { return state.doc; },
 		dispatch,
 		run: (c: StateCommand) => c({ state, dispatch }),
-		/** Where this pane shows the member's first point, after a redraw. */
 		shown: () => {
 			overlay.attachedGroups(path);
 			const p = anchors.shownOf(store()).points[0]!;
 			return { x: p.x, y: p.y };
 		},
-		/** The member's first point as stored. */
 		stored: () => ({ x: store().points[0]!.x, y: store().points[0]!.y }),
 		para: (n: number) => {
 			const line = state.doc.line(n);
@@ -243,7 +213,6 @@ function pane(path: string) {
 	};
 }
 
-/** The note with one free stroke on paragraph B, open in one pane, the ink loaded. */
 function note(path: string) {
 	const rec = inlineInk.record(path);
 	rec.pageId = `page-${path}`;
@@ -256,7 +225,6 @@ function note(path: string) {
 	return a;
 }
 
-/** Attach to paragraph B, two lines typed above, Detach: each place kept. The words then leave the drawn range. */
 function attachTypeDetach(path: string) {
 	const a = note(path);
 	const drawn = { shown: a.shown(), stored: a.stored() };
@@ -271,7 +239,6 @@ function attachTypeDetach(path: string) {
 	expect(inlineInk.attachments(path).some((x) => x.id === ID), "premise: no record after the Detach").toBe(false);
 	const detached = { shown: a.shown(), stored: a.stored() };
 	expect(detached.stored, "premise: the Detach stored the member where it showed").toEqual(typed);
-	// Scrolled off the words: no measure reads the group until they come back into the drawn range.
 	a.viewport.from = 0;
 	a.viewport.to = 0;
 	return { a, drawn, attached, typed, detached };
@@ -279,11 +246,7 @@ function attachTypeDetach(path: string) {
 
 describe("Detach, a layout change and three undos (one pane)", () => {
 	it("F3 the ink is stored where it was drawn and shows where it showed before each undone step", () => {
-		// Defect: the Detach's undo seeds the group at the carry beside the record's own point; the typing's undo then
-		// drops the carry and adds the block's move to that point, so the group shows two lines above its words, and the
-		// Attach's undo stores the ink there: two lines above where it was drawn.
 		const r = attachTypeDetach("attach-seed-carry-f3.md");
-		// The pane resized: the editor's update with a geometry change (updateLineAnchors), so no read of this layout is left.
 		r.a.anchors.follow.layoutChanged();
 		expect(r.a.run(undo), "premise: the Detach's undo ran").toBe(true);
 		expect(r.a.seeds.at(-1), "premise: the undo took the third branch (no read of this layout)").toBe(true);
@@ -299,14 +262,11 @@ describe("Detach, a layout change and three undos (one pane)", () => {
 	});
 
 	it("F4 a new list after the Detach's undo, then Redo: the Detach stores the member where it did the first time", () => {
-		// Defect: the new list drops the seed's carry, so the redo of the Detach finds the group at its stored points and
-		// stores the member there, two lines above where the first Detach stored it.
 		const path = "attach-seed-carry-f4.md";
 		const r = attachTypeDetach(path);
 		r.a.anchors.follow.layoutChanged();
 		expect(r.a.run(undo), "premise: the Detach's undo ran").toBe(true);
 		expect(r.a.seeds.at(-1), "premise: the undo took the third branch").toBe(true);
-		// A new list object with the same records, as a second pane's shared list or a stamp of another group gives.
 		const list = inlineInk.attachments(path);
 		inlineInk.setAttachments(path, [...list], false);
 		expect(inlineInk.attachments(path), "premise: a new list object").not.toBe(list);

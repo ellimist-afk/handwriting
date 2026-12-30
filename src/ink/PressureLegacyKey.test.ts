@@ -1,10 +1,3 @@
-/**
- * Ink saved before strokes carried their own pressure setting has no mark. Those strokes draw under one stored value,
- * the legacy key, taken once from the switch when this build first launched; the switch then sets new strokes only.
- * So an unmarked stroke paints, caches and exports exactly as 1.4.22 painted it under the legacy value, whatever the
- * switch says, and flipping the switch redraws nothing. With no legacy value (never set) an unmarked stroke still
- * follows the switch, which is what every earlier build did.
- */
 import { afterEach, describe, expect, it } from "vitest";
 import frozen from "../../test/fixtures/pressure-mark-1.4.22.json";
 import { parsePage } from "../model/PageData";
@@ -18,7 +11,6 @@ import type { InkStroke } from "./Stroke";
 
 const CAM = { x: 0, y: 0, zoom: 1 };
 
-/** A 2D context that records every call and property write, in order. */
 function recorder(): { ctx: CanvasRenderingContext2D; log: unknown[] } {
 	const log: unknown[] = [];
 	const state: Record<string, unknown> = {};

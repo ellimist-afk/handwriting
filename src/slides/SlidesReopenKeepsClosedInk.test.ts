@@ -1,17 +1,3 @@
-/**
- * A presentation closed and opened again while its Slides ink file is still being read keeps the ink drawn before
- * the close.
- *
- * The closed deck parks its stroke behind its first read and writes it once the read lands (a teardown drain). The
- * reopened deck read the file before that write, so its lists never held that stroke, and its next save wrote over
- * it. The reopened deck must take the closed deck's ink into its own lists and save it with its own.
- *
- * Rig: the real controller (setSlidesInk, the body observer's scan, the one live deck), a real PageStore over
- * FakeAdapter with one "slides" writer for every deck, as the plugin makes it, and a note with an id whose stored
- * page holds one stroke X. A held read asks the store at the call, as a slow disk read starts at the call, and hands
- * the answer to the deck only when the test lets it go. Close and reopen: the old container leaves the body and a
- * new one arrives, then the body observer scans.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore, newPageWriter, type LoadResult } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
@@ -43,10 +29,6 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-/**
- * A stored stroke on slide 0, at slide-logical 40..120 x 40..100 (screen 40..80 x 45..75): away from the pen's path,
- * under the eraser's. `dx` moves it right in slide-logical units: 600 puts it at screen 340..380, away from both.
- */
 function storedStroke(id: string, dx = 0): InkStroke {
 	const points = [{ x: 40 + dx, y: 40, pressure: 0.5, t: 0 }, { x: 80 + dx, y: 70, pressure: 0.5, t: 10 },
 		{ x: 120 + dx, y: 100, pressure: 0.5, t: 20 }];
@@ -90,9 +72,7 @@ function makeRig(options: { noteIds?: Record<string, string | null>; files?: Rec
 		claimGates: [] as Array<ReturnType<typeof deferred<void>>>,
 		claimedIds: {} as Record<string, string>,
 		mints: ["note-a", "note-b", "note-c"],
-		/** The note's text: its sections, split on `---`, are matched against the deck's. */
 		source: "slide 0",
-		/** saveSidecarNow calls still to refuse, each before the store sees the page. */
 		refuseImmediate: 0,
 		conflicts: [] as string[],
 	};
@@ -104,7 +84,6 @@ function makeRig(options: { noteIds?: Record<string, string | null>; files?: Rec
 		activeFilePath: () => state.path,
 		readSource: async () => state.source,
 		readPageId: (path) => noteIds[path] ?? null,
-		// vault.process runs one claim on a note after another; claimMarkdown keeps an id already in the text.
 		claimId: async (path, proposed) => {
 			const gate = deferred<void>();
 			state.claimGates.push(gate);
@@ -153,10 +132,6 @@ function makeRig(options: { noteIds?: Record<string, string | null>; files?: Rec
 	};
 	const rig = {
 		fake, store, doc, state,
-		/**
-		 * Close the open presentation, if any, and open it again: the body observer's scan disposes and builds. The deck
-		 * shows `sections` (the note's text must match them, `state.source`) with `present` on screen.
-		 */
 		async open(o: { sections?: string[]; present?: number } = {}): Promise<Opened> {
 			if (current) (current.container as unknown as { isConnected: boolean }).isConnected = false;
 			const container = new FakeEl("div", doc);
@@ -183,7 +158,6 @@ function makeRig(options: { noteIds?: Record<string, string | null>; files?: Rec
 			doc.flushFrames();
 			return current;
 		},
-		/** One whole pen stroke, down to up, on the given deck; returns the new stroke's id. */
 		draw(o: Opened, offset = 0): string {
 			const before = new Set(rig.ids(o.deck));
 			rig.down(o, offset);
@@ -198,7 +172,6 @@ function makeRig(options: { noteIds?: Record<string, string | null>; files?: Rec
 			pointer(o.reveal, "pointermove", 300 + offset, 300 + offset, 1);
 			doc.flushFrames();
 		},
-		/** One more sample of the pen already down. */
 		move(o: Opened, x: number, y: number): void {
 			pointer(o.reveal, "pointermove", x, y, 1);
 			doc.flushFrames();
@@ -208,12 +181,10 @@ function makeRig(options: { noteIds?: Record<string, string | null>; files?: Rec
 			doc.flushFrames();
 			expect(o.deck.status().pendingGesture, "the stroke ended").toBe(false);
 		},
-		/** The eraser end dragged across the stored stroke's screen box. */
 		erase(o: Opened): void {
 			rig.eraseDown(o);
 			rig.eraseUp(o);
 		},
-		/** The eraser end down and moving on the stored stroke's screen box; not yet lifted. */
 		eraseDown(o: Opened): void {
 			pointer(o.reveal, "pointerdown", 40, 45, 32);
 			pointer(o.reveal, "pointermove", 60, 60, 32);
@@ -230,7 +201,6 @@ function makeRig(options: { noteIds?: Record<string, string | null>; files?: Rec
 		strokes(deck: SlidesDeck): InkStroke[] {
 			return [...deck.strokes.values()].flat();
 		},
-		/** Let the read the deck made n-th (0 first) answer. */
 		async release(n: number): Promise<void> {
 			const read = state.reads[n];
 			expect(read, `read ${n} was made`).toBeDefined();
@@ -240,7 +210,6 @@ function makeRig(options: { noteIds?: Record<string, string | null>; files?: Rec
 		async settle(): Promise<void> {
 			for (let i = 0; i < 12; i++) await vi.advanceTimersByTimeAsync(0);
 		},
-		/** The page on disk after every queued save has been written. */
 		async file(id = ID): Promise<PageData> {
 			await rig.settle();
 			await store.flush();
@@ -254,10 +223,6 @@ function makeRig(options: { noteIds?: Record<string, string | null>; files?: Rec
 }
 type Rig = ReturnType<typeof makeRig>;
 
-/**
- * Deck 1 opens on the note, its first read held; stroke A is drawn and parks behind that read; the presentation is
- * closed and opened again at once. Deck 2's own first read is held too. Each step's precondition is its own assert.
- */
 async function closeAndReopenInsideTheRead(r: Rig): Promise<{ d1: Opened; d2: Opened; a: string }> {
 	const d1 = await r.open();
 	expect(r.state.reads.map((x) => x.id), "deck 1's first read is held").toEqual([ID]);
@@ -273,10 +238,6 @@ async function closeAndReopenInsideTheRead(r: Rig): Promise<{ d1: Opened; d2: Op
 	return { d1, d2, a };
 }
 
-/**
- * Deck 1's held read (the n-th read made) lands and its drain writes. The drain itself is awaited, not
- * settleSlidesInk: that also waits on the live deck's own read, which a cell may still hold.
- */
 async function drainLands(r: Rig, d1: Opened, wrote: string[], n = 0): Promise<void> {
 	const drain = d1.deck.teardownDrain;
 	expect(drain, "deck 1's drain is alive").not.toBeNull();
@@ -341,7 +302,6 @@ describe("a deck reopened during a slow ink read keeps the closed deck's ink", (
 		expect(r.state.reads.map((x) => x.id), "deck 1's first read is held").toEqual([ID]);
 		const a = r.draw(d1);
 		expect(d1.deck.saveAfterLoad, "A waits behind deck 1's read").toBe(true);
-		// The next read of the file is stuck: it reads the bytes at the call and answers only when let go.
 		const stuck = deferred<void>();
 		let armed = true;
 		const read = r.fake.read.bind(r.fake);
@@ -438,7 +398,6 @@ describe("a deck reopened during a slow ink read keeps the closed deck's ink", (
 		r.down(d2, 20);
 		expect(d2.deck.status().pendingGesture, "the pen is down on deck 2").toBe(true);
 		await drainLands(r, d1, ["x", a]);
-		// One more sample after the drain landed, past every earlier one (screen 380 is slide-logical 720).
 		r.move(d2, 380, 380);
 		r.up(d2, 20);
 		const made = r.strokes(d2.deck).filter((s) => !before.has(s.id) && s.id !== a);
@@ -534,8 +493,6 @@ describe("a deck reopened during a slow ink read keeps the closed deck's ink", (
 		expect(d2.deck.loaded, "deck 2 loaded with no id").toBe(true);
 		const b = r.draw(d2, 20);
 		expect(r.state.claims, "deck 2's claim waits behind deck 1's").toBe(2);
-		// The note's writes run one after another, and deck 2's claim reads and writes the note after deck 1's claim
-		// has answered: deck 1's drain, a few promise steps behind its claim, has queued its write by then.
 		r.state.claimGates[0]!.resolve();
 		await r.settle();
 		expect(r.state.immediate.at(-1)?.strokes.map((s) => s.id), "deck 1's drain wrote A").toEqual([a]);
@@ -560,7 +517,6 @@ describe("a deck reopened during a slow ink read keeps the closed deck's ink", (
 		const b = r.draw(d2, 20);
 		expect(r.state.claims, "deck 2's claim waits behind deck 1's").toBe(2);
 		const id = slidesSidecarId("note-a");
-		// Deck 2's claim reads the id's file before it publishes the id: that read is held while deck 1's drain writes.
 		r.state.hold = true;
 		r.state.claimGates[0]!.resolve();
 		r.state.claimGates[1]!.resolve();
@@ -618,7 +574,6 @@ describe("a deck reopened during a slow ink read keeps the closed deck's ink", (
 		await drainLands(r, d1, ["y", a], 1);
 		expect(r.state.immediate.at(-1)!.strokes.map((s) => s.id), "the drain wrote the erase: no x").not.toContain("x");
 		await reloading;
-		// B0's undo snapshot was taken while deck 2 still showed x.
 		d2.deck.run("undo");
 		expect(r.ids(d2.deck), "an undo after the hand-over does not bring x back").not.toContain("x");
 		expect(r.ids(d2.deck), "and keeps A").toContain(a);

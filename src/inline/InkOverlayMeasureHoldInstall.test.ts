@@ -1,19 +1,3 @@
-/**
- * The measure hold and deferred repaint methods live in
- * InkOverlayMeasureHold.ts and are installed on InkOverlayPlugin.prototype
- * when InkOverlay.ts loads. Two things a type check cannot see are held here,
- * as the install tests of the other split files hold them for theirs.
- *
- * LOAD ORDER. InkOverlay.ts imports the install function, and the measure
- * hold file imports values back, so the two modules form a cycle. Every other
- * test imports InkOverlay.ts first. This file imports the measure hold file
- * first, so a cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when
- * a pinch, a resize or a deferred repaint reached it on a device.
- */
 import { describe, expect, it } from "vitest";
 
 import { installMeasureHold } from "./InkOverlayMeasureHold";
@@ -27,6 +11,7 @@ const MOVED = [
 	"releaseMeasures",
 	"rebasePinch",
 	"deferPinchRaster",
+	"measureOutOfPane",
 ] as const;
 
 describe("measure hold methods on the overlay prototype", () => {

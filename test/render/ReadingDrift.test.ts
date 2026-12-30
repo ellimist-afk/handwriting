@@ -1,22 +1,3 @@
-/**
- * WHERE INK SITS AGAINST THE TEXT IN THE EDITOR AND IN READING VIEW. A measurement rig: it changes nothing and asserts
- * only that it measured.
- *
- * Alan's note "Untitled 1" (canvas note, 5,795 strokes): on the switch to Reading view, far ink moves (mostly down) and
- * the purple "Vault test" ink at the top left barely moves. For two strokes (the purple stroke nearest the top left and
- * the stroke reaching farthest right and down) each view reports the stroke box's top-left as px from the first body
- * text line's top-left (dx, dy) and as px inside the scroller's viewport. Editor: the real CodeMirror editor with the
- * real overlay, Infinite Canvas on, pinch 1 and 0.5, scrolled to the top left and to the far stroke. Reading view: the
- * ReadingViewJump rig's view, at scroll 0 and scrolled to the far stroke. Single-stroke mounts check the transforms
- * against painted pixels.
- *
- * Assumptions: both views at 12 px text (vault test 2's base font; Minimal gives both views one variable); editor line
- * height 1.66 (the pitch the sidecar's anchors record), Reading view 1.5 (the jump rig's default); readable line length
- * on (700 px column); pane 900 x 700; editor frontmatter hidden (the anchors put line 4 at world y 0).
- *
- * Input: HW_JUMP_DIR (`Untitled 1.md`, `sidecar.json`). Output: HW_JUMP_OUT/results.json.
- * Run: npx vitest run --config vitest.render.mts ReadingDrift
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

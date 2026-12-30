@@ -1,25 +1,3 @@
-/**
- * WHAT A CLAIMED PEN TAP DOES TO THE EDITOR'S FOCUS AND KEYBOARD, measured in Chromium.
- *
- * A pen-down the router claims is cancelled, which also cancels the browser's
- * own focus change, so the overlay hands focus back to the editor on every
- * claimed pen-down where the editor does not already have it. That keeps
- * Delete and undo with the note the pen is on. On a Windows tablet in tablet
- * mode, focus arriving in an editable element during a pen gesture raises the
- * touch keyboard, and the keyboard shrinking the window scrolls the old caret
- * into view. So the focus comes with `inputmode="none"` on the editor, held
- * until blur, the next contact in the editor that is not a pen, or the pen-off
- * button asking for the keyboard.
- *
- * The case: the caret sits at the top of a long note, the note is scrolled far
- * past it, and a button outside the editor (as a page-scroll plugin puts on the
- * page body) is tapped with the pen, which takes focus. The next pen tap on the
- * note is claimed. A headless browser shows no touch keyboard, so the readout
- * is focus, caret, scroll and the editor's inputmode, before and after.
- *
- * Real pen input through the browser (cdpPen.ts), on the desktop Windows
- * platform stub. Set HW_PEN_TAP_FOCUS_EVIDENCE to a path to write the readout.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { chromium, type Browser, type Page } from "playwright";
@@ -56,10 +34,6 @@ const NOTE = { x: 200, y: 300 };
 type Snap = { inputMode: string | null; top: number; head: number; focused: boolean; active: string; strokes: number; focusLog: string[] };
 const call = (page: Page, fn: string): Promise<Snap> => page.evaluate((f) => (window as any).penTapFocus[f](), fn);
 
-/**
- * Opens the page, optionally pen-taps the body button, then pen-taps the note.
- * `after` runs with the page and its CDP session and returns extra readings.
- */
 async function run(name: string, opts: { hasTouch?: boolean; tapButtonFirst?: boolean }, after?: (page: Page, pen: (x: number, y: number) => Promise<void>) => Promise<Record<string, unknown>>) {
 	const context = await browser.newContext({ viewport: { width: 700, height: 540 }, hasTouch: opts.hasTouch ?? false });
 	const page = await context.newPage();
@@ -92,8 +66,6 @@ async function run(name: string, opts: { hasTouch?: boolean; tapButtonFirst?: bo
 
 it("focus left for a body button, then a claimed pen tap on the note: focus returns to the editor, the caret stays put, focus itself does not scroll", async () => {
 	const r = await run("arm", {}, async (page) => {
-		// The touch keyboard shrinking the window, as far as a headless browser
-		// can show it: a shorter viewport with the editor focused.
 		await page.setViewportSize({ width: 700, height: 300 });
 		return { afterShrink: await call(page, "settle").then(() => call(page, "snap")) };
 	});
@@ -130,7 +102,6 @@ it("a second pen stroke keeps the keyboard down, and CodeMirror rewriting its at
 
 it("a finger tap the palm gate lets through gives the ordinary keyboard back", async () => {
 	const r = await run("finger", { hasTouch: true }, async (page) => {
-		// A touch the palm gate swallows just after the pen lifts keeps the keyboard down; this tap lands once the gate is open.
 		const gateWaitMs = await page.evaluate(() => (window as any).penTapFocus.palmGateOpen());
 		await page.touchscreen.tap(NOTE.x, NOTE.y + 60);
 		const afterFinger = await call(page, "settle").then(() => call(page, "snap"));
@@ -163,7 +134,6 @@ it("leaving the editor gives the ordinary keyboard back", async () => {
 
 type Row = { id: number; ptr: string; type: string; note: string; eventId?: string };
 const traceRows = (page: Page): Promise<Row[]> => page.evaluate(() => (window as any).penTapFocus.capture().events);
-/** The keyboard row of each pen-down, with the note of the router's own row for the same event. */
 async function keyboardRows(page: Page) {
 	const rows = await traceRows(page);
 	return rows
@@ -186,7 +156,6 @@ it("an editor that already has focus gets the hold on a claimed pen tap, with no
 
 it("the trace row of a claimed pen tap on an editor that lost focus", async () => {
 	const r = await run("trace-claimed", {}, async (page) => ({ rows: await keyboardRows(page) }));
-	// The first pen-down is on the page button, outside the editor: no row. The second is the note tap.
 	expect(r.rows).toHaveLength(1);
 	expect(r.rows[0]!.note).toBe('keyboard at pen-down: editor focused=no, inputmode before=(unset) after="none", hold=placed');
 	expect(r.rows[0]!.router).toMatch(/^pen CLAIMED/);
@@ -197,7 +166,6 @@ it("a second pen contact the router ignores still holds the keyboard down", asyn
 		const cdp = await page.context().newCDPSession(page);
 		await penPress(cdp, NOTE.x + 60, NOTE.y + 60);
 		try {
-			// The first stroke stays live. Blur releases the hold it placed.
 			await page.evaluate(() => (document.querySelector(".cm-content") as HTMLElement).blur());
 			const afterBlur = await call(page, "snap");
 			await page.evaluate(() => document.querySelector(".cm-content")!.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "pen", pointerId: 99, bubbles: true, cancelable: true, composed: true, clientX: 200, clientY: 300 })));
@@ -260,12 +228,10 @@ it("an overlay re-created on the same editor leaves one pen listener: one pen-do
 	expect(r.rowsBefore, "premise: the first overlay's one pen-down left one row").toBe(1);
 	expect(r.afterLeave.inputMode, "premise: leaving the editor released the hold").toBeNull();
 	expect(r.afterNote.inputMode, "a pen tap on the re-created overlay's editor left the keyboard free to rise").toBe("none");
-	// Two pen-downs after the recycle (the button is outside the editor, so only the note tap counts): one row, not one per overlay ever built.
 	expect(r.rows.length - r.rowsBefore, "one pen-down in the editor wrote more than one keyboard row").toBe(1);
 	expect(r.rows[r.rows.length - 1]!.note).toBe('keyboard at pen-down: editor focused=no, inputmode before=(unset) after="none", hold=placed');
 });
 
-/** A finger at the note's text, as the mobile app arms below land it. */
 const finger = (page: Page) => page.evaluate(() => document.querySelector(".cm-content")!.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", pointerId: 31, width: 20, height: 20, bubbles: true, cancelable: true, composed: true, clientX: 200, clientY: 300 })));
 
 it("a mobile app, a pen seen: the keyboard is held from mount, a finger leaves it held and Keyboard mode gives it back", async () => {

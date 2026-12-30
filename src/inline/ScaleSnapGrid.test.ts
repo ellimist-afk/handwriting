@@ -1,19 +1,3 @@
-/**
- * The small live canvases at an owned scale of 1 on a real pane.
- *
- * The overlay measures its scale as rect width over offsetWidth, and
- * offsetWidth is a whole number, so a pane at exactly 100% reads a hair under
- * 1: 0.9999960866 and 0.9998392990 were measured on a device. The wet tile and
- * the compact tail exist only when the backing has a whole pixel grid, and a
- * scale off in its sixth decimal has none, so both were switched off and every
- * pen event drew into the full-size wet canvas and a full-size tail.
- *
- * Driven through the overlay's real handleResize with a real WetInkRenderer
- * and a real TailRenderer at device pixel ratio 2 on a 1596 x 1236 band (the
- * device's pane). Only the pixels are fake. Within the measurement's rounding
- * the owned scale builds the backing and both grids; a real external zoom
- * (0.998, past the 1e-3 tolerance) keeps the measured value.
- */
 import { afterEach, describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -28,7 +12,6 @@ type Fields = Record<string, unknown>;
 const noop = (): undefined => undefined;
 
 const CSS_W = 1596, CSS_H = 1236, DPR = 2;
-/** The two measured scales a device printed at 100%. */
 const DEVICE_SCALES = [0.9999960866, 0.999839299] as const;
 
 function fakeCanvas(win: object, width: number, height: number): HTMLCanvasElement {
@@ -48,7 +31,6 @@ function fakeCanvas(win: object, width: number, height: number): HTMLCanvasEleme
 	} as unknown as HTMLCanvasElement;
 }
 
-/** An overlay whose pane is CSS_W layout px wide and `visualW` visual px wide, at owned scale `pinch`. */
 function rig(opts: { visualW: number; pinch: number; hostZoom: boolean }) {
 	const win = {
 		devicePixelRatio: DPR,

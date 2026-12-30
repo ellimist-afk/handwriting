@@ -1,53 +1,41 @@
-/**
- * Ink attached to text: the model only.
- *
- * A group is a set of stroke ids with one record: the text it belongs to (a range of the note body, found by document
- * position plus its exact text and 32 characters of context each side), the reference point the ink follows, the
- * layout that point was read in, and a probe point of one member stroke. Pure functions on plain data, but for one
- * session store, never saved: a cut word's old line (keepCutLines). Nothing here reads the DOM, writes a stroke point or
- * touches the overlay. The ink follows its text by a correction computed from
- * the reference point (followOffset); stored points settle only at a page write, wired with the overlay. There is no
- * "Check alignment" state: a target is resolved, or it needs reattachment, or its line is not measured yet.
- */
 import type { ChangeDesc } from "@codemirror/state";
 
-/** Characters of context kept on each side of a target. */
 export const ATTACHMENT_CONTEXT = 32;
 
 export interface AttachmentTarget {
 	kind: "range" | "paragraph";
-	/** Document offsets, `[from, to)`. */
 	from: number;
 	to: number;
-	/** The target's text and its context, whitespace runs collapsed to one space. */
 	text: string;
 	before: string;
 	after: string;
 }
+
+export const NOTE_LINK = "handwriting:noteLink";
 
 export interface AttachmentRecord {
 	v: 1;
 	id: string;
 	strokeIds: string[];
 	target: AttachmentTarget;
-	/** Note-space top-left of the visual line holding `target.from` when the record was last settled. */
 	ref: { x: number; y: number };
-	/** Content width in layout px and editor font px that `ref` was read in. */
 	layout: { width: number; font: number };
-	/** The first point of one member stroke at the last save. */
 	probe: { id: string; x: number; y: number };
-	/**
-	 * The correction the group was last shown at, world units, kept from the text change that last moved it; absent for
-	 * none. A reopen that cannot find the target shows the group by it, so the ink stays where it was last shown; a found
-	 * target is read again and this is not used. No stroke point moves for it.
-	 */
 	shown?: { dx: number; dy: number };
+	[NOTE_LINK]?: 1;
 }
 
-/**
- * A record this build cannot read: a later version, or a v1 record whose shape is wrong in a way the parser keeps rather
- * than drops. Kept as found and written back as found; its group shows "Needs reattachment" and nothing moves.
- */
+export function targetsNote(a: AttachmentData): boolean {
+	if (isOpaqueAttachment(a)) return false;
+	if (a[NOTE_LINK] === 1) return true;
+	const t = a.target;
+	if (t.kind !== "range" || t.from >= t.to || !t.text.startsWith("[") || t.before.endsWith("!")) return false;
+	const parts = linkParts(t.text);
+	if (!parts || /[:?\\[\]<>]|^\/|\/$/.test(parts.name)) return false;
+	const leaf = parts.name.slice(parts.name.lastIndexOf("/") + 1);
+	return leaf.trim() !== "" && (parts.typed || !/\.[a-z][a-z0-9]*$/i.test(leaf));
+}
+
 export interface OpaqueAttachment {
 	opaque: true;
 	id: string;
@@ -58,16 +46,11 @@ export type AttachmentData = AttachmentRecord | OpaqueAttachment;
 
 export type AttachmentStatus = "resolved" | "needs-reattachment" | "pending";
 
-/** The history step for Attach, Change attachment and Detach: the record before and after, null for none. */
 export interface AttachStep {
 	type: "attach";
 	id: string;
 	before: AttachmentRecord | null;
 	after: AttachmentRecord | null;
-	/**
-	 * The members' stored points moved in the same step: Attach by each member's own
-	 * correction, Detach by the group's, so nothing shown moves. Per member: the move and its first point before it.
-	 */
 	settle?: { strokeIds: string[]; dx: number[]; dy: number[]; from: Array<{ x: number; y: number }> };
 }
 
@@ -80,10 +63,55 @@ export function isOpaqueAttachment(a: AttachmentData): a is OpaqueAttachment {
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 const offset = (n: unknown): n is number => finite(n) && Number.isInteger(n) && n >= 0;
 
-/**
- * One sidecar entry, read. `null` when it has no usable id (the caller drops and counts it). A `v` other than 1 is kept
- * opaque. A v1 entry with a wrong field is dropped: this build wrote it, so a bad field is damage, not a newer format.
- */
+export interface CardAttachment {
+	v: 2;
+	id: string;
+	strokeIds: string[];
+	target: { kind: "card"; card: string };
+	ref: { x: number; y: number };
+	shown?: { dx: number; dy: number };
+	rest?: Record<string, unknown>;
+}
+
+const KNOWN_CARD_ATTACHMENT = new Set(["v", "id", "strokeIds", "target", "ref", "shown"]);
+
+const only = (o: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(o).every((k) => keys.includes(k));
+
+export function readCardAttachment(a: AttachmentData): CardAttachment | null {
+	if (!isOpaqueAttachment(a) || a.raw.v !== 2) return null;
+	const raw = a.raw;
+	const t = raw.target as Record<string, unknown> | null, ref = raw.ref as Record<string, unknown> | null;
+	if (!t || typeof t !== "object" || t.kind !== "card" || typeof t.card !== "string" || t.card === "" || !only(t, ["kind", "card"])) return null;
+	if (!Array.isArray(raw.strokeIds) || !raw.strokeIds.every((s) => typeof s === "string")) return null;
+	if (!ref || typeof ref !== "object" || !finite(ref.x) || !finite(ref.y) || !only(ref, ["x", "y"])) return null;
+	const shown = raw.shown as Record<string, unknown> | null | undefined;
+	if (shown !== undefined && (!shown || typeof shown !== "object" || !finite(shown.dx) || !finite(shown.dy) || !only(shown, ["dx", "dy"]))) return null;
+	const rest: Record<string, unknown> = {};
+	for (const k of Object.keys(raw)) if (!KNOWN_CARD_ATTACHMENT.has(k)) rest[k] = raw[k];
+	return {
+		v: 2,
+		id: a.id,
+		strokeIds: [...new Set(raw.strokeIds)],
+		target: { kind: "card", card: t.card },
+		ref: { x: ref.x, y: ref.y },
+		...(shown && (shown.dx !== 0 || shown.dy !== 0) ? { shown: { dx: shown.dx as number, dy: shown.dy as number } } : {}),
+		...(Object.keys(rest).length > 0 ? { rest } : {}),
+	};
+}
+
+export function cardAttachmentData(c: CardAttachment): OpaqueAttachment {
+	const raw: Record<string, unknown> = {
+		v: 2,
+		id: c.id,
+		strokeIds: [...c.strokeIds],
+		target: { kind: "card", card: c.target.card },
+		ref: { x: c.ref.x, y: c.ref.y },
+		...(c.shown ? { shown: { dx: c.shown.dx, dy: c.shown.dy } } : {}),
+	};
+	for (const [k, v] of Object.entries(c.rest ?? {})) if (!KNOWN_CARD_ATTACHMENT.has(k)) raw[k] = v;
+	return { opaque: true, id: c.id, raw };
+}
+
 export function readAttachment(raw: Record<string, unknown>, safeId: (id: unknown) => id is string): AttachmentData | null {
 	if (!safeId(raw.id)) return null;
 	const id = raw.id;
@@ -97,7 +125,6 @@ export function readAttachment(raw: Record<string, unknown>, safeId: (id: unknow
 	if (!ref || !finite(ref.x) || !finite(ref.y)) return null;
 	if (!layout || !finite(layout.width) || !finite(layout.font)) return null;
 	if (!probe || typeof probe.id !== "string" || !finite(probe.x) || !finite(probe.y)) return null;
-	// The kept correction is optional: a page without it, or with one this build cannot use, reads as no correction.
 	const shown = raw.shown as Record<string, unknown> | null | undefined;
 	const kept = shown && typeof shown === "object" && finite(shown.dx) && finite(shown.dy) && (shown.dx !== 0 || shown.dy !== 0);
 	return {
@@ -109,17 +136,26 @@ export function readAttachment(raw: Record<string, unknown>, safeId: (id: unknow
 		layout: { width: layout.width, font: layout.font },
 		probe: { id: probe.id, x: probe.x, y: probe.y },
 		...(kept ? { shown: { dx: shown.dx as number, dy: shown.dy as number } } : {}),
+		...(raw[NOTE_LINK] === 1 ? { [NOTE_LINK]: 1 as const } : {}),
 	};
 }
 
-/**
- * The load rule for members: ids of strokes the page no longer holds leave the group, and a group left with none is
- * dropped (an erase leaves an empty group in the session; it goes at the next load). Opaque records are untouched.
- */
+export function unknownAttachmentKeys(raw: Record<string, unknown>): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(raw)) if (!KNOWN_ATTACHMENT.has(k) && !(k === NOTE_LINK && v === 1)) out[k] = v;
+	return out;
+}
+
 export function liveAttachments(list: AttachmentData[], strokeIds: ReadonlySet<string>): AttachmentData[] {
 	const out: AttachmentData[] = [];
 	for (const a of list) {
-		if (isOpaqueAttachment(a)) { out.push(a); continue; }
+		if (isOpaqueAttachment(a)) {
+			const ride = tie(a);
+			if (!ride || !isRide(ride)) { out.push(a); continue; }
+			const live = ride.strokeIds.filter(id => strokeIds.has(id));
+			if (live.length) out.push(live.length === ride.strokeIds.length ? a : packed({ ...ride, strokeIds: live }));
+			continue;
+		}
 		const strokes = a.strokeIds.filter((id) => strokeIds.has(id));
 		if (strokes.length === 0) continue;
 		out.push(strokes.length === a.strokeIds.length ? a : { ...a, strokeIds: strokes });
@@ -129,7 +165,6 @@ export function liveAttachments(list: AttachmentData[], strokeIds: ReadonlySet<s
 
 export const normalizeText = (text: string): string => text.replace(/\s+/g, " ");
 
-/** The target for `[from, to)` of `doc`, text and context read from the document. */
 export function targetAt(doc: string, from: number, to: number, kind: AttachmentTarget["kind"]): AttachmentTarget {
 	return {
 		kind,
@@ -141,7 +176,6 @@ export function targetAt(doc: string, from: number, to: number, kind: Attachment
 	};
 }
 
-/** One word's place as laid out: its world left and right on its visual row, and that row's top and bottom. */
 export interface WordPlace {
 	left: number;
 	right: number;
@@ -149,28 +183,20 @@ export interface WordPlace {
 	bottom: number;
 }
 
-/** The words of `[from, to)` of `doc`, each a run of non-space characters, in order. */
 export function wordsIn(doc: string, from: number, to: number): { from: number; to: number }[] {
 	const out: { from: number; to: number }[] = [];
 	for (const m of doc.slice(from, to).matchAll(/\S+/g)) out.push({ from: from + m.index, to: from + m.index + m[0].length });
 	return out;
 }
 
-/**
- * The words a box over one visual row takes, or null for the paragraph. A word's place is its letters' rect, which is
- * shorter than the row it sits on, so its row is a band: L is the larger of `lineHeight` (the editor's line pitch, in the
- * places' units) and the letters' height, and the band runs L/2 above and below the letters' centre. The box is on a row
- * when its centre is in that band or up to L/4 below it (an underline under the descenders); in two bands, the upper row
- * wins. A word of that row belongs when its horizontal middle lies inside the box, so a wide circle that clips a
- * neighbour's letter does not take the neighbour. Null when the box is taller than 1.5 L or no word's middle is inside
- * it. `placeOf` reads one word's place (null when it cannot); words come in document order, so the walk stops at the
- * first word whose band starts below the centre. The range runs from the first taken word's start to the last one's end.
- */
+const DRAWN_REACH = 1.25;
+
 export function wordRangeUnder(
 	words: readonly { from: number; to: number }[],
 	box: { x: number; y: number; width: number; height: number },
 	placeOf: (w: { from: number; to: number }) => WordPlace | null,
 	lineHeight = 0,
+	drawn = false,
 ): { from: number; to: number } | null {
 	const cy = box.y + box.height / 2, right = box.x + box.width;
 	let from = -1, to = -1, row: { c: number; l: number } | null = null;
@@ -179,12 +205,11 @@ export function wordRangeUnder(
 		if (!p) continue;
 		const c = (p.top + p.bottom) / 2, l = Math.max(Number.isFinite(lineHeight) ? lineHeight : 0, p.bottom - p.top);
 		if (row) {
-			// Past the chosen row: a word whose letters' centre is half a row or more below it is on a later row.
 			if (Math.abs(c - row.c) >= row.l / 2) break;
 		} else {
 			if (c - l / 2 > cy) break;
-			if (cy > c + l / 2 + l / 4) continue;
-			if (box.height > 1.5 * l) return null;
+			if (cy > c + l / 2 + (drawn && box.height > l ? 0 : l / 4)) continue;
+			if (drawn ? box.height / 2 + Math.abs(cy - c) > DRAWN_REACH * l : box.height > 1.5 * l) return null;
 			row = { c, l };
 		}
 		const mid = (p.left + p.right) / 2;
@@ -195,15 +220,6 @@ export function wordRangeUnder(
 	return from < 0 ? null : { from, to };
 }
 
-/**
- * A local edit, mapped. An insertion exactly at `from` or exactly at `to` stays outside the target, one inside
- * grows it. Text and context are kept as stored: they are refreshed from the document at the next save (refreshTarget),
- * and a target the edit collapsed keeps its old text so an undo or a paste elsewhere can find it again.
- *
- * A change that replaces the target's whole text collapses it, the same as a delete: a list item moved up or down is
- * swapped with its neighbour by two replaces, and mapping the replaced range alone would hand the target the
- * neighbour's words in the same place.
- */
 export function mapTarget(target: AttachmentTarget, changes: ChangeDesc, swaps?: LinkSwaps): AttachmentTarget {
 	if (target.to > target.from) {
 		let replaced = false;
@@ -211,7 +227,6 @@ export function mapTarget(target: AttachmentTarget, changes: ChangeDesc, swaps?:
 			if (fromA <= target.from && toA >= target.to) replaced = true;
 		});
 		if (replaced) {
-			// A picture's link replaced whole by a link to the same file (a resize): the target is the new link.
 			const s = swaps?.find((w) => w.fromA === target.from && w.toA === target.to);
 			if (s) return { ...target, from: s.fromB, to: s.toB };
 			const at = changes.mapPos(target.from, 1);
@@ -222,7 +237,6 @@ export function mapTarget(target: AttachmentTarget, changes: ChangeDesc, swaps?:
 	return from === target.from && to === target.to ? target : { ...target, from, to };
 }
 
-/** A picture link replaced whole by a link to the same file: the old link's range and the new one's. */
 export interface LinkSwap {
 	fromA: number;
 	toA: number;
@@ -232,18 +246,10 @@ export interface LinkSwap {
 
 export type LinkSwaps = readonly LinkSwap[];
 
-/** The extensions Obsidian embeds as a picture (its own list, 1.15), compared in lower case as Obsidian does. */
 const PICTURE_EXTENSIONS = new Set(["bmp", "png", "jpg", "jpeg", "gif", "svg", "webp", "avif"]);
 
-/** The longest changed text read for a swap: a resize rewrites one link, so a long paste costs nothing. */
 const SWAP_MAX = 1024;
 
-/**
- * The file a picture link shows, or null when `text` is not exactly one picture link. Wiki form `![[path]]` or
- * `![[path|...]]`: the path before the first `|`. Markdown form `![alt](path)`, `![alt](<path>)`, with any alt and an
- * optional title: the link destination. Each answer is prefixed by its form, so only links of the same form compare
- * equal. The path's extension, in lower case, must be one Obsidian embeds as a picture.
- */
 export function pictureLinkFile(text: string): string | null {
 	let form: string, path: string;
 	const wiki = /^!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(text);
@@ -259,12 +265,6 @@ export function pictureLinkFile(text: string): string | null {
 	return `${form}:${path}`;
 }
 
-/**
- * The change's picture links replaced whole by a link to the same file (a resize: the size added, changed or removed),
- * or null for none. Read only when the change holds one changed range alone, replacing text with text, of at most
- * SWAP_MAX characters each side: a resize, its undo and its redo are each one replace; a line move is two, and two
- * lines holding the same picture swapped by it collapse as any other whole replace does.
- */
 export function sameFileLinkSwaps(changes: ChangeDesc, before: { sliceString(from: number, to: number): string }, after: { sliceString(from: number, to: number): string }): LinkSwaps | null {
 	const ranges: LinkSwap[] = [];
 	changes.iterChangedRanges((fromA, toA, fromB, toB) => { ranges.push({ fromA, toA, fromB, toB }); });
@@ -278,13 +278,22 @@ export function sameFileLinkSwaps(changes: ChangeDesc, before: { sliceString(fro
 	return out.length > 0 ? out : null;
 }
 
-/** Every v1 record's target mapped through one change; a record whose target did not move is returned as it was. */
-export function mapAttachments(list: AttachmentData[], changes: ChangeDesc, swaps?: LinkSwaps): AttachmentData[] {
+import { isRide, tie, packed, pinsOf, textTie } from "../images/NoteImageFollow";
+
+export function mapAttachments(list: AttachmentData[], changes: ChangeDesc, swaps?: LinkSwaps, keep?: ReadonlySet<string>): AttachmentData[] {
 	if (changes.empty) return list;
 	let out: AttachmentData[] | null = null;
 	for (let i = 0; i < list.length; i++) {
 		const a = list[i]!;
-		if (isOpaqueAttachment(a)) continue;
+		if (keep?.has(a.id)) continue;
+		if (isOpaqueAttachment(a)) {
+			const pin = tie(a);
+			if (pin && !isRide(pin) && pin.target.to <= changes.length) {
+				const target = mapTarget(pin.target, changes, swaps);
+				if (target !== pin.target) (out ??= list.slice())[i] = packed({ ...pin, target });
+			}
+			continue;
+		}
 		const target = mapTarget(a.target, changes, swaps);
 		if (target === a.target) continue;
 		(out ??= list.slice())[i] = { ...a, target };
@@ -292,26 +301,17 @@ export function mapAttachments(list: AttachmentData[], changes: ChangeDesc, swap
 	return out ?? list;
 }
 
-/** The stored text and context brought up to the document, for a resolved target at save. */
 export function refreshTarget(target: AttachmentTarget, doc: string): AttachmentTarget {
 	const next = targetAt(doc, target.from, target.to, target.kind);
 	return next.text === target.text && next.before === target.before && next.after === target.after ? target : next;
 }
 
-/**
- * Where the target is in `doc` now, or null: "Needs reattachment". First the stored
- * offsets, with the same text and context there; else the one place in the document holding the text with that context.
- * No match, or more than one: null. No partial or fuzzy match. An empty target never resolves; a collapsed one (from
- * equal to to) skips the stored offsets and is found by the search only.
- */
-/** A document with its whitespace runs collapsed to one space, and each collapsed character's offsets in the original. */
 export interface FlatText {
 	flat: string;
 	starts: number[];
 	ends: number[];
 }
 
-/** The collapsed document a target search reads: built once per document and shared by every target searched in it. */
 export function flatText(doc: string): FlatText {
 	const starts: number[] = [], ends: number[] = [];
 	let flat = "";
@@ -323,10 +323,6 @@ export function flatText(doc: string): FlatText {
 	return { flat, starts, ends };
 }
 
-/**
- * `flat`: the collapsed document, asked for only when the stored offsets miss; resolveAttachments hands one build to every
- * group, so a note with many stale groups builds it once.
- */
 export function resolveTarget(target: AttachmentTarget, doc: string, flat: () => FlatText = () => flatText(doc)): AttachmentTarget | null {
 	const text = normalizeText(target.text), before = normalizeText(target.before), after = normalizeText(target.after);
 	const core = text.trim();
@@ -335,23 +331,24 @@ export function resolveTarget(target: AttachmentTarget, doc: string, flat: () =>
 		const at = targetAt(doc, target.from, target.to, target.kind);
 		if (at.text === text && at.before === before && at.after === after) return target;
 	}
-	// Search the whitespace-collapsed document, keeping each collapsed character's offsets in the original.
 	const { flat: flatDoc, starts, ends } = flat();
-	// The context and the target are collapsed once, together: where a context's edge space meets the target's (a line's
-	// indent after the line break before it, trailing spaces before the next), the document holds one run, so one space.
-	// Stored text and context were each collapsed alone, so a target stored either way reads the same here.
 	const lead = text.startsWith(" "), trail = text.endsWith(" ");
-	const head = normalizeText(before + (lead ? " " : "")), needle = head + core + normalizeText((trail ? " " : "") + after);
+	const head = normalizeText(before + (lead ? " " : "")), tail = normalizeText((trail ? " " : "") + after), needle = head + core + tail;
 	let found = -1;
 	for (let i = flatDoc.indexOf(needle); i !== -1; i = flatDoc.indexOf(needle, i + 1)) {
 		if (found !== -1) return null;
 		found = i;
 	}
-	if (found === -1) return null;
-	const first = found + head.length, last = first + core.length - 1;
+	let first: number, last: number;
+	if (found !== -1) {
+		first = found + head.length;
+		last = first + core.length - 1;
+	} else {
+		const renamed = renamedPlace(head, core, tail, flatDoc, target.from);
+		if (!renamed) return null;
+		[first, last] = renamed;
+	}
 	let from = starts[first]!, to = ends[last]!;
-	// The target's edge whitespace is its part of the run it shares with the context: from the line break when the run
-	// holds one (a whole line starts after it and ends before it), else the whole run when the context has no space there.
 	if (lead) {
 		const s = starts[first - 1]!, e = ends[first - 1]!, br = doc.lastIndexOf("\n", e - 1);
 		from = br >= s ? br + 1 : before.endsWith(" ") ? e - 1 : s;
@@ -363,14 +360,12 @@ export function resolveTarget(target: AttachmentTarget, doc: string, flat: () =>
 	return { ...target, from, to };
 }
 
-/** Text a change inserted: its range in the new document (`[from, to)`, the change's fromB to toB) and the text. */
 export interface InsertedText {
 	from: number;
 	to: number;
 	text: string;
 }
 
-/** The one whole line of `doc` holding exactly a paragraph target's text, without its line break; null for none or more than one. */
 function wholeLineMatch(target: AttachmentTarget, doc: string): AttachmentTarget | null {
 	const want = normalizeText(target.text);
 	let found: AttachmentTarget | null = null;
@@ -385,14 +380,6 @@ function wholeLineMatch(target: AttachmentTarget, doc: string): AttachmentTarget
 	}
 }
 
-/**
- * A range target's one place on a line moved whole: an occurrence of its text on one line, the line whole inside one
- * inserted range and holding more than the text. Each side of the stored context matches in full, or, where it ran past
- * the word's line when stored, up to the line's edge (the break and the line's indent or trailing spaces read as one
- * space). Counted over the whole document: null for none or more than one, or when the one is not on an inserted line.
- * A place's line is read to its ends only once both sides match. With the word's old line given (kept from the cut), a
- * place counts only on a line equal to it either side of the word.
- */
 export function movedLineMatch(target: AttachmentTarget, doc: string, flat: FlatText, inserted: readonly InsertedText[], old?: CutLine): AttachmentTarget | null {
 	const text = normalizeText(target.text), before = normalizeText(target.before), after = normalizeText(target.after);
 	if (text === "" || text.trim() !== text) return null;
@@ -403,7 +390,6 @@ export function movedLineMatch(target: AttachmentTarget, doc: string, flat: Flat
 		const ls = doc.lastIndexOf("\n", from - 1) + 1, br = doc.indexOf("\n", to), le = br === -1 ? doc.length : br;
 		const left = normalizeText(doc.slice(ls, from)), right = normalizeText(doc.slice(to, le));
 		if ((left + right).trim() === "") continue;
-		// Part of the old line, or another line holding the word, is not the line moved.
 		if (old && (left.trimStart() !== old.left || right.trimEnd() !== old.right)) continue;
 		if (found) return null;
 		found = { ...target, from, to };
@@ -412,7 +398,6 @@ export function movedLineMatch(target: AttachmentTarget, doc: string, flat: Flat
 	return found && inserted.some((t) => t.from <= line.from && line.to <= t.to) ? found : null;
 }
 
-/** The stored side before `from` matches in full, or up to the line's start (or the note's) when it lies inside that side's reach. */
 function beforeMatches(doc: string, from: number, before: string): boolean {
 	const lo = Math.max(0, from - ATTACHMENT_CONTEXT), near = doc.slice(lo, from);
 	if (normalizeText(near) === before) return true;
@@ -422,7 +407,6 @@ function beforeMatches(doc: string, from: number, before: string): boolean {
 	return before.length > left.length && before.endsWith(edgeL);
 }
 
-/** The stored side after `to` matches in full, or up to the line's end (or the note's) when it lies inside that side's reach. */
 function afterMatches(doc: string, to: number, after: string): boolean {
 	const near = doc.slice(to, to + ATTACHMENT_CONTEXT);
 	if (normalizeText(near) === after) return true;
@@ -432,23 +416,134 @@ function afterMatches(doc: string, to: number, after: string): boolean {
 	return after.length > right.length && after.startsWith(edgeR);
 }
 
-/**
- * Targets an edit collapsed (their text deleted), looked for again when a change inserts text holding their words: the
- * undo of the delete, or the cut text pasted elsewhere. The one place holding the old text with its context, when it lies
- * whole inside a range the change inserted: the target takes it, so the group follows its words again in the session.
- * The same words left standing outside the change (a second week's copy of a rewritten line) are not taken: the target
- * stays collapsed. A paragraph target with no such place takes the one whole line holding exactly its text, on the same
- * range rule; a range target with its old line kept from the cut (`cutLine`) takes its one place on a line moved whole,
- * equal to that line (movedLineMatch), and one with none kept only the exact place. A place found these two ways for
- * targets of more than one source (text, before and after) is taken by none of them.
- * A change whose text holds no collapsed target's words costs no search.
- */
+const NO_FLAT_SEARCH: FlatText = { flat: "", starts: [], ends: [] };
+
+export function standsAt(target: AttachmentTarget, doc: { readonly length: number; sliceString(from: number, to: number): string }): boolean {
+	if (target.to <= target.from || target.to > doc.length) return false;
+	const lo = Math.max(0, target.from - ATTACHMENT_CONTEXT), near = { ...target, from: target.from - lo, to: target.to - lo };
+	return resolveTarget(near, doc.sliceString(lo, Math.min(doc.length, target.to + ATTACHMENT_CONTEXT)), () => NO_FLAT_SEARCH) === near;
+}
+
+const LINK_SOURCE = String.raw`\[\[[^\]]*\]\]|\[[^\]]*\]\([^)]*\)`;
+const LINK_TOKEN = new RegExp(LINK_SOURCE, "g"), HAS_LINK = new RegExp(LINK_SOURCE);
+export const LINK_OR_EMBED = new RegExp(`!?(?:${LINK_SOURCE})`, "g");
+
+let linkLookup: ((name: string) => unknown) | null = null;
+export const setLinkLookup = (lookup: ((name: string) => unknown) | null): void => { linkLookup = lookup; };
+
+function renamedPlace(head: string, core: string, tail: string, flat: string, from: number): [number, number] | null {
+	if (!HAS_LINK.test(core)) return null;
+	const parts: { source: string; link?: string }[] = [];
+	const add = (s: string) => {
+		let i = 0;
+		for (const m of s.matchAll(LINK_TOKEN)) {
+			if (m.index > i) parts.push({ source: escapeRegExp(s.slice(i, m.index)) });
+			parts.push({ source: `(?:${LINK_SOURCE})`, link: m[0] });
+			i = m.index + m[0].length;
+		}
+		if (i < s.length) parts.push({ source: escapeRegExp(s.slice(i)) });
+	};
+	const links = [head, core, tail].flatMap((s) => Array.from(s.matchAll(LINK_TOKEN), (m) => m[0]));
+	const left = from > ATTACHMENT_CONTEXT ? clippedEdge(head, links, true) : "";
+	const right = clippedEdge(tail, links, false);
+	add(head.slice(left.length));
+	const coreFirst = parts.length;
+	add(core);
+	const coreLast = parts.length - 1;
+	add(tail.slice(0, tail.length - right.length));
+	const re = new RegExp(parts.map((p) => `(${p.source})`).join(""), "dg");
+	const ending = new Map<number, string>(), starting = new Map<number, string>();
+	if (left || right) {
+		for (const m of flat.matchAll(LINK_TOKEN)) {
+			if (left) ending.set(m.index + m[0].length, m[0]);
+			if (right) starting.set(m.index, m[0]);
+		}
+	}
+	let hit: RegExpExecArray | null = null;
+	let literalEdges = false;
+	for (let m = re.exec(flat); m; m = re.exec(flat)) {
+		re.lastIndex = m.index + 1;
+		const end = m.index + m[0].length;
+		const before = flat.slice(Math.max(0, m.index - left.length), m.index) === left;
+		const after = flat.startsWith(right, end);
+		if ((!before && !ending.has(m.index)) || (!after && !starting.has(end))) continue;
+		if (hit) return null;
+		hit = m;
+		literalEdges = before && after;
+	}
+	if (!hit || !literalEdges) return null;
+	let was: string | null = null, now: string | null = null;
+	for (let k = 0; k < parts.length; k++) {
+		const stored = parts[k]!.link, here = hit[k + 1]!;
+		if (stored === undefined || stored === here) continue;
+		const a = linkParts(stored), b = linkParts(here);
+		if (a === null || b === null || (was ??= a.name) !== a.name || (now ??= b.name) !== b.name || !sameButName(a, b)) return null;
+	}
+	if (was === null || was === now) return null;
+	for (const m of flat.matchAll(LINK_TOKEN)) {
+		const name = bareName(linkParts(m[0])?.name ?? "");
+		if (name && name !== bareName(now!) && (endsIn(name, bareName(was)) || endsIn(bareName(was), name))) return null;
+	}
+	const old = bareName(was), own = bareName(now!);
+	if (linkLookup && (!linkLookup(own) || (linkLookup(old) && old.toLowerCase() !== own.toLowerCase()))) return null;
+	return [hit.indices![coreFirst + 1]![0], hit.indices![coreLast + 1]![1] - 1];
+}
+
+function clippedEdge(context: string, links: readonly string[], left: boolean): string {
+	let room = context.length;
+	for (const m of context.matchAll(LINK_TOKEN)) {
+		if (left) {
+			room = m.index;
+			break;
+		}
+		room = context.length - m.index - m[0].length;
+	}
+	for (let n = room; n > 1; n--) {
+		const fragment = left ? context.slice(0, n) : context.slice(-n);
+		if (links.some((link) => n < link.length && (left ? link.endsWith(fragment) : link.startsWith(fragment)))) return fragment;
+	}
+	return "";
+}
+
+function linkParts(link: string): { name: string; heading: string; shown: string | null; typed: boolean } | null {
+	const wiki = /^\[\[([^|#\]]*)(#[^|\]]*)?(?:\|([^\]]*))?\]\]$/.exec(link);
+	let raw: string, heading: string, shown: string | null;
+	if (wiki) [raw, heading, shown] = [wiki[1]!, wiki[2] ?? "", wiki[3] ?? null];
+	else {
+		const md = /^\[([^\]]*)\]\(([^)#\s<>]*)(#[^)]*)?\)$/.exec(link);
+		if (!md) return null;
+		try {
+			raw = decodeURIComponent(md[2]!);
+		} catch {
+			return null;
+		}
+		[heading, shown] = [md[3] ?? "", md[1]!];
+	}
+	const trimmed = raw.trim(), name = trimmed.replace(/\.md$/i, "");
+	return name === "" ? null : { name, heading, shown, typed: name !== trimmed };
+}
+
+const bareName = (name: string) => name.replace(/(?:\.md)?\s*\\$/i, "");
+const endsIn = (a: string, b: string) => `/${a}`.toLowerCase().endsWith(`/${b}`.toLowerCase()) && (a.length === b.length || !/^[a-z][a-z\d+.-]*:/i.test(a));
+
+function sameButName(a: { name: string; heading: string; shown: string | null }, b: { name: string; heading: string; shown: string | null }): boolean {
+	if (a.heading !== b.heading) return false;
+	if (a.shown === b.shown) return true;
+	const isName = (shown: string | null, name: string) => shown !== null && (shown.trim() === name || shown.trim() === name.slice(name.lastIndexOf("/") + 1));
+	return isName(a.shown, a.name) && isName(b.shown, b.name);
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+
 export function refindCollapsed(list: readonly AttachmentData[], inserted: readonly InsertedText[], doc: () => string, cutLine: (id: string) => CutLine | undefined = () => undefined): readonly AttachmentData[] {
 	let out: AttachmentData[] | null = null, text: string | null = null, built: FlatText | null = null;
-	const whole: { i: number; a: AttachmentRecord; found: AttachmentTarget }[] = [];
+	type TextGroup = NonNullable<ReturnType<typeof textTie>>;
+	const restored = (a: TextGroup, found: AttachmentTarget): AttachmentData =>
+		a.v === 3 ? packed({ ...a, target: { ...a.target, ...found } }) : { ...a, target: found };
+	const whole: { i: number; a: TextGroup; found: AttachmentTarget }[] = [];
 	for (let i = 0; i < list.length; i++) {
-		const a = list[i]!;
-		if (isOpaqueAttachment(a) || a.target.from !== a.target.to) continue;
+		const a = textTie(list[i]!);
+		if (!a || a.target.from !== a.target.to) continue;
 		const core = normalizeText(a.target.text).trim();
 		if (core === "" || !inserted.some((t) => normalizeText(t.text).includes(core))) continue;
 		const d = (text ??= doc());
@@ -456,37 +551,37 @@ export function refindCollapsed(list: readonly AttachmentData[], inserted: reado
 		const old = a.target.kind === "paragraph" ? undefined : cutLine(a.id);
 		const found = exact ?? (a.target.kind === "paragraph" ? wholeLineMatch(a.target, d) : old ? movedLineMatch(a.target, d, (built ??= flatText(d)), inserted, old) : null);
 		if (found && found.to > found.from && inserted.some((t) => t.from <= found.from && found.to <= t.to)) {
-			if (exact) (out ??= list.slice())[i] = { ...a, target: found };
+			if (exact) (out ??= list.slice())[i] = restored(a, found);
 			else whole.push({ i, a, found });
 		}
 	}
 	for (const w of whole) {
 		const sources = new Set(whole.filter((v) => v.found.from === w.found.from).map((v) => sourceKey(v.a.target)));
-		if (sources.size === 1) (out ??= list.slice())[w.i] = { ...w.a, target: w.found };
+		if (sources.size === 1) (out ??= list.slice())[w.i] = restored(w.a, w.found);
 	}
 	return out ?? list;
 }
 
-/** Groups attached to one paragraph share text, before and after. */
 function sourceKey(t: AttachmentTarget): string {
 	return JSON.stringify([t.text, t.before, t.after]);
 }
 
-/** A cut word's old line either side of it: whitespace runs as one space, the line's indent and trailing spaces left out. */
 export interface CutLine {
 	left: string;
 	right: string;
 }
 
-/** Each note's kept cut lines by group id: this session only, never saved. */
 const cutLines = new Map<string, Map<string, CutLine>>();
 
-/** Each range target collapsed in `next` but not in `prior` keeps its old line from `old`, while its old offsets hold its text. */
 export function keepCutLines(path: string, prior: readonly AttachmentData[], next: readonly AttachmentData[], old: { length: number; lineAt(pos: number): { from: number; text: string } }): void {
 	let was: Map<string, AttachmentTarget> | null = null;
-	for (const a of next) {
-		if (isOpaqueAttachment(a) || a.target.kind !== "range" || a.target.from !== a.target.to) continue;
-		was ??= new Map(prior.flatMap((p) => (isOpaqueAttachment(p) ? [] : [[p.id, p.target] as const])));
+	for (const entry of next) {
+		const a = textTie(entry);
+		if (!a || a.target.kind !== "range" || a.target.from !== a.target.to) continue;
+		was ??= new Map(prior.flatMap(entry => {
+			const p = textTie(entry);
+			return p ? [[p.id, p.target] as const] : [];
+		}));
 		const t = was.get(a.id);
 		if (!t || t.from === t.to) continue;
 		const line = t.to <= old.length ? old.lineAt(t.from) : null;
@@ -500,33 +595,28 @@ export function keepCutLines(path: string, prior: readonly AttachmentData[], nex
 	}
 }
 
-/** A note's kept lines dropped for groups no longer collapsed: found again, or gone. */
 export function dropCutLines(path: string, list: readonly AttachmentData[]): void {
 	const kept = cutLines.get(path);
 	if (!kept) return;
-	const collapsed = new Set(list.flatMap((a) => (!isOpaqueAttachment(a) && a.target.from === a.target.to ? [a.id] : [])));
+	const collapsed = new Set(list.flatMap(entry => {
+		const a = textTie(entry);
+		return a && a.target.from === a.target.to ? [a.id] : [];
+	}));
 	for (const id of kept.keys()) if (!collapsed.has(id)) kept.delete(id);
 	if (kept.size === 0) cutLines.delete(path);
 }
 
-/** A note's kept cut line for a group, or undefined for none. */
 export function cutLineOf(path: string): (id: string) => CutLine | undefined {
 	return (id) => cutLines.get(path)?.get(id);
 }
 
-/** One cell of a markdown table as its source holds it: its shown row (0 the header), its column, its text trimmed. */
 export interface TableCell {
 	row: number;
 	col: number;
-	/** Document offsets of the cell's text, `[from, to)`, its edge spaces left out; from equal to to for an empty cell. */
 	from: number;
 	to: number;
 }
 
-/**
- * A markdown table's source read as GFM reads it: the header's cell count is the table's; a body row's cells past it are
- * not drawn (left out here) and the ones it lacks are drawn empty (absent here). The separator row is no shown row.
- */
 export interface TableRows {
 	from: number;
 	to: number;
@@ -536,7 +626,6 @@ export interface TableRows {
 
 const SEPARATOR_CELL = /^:?-+:?$/;
 
-/** One row's cells, `[from, to)` of each cell's text in `src` plus `base`: unescaped pipes split; outer pipes optional. */
 function rowCells(src: string, from: number, to: number, base: number): { from: number; to: number }[] {
 	let a = from, b = to;
 	while (a < b && /\s/.test(src[a]!)) a++;
@@ -556,10 +645,6 @@ function rowCells(src: string, from: number, to: number, base: number): { from: 
 	return out;
 }
 
-/**
- * `src` (the table's lines, from `base` in the document) as a table: a header row, a separator row of as many cells,
- * then body rows. Null when the second line is no separator for the first.
- */
 export function tableRows(src: string, base: number): TableRows | null {
 	const lines: { from: number; to: number }[] = [];
 	for (let at = 0; ; ) {
@@ -580,19 +665,9 @@ export function tableRows(src: string, base: number): TableRows | null {
 	return { from: base, to: base + src.length, ncol, rows };
 }
 
-/**
- * A code fence's line: its ``` or ~~~ after any indent (a fence in a nested list item sits four or more spaces in) and
- * after any list markers (a fence opened on the item's own line, "- ```"). An indented code block's line holding a fence
- * is taken as one too: the table after it reads as none, drawn as before tables were read.
- */
 const FENCE = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*(```|~~~)/;
-/** A line a table runs over in the source: not blank, holding a pipe, not in a quote. */
 const tableLine = (l: string) => l.trim() !== "" && l.includes("|") && !/^\s*>/.test(l);
 
-/**
- * The table of `doc` whose lines hold `pos`, read from the text: the run of lines around it that hold a pipe, from the
- * header whose next line is its separator. Null outside a code fence's text, a quote, or any such run.
- */
 export function tableAround(doc: string, pos: number): TableRows | null {
 	const lineAt = (p: number) => {
 		const from = doc.lastIndexOf("\n", p - 1) + 1, nl = doc.indexOf("\n", p);
@@ -613,11 +688,9 @@ export function tableAround(doc: string, pos: number): TableRows | null {
 		runLines.push(down);
 		l = down;
 	}
-	// A code fence opened above the run and not closed: its text, not a table.
 	let fences = 0;
 	for (const m of doc.slice(0, runLines[0]!.from).split("\n")) if (FENCE.test(m)) fences++;
 	if (fences % 2 === 1) return null;
-	// The first line of the run followed by its separator is the header: the lines above it are no table.
 	for (let h = 0; h + 1 < runLines.length; h++) {
 		const a = runLines[h]!.from, t = tableRows(doc.slice(a, runLines[runLines.length - 1]!.to), a);
 		if (t) return a <= here.from ? t : null;
@@ -625,13 +698,11 @@ export function tableAround(doc: string, pos: number): TableRows | null {
 	return null;
 }
 
-/** The cell of `t` whose text holds `[from, to)` whole, or null (a pipe, padding, more than one cell). */
 export function tableCellIn(t: TableRows, from: number, to: number): TableCell | null {
 	for (const row of t.rows) for (const c of row) if (c.to > c.from && from >= c.from && to <= c.to) return c;
 	return null;
 }
 
-/** A cell's words: runs of non-space characters, a `<br>` splitting them and never a word itself. Document offsets. */
 export function cellWords(doc: string, cell: { from: number; to: number }): { from: number; to: number }[] {
 	const out: { from: number; to: number }[] = [];
 	for (const m of doc.slice(cell.from, cell.to).matchAll(/\S+/g)) {
@@ -646,25 +717,12 @@ export function cellWords(doc: string, cell: { from: number; to: number }): { fr
 	return out;
 }
 
-/**
- * The document position of the first character at or after `pos` in `cell` that a table draws, as the source alone
- * tells: not hidden (hiddenInCell) and not a mark that opens or closes a pair (marksInCell). A lone mark ("~10", "=5",
- * "_id", an unclosed backtick) is drawn, and so is an escaped one (`\*` draws the `*`). The cell's end when none is.
- * Live Preview reads a position inside a cell at the first drawn character from it (cellCharBox).
- */
 export function drawnFrom(doc: string, cell: { from: number; to: number }, pos: number): number {
 	const src = doc.slice(cell.from, cell.to), hidden = hiddenInCell(src), marks = marksInCell(src, hidden);
 	for (let i = Math.max(0, pos - cell.from); i < src.length; i++) if (!hidden[i] && !marks[i]) return cell.from + i;
 	return cell.to;
 }
 
-/**
- * The mark characters of a cell's source that its drawing shows as formatting, not as text, as the source alone
- * tells: a code span's backtick runs (a run closed by the next run of the same length; nothing inside the span is a
- * mark), `~~` and `==` pairs, and `*` and `_` runs paired as emphasis (one that opens has a non-space after it, one that
- * closes a non-space before it, and an `_` does not open or close inside a word). A mark that pairs with none is drawn.
- * Hidden and escaped characters are never marks. 1 for each mark character.
- */
 function marksInCell(src: string, hidden: Uint8Array): Uint8Array {
 	const out = new Uint8Array(src.length), code = new Uint8Array(src.length);
 	const plain = (i: number) => !hidden[i] && !(i > 0 && src[i - 1] === "\\" && hidden[i - 1] === 1);
@@ -718,34 +776,17 @@ function marksInCell(src: string, hidden: Uint8Array): Uint8Array {
 	return out;
 }
 
-/**
- * Where a cell target made now starts: the cell's first drawn character (drawnFrom), so every reader reads its
- * reference point at the target's own first character and Source mode and Live Preview land on the same letter. The
- * cell's start when it draws no character.
- */
 export function cellStart(doc: string, cell: { from: number; to: number }): number {
 	const f = drawnFrom(doc, cell, cell.from);
 	return f < cell.to ? f : cell.from;
 }
 
-/**
- * Whether a target inside `cell` starting at `from` was made before cell targets started at a drawn character (1.5.1's
- * Source Attach on a word with markup: "**beta**", "[gamma](g.md)"): its first character is not drawn. Such a target is
- * read as 1.5.1 read it, in every mode and view, so its saved ink does not move.
- */
 export function startsUndrawn(doc: string, cell: { from: number; to: number }, from: number): boolean {
 	return drawnFrom(doc, cell, from) !== from;
 }
 
-/** An HTML entity (a name, a decimal or a hex number, then `;`); hiddenInCell skips one with `\` right before it. */
 const ENTITY = /&(?:[A-Za-z][A-Za-z0-9]*|#\d+|#[xX][0-9a-fA-F]+);/g;
 
-/**
- * The characters of a cell's source that its drawing never shows as text, as the source alone tells: an HTML tag (a
- * `<br>` among them), a link's brackets, address and title, a wikilink's brackets and the target its alias covers (an
- * embed's size), an entity's name after its `&` (the `&` stands for the one character drawn), a `%%` comment whole, and
- * the backslash of an escape other than an escaped pipe. 1 for each of them.
- */
 export function hiddenInCell(src: string): Uint8Array {
 	const out = new Uint8Array(src.length);
 	const mark = (a: number, b: number) => out.fill(1, a, b);
@@ -773,10 +814,6 @@ export function hiddenInCell(src: string): Uint8Array {
 	return out;
 }
 
-/**
- * The drawn characters matched in order to the source characters not `hidden`, an escaped pipe's two to the one pipe
- * drawn. `exact`: null unless those source characters are the drawn text, character for character.
- */
 function alignInOrder(src: string, shown: string, hidden: Uint8Array, exact: boolean): Int32Array | null {
 	const out = new Int32Array(src.length).fill(-1);
 	let j = 0;
@@ -795,22 +832,9 @@ function alignInOrder(src: string, shown: string, hidden: Uint8Array, exact: boo
 	return exact && j !== shown.length ? null : out;
 }
 
-/** Above this many (source, drawn) pairs a cell is matched in order, not aligned: a byte of choices per pair. */
 const ALIGN_PAIRS = 1 << 21;
-/** The last cell aligned: the editor asks twice per cell (its resting text and the one shown), most often the same. */
 let lastAlign: { src: string; shown: string; out: Int32Array } | null = null;
 
-/**
- * Each character of a cell's source `src` matched, in order, to the cell's drawn text `shown`: its index there, or -1 for
- * a character the drawing does not show (markup, a link's address). An escaped pipe's two characters both match the one
- * pipe drawn. A word is placed one to one only when every character of it matches. The array is shared with the next
- * call on the same text: read it, never write it.
- *
- * A character the source marks as markup (hiddenInCell) takes a drawn character only where no other one can. When the
- * rest of the source is the drawn text, that is the map. Otherwise the match draws every drawn character it can, then
- * takes the fewest markup characters, then leaves its unmatched characters in the fewest runs; of equal matches, the
- * earlier source character. A cell of more than ALIGN_PAIRS pairs is matched in order on the characters not marked.
- */
 export function alignShown(src: string, shown: string): Int32Array {
 	if (lastAlign && lastAlign.src === src && lastAlign.shown === shown) return lastAlign.out;
 	const out = alignCell(src, shown);
@@ -828,9 +852,6 @@ function alignCell(src: string, shown: string): Int32Array {
 	const exact = alignInOrder(src, shown, hidden, true);
 	if (exact) return exact;
 	if ((n + 1) * (m + 1) > ALIGN_PAIRS) return alignInOrder(src, shown, hidden, false)!;
-	// Cost to the end from (i, j), by the last step taken (0 a match, 1 a source character skipped, 2 a drawn one): a
-	// drawn character left unmatched costs more than every markup match can, a markup match more than every run can, and
-	// each run of skips opens at 1.
 	const R = n + m + 2, P = R, W = P * (n + 1) + R, w = m + 1;
 	const choice = new Uint8Array((n + 1) * w);
 	let next2 = [new Float64Array(w), new Float64Array(w), new Float64Array(w)];
@@ -868,13 +889,6 @@ function alignCell(src: string, shown: string): Int32Array {
 	return out;
 }
 
-/**
- * Entries of `ok` paired with entries of `nk` by key (into `out` and `taken`), the rest left to the place rules. First
- * the entries the edit left in place from the start, then from the end (the start first: a row copied below its twin
- * leaves the ink on the upper one, where it was drawn). Then a key the rest of `ok` and `nk` hold as many times, in
- * order, so an entry moved keeps its text and equal entries keep their order. A key the edit added to or took from is
- * not paired here: in order, one entry's ink could be read on its twin.
- */
 function pairSameKeys(ok: readonly string[], nk: readonly string[], out: number[], taken: boolean[]): void {
 	const pair = (i: number, j: number) => { out[i] = j; taken[j] = true; };
 	let p = 0, s = 0;
@@ -890,12 +904,6 @@ function pairSameKeys(ok: readonly string[], nk: readonly string[], out: number[
 	}
 }
 
-/**
- * Each of `ok` paired with one of `nk` (-1: none): by key (pairSameKeys); then each run of entries left between two
- * paired ones, by its place in the run, when the run between their pairs in `nk` holds as many entries not paired
- * (entries edited in place). Any other entry stays -1: entries neither their text nor their place tells apart are never
- * guessed between.
- */
 function pairByKey(ok: readonly string[], nk: readonly string[]): number[] {
 	const out = new Array<number>(ok.length).fill(-1), taken = new Array<boolean>(nk.length).fill(false);
 	pairSameKeys(ok, nk, out, taken);
@@ -911,12 +919,6 @@ function pairByKey(ok: readonly string[], nk: readonly string[]): number[] {
 	return out;
 }
 
-/**
- * Where the cell `oc` of the table `ot` (in `oldDoc`) is in `nt` (in `newDoc`), by the table's own shape: columns by
- * their whole column's text (by header when the row count changed), at any column count, so a column moved keeps its
- * words; a column edited in place by its place between columns matched. Rows by their text in the columns kept; an
- * edited row by the one row in its place between rows matched. Null when its column or its row is gone.
- */
 function cellMoved(oldDoc: string, ot: TableRows, oc: TableCell, newDoc: string, nt: TableRows): TableCell | null {
 	const cellText = (doc: string, t: TableRows, r: number, c: number) => { const x = t.rows[r]?.[c]; return x ? doc.slice(x.from, x.to) : ""; };
 	const same = ot.rows.length === nt.rows.length;
@@ -928,9 +930,7 @@ function cellMoved(oldDoc: string, ot: TableRows, oc: TableCell, newDoc: string,
 	const okeys = ot.rows.map((_, r) => kept.map(([c]) => cellText(oldDoc, ot, r, c)).join("\u0000"));
 	const nkeys = nt.rows.map((_, r) => kept.map(([, j]) => cellText(newDoc, nt, r, j)).join("\u0000"));
 	const rows = new Array<number>(ot.rows.length).fill(-1), taken = new Array<boolean>(nt.rows.length).fill(false);
-	// Rows by their text (pairSameKeys): a row moved or sorted keeps its words; two equal rows are never swapped.
 	pairSameKeys(okeys, nkeys, rows, taken);
-	// An edited row: alone in its gap between matched rows, on both sides.
 	if (rows[oc.row]! < 0) {
 		let lo = oc.row - 1, hi = oc.row + 1;
 		while (lo >= 0 && rows[lo]! < 0) lo--;
@@ -945,20 +945,6 @@ function cellMoved(oldDoc: string, ot: TableRows, oc: TableCell, newDoc: string,
 	return cell && cell.to > cell.from ? cell : null;
 }
 
-/**
- * Targets inside one table cell that a change collapsed (it replaced their whole text: the app writes every table edit
- * as one replace of the whole table, and a typed character as a replace of its cell), found again in the table after it:
- * the same word in the same cell, by the table's shape (cellMoved), shifted by an edit beside it in the cell (text typed
- * in front of it, as the app writes it: the cell's whole span replaced). A word the edit reached, or one the edit leaves
- * at two places it cannot tell apart: its cell's text. A target that was its cell's whole text: the cell's new text
- * (from its first drawn character, cellStart; a target made before that, from the cell's start). Its cell or row gone: left
- * collapsed (needs reattachment, as today). Targets that were not inside one cell (a whole table, a pipe) are left as
- * the change left them. `before` is the list the change was mapped from.
- *
- * Also a cell target made now that the change left standing but reached at an edge (text typed at its first or last
- * character, which mapping leaves outside it, mapTarget): it stays its cell's text, the new cell's first drawn character
- * to its end. A word, and a target made before cell targets started at a drawn character (1.5.1's), keep the mapping.
- */
 export function refindInTables(before: readonly AttachmentData[], mapped: readonly AttachmentData[], oldDoc: () => string, newDoc: () => string, changes: ChangeDesc): readonly AttachmentData[] {
 	let out: AttachmentData[] | null = null, od: string | null = null, nd: string | null = null;
 	const prev = new Map<string, AttachmentRecord>();
@@ -976,17 +962,10 @@ export function refindInTables(before: readonly AttachmentData[], mapped: readon
 		const nc = nt && cellMoved(o, ot, oc, n, nt);
 		if (!nc) continue;
 		const was = o.slice(oc.from, oc.to), now = n.slice(nc.from, nc.to), s0 = b.from - oc.from, s1 = b.to - oc.from;
-		// A cell target made now (from its cell's first drawn character) takes the new cell's from its first drawn one; one
-		// made before (from the cell's start, its first character not drawn) keeps the cell's start, read as before.
 		const old = startsUndrawn(o, oc, b.from), whole = s1 === was.length && (s0 === 0 || b.from === cellStart(o, oc));
-		// Left standing: only a cell target made now (its cell's first drawn character to its end, a text no word target
-		// has: CELL_TEXT) is taken. A one-word cell's target is its word's twin and keeps the mapping, as before.
 		if (standing && (old || !whole || !CELL_TEXT.test(was.slice(s0)))) continue;
 		let from = old ? nc.from : cellStart(n, nc), to = nc.to;
 		if (!whole) {
-			// The edit after the word: the cell's text up to the word's end kept. The edit before it: the text from the word's
-			// start kept. Each is read on its own side, so a letter the typed text shares with the word ("big " in front of
-			// "beta") does not make the word look reached. Both, at two places: the word cannot be placed one to one, its cell.
 			let p = 0, s = 0;
 			while (p < was.length && p < now.length && was[p] === now[p]) p++;
 			while (s < was.length && s < now.length && was[was.length - 1 - s] === now[now.length - 1 - s]) s++;
@@ -994,7 +973,6 @@ export function refindInTables(before: readonly AttachmentData[], mapped: readon
 			if (after && (!ahead || d === 0)) { from = nc.from + s0; to = nc.from + s1; }
 			else if (ahead && !after) { from = nc.from + s0 + d; to = nc.from + s1 + d; }
 		}
-		// A target made now never starts at a character the cell does not draw: its start moves on to the next drawn one.
 		if (!old && startsUndrawn(n, nc, from)) { const f = drawnFrom(n, nc, from); if (f < to) from = f; }
 		if (standing && from === a.target.from && to === a.target.to) continue;
 		(out ??= mapped.slice())[i] = { ...a, target: { ...a.target, from, to } };
@@ -1002,10 +980,8 @@ export function refindInTables(before: readonly AttachmentData[], mapped: readon
 	return out ?? mapped;
 }
 
-/** A cell target's text no word target has: a space between words, or markup (a word holding one takes its cell). */
 const CELL_TEXT = /\s|[*_~=`$^[\]()<>\\%&]/;
 
-/** Whether `changes` reach `t`'s first or last character: an edit at its start or its end, which mapping leaves outside it. */
 function edgeReached(t: { from: number; to: number }, changes: ChangeDesc): boolean {
 	let hit = false;
 	changes.iterChangedRanges((fromA, toA) => {
@@ -1014,12 +990,6 @@ function edgeReached(t: { from: number; to: number }, changes: ChangeDesc): bool
 	return hit;
 }
 
-/**
- * Whether refindInTables has a target to look at that the change left standing: one whose edge the change reached, on a
- * line holding a pipe, its text one no word target has (CELL_TEXT). `lineAt`: the line at a position before the change.
- * Reads one line per such target, never the note's text, and walks no table: a change that reaches no cell target
- * costs one pass over the list.
- */
 export function cellEdgeReached(before: readonly AttachmentData[], changes: ChangeDesc, lineAt: (pos: number) => { from: number; text: string }): boolean {
 	for (const a of before) {
 		if (isOpaqueAttachment(a) || a.target.kind !== "range" || a.target.to <= a.target.from || !edgeReached(a.target, changes)) continue;
@@ -1029,11 +999,6 @@ export function cellEdgeReached(before: readonly AttachmentData[], changes: Chan
 	return false;
 }
 
-/**
- * Each group's state in `doc`: opaque records and unresolvable targets need reattachment; the rest are resolved, with
- * their offsets rewritten where the text was found elsewhere. Never changes a ref, a layout or a probe: nothing moves.
- * This is also the whole of what adopting a synced sidecar or a synced text does: resolve, never move.
- */
 export function resolveAttachments(list: AttachmentData[], doc: string): { list: AttachmentData[]; status: Map<string, AttachmentStatus> } {
 	const status = new Map<string, AttachmentStatus>();
 	let out: AttachmentData[] | null = null;
@@ -1041,7 +1006,15 @@ export function resolveAttachments(list: AttachmentData[], doc: string): { list:
 	const flat = () => (built ??= flatText(doc));
 	for (let i = 0; i < list.length; i++) {
 		const a = list[i]!;
-		if (isOpaqueAttachment(a)) { status.set(a.id, "needs-reattachment"); continue; }
+		const pin = tie(a);
+		if (isOpaqueAttachment(a)) {
+			if (pin && !isRide(pin)) {
+				const target = resolveTarget(pin.target, doc, flat);
+				status.set(pin.id, target ? "resolved" : "needs-reattachment");
+				if (target && target !== pin.target) (out ??= list.slice())[i] = packed({ ...pin, target });
+			} else status.set(a.id, "needs-reattachment");
+			continue;
+		}
 		const target = resolveTarget(a.target, doc, flat);
 		if (!target) { status.set(a.id, "needs-reattachment"); continue; }
 		status.set(a.id, "resolved");
@@ -1050,28 +1023,17 @@ export function resolveAttachments(list: AttachmentData[], doc: string): { list:
 	return { list: out ?? list, status };
 }
 
-/**
- * How far the group's ink is shown from its stored points: the reference point now minus the stored one. Pure; writes
- * nothing. `null` when the target's line is not measured (the group is pending and is not painted until it is).
- */
 export function followOffset(record: AttachmentRecord, refNow: { x: number; y: number } | null): { dx: number; dy: number } | null {
 	if (!refNow || !finite(refNow.x) || !finite(refNow.y)) return null;
 	return { dx: refNow.x - record.ref.x, dy: refNow.y - record.ref.y };
 }
 
-/** Stroke id to group id, over v1 records. */
 export function attachmentMembership(list: readonly AttachmentData[]): Map<string, string> {
 	const members = new Map<string, string>();
 	for (const a of list) if (!isOpaqueAttachment(a)) for (const id of a.strokeIds) members.set(id, a.id);
 	return members;
 }
 
-/**
- * What Attach and Detach may do for a selection. Attach is on while anything is selected: it gives the union of the
- * selection and every group it touches, one group, under the first group's id (two groups or more: group attach).
- * Detach is on when every selected stroke belongs to the one group, and on for two groups or more, loose ink selected
- * or not: each group touched detaches whole and the loose ink stays loose.
- */
 export function attachmentSelection(list: readonly AttachmentData[], ids: readonly string[]): { attach: boolean; detach: boolean; groupIds: string[]; expandedIds: string[] } {
 	const members = attachmentMembership(list), selected = [...new Set(ids)];
 	const groupIds = [...new Set(selected.flatMap((id) => (members.has(id) ? [members.get(id)!] : [])))];
@@ -1085,7 +1047,6 @@ export function attachmentSelection(list: readonly AttachmentData[], ids: readon
 	};
 }
 
-/** The list with `id`'s record replaced by `record`, removed when null, appended when new. */
 function withRecord(list: readonly AttachmentData[], id: string, record: AttachmentRecord | null): AttachmentData[] {
 	const at = list.findIndex((a) => a.id === id);
 	if (at === -1) return record ? [...list, record] : list.slice();
@@ -1095,12 +1056,6 @@ function withRecord(list: readonly AttachmentData[], id: string, record: Attachm
 	return out;
 }
 
-/**
- * Attach, or Change attachment when the group exists: the record as given. One history step, or none: a stroke belongs
- * to at most one group, so a record reaching a stroke of another readable group is refused and the list is returned as
- * it was. The selection never asks for that (a group attach detaches the other groups first, in the same history step);
- * the union of a group and free ink comes under that group's own id. No stroke point changes.
- */
 export function attachGroup(list: readonly AttachmentData[], record: AttachmentRecord): { list: AttachmentData[]; step: AttachStep | null } {
 	const members = new Set(record.strokeIds);
 	if (list.some((a) => !isOpaqueAttachment(a) && a.id !== record.id && a.strokeIds.some((id) => members.has(id)))) return { list: list.slice(), step: null };
@@ -1108,14 +1063,12 @@ export function attachGroup(list: readonly AttachmentData[], record: AttachmentR
 	return { list: withRecord(list, record.id, record), step: { type: "attach", id: record.id, before, after: record } };
 }
 
-/** Detach the chosen group, by its id, never by selection: the record goes, the ink stays. One step, or none. */
 export function detachGroup(list: readonly AttachmentData[], id: string): { list: AttachmentData[]; step: AttachStep | null } {
 	const before = list.find((a): a is AttachmentRecord => a.id === id && !isOpaqueAttachment(a)) ?? null;
 	if (!before) return { list: list.slice(), step: null };
 	return { list: withRecord(list, id, null), step: { type: "attach", id, before, after: null } };
 }
 
-/** A step applied (undo applies its inversion): the record becomes `after`. */
 export function applyAttachStep(list: readonly AttachmentData[], step: AttachStep): AttachmentData[] {
 	return withRecord(list, step.id, step.after);
 }
@@ -1127,28 +1080,34 @@ export function invertAttachStep(step: AttachStep): AttachStep {
 	return { type: "attach", id: step.id, before: step.after, after: step.before, settle };
 }
 
-/**
- * An erase, as membership: a partially erased member's pieces take its place in its group; a fully erased one
- * leaves it. A group left empty stays in the session (an undo of the erase brings its strokes back) and is dropped at
- * the next load (liveAttachments). `pieces` maps each removed stroke id to the ids of its surviving pieces.
- */
 export function replaceMembers(list: readonly AttachmentData[], pieces: ReadonlyMap<string, readonly string[]>): AttachmentData[] {
 	if (pieces.size === 0) return list.slice();
 	return list.map((a) => {
-		if (isOpaqueAttachment(a) || !a.strokeIds.some((id) => pieces.has(id))) return a;
+		if (isOpaqueAttachment(a)) {
+			const ride = tie(a);
+			if (!ride || !isRide(ride) || !ride.strokeIds.some(id => pieces.has(id))) return a;
+			const strokeIds = [...new Set(ride.strokeIds.flatMap(id => pieces.get(id) ?? [id]))];
+			return packed({ ...ride, strokeIds });
+		}
+		if (!a.strokeIds.some((id) => pieces.has(id))) return a;
 		return { ...a, strokeIds: [...new Set(a.strokeIds.flatMap((id) => (pieces.has(id) ? [...pieces.get(id)!] : [id])))] };
 	});
 }
 
-/**
- * Insert Space's rule for groups (wired with the overlay): a group moves whole, by its target's first line. The
- * strokes of every group whose target's first line is at or below the seam; none of a group whose line is above, even
- * where some of its strokes lie below. `firstLineY` is keyed by group id; a group with no entry is not moved.
- */
 export function insertSpaceMembers(list: readonly AttachmentData[], seam: number, firstLineY: ReadonlyMap<string, number>): { move: Set<string>; hold: Set<string> } {
-	const move = new Set<string>(), hold = new Set<string>();
+	const move = new Set<string>(), hold = new Set<string>(), pins = pinsOf(list);
 	for (const a of list) {
-		if (isOpaqueAttachment(a)) continue;
+		if (isOpaqueAttachment(a)) {
+			const ride = tie(a);
+			if (ride && isRide(ride)) {
+				const pin = pins.get(ride.target.image);
+				if (ride.target.image) {
+					const y = pin && firstLineY.get(pin.id);
+					for (const id of ride.strokeIds) (y !== undefined && y >= seam ? move : hold).add(id);
+				}
+			}
+			continue;
+		}
 		const y = firstLineY.get(a.id);
 		for (const id of a.strokeIds) (y !== undefined && y >= seam ? move : hold).add(id);
 	}

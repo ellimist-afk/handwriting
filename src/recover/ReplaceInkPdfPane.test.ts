@@ -1,8 +1,3 @@
-// Replace onto an open PDF through the plugin's own host, with the pane's real controller: a gesture held on the pane
-// refuses it, and an Undo pressed after it does not bring the replaced page's ink back.
-//
-// The rig is PdfChangedOnDiskHeldUndo.test.ts's second pane (production identity, PDF store, PageStore and
-// syncPdfControllers, mount stubbed) over the list's listing disk, so the row is the one the list gives.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "../persistence/PageStore";
@@ -43,13 +38,11 @@ const erase = (path: string, all: readonly InkStroke[], cut: InkStroke, pieces: 
 const X = stroke("whole", 10);
 const P1 = stroke("piece-1", 40);
 const P2 = stroke("piece-2", 70);
-/** Each way one step takes a whole stroke off the page. */
 const TAKES: Record<string, (path: string, all: readonly InkStroke[]) => InkOp> = {
 	"a whole-stroke erase": (path, all) => erase(path, all, X, []),
 	"a lasso delete": (path, all) => ({ type: "remove", path, strokes: [X], indices: [all.findIndex((s) => s.id === X.id)] }),
 };
 
-/** The plugin with one pane on the PDF, opened the way the plugin opens one, and the pane's pen. */
 async function session() {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);
@@ -96,7 +89,6 @@ async function session() {
 	expect(id, "the pane files ink under the id the list gives this PDF").toBe(await pdfIdOf(BYTES));
 	plugin.activeInkSurface = () => ({ kind: "pdf", controller });
 	plugin.notePathFor = () => null;
-	// The pen held on the glass: a stroke, an erase or a lasso is live. Only `idle` is read for it here.
 	let held = false;
 	Object.defineProperty(controller, "idle", { configurable: true, get: () => !held });
 	const pen = controller as unknown as { emit(op: InkOp): boolean; historyStep(redo: boolean): boolean };
@@ -114,7 +106,6 @@ async function session() {
 
 type Session = Awaited<ReturnType<typeof session>>;
 
-/** A trash copy of the PDF's own ink, as the list gives its row, and the list's lookups. */
 async function trashRow(s: Session, names: string[]): Promise<{ row: FoundRow; look: ReturnType<typeof lookups> }> {
 	const src = `${T}/${s.id}-5000.json`;
 	s.disk.externalWrite(src, pageText(s.id, names, { surface: "pdf", coordSpace: PDF_COORD_SPACE, pdfPaths: [PDF] }));
@@ -124,7 +115,6 @@ async function trashRow(s: Session, names: string[]): Promise<{ row: FoundRow; l
 	return { row, look };
 }
 
-/** The stroke ids in the PDF's live ink file. */
 function fileStrokes(s: Session): string[] {
 	const text = s.disk.files.get(`${F}/${s.id}.json`);
 	expect(text, "the PDF's ink file").toBeDefined();
@@ -157,7 +147,6 @@ describe("Replace onto an open PDF, through the plugin's host", () => {
 		s.emit(erase(s.id, s.pdfStore.strokes(s.id), X, []));
 		await s.store.flush();
 		const { row, look } = await trashRow(s, ["r1"]);
-		// A second pane, on another PDF's ink, with its pen held on the glass.
 		const other = { isConnected: true } as unknown as HTMLElement;
 		s.plugin.pdfInk.set(other, { idle: false } as unknown as PdfInkController);
 		s.plugin.pdfIds.set(other, "another-pdf-ink");
@@ -186,7 +175,6 @@ describe("Replace onto an open PDF, through the plugin's host", () => {
 
 	for (const [name, take] of Object.entries(TAKES)) {
 		it(`${name} on the open PDF, then Replace onto it, then Undo: the stroke taken does not come back, in the pane or in its file`, async () => {
-			// Control, with no Replace: this Undo is live and brings the stroke back.
 			const c = await session();
 			c.emit(draw(c.id, X));
 			c.emit(take(c.id, c.pdfStore.strokes(c.id)));
@@ -209,4 +197,71 @@ describe("Replace onto an open PDF, through the plugin's host", () => {
 			expect(fileStrokes(s), "the file after Undo").toEqual(["r1", "r2"]);
 		});
 	}
+});
+
+describe("PDF recovery open put-back", () => {
+	it.each(["backup", "queue", "wrong", "success"])("restore with %s", async (mode) => {
+		const s = await session();
+		s.emit(draw(s.id, X));
+		s.emit(erase(s.id, s.pdfStore.strokes(s.id), X, []));
+		await s.store.flush();
+		const { row: first, look } = await trashRow(s, ["r1"]);
+		const src = first.path, live = F + "/" + s.id + ".json";
+		const old = s.disk.files.get(live)!;
+		const raw = JSON.parse(s.disk.files.get(src)!);
+		const links = [{ id: "g", page: 1, strokeIds: ["r1"], target: { path: "Keep.md" } }];
+		const source = JSON.stringify({ ...raw, pdfLinks: links });
+		s.disk.externalWrite(src, source);
+		const row = rowFor(await runFind(s.disk, FOLDERS, look), src);
+		expect(row.canPutBack).toBe(true);
+		const host = replaceHostFor(s.plugin, look);
+		const copy = vi.spyOn(host.store, "preserve");
+		const hand = vi.spyOn(s.pdfStore, "restoreRevision");
+		const save = host.store.saveNow.bind(host.store);
+		if (mode === "backup") copy.mockRejectedValueOnce(Error("backup"));
+		if (mode === "queue") vi.spyOn(host.store, "saveNow").mockImplementationOnce(async (id, data) => {
+			s.store.schedule(id, data);
+		});
+		if (mode === "wrong") vi.spyOn(host.store, "saveNow").mockImplementationOnce(async (id, data) => {
+			await save(id, data);
+			s.disk.externalWrite(live, s.disk.files.get(live)!.replace("Keep.md", "Lost.md"));
+		});
+		let result = await replaceRow(row, host);
+		if (mode === "backup") {
+			expect(result.replaced).toBe(false);
+			expect(hand).not.toHaveBeenCalled();
+			expect(s.disk.files.get(live)).toBe(old);
+			expect(s.disk.files.get(src)).toBe(source);
+			result = await replaceRow(row, host);
+		}
+		const kept = await copy.mock.results.at(-1)!.value;
+		expect(s.disk.files.get(kept!)).toBe(old);
+		expect(copy.mock.invocationCallOrder.at(-1)!).toBeLessThan(hand.mock.invocationCallOrder[0]!);
+		expect(s.pdfStore.links(s.id)).toEqual(links);
+		expect(s.pdfStore.carrySource(s.id)?.pdfLinks).toEqual(links);
+		if (mode === "queue" || mode === "wrong") {
+			expect(result.replaced, "unverified page cannot retire source").toBe(false);
+			expect(s.disk.files.get(src)).toBe(source);
+			expect(s.disk.files.has(src + ".put-back")).toBe(false);
+			if (mode === "queue") {
+				expect(s.store.hasQueuedWrite(s.id)).toBe(true);
+				expect(await s.store.flushPage(s.id)).toBe(true);
+				expect(JSON.parse(s.disk.files.get(live)!).pdfLinks).toEqual(links);
+			} else {
+				expect(JSON.parse(s.disk.files.get(live)!).pdfLinks[0].target.path).toBe("Lost.md");
+			}
+			expect(s.disk.files.get(src)).toBe(source);
+			expect(JSON.parse(s.disk.files.get(live)!).strokes).toEqual(raw.strokes);
+			return;
+		}
+		expect(result.replaced).toBe(true);
+		expect(s.disk.files.get(src + ".put-back")).toBe(source);
+		s.undo();
+		s.pdfStore.save(s.id);
+		await s.store.flush();
+		expect(JSON.parse(s.disk.files.get(live)!).strokes).toEqual(raw.strokes);
+		const reopened = await new PageStore({ vault: { adapter: s.disk } }, F).load(s.id, { restore: false });
+		expect(reopened?.data.pdfLinks).toEqual(links);
+		expect(reopened?.data.pdfPaths).toEqual([PDF]);
+	});
 });

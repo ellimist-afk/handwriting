@@ -11,7 +11,6 @@ let serial = 0;
 const paths = new Set<string>();
 beforeEach(() => {
 	vi.stubGlobal("window", globalThis);
-	// Each rig owns the singleton's host; memory mode deliberately has none.
 	(inlineInk as unknown as { host: InlineInkHost | null }).host = null;
 });
 afterEach(() => {
@@ -30,7 +29,6 @@ function stroke(id: string): InkStroke {
 const ids = (strokes: readonly InkStroke[]) => strokes.map(s => s.id);
 type Mode = "claimed" | "pending" | "rejected" | "memory";
 
-/** Real store, CM history commands, and overlay publication/replay; only I/O and paint are fake. */
 async function rig(mode: Mode = "claimed", initial: InkStroke[] = []) {
 	let path = `history-identity-${++serial}.md`;
 	paths.add(path);
@@ -108,8 +106,6 @@ async function rig(mode: Mode = "claimed", initial: InkStroke[] = []) {
 
 describe("session history record identity", () => {
 	it("an insert-space drag abandoned after a rename leaves the store as it was, writes nothing, and a second abandon does nothing",async()=>{
-		// The drag moves only its picture until the lift (InkOverlayLassoSpace.ts SpaceSnapshot): the store holds the
-		// pen-down places throughout, so the abandon has nothing to put back on either record.
 		const r=await rig("claimed",[stroke("same-id")]);
 		const before=structuredClone(r.strokes()),writes=r.writes.length;
 		r.overlay.frontierCache={invalidate() {}};
@@ -161,18 +157,15 @@ describe("session history record identity", () => {
 
 	it("renames of notes no editor shows leave the pending-rename map bounded", () => {
 		const store = new InlineInkStore();
-		// A hundred renames of one unopened note: each chains on the last, so only the latest is kept.
 		for (let i = 0; i < 100; i++) store.handleRename(`n${i}.md`, `n${i + 1}.md`);
 		expect(store.pendingRenameCount).toBe(1);
 		expect(store.consumeRename("n0.md", "n100.md")).toBe(false);
 		expect(store.consumeRename("n99.md", "n100.md")).toBe(true);
 		expect(store.pendingRenameCount).toBe(0);
-		// Three hundred distinct unopened notes: the cap keeps the newest 256.
 		for (let i = 0; i < 300; i++) store.handleRename(`a${i}.md`, `b${i}.md`);
 		expect(store.pendingRenameCount).toBe(256);
 		expect(store.consumeRename("a0.md", "b0.md")).toBe(false);
 		expect(store.consumeRename("a299.md", "b299.md")).toBe(true);
-		// A delete of either end drops the entry.
 		store.handleDelete("a298.md");
 		store.handleDelete("b297.md");
 		expect(store.pendingRenameCount).toBe(253);
@@ -287,7 +280,6 @@ describe("production overlay with CodeMirror history", () => {
 
 	it.each(["claimed", "memory"] as const)("insert-space in %s mode is one text-and-ink event across rename", async mode => {
 		const r = await rig(mode, [stroke("s")]);
-		// A drag of 20 moved only its picture; the lift moves the store.
 		Object.assign(r.overlay, { spaceTotalDy: 20, spaceIds: ["s"], spacePlan: { y:0,from:0,lineHeight:20 },
 			spaceTextChange: () => ({ dy: 20, changes: { from: 0, insert: "\n" } }) });
 		r.overlay.spaceUp();
@@ -337,7 +329,6 @@ describe("production overlay with CodeMirror history", () => {
 		r.overlay.applyInkOp({ type: "add", path: old, pageId: r.pageId, strokes: [stroke("legacy-id")] });
 		r.overlay.applyInkOp({ type: "add", path: r.path, strokes: [stroke("legacy-path")] });
 		expect(ids(r.strokes())).toEqual(["legacy-id", "legacy-path"]);
-		// An unknown supplied token and an unknown durable id each fail closed.
 		r.overlay.applyInkOp({ type: "add", path: r.path, pageId: r.pageId,
 			historyIdentity: supplied, strokes: [stroke("wrong-token")] });
 		r.overlay.applyInkOp({ type: "add", path: r.path, pageId: "missing", strokes: [stroke("wrong-id")] });

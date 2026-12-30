@@ -1,26 +1,3 @@
-/**
- * A Live Preview table widget's DOM for the attach rigs, built from the table's markdown as Obsidian 1.15.1 draws it
- * (recorded in the app 2026-11-17, AttachTableArm.fixture.json): div.cm-embed-block.cm-table-widget.markdown-rendered >
- * div.table-wrapper > table.table-editor > thead/tbody > tr > th/td > div.table-cell-wrapper, each word in a text node
- * under the wrapper (bold in strong, links in a.internal-link / a.external-link). The cell under edit keeps its resting
- * wrapper with display none and adds a second wrapper holding a nested div.cm-editor with the cell's source text.
- *
- * Geometry is the recorded one, in px relative to the widget's top-left: the table inset 16 px, rows 37.975 px, the
- * letters 22.77 px high and 7.33 px (header) or 7.64 px (body) under the row's top, the first column's text at its cell's
- * left and the others 10.3 px in; recorded word widths for the recorded words, 11.3 px a character otherwise, a space 6.1.
- * Options: a cell's wrap width (wrapped lines 29.57 px apart, recorded), the cells' vertical alignment, and the table's
- * sideways scroll. The Rogue record (attach-in-table/rogue-arm/run-20261117T081911Z-run, its T2/T3/T9 lines): a one-line
- * cell beside a wrapped one sits at its row's top (gaps 7.6 / 66.88), so "top" is the default and "middle" stays for a
- * theme that centres; a wide table scrolls in div.cm-table-widget itself, not div.table-wrapper (no read here takes
- * scrollLeft: only the rects move, as scrollLeft lays them); a short body row is drawn to the header's count of cells.
- *
- * The fake DOM has the standard members a place read uses: nodeType, parentNode, childNodes, children, textContent,
- * tagName, className, classList, style, matches, closest, querySelector(All) for tag, .class and tag.class tokens (comma
- * lists and descendant chains), getBoundingClientRect, getClientRects, ownerDocument.createRange with setStart, setEnd,
- * selectNodeContents, getClientRects and getBoundingClientRect, and defaultView.getComputedStyle (display only).
- * A display-none subtree has no rects.
- */
-
 export interface Box { left: number; top: number; right: number; bottom: number; width: number; height: number; x: number; y: number }
 const box = (l: number, t: number, r: number, b: number): Box => ({ left: l, top: t, right: r, bottom: b, width: r - l, height: b - t, x: l, y: t });
 const ZERO = box(0, 0, 0, 0);
@@ -37,7 +14,6 @@ export class FNode {
 	get nextSibling(): FNode | null { const s = this.parentNode?.childNodes; return s ? s[s.indexOf(this) + 1] ?? null : null; }
 	get previousSibling(): FNode | null { const s = this.parentNode?.childNodes; return s ? s[s.indexOf(this) - 1] ?? null : null; }
 	get isConnected(): boolean { return true; }
-	/** Hidden by a display-none ancestor or itself. */
 	hidden(): boolean {
 		if (this instanceof FEl && this.style.display === "none") return true;
 		for (let n = this.parentNode; n; n = n.parentNode) if (n.style.display === "none") return true;
@@ -50,13 +26,11 @@ export class FNode {
 }
 
 export class FText extends FNode {
-	/** Each character's box, screen px; set by the layout. */
 	chars: Box[] = [];
 	constructor(public data: string, doc: FDoc) { super(3, doc); }
 	get nodeValue(): string { return this.data; }
 	get length(): number { return this.data.length; }
 	override get textContent(): string { return this.data; }
-	/** Boxes of characters [a, b), one per visual row; a collapsed range: a zero-width box at a's left (or b-1's right). */
 	rects(a: number, b: number): Box[] {
 		if (this.hidden() || !this.chars.length) return [];
 		if (a >= b) {
@@ -84,7 +58,6 @@ export class FEl extends FNode {
 	className: string;
 	readonly style: { display?: string } = {};
 	readonly attrs: Record<string, string> = {};
-	/** Its own box, screen px; set by the layout. */
 	rect: Box = ZERO;
 	constructor(tag: string, cls: string, doc: FDoc) {
 		super(1, doc);
@@ -132,13 +105,11 @@ export class FEl extends FNode {
 
 export class FRange {
 	startContainer: FNode | null = null; startOffset = 0; endContainer: FNode | null = null; endOffset = 0;
-	/** The document that made it (createRange): its reads are counted there. A range a test builds itself is not counted. */
 	constructor(readonly doc: FDoc | null = null) {}
 	setStart(n: FNode, o: number): void { this.startContainer = n; this.startOffset = o; }
 	setEnd(n: FNode, o: number): void { this.endContainer = n; this.endOffset = o; }
 	selectNodeContents(n: FNode): void { this.setStart(n, 0); this.setEnd(n, n instanceof FText ? n.length : n.childNodes.length); }
 	get collapsed(): boolean { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; }
-	/** Text inside the range, as (node, from, to) runs in document order. */
 	private runs(): [FText, number, number][] {
 		const s = this.startContainer, e = this.endContainer;
 		if (!s || !e) return [];
@@ -185,12 +156,7 @@ export class FDoc {
 		cancelAnimationFrame: () => {},
 	};
 	readonly visibilityState = "visible";
-	/**
-	 * Layout reads made through this document's nodes and ranges (rect: a getBoundingClientRect or getClientRects; walk: a
-	 * querySelectorAll), and those made while `reading` says no measure's read phase is running (outside).
-	 */
 	readonly reads = { rect: 0, walk: 0, outside: [] as string[] };
-	/** Whether a measure's read phase is running now; the rig sets it. Unset: every read counts as inside. */
 	reading: (() => boolean) | null = null;
 	counted(kind: "rect" | "walk"): void {
 		this.reads[kind]++;
@@ -201,14 +167,12 @@ export class FDoc {
 	createTextNode(t: string): FText { return new FText(t, this); }
 }
 
-/** The recorded widths, px: words as drawn in the recording (Bahnschrift 26px). */
 const WORD_W: Record<string, number> = {
 	Name: 59.72, Note: 47.95, Link: 43.49, kilo: 36.73, beta: 44.11, gamma: 75.45, plain: 49.38, delta: 50.58, bold: 43.63,
 	word: 51.54, other: 54.43, and: 37.09, site: 37.13, echo: 48.64, foxtrot: 67.43, hotel: 51.31, golf: 38.46,
 };
 export const TABLE_GEOM = { inset: 16, rowH: 37.975, letterH: 22.77, textTopHead: 7.33, textTopBody: 7.64, padIn: 10.3, firstPadR: 15.6, lastPadR: 20.4, space: 6.1, char: 11.3, wrapPitch: 29.57 };
 
-/** Each character's width in `token` (no spaces): a recorded word split evenly; a recorded word with a prefix: the prefix at the plain width. */
 function charWidths(token: string): number[] {
 	const known = WORD_W[token];
 	if (known !== undefined) return [...token].map(() => known / token.length);
@@ -219,15 +183,10 @@ function charWidths(token: string): number[] {
 	return [...token].map(() => TABLE_GEOM.char);
 }
 
-/** A rendered piece of a cell: text in a node path (outermost first), or a line break. */
 type Piece = { text: string; path: string[] } | { br: true };
 
-/** One cell's markdown to rendered pieces: **bold**, [[link]], [[link\|alias]], [text](url), ![[embed\|size]], \|, <br>. */
 export function renderCell(md: string): Piece[] {
 	const out: Piece[] = [];
-	// Also (trap shapes): an HTML tag other than <br> draws nothing of itself; a backslash escape draws its character; an
-	// entity (&amp; &lt; &gt; &quot; &nbsp;) draws its one character; inline math ($x$) draws no text node (MathJax's
-	// glyphs come from CSS, no width modelled here, so a math cell's places are not the app's).
 	const re = /\*\*(.+?)\*\*|!\[\[([^\]]*?)\]\]|\[\[([^\]]*?)\]\]|\[([^\]]*?)\]\(([^)]*?)\)|<br\s*\/?>|\\\||\\([!-/:-@[-`{-~])|&(amp|lt|gt|quot|nbsp);|\$([^$\n]+)\$|<\/?[A-Za-z][^<>]*>/g;
 	const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", nbsp: " " };
 	let at = 0;
@@ -246,7 +205,6 @@ export function renderCell(md: string): Piece[] {
 		else if (/^<br/i.test(m[0])) out.push({ br: true });
 	}
 	plain(md.slice(at));
-	// Merge adjacent plain pieces (an escaped pipe splits none).
 	const merged: Piece[] = [];
 	for (const p of out) {
 		const last = merged[merged.length - 1];
@@ -256,7 +214,6 @@ export function renderCell(md: string): Piece[] {
 	return merged;
 }
 
-/** A row's source split into its cells' markdown: unescaped pipes; outer pipes optional (GFM). */
 export function splitRow(src: string): string[] {
 	let s = src.trim();
 	if (s.startsWith("|")) s = s.slice(1);
@@ -274,29 +231,15 @@ export function splitRow(src: string): string[] {
 export const SEPARATOR_ROW = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
 export interface TableOpts {
-	/** The widget's width, px (the recorded 1212.34). */
 	width?: number;
-	/** A column's text wraps at this width, px. */
 	wrapAt?: Record<number, number>;
-	/** The cells' vertical alignment (recorded: top, the default; middle for a theme that centres). */
 	valign?: "top" | "middle";
-	/** The table's sideways scroll, px (the app scrolls div.cm-table-widget; here only the rects it lays move). */
 	scrollLeft?: number;
-	/** The cell under edit: [shown row (0 the header), column]. */
 	underEdit?: [number, number];
-	/**
-	 * The editor's resting zoom: every rect of the DOM is this many times its layout px (screen px at that zoom, about the
-	 * screen's origin). x0, y0 and the returned width and height stay layout px.
-	 */
 	scale?: number;
-	/**
-	 * A cell padding other than Live Preview's (a read-only view's own theme), px: `left` the padding inside every column
-	 * after the first, `top` added above every cell's text. Unset: Live Preview's.
-	 */
 	pad?: { left?: number; top?: number };
 }
 
-/** Every rect and character box under `n`, times `k` about the origin. */
 function scaleTree(n: FNode, k: number): void {
 	const s = (b: Box) => box(b.left * k, b.top * k, b.right * k, b.bottom * k);
 	if (n instanceof FEl) n.rect = s(n.rect);
@@ -304,14 +247,11 @@ function scaleTree(n: FNode, k: number): void {
 	n.childNodes.forEach((c) => scaleTree(c, k));
 }
 
-/** The widget for `lines` (the table's source lines), at screen (x0, y0): its element and its height. */
 export function tableWidget(doc: FDoc, lines: readonly string[], x0: number, y0: number, opts: TableOpts = {}): { el: FEl; table: FEl; wrapper: FEl; height: number; width: number; rows: number; cell: (row: number, col: number) => FEl | null } {
 	const G = TABLE_GEOM, width = opts.width ?? 1212.34;
 	const shown = lines.filter((l) => !SEPARATOR_ROW.test(l));
 	const header = shown[0] ? splitRow(shown[0]) : [], ncol = header.length;
-	// GFM: a body row's extra cells are not drawn; missing ones are drawn empty.
 	const rows = shown.map((l) => { const c = splitRow(l).slice(0, ncol); while (c.length < ncol) c.push(""); return c.map(renderCell); });
-	// Lay out each cell's pieces into lines of tokens at a column's wrap width.
 	type Tok = { piece: number; from: number; to: number; w: number[]; x: number; line: number };
 	const layCell = (pieces: Piece[], wrap: number) => {
 		const toks: Tok[] = [];
@@ -387,13 +327,10 @@ export function tableWidget(doc: FDoc, lines: readonly string[], x0: number, y0:
 			const colHandle = new FEl("div", "table-col-drag-handle", doc), rowHandle = new FEl("div", "table-row-drag-handle", doc);
 			td.append(wrap, colHandle, rowHandle);
 			if (opts.underEdit && opts.underEdit[0] === ri && opts.underEdit[1] === ci) {
-				// The cell under edit: the resting wrapper hidden, a second one with a nested editor showing the cell's source.
 				Object.assign(wrap.style, { display: "none" });
 				const live = new FEl("div", "table-cell-wrapper", doc), ed = new FEl("div", "cm-editor", doc), scroller = new FEl("div", "cm-scroller", doc);
 				const content = new FEl("div", "cm-content cm-lineWrapping", doc), line = new FEl("div", "cm-line", doc);
 				const src = splitRow(shown[ri]!)[ci] ?? "", tn = new FText(src, doc);
-				// The source's characters on one line, plain words at their drawn widths (the recorded nested editor's words sit
-				// where the resting cell's did).
 				const y = top + textTop;
 				let x = left + padL(ci);
 				for (const m of src.matchAll(/\S+|\s+/g)) {

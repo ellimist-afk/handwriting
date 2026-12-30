@@ -1,27 +1,9 @@
-/**
- * The export, PDF and selection commands live in commands/RegisterExportCommands.ts and are installed on
- * HandwritingPlugin.prototype when main.ts loads. registerCommands calls them once, in the middle of its
- * registrations, where they were. Three things a type check cannot see are held here.
- *
- * LOAD ORDER. main.ts imports the install function; RegisterExportCommands.ts imports only types from main, so
- * there is no cycle. This file imports the export file first, and one cell loads main first in a fresh module
- * graph, so a value import added back from main fails here, in either order, at load and not on a device.
- *
- * THE INSTALL. registerExportSelectionCommands must be an own property of the prototype with the descriptor a
- * class method has, and main.ts must install it once, after the install of registerCommands. Left out of the
- * install it still type-checks, because the module augmentation declares it, and onload would only fail when it
- * reached the call.
- *
- * THE PHASE. Run on a bare plugin, it registers its thirteen commands, and the split-ink check last only while
- * devDiagnostics is on. The place of the call in the whole list is pinned in RegisterCommandsCensus.test.ts.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import mainSource from "../main.ts?raw";
 import { installRegisterExportCommands } from "./RegisterExportCommands";
 import { HandwritingPlugin } from "../main";
 
-/** The plugin surface the export registrations read while they register, on a plugin built without its constructor. */
 type BarePlugin = {
 	addCommand(command: { id: string; name: string }): unknown;
 	settings: { devDiagnostics: boolean };
@@ -41,10 +23,10 @@ const IDS_DEV_OFF = [
 	"paste-ink",
 	"attach-ink-to-text",
 	"detach-ink",
+	"lasso-link-to-note",
 	"delete-all-ink",
 ];
 
-/** Each registered command's id and name, in order. */
 function registered(devDiagnostics: boolean): { id: string; name: string }[] {
 	const plugin = Object.create(HandwritingPlugin.prototype) as BarePlugin;
 	const commands: { id: string; name: string }[] = [];

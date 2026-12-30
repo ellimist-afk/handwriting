@@ -1,21 +1,3 @@
-/**
- * HELD INK FOLLOWS THE SCROLL IN A ZOOM PREVIEW (INK-TELEPORT-01).
- *
- * The page and its ink as in InkTeleportRoundTrip (Alan's report 74430dd5: 1440x912 at dpr 2, Minimal theme, Readable
- * line length, Infinite Canvas, 320 short lines, eight coloured strokes written at 100%, a ninth at 659.6%), pinched with
- * the router's own two fingers. A zoom preview writes no scroll, but the browser can move it when the box is laid out
- * again; the text and the pane's ink move with it, and the held ink picture beside the scroller must too.
- *
- * Every painted frame of a leg is read after that frame's callbacks, each shown ink layer on its own (the committed
- * canvas, the wet canvas, each canvas of a held picture inside its clip). A stroke's ink must sit within 1 CSS px of
- * where its text line puts it on every frame, and must not move more than 1 px against its line from the last frame
- * before the lift to the first one after it. Each cell first checks that the scroll it is about really moved while held
- * ink was shown. Strokes under 20 px on the pane, or touching a clip edge, are not counted.
- *
- * Cells: the zoom out to 28% (the scroll moves left as the page meets its edge); the zoom out to 10% on the second trip
- * (the scroll moves right); a zoom out to 50% low in the note (the scroll moves up). HW_IT_OUT writes every read as JSON;
- * HW_IT_DRY=1 runs one pinch and checks the readers.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -44,7 +26,6 @@ inlineInk.attachHost({ readPageId: p => ids.get(p) ?? null, claimId: async (p, i
 	loadSidecar: async id => (sidecars.has(id) ? parsePage(sidecars.get(id), id) : null), scheduleSidecar: save, scheduleSidecarNow: async (id, p) => save(id, p), notify: () => {} });
 
 const frame = () => new Promise(r => requestAnimationFrame(() => r()));
-// A task after the frame's callbacks (a message, not a timer): a read there sees the frame the overlay synced.
 const rendered = () => new Promise(r => requestAnimationFrame(() => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); }));
 const settle = async (n) => { for (let i = 0; i < n; i++) await frame(); };
 const r2 = v => Math.round(v * 100) / 100;
@@ -85,7 +66,6 @@ function wrapScrollWrites(sd) {
 	}
 }
 const textBox = el => { const range = document.createRange(); range.selectNodeContents(el); const r = range.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, cy: (r.top + r.bottom) / 2 }; };
-/** The rendered line element of line n, or null when CodeMirror has not drawn it. */
 function lineEl(n) {
 	const { view } = rig, line = view.state.doc.line(n);
 	if (line.from < view.viewport.from || line.from > view.viewport.to) return null;
@@ -94,7 +74,6 @@ function lineEl(n) {
 	return el && el.closest ? el.closest(".cm-line") : null;
 }
 const pen = (type, px, py, buttons) => document.elementFromPoint(px, py)?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "pen", pointerId: 901, isPrimary: true, clientX: px, clientY: py, buttons, pressure: buttons ? 0.5 : 0 }));
-/** Every coloured stroke's pixels on the committed canvas: count, centroid and box in client px, and whether the box touches the canvas edge. */
 function inkRead() {
 	const cc = rig.overlay.committedCanvas;
 	if (!cc || !(cc.width > 0 && cc.height > 0)) return { error: "no committed canvas" };
@@ -112,13 +91,11 @@ function inkRead() {
 	return { canvas: { left: r2(r.left), top: r2(r.top), width: r2(r.width), height: r2(r.height), w, h }, ink: acc.map(o => o.n ? { n: o.n, cx: r.left + (o.x / o.n + 0.5) * sx, cy: r.top + (o.y / o.n + 0.5) * sy,
 		left: r.left + o.minX * sx, right: r.left + (o.maxX + 1) * sx, top: r.top + o.minY * sy, bottom: r.top + (o.maxY + 1) * sy, clipped: o.minX <= 0 || o.minY <= 0 || o.maxX >= w - 1 || o.maxY >= h - 1 } : { n: 0 }) };
 }
-/** Whether a canvas is on the page and shown (its own computed visibility carries its ancestors'). */
 function shown(c) {
 	if (!c || !c.isConnected || c.getClientRects().length === 0) return false;
 	const s = getComputedStyle(c);
 	return s.visibility === "visible" && s.display !== "none";
 }
-/** Every coloured stroke's pixels on one canvas, in client px, counted only inside clip and outside hole (client boxes). */
 function canvasInk(c, clip, hole) {
 	const w = c.width, h = c.height;
 	if (!(w > 0 && h > 0)) return { error: "no backing" };
@@ -141,7 +118,6 @@ function canvasInk(c, clip, hole) {
 	const edge = o => o.minX <= clip.left + 1 || o.maxX >= clip.right - 1 || o.minY <= clip.top + 1 || o.maxY >= clip.bottom - 1;
 	return { box: [r2(r.left), r2(r.top), r2(r.width), r2(r.height), w, h], ink: acc.map(o => o.n ? { n: o.n, cx: r2(o.x / o.n), cy: r2(o.y / o.n), left: r2(o.minX), right: r2(o.maxX), top: r2(o.minY), bottom: r2(o.maxY), edge: edge(o) } : null) };
 }
-/** One painted frame: each shown ink layer read on its own (committed, the wet composite, each held picture canvas), every coloured line's text box, and the camera. */
 function frameRead(stage) {
 	const at = performance.now();
 	const { view, overlay: o, pane } = rig, sd = view.scrollDOM, pr = pane.getBoundingClientRect();
@@ -155,7 +131,7 @@ function frameRead(stage) {
 	if (h && clipEl && clipEl.isConnected) {
 		const cr = clipEl.getBoundingClientRect();
 		const box = { left: Math.max(pr.left, cr.left), right: Math.min(pr.right, cr.right), top: Math.max(pr.top, cr.top), bottom: Math.min(pr.bottom, cr.bottom) };
-		const ring = !!(h.inner && h.inner.style.clipPath);
+		const ring = !!(h.cut || (h.inner && h.inner.style.clipPath));
 		const kind = h.src && h.src.pen === o.extentRaster?.pen ? "extent" : h.src && h.src.pen === o.standIn?.pen ? "standIn" : h.src && h.src.pen === o.overview?.pen ? "overview" : "other";
 		const canvases = Array.from(clipEl.querySelectorAll("canvas"));
 		held = { kind, ring, canvases: canvases.length, transform: h.inner ? h.inner.style.transform : null };
@@ -172,14 +148,12 @@ function frameRead(stage) {
 	return { stage, at, k: o.pinchScaleNow, preview: !!o.pinchPreview, pending: !!o.pinchPending, composite: !!o.pinchComposite, committedShown: ccShown, held,
 		scrollTop: r2(sd.scrollTop), scrollLeft: r2(sd.scrollLeft), scrollHeight: r2(sd.scrollHeight), panX: r2(o.panX()), panY: r2(o.panY()), pane: paneBox, text, src, readMs: r2(performance.now() - at) };
 }
-/** The settle measure's geometry rows (InkOverlayZoomApi geometry(): pan x, pan y, scrollLeft, scrollTop, scrollWidth, scrollHeight, contentHeight, viewport from, to). */
 const geo = [];
 let geoSeq = 0;
 function geometryNow() {
 	const o = rig.overlay, v = rig.view, sd = v.scrollDOM;
 	return [o.panX(), o.panY(), sd.scrollLeft, sd.scrollTop, sd.scrollWidth, sd.scrollHeight, v.contentHeight, v.viewport.from, v.viewport.to];
 }
-/** Each measure the overlay asks for: what its read returned (the settle's "before" row) and the same values right after its write. */
 function wrapMeasures(view, overlay) {
 	const orig = view.requestMeasure.bind(view);
 	view.requestMeasure = req => {
@@ -195,7 +169,6 @@ function hashStored() {
 	let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
 	return { n: inlineInk.strokes(rig.path).length, bytes: s.length, fnv: h.toString(16) };
 }
-/** One read: zoom, scroll, the stored strokes' hash, and each coloured stroke's ink against its line's text box. */
 function read(tag) {
 	const { view, overlay, pane } = rig, sd = view.scrollDOM, pr = pane.getBoundingClientRect(), ir = inkRead();
 	const strokes = COLOURS.map((c, i) => {
@@ -208,12 +181,10 @@ function read(tag) {
 	return { tag, k: overlay.pinchScaleNow, scrollTop: r2(sd.scrollTop), scrollLeft: r2(sd.scrollLeft), scrollHeight: sd.scrollHeight, clientHeight: sd.clientHeight, scrollWidth: sd.scrollWidth, clientWidth: sd.clientWidth,
 		pane: { left: pr.left, top: pr.top, right: pr.right, bottom: pr.bottom }, canvas: ir.canvas ?? null, inkError: ir.error ?? null, stored: hashStored(), strokes, writes: writes.splice(0) };
 }
-/** Frames until zoom, scroll, preview, pending commit and bounce hold still for need frames in a row; no timers. */
 async function waitRest(need = 30, max = 900, each = null) {
 	const o = rig.overlay, sd = rig.view.scrollDOM;
 	let last = "", same = 0, f = 0;
 	for (; f < max && same < need; f++) {
-		// With a per-frame reader, wait past the frame's callbacks (rendered) and read there.
 		if (each) { await rendered(); each(); } else await frame();
 		const bounce = o.overscrollBounceReadout ? !!o.overscrollBounceReadout().active : false, busy = !!o.pinchPreview || !!o.pinchPending || bounce;
 		const sig = [o.pinchScaleNow, busy, r2(sd.scrollTop), r2(sd.scrollLeft), sd.scrollHeight, sd.scrollWidth].join(",");
@@ -226,7 +197,6 @@ async function scrollLineTo(n, y) {
 	sd.scrollTop = Math.max(0, rig.view.lineBlockAt(rig.view.state.doc.line(n).from).top - PANE_H / 2); await settle(6);
 	for (let i = 0; i < 4; i++) { const el = lineEl(n); if (!el) { await settle(4); continue; } sd.scrollTop += textBox(el).cy - y; await settle(6); }
 }
-/** One pen stroke along line n; colour i, or grey when i < 0. Returns where it starts. */
 async function draw(n, i, x0off, len) {
 	const el = lineEl(n); if (!el) throw new Error("line " + n + " is not drawn, cannot write on it");
 	const t = textBox(el), pr = rig.pane.getBoundingClientRect();
@@ -274,9 +244,7 @@ window.inkTeleport = {
 		}
 		return { dpr: devicePixelRatio, viewport: [innerWidth, innerHeight], stored: hashStored(), written };
 	},
-	/** Put line n's text at client y, at the current zoom. */
 	async place(n, y) { await scrollLineTo(n, y); await waitRest(10, 120); return read("placed"); },
-	/** S9: one stroke on the blank line nearest the pane's middle, at the current zoom. */
 	async writeAtZoom() {
 		const pr = rig.pane.getBoundingClientRect(), mid = (pr.top + pr.bottom) / 2;
 		let pick = null;
@@ -291,19 +259,17 @@ window.inkTeleport = {
 		await waitRest(10, 120);
 		return { line: pick.n, at, read: read("written-S9") };
 	},
-	/** The router's two-finger pinch, fingers one above the other about (cx, cy), from spread0 to spread0 times to / now; then wait for rest. push: the test moves scrollTop by dy before move step at. */
 	async pinch(to, cx, cy, spread0, steps, tag, frames, push) {
 		const o = rig.overlay, router = o.router, from = o.pinchScaleNow, spread1 = spread0 * to / from;
 		const touch = s => { router.touchPos.set(911, { x: cx, y: cy - s / 2 }); router.touchPos.set(912, { x: cx, y: cy + s / 2 }); };
 		const ev = type => new PointerEvent(type, { pointerId: 912, pointerType: "touch" });
-		// With frames: one read after every painted frame's callbacks, from the frame before the first move to rest.
 		const fr = frames ? [] : null, cap = stage => { if (fr) fr.push(frameRead(stage)); };
 		geo.length = 0;
 		cap("before");
 		phase = tag + "-move";
 		touch(spread0); router.beginPinch(ev("pointerdown"));
 		let previewSeen = false;
-		for (let i = 1; i <= steps; i++) { if (push && i === push.at) rig.view.scrollDOM.scrollTop += push.dy; touch(spread0 + (spread1 - spread0) * i / steps); router.updatePinch(ev("pointermove")); await rendered(); previewSeen = previewSeen || !!o.pinchPreview; cap("move " + i); }
+		for (let i = 1; i <= steps; i++) { if (push && i === push.at) { rig.view.scrollDOM.scrollTop += push.dy; if (push.dx) rig.view.scrollDOM.scrollLeft += push.dx; } touch(spread0 + (spread1 - spread0) * i / steps); router.updatePinch(ev("pointermove")); await rendered(); previewSeen = previewSeen || !!o.pinchPreview; cap("move " + i); }
 		const kLift = o.pinchScaleNow;
 		phase = tag + "-lift";
 		const liftAt = performance.now();
@@ -325,13 +291,12 @@ let script = "";
 
 beforeAll(async () => {
 	const b = await build({ stdin: { contents: PAGE, resolveDir: fileURLToPath(new URL(".", import.meta.url)), loader: "ts", sourcefile: "inkTeleportPage.ts" },
-		bundle: true, write: false, format: "iife", platform: "browser", alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) } });
+		bundle: true, write: false, format: "iife", platform: "browser", alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) } });
 	script = b.outputFiles[0]!.text;
 	browser = await chromium.launch({ headless: true, args: ["--force-device-scale-factor=2"] });
 }, 180_000);
 afterAll(async () => { await browser?.close(); });
 
-/** Alan's pinches, from the report's rows: target zoom, finger centre at engage (client px), starting spread. */
 const START = { to: 6.596, centre: [487, 543] as const, spread: 100 };
 const ALAN: { tag: string; to: number; centre: readonly [number, number]; spread: number }[] = [
 	{ tag: "out-312", to: 3.122, centre: [487, 543], spread: 386 },
@@ -345,14 +310,13 @@ const ALAN: { tag: string; to: number; centre: readonly [number, number]; spread
 const DRY = process.env.HW_IT_DRY === "1";
 const rd = (v: number) => Math.round(v * 100) / 100;
 
+type Push = { at: number; dy: number; dx?: number };
 type Ref = { k: number; dx: number; dy: number; hw: number; hh: number };
-/** A stroke's offset from its line's text (left edge, middle), per unit of zoom, and its half box, from the read right after it was written. */
 function refOf(r: any, i: number): Ref | null {
 	const s = r.strokes[i];
 	if (!s?.text || !s.ink?.n) return null;
 	return { k: r.k, dx: (s.ink.cx - s.text.left) / r.k, dy: (s.ink.cy - s.text.cy) / r.k, hw: (s.ink.right - s.ink.left) / 2 / r.k, hh: (s.ink.bottom - s.ink.top) / 2 / r.k };
 }
-/** Judge one read: per stroke, where its line puts it, whether that place is on the pane, and how far its ink is from it. */
 function judge(r: any, refs: (Ref | null)[]) {
 	return r.strokes.map((s: any, i: number) => {
 		const ref = refs[i];
@@ -367,13 +331,10 @@ function judge(r: any, refs: (Ref | null)[]) {
 		return { id: s.id, line: s.line, status: off > tol ? "off its line" : "on its line", off, tol, offX, offY, want: [rd(ex), rd(ey)], ink: [s.ink.cx, s.ink.cy], clipped: s.ink.clipped };
 	});
 }
-/** The rest limit: 1 px; above 100%, 1 px + 0.25 px x zoom, the 100% reference read's own error carried up by the zoom. */
 const restTolerance = (k: number) => rd(k > 1 ? 1 + 0.25 * k : 1);
 
-/** Legs whose every painted frame is read, from the frame before the first move to rest (out-28 and out-10, both trips). */
 const FRAME_LEGS = new Set(["out-28", "out-10"]);
 const IDS = ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9"];
-/** Per painted frame, per stroke, per shown ink layer: ink minus where its line puts it at the frame's zoom (numbers only, no limit). */
 function frameGaps(p: any, refs: (Ref | null)[]) {
 	const rows: any[] = [];
 	(p.frames ?? []).forEach((f: any, fi: number) => {
@@ -391,7 +352,6 @@ function frameGaps(p: any, refs: (Ref | null)[]) {
 	});
 	return rows;
 }
-/** First frame after the lift where the text, or a layer's ink, moved more than 0.5 px from the frame before (same stroke, same layer). */
 function firstMoves(p: any) {
 	const fs: any[] = p.frames ?? [];
 	let text: any = null;
@@ -412,7 +372,6 @@ function firstMoves(p: any) {
 	}
 	return { text, ink };
 }
-/** One leg's frame summary line and its settle geometry rows. */
 function frameSummary(p: any, refs: (Ref | null)[]) {
 	const rows = frameGaps(p, refs), ok = rows.filter(r => !r.edge && r.n >= 20), post = ok.filter(r => r.ms >= 0);
 	const top = (xs: any[]) => xs.reduce((a, r) => (!a || r.gap > a.gap ? r : a), null);
@@ -442,7 +401,6 @@ function frameSummary(p: any, refs: (Ref | null)[]) {
 const OUT: Record<string, any> = { dry: DRY };
 afterAll(() => { if (process.env.HW_IT_OUT) writeFileSync(process.env.HW_IT_OUT, JSON.stringify(OUT, null, 1)); });
 
-/** A fresh page with the note written and read; `leg` pinches and keeps what it read. */
 async function openNote(cell: string) {
 	const page = await browser.newPage({ viewport: { width: 1440, height: 912 }, deviceScaleFactor: 2, hasTouch: true });
 	const errors: string[] = [];
@@ -459,8 +417,8 @@ async function openNote(cell: string) {
 	for (let i = 0; i < 8; i++) expect(refs[i], `premise: ${m.written[i].id} (line ${m.written[i].line}) is read right after it is written`).not.toBeNull();
 	const legs: any[] = [];
 	OUT[cell] = { mount: m, legs, errors };
-	const leg = async (to: number, c: readonly [number, number], spread: number, tag: string, frames = false, push: { at: number; dy: number } | null = null) => {
-		const p = await page.evaluate(([a, x, y, s, t, f, u]) => (window as any).inkTeleport.pinch(a, x, y, s, 20, t, f, u), [to, c[0], c[1], spread, tag, frames, push] as [number, number, number, number, string, boolean, { at: number; dy: number } | null]) as any;
+	const leg = async (to: number, c: readonly [number, number], spread: number, tag: string, frames = false, push: Push | null = null) => {
+		const p = await page.evaluate(([a, x, y, s, t, f, u]) => (window as any).inkTeleport.pinch(a, x, y, s, 20, t, f, u), [to, c[0], c[1], spread, tag, frames, push] as [number, number, number, number, string, boolean, Push | null]) as any;
 		legs.push(p);
 		return p;
 	};
@@ -473,13 +431,10 @@ async function openNote(cell: string) {
 	return { page, errors, refs, leg, writeAtZoom, place };
 }
 
-/** The measured rows: a stroke 20 px or more on the pane and not at a clip edge. */
 const counted = (rows: any[]) => rows.filter(g => !g.edge && g.n >= 20);
 const isHeld = (src: string) => src.startsWith("held");
-/** The zoom from which every stroke is judged on the axis the leg does not scroll. */
 const OTHER_ALL_FROM_K = 0.2;
 
-/** The leg's frames against the bound, after its premise: the named scroll moved minMove layout px or more while held ink was shown. */
 function expectOnLineEveryFrame(p: any, refs: (Ref | null)[], scroll: "scrollLeft" | "scrollTop", minMove = 2) {
 	// eslint-disable-next-line no-console
 	console.log(`HELD-SCROLL ${p.tag}\n` + frameSummary(p, refs).lines.join("\n"));
@@ -495,7 +450,6 @@ function expectOnLineEveryFrame(p: any, refs: (Ref | null)[], scroll: "scrollLef
 	const where = (g: any) => `${g.id} ${g.src} frame ${g.fi}, ${g.ms} ms from the lift, off ${g.offX},${g.offY} at k ${g.k}`;
 	const wOwn = worstOn(rows, own);
 	expect.soft(rd(Math.abs(wOwn[own])), `${p.tag}: every painted frame's ink is within 1 px of its line ${ownWay}, the way the leg scrolls, every stroke (worst ${where(wOwn)})`).toBeLessThanOrEqual(1);
-	// The other way: every stroke at zoom OTHER_ALL_FROM_K or more; under it, each frame's topmost measured stroke per layer, the rest logged.
 	const top = new Map<string, any>();
 	for (const g of rows) { const key = `${g.fi} ${g.src}`, t = top.get(key); if (!t || g.textTop < t.textTop) top.set(key, g); }
 	const judged = rows.filter(g => p.frames[g.fi].k >= OTHER_ALL_FROM_K || top.get(`${g.fi} ${g.src}`) === g);
@@ -539,7 +493,7 @@ it.skipIf(DRY)("the zoom out to 28% moves the scroll left: held ink stays on its
 	} finally { await n.page.close(); }
 }, 600_000);
 
-it.skipIf(DRY)("the zoom out to 10% on the second trip moves the scroll right: held ink stays on its line on every painted frame and at the lift", async () => {
+it.skipIf(DRY)("the zoom out to 10% on the second trip, the test moving the scroll 40 px left mid-pinch: held ink stays on its line on every painted frame and at the lift", async () => {
 	const n = await openNote("out-10");
 	try {
 		await n.place(100, START.centre[1]);
@@ -548,8 +502,8 @@ it.skipIf(DRY)("the zoom out to 10% on the second trip moves the scroll right: h
 		for (const st of ALAN) await n.leg(st.to, st.centre, st.spread, `p1-${st.tag}`);
 		await n.leg(START.to, START.centre, START.spread, "p2-start-660");
 		for (const st of ALAN.slice(0, 3)) await n.leg(st.to, st.centre, st.spread, `p2-${st.tag}`);
-		const p = await n.leg(ALAN[3]!.to, ALAN[3]!.centre, ALAN[3]!.spread, "p2-out-10", true);
-		expectOnLineEveryFrame(p, n.refs, "scrollLeft");
+		const p = await n.leg(ALAN[3]!.to, ALAN[3]!.centre, ALAN[3]!.spread, "p2-out-10", true, { at: 10, dy: 0, dx: -40 });
+		expectOnLineEveryFrame(p, n.refs, "scrollLeft", 20);
 		expect.soft(n.errors, "no page errors").toEqual([]);
 	} finally { await n.page.close(); }
 }, 600_000);
@@ -557,10 +511,8 @@ it.skipIf(DRY)("the zoom out to 10% on the second trip moves the scroll right: h
 it.skipIf(DRY)("a zoom out from 90% to 50% low in the note, the test moving the scroll up 40 px mid-pinch: held ink stays on its line on every painted frame and at the lift", async () => {
 	const n = await openNote("up-50");
 	try {
-		// A held picture goes up only on a pinch that starts below 100%: his zoom out to 90% first.
 		await n.leg(ALAN[1]!.to, ALAN[1]!.centre, ALAN[1]!.spread, "up-start-90");
 		await n.place(280, 300);
-		// The browser moves scrollTop about 3 px on its own during this hold: the test writes 40 px up before move step 10 (forced).
 		const p = await n.leg(0.5, [487, 300], 277, "up-50", true, { at: 10, dy: -40 });
 		const sh = (p.frames ?? []).map((f: any) => f.scrollHeight);
 		// eslint-disable-next-line no-console

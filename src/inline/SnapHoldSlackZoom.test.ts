@@ -1,16 +1,3 @@
-/**
- * The pen's hold reads the same on screen at every zoom.
- *
- * A held shape shows when the pen stays within 4 screen px of where it stopped for 350 ms, and once it shows, the drag
- * that resizes it starts at the first sample more than 4 screen px from there. The samples reach the preview in note px
- * (the router maps each client distance through visualToNote at the note's cssScale), so the slack has to go through the
- * same mapping: a bare 4 in note px is 16 screen px at 400 percent, where a slow straight stroke reads as held and turns
- * into a line under the pen, and 1 screen px at 25 percent, where no real hold is still enough.
- *
- * The rig is the overlay's own pen path (penDown, penRaw, penUp) with the note's scale set the way the overlay holds it:
- * cssScale k, scale k times the font zoom, the camera's zoom the font zoom. Every sample is a screen distance mapped
- * through visualToNote(d, k), as the router hands it on.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { InkOverlayPlugin, inlineInk, setShapeSnap } from "./InkOverlay";
 import { SnapPreview, SnapPreviewCanvas } from "./SnapPreview";
@@ -49,7 +36,6 @@ afterEach(() => {
 	(globalThis as { Path2D?: unknown }).Path2D = realPath2D;
 });
 
-/** The overlay at note scale k and font zoom f, as the zoom commit leaves it: cssScale k, scale k * f, camera zoom f. */
 function rig(k: number, f = 1) {
 	const v = Object.create(InkOverlayPlugin.prototype) as any;
 	const ops: InkOp[] = [];
@@ -77,13 +63,11 @@ function rig(k: number, f = 1) {
 		dispatchInk:(op:InkOp)=>ops.push(op)
 	});
 	let t = 0;
-	/** A client point, in screen px from the overlay's corner, as the router hands it on. */
 	const sample = (sx: number, sy: number) => ({ x: visualToNote(sx, k), y: visualToNote(sy, k), pressure: 0.5, timestamp: t });
 	const down = (sx: number, sy: number) => v.penDown(sample(sx, sy), { pointerType:"pen", pointerId:7, buttons:1, button:0 });
 	const at = (sx: number, sy: number) => v.penRaw([sample(sx, sy)], { timeStamp: t });
 	const wait = (ms: number) => { t += ms; vi.advanceTimersByTime(ms); };
 	const up = () => v.penUp({ type:"pointerup", pointerType:"pen", pointerId:7, buttons:0, pressure:0 });
-	// The rig holds the scale the way the overlay does, and the samples are mapped, not raw screen px.
 	expect(v.cssScale, "premise: the note's scale").toBe(k);
 	expect(v.scale, "premise: scale is cssScale times the font zoom").toBe(k * f);
 	expect(v.camera.snapshot.zoom, "premise: the camera carries the font zoom").toBe(f);
@@ -93,18 +77,15 @@ function rig(k: number, f = 1) {
 
 type Rig = ReturnType<typeof rig>;
 
-/** A straight stroke along y = 100 from x0 to x1 (screen px), one sample every 8 ms, each step more than 4 screen px. */
 function line(r: Rig, x0: number, x1: number, step: number) {
 	r.down(x0, 100);
 	for (let x = x0 + step; x <= x1; x += step) { r.wait(8); r.at(x, 100); }
 }
 
-/** The pen rests at x (screen px), its samples moving between x and x + d along the line every 50 ms, for ms. */
 function rest(r: Rig, x: number, d: number, ms: number) {
 	for (let i = 1; i * 50 <= ms; i++) { r.wait(50); r.at(i % 2 ? x + d : x, 100); }
 }
 
-/** One pen contact at scale k: 20 samples 250 ms apart, each 10 screen px further along a straight line, then the lift. */
 function slowStroke(k: number) {
 	const r = rig(k);
 	const show = vi.spyOn(SnapPreviewCanvas.prototype, "show");
@@ -161,7 +142,6 @@ it("at 400 percent a real hold still shows the shape: samples within 3 screen px
 it("at 400 percent the drag of a shown shape starts 6 screen px from the hold: the next move resizes it", () => {
 	const r = rig(4);
 	const show = vi.spyOn(SnapPreviewCanvas.prototype, "show");
-	// 200 screen px is 50 note px: the hold at the far end is 25 world px from the line's centre, past the no-resize reach.
 	line(r, 40, 240, 8);
 	rest(r, 240, 0, 400);
 	expect(r.v.snapPreview?.holding, "premise: the shape shows").toBe(true);
@@ -179,19 +159,16 @@ it("with the note's font zoomed 2 at 400 percent, the slack reads the note's sca
 	const show = vi.spyOn(SnapPreviewCanvas.prototype, "show");
 	line(r, 40, 440, 8);
 	expect(show, "premise: nothing shows while the pen draws the line").not.toHaveBeenCalled();
-	// 3 screen px is 0.75 note px at 400 percent: inside 4 screen px; outside it if the slack read scale 8.
 	rest(r, 440, 3, 400);
 	expect(show, "a hold within 3 screen px shows the shape").toHaveBeenCalled();
 	expect(r.v.snapPreview?.holding, "the pen holds the shown shape").toBe(true);
 });
 
-/** The preview alone, its host reporting scale k: the old unit rig's 16-point line, the dwell from x = 120. */
 function unit(k: number) {
 	const builder = new StrokeBuilder("pen", "#112233", 2);
 	builder.start(0);
 	for (let i = 0; i < 16; i++) builder.add(i * 8, i % 2, 0.5, i * 8);
 	const show = vi.fn(() => true);
-	// A host object, not a literal at the call: the scale field is optional and new.
 	const host = { clock: { setTimeout: (fn: TimerHandler, ms?: number) => setTimeout(fn as () => void, ms) as unknown as number, clearTimeout: (id: number) => clearTimeout(id) },
 		valid: () => true, snapshot: () => builder.snapshotReleaseFiltered(), show, hide: () => {}, scale: () => k };
 	const p = new SnapPreview(host, snapStroke);

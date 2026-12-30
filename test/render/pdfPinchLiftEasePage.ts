@@ -1,18 +1,3 @@
-/**
- * The page for PdfPinchLiftEase.test.ts: the real PdfInkController and PinchBridge over a stand-in viewer, a scroller
- * (`.pdf-viewer-container`, 1000 x 860) holding `.pdfViewer` with six pages centred. A ctrl+wheel on the scroller is our
- * MODEL of pdf.js's zoom (pinch-path rounding to 0.01, ticks at 1.1, clamp 0.1 to 10, anchored at the wheel point), as in
- * src/pdf/CX5PinchOrigin.test.ts. It is not pdf.js.
- *
- * The reader: an animation frame callback changes a 1 px sentinel's width every frame, and a ResizeObserver on the
- * sentinel reads after every animation frame callback of the frame and before paint, so each read is what that frame
- * paints. Per frame: where a chosen page point sits on screen, the viewer content's transform, the scroll, and, when
- * asked, whether our ink shows at tracked page points.
- *
- * Probes: a document capture listener for pointerdown, touchstart and wheel records the transform when the contact
- * arrives, after the window's capture listeners and before any listener on the scroller; the controller's toContent is
- * wrapped to record the transform each time a pen sample is mapped. The lift's time is the last touchend with no touch.
- */
 import { PdfInkController } from "../../src/pdf/PdfInkController";
 import { applyOp } from "../../src/pdf/PdfInkHistory";
 import { setInlineTool } from "../../src/inline/InkOverlay";
@@ -22,6 +7,9 @@ import type { InkStroke } from "../../src/ink/Stroke";
 import { backingAlpha, frames, gesture, installHostDom, line, type Pt } from "./penMarks";
 
 installHostDom();
+Object.defineProperty(Document.prototype, "win", {
+	configurable: true, get(this: Document) { return this.defaultView; },
+});
 
 const PAGE = { w: 600, h: 800 };
 const PAGES = 6;
@@ -46,7 +34,6 @@ export interface FrameRead {
 	scale: number;
 	transform: string;
 	p: Pt | null;
-	/** Least ink alpha found within 1 px of each tracked page point; null when nothing is tracked. */
 	ink: number | null;
 }
 let log: FrameRead[] | null = null;
@@ -81,7 +68,6 @@ function makeCanvas(): HTMLElement {
 	return wrap;
 }
 
-/** Our model of pdf.js's ctrl+wheel zoom (CX5PinchOrigin.test.ts, "pdfjs" mode). */
 function onWheel(e: WheelEvent): void {
 	if (!e.ctrlKey) return;
 	e.preventDefault();
@@ -118,12 +104,10 @@ function clientOf(q: { page: number; fx: number; fy: number }): Pt {
 	return { x: r.left + q.fx * r.width, y: r.top + q.fy * r.height };
 }
 
-/** Our canvases on a page: every canvas but the viewer's own picture. */
 function ourCanvases(n: number): HTMLCanvasElement[] {
 	return Array.from(pageEl(n).querySelectorAll("canvas")).filter((c) => !c.closest(".canvasWrapper"));
 }
 
-/** The most ink alpha within 1 px of a client point, over our canvases on that page. */
 function inkNear(n: number, p: Pt): number {
 	let best = 0;
 	for (const c of ourCanvases(n))
@@ -200,7 +184,6 @@ async function open(startTop: number): Promise<{ scroll: number; scale: number; 
 	return { scroll: scroller.scrollTop, scale, sh: scroller.scrollHeight };
 }
 
-/** The page point under a client point now; the reader follows it. */
 function pin(x: number, y: number): { page: number; fx: number; fy: number } | null {
 	for (let n = 1; n <= PAGES; n++) {
 		const r = pageEl(n).getBoundingClientRect();
@@ -209,14 +192,12 @@ function pin(x: number, y: number): { page: number; fx: number; fy: number } | n
 	return null;
 }
 
-/** A pen stroke along a to b, real pointer events a frame apart; returns the client points it passed. */
 async function stroke(a: Pt, b: Pt): Promise<Pt[]> {
 	const pts = line(a, b, 15);
 	await gesture(pts, 7);
 	return pts;
 }
 
-/** Track page points under client points now: each frame then reads our ink at where those page points sit. */
 function track(pts: Pt[]): number {
 	tracked = [];
 	for (const p of pts) {
@@ -233,7 +214,6 @@ const api = {
 	pin,
 	stroke,
 	track,
-	/** Least ink alpha within 1 px of each client point, on the page under it. */
 	inkAt: (pts: Pt[]): number => Math.min(...pts.map((p) => {
 		for (let n = 1; n <= PAGES; n++) {
 			const r = pageEl(n).getBoundingClientRect();
@@ -244,7 +224,6 @@ const api = {
 	start: () => { startReader(); probes.length = 0; mapped.length = 0; liftAt = null; return true; },
 	stop: () => { ticking = false; const out = { frames: log ?? [], liftAt, probes: probes.slice(), mapped: mapped.slice(), strokes: strokes.length }; log = null; return out; },
 	read: () => ({ top: scroller!.scrollTop, left: scroller!.scrollLeft, scale, transform: viewer!.style.transform || "", p: point ? clientOf(point) : null, liftAt, strokes: strokes.length }),
-	/** The time and the transform now, just before a contact: probes from this time on are the contact's. */
 	mark: () => ({ t: now(), transform: viewer!.style.transform || "" }),
 	frames: async (n: number) => { await frames(n); return true; },
 };

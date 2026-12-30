@@ -1,26 +1,3 @@
-/**
- * Arm, no assertion on the outcome: does a zoom out from a 4.5x landing on an over-cap note show ink outside the start view, and
- * does a pen stroke written after the landing take that away.
- *
- * Seen on Alan's take 13 path (34 strokes written at 4.5x, then a ctrl+wheel zoom out): no ink outside the start view before the
- * landing. First suspect by reading: overviewHolds refuses once the note holds one stroke more than the overview picture, while a pen
- * commit only extends the extent build.
- *
- * P0: land at 4.5x, wait until the overview is set or 3 s, zoom out. P1: land, wait the same way, write 3 pen strokes inside the start
- * view, lift, zoom out 0.5 s after the last lift. Each logs at the pinch start: overview set (and its count against the store's),
- * the overview build's next and count, the extent build's next and count, and the held source's kind once the first preview frame
- * is up; then ink px outside the start view on the first five preview frames (one wheel run of two 22.66 px events each, the quiet
- * end held off, read on screen the way ZoomOutHeldRaster.test.ts reads it).
- *
- * The landing is a committed camera zoom to 4.5 about the pane's top-left with a whole repaint, as the page's own mount commits its
- * start zoom; not a wheel run in. Desktop platform answers (panBakeRepaintPage.ts sets them).
- *
- * Ink: HW_ZO_INK (the EXAM 2 ink copy, 5307 strokes) with HW_ZO_PAGE, else the committed fixture alan-ink-75d1627a.json whole.
- * Skipped unless HW_OV_ARM=1. Writes the report to HW_ZO_OUT when set.
- *
- * Run: HW_OV_ARM=1 HW_ZO_INK=<exam2-ink-v4.json> HW_ZO_PAGE=1329a73d-4a53-43d6-901e-85f914ac07be
- *   npx vitest run --config vitest.render.mts test/render/ZoomOutOverviewArm.arm.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -66,7 +43,6 @@ function state() {
 }
 (window as any).ova = {
 	state,
-	/** Commit the camera at zoom z about the pane's top-left and repaint whole; then wait until the overview is set or limit ms. */
 	async land(z: number, limit: number) {
 		const o = ov();
 		const t0 = performance.now();
@@ -80,7 +56,6 @@ function state() {
 		await settle(2);
 		return { committed, setMs: setMs < 0 ? -1 : Math.round(setMs), waitedMs: Math.round(performance.now() - t0), after: state() };
 	},
-	/** n short pen strokes inside the start view, one at a time, each lifted; ms of the last lift. */
 	async write(n: number) {
 		const o = ov(), view = o.view, r = view.scrollDOM.getBoundingClientRect();
 		const before = inlineInk.strokes(PATH).length;
@@ -102,7 +77,6 @@ function state() {
 		return { before, after: inlineInk.strokes(PATH).length, lift: Math.round(lift), state: state() };
 	},
 	async sleepUntil(t: number) { while (performance.now() < t) await frame(); return Math.round(performance.now()); },
-	/** Hold the quiet end off and log the pinch start: state just before and just after the start call. */
 	begin() {
 		const o = ov();
 		o.armWheelZoomQuiet = () => {};
@@ -113,7 +87,6 @@ function state() {
 		});
 		return state();
 	},
-	/** One wheel run of n events about the pane's top-left, then the next frame: the state there. */
 	async wheel(n: number, dy: number) {
 		const o = ov(), r = o.view.scrollDOM.getBoundingClientRect();
 		const ev = { ctrlKey: true, metaKey: false, deltaY: dy, deltaMode: 0, clientX: r.left + 40, clientY: r.top + 40, preventDefault() {}, stopPropagation() {} };
@@ -131,7 +104,6 @@ function state() {
 		if (!s) { s = document.head.appendChild(document.createElement("style")); s.id = "zo-hide"; s.textContent = ".zo-hide canvas { visibility: hidden !important; }"; }
 		ov().view.dom.classList.toggle("zo-hide", on);
 	},
-	/** Ink px: shown against hidden, both PNG base64 of the same clip; the count outside 'excl' (device px in the clip). */
 	async diff(a: string, b: string, excl: { x0: number; y0: number; x1: number; y1: number } | null) {
 		const read = async (s: string) => { const bm = await createImageBitmap(await (await fetch("data:image/png;base64," + s)).blob());
 			const c = new OffscreenCanvas(bm.width, bm.height), x = c.getContext("2d")!; x.drawImage(bm, 0, 0); return x.getImageData(0, 0, bm.width, bm.height); };
@@ -186,7 +158,6 @@ async function withPage(name: string, body: (page: Page) => Promise<void>): Prom
 	} finally { await context.close(); }
 }
 
-/** Ink px outside the start view's box on the frame now on screen. */
 async function outsideNow(page: Page, start: { x: number; y: number; w: number; h: number }) {
 	const r = await page.evaluate(() => (window as any).ova.rects()) as { pane: { x: number; y: number; w: number; h: number } };
 	const clip = { x: r.pane.x, y: r.pane.y, width: r.pane.w, height: r.pane.h };
@@ -199,7 +170,6 @@ async function outsideNow(page: Page, start: { x: number; y: number; w: number; 
 	return await page.evaluate(([a, b, e]) => (window as any).ova.diff(a, b, e), [a, b, excl] as const) as { all: number; outside: number };
 }
 
-/** The zoom out: pinch start logged, then five preview frames read for ink outside the start view (the committed layer's box per frame). */
 async function zoomOut(page: Page) {
 	const begin = await page.evaluate(() => (window as any).ova.begin());
 	const frames: unknown[] = [];

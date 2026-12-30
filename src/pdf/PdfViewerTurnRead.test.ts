@@ -1,13 +1,7 @@
-/**
- * The viewer's page turn, read off Obsidian's PDF view. The read is optional:
- * every way it can fail answers null, and null keeps PDF ink as it was before
- * turns were read.
- */
 import { describe, expect, it } from "vitest";
 import { readViewTurn } from "./PdfViewerProbe";
 
 const root = {} as HTMLElement;
-/** A view shaped as Obsidian 1.15.0 builds it: view.viewer.child.pdfViewer (the pdf.js app) .pdfViewer (the page viewer). */
 function view(pagesRotation: unknown, containerEl: unknown = root): unknown {
 	return { containerEl, viewer: { child: { pdfViewer: { pdfViewer: { pagesRotation } } } } };
 }
@@ -40,7 +34,6 @@ describe("reading the viewer's page turn", () => {
 		expect(readViewTurn({ containerEl: root }, root)).toBeNull();
 		expect(readViewTurn({ containerEl: root, viewer: {} }, root)).toBeNull();
 		expect(readViewTurn({ containerEl: root, viewer: { child: null } }, root)).toBeNull();
-		// The app object alone, without its page viewer.
 		expect(readViewTurn({ containerEl: root, viewer: { child: { pdfViewer: { pagesRotation: 90 } } } }, root)).toBeNull();
 	});
 

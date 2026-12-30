@@ -1,4 +1,3 @@
-/** A css-change under a taken-over view, a pen down or not, keeps the sizer cap of a theme that centres its lines. Rig: ColumnHoldCentred.test.ts :19-173 at 47652041, three edits. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
@@ -10,7 +9,6 @@ const READABLE_CLASS = "is-readable-line-width";
 const HOLD_VAR = "--handwriting-note-column-hold";
 const CAP_SIZER_VAR = "--handwriting-note-column-cap-sizer";
 const FILE_LINE_WIDTH = 700;
-// The note's width and the pane on the rig window (1440 x 860, sidebars collapsed).
 const WIDTH = 500.3;
 const ROOM = 969.9;
 
@@ -21,7 +19,6 @@ class FakeElement {}
 
 const rect = (left: number, width: number): Rect => ({ left, right: left + width, width, top: 0, bottom: 20, height: 20 });
 
-/** lineInset: the note's own lines start that far inside the content. nested: a nested editor's line, that far inside the content, comes before the note's first line. */
 function rig(o: { theme: "default" | "centred"; readable?: boolean; gutter?: number; room?: number; lineWidth?: number; lineInset?: number; nested?: number; canvas: boolean; container?: object | null }) {
 	(globalThis as unknown as { HTMLElement: unknown }).HTMLElement ??= FakeElement;
 	const El = (globalThis as unknown as { HTMLElement: new () => object }).HTMLElement;
@@ -33,7 +30,6 @@ function rig(o: { theme: "default" | "centred"; readable?: boolean; gutter?: num
 	const vars = new Map<string, string>();
 	const classes = new Set<string>(readable ? [READABLE_CLASS] : []);
 	const writes: Array<[string, string]> = [];
-	// The note's tab at the back: its leaf is display none, so every box reads 0.
 	let hidden = false;
 	const boxOf = (left: number, width: number): Rect => (hidden ? rect(0, 0) : rect(left, width));
 	const pane = {
@@ -72,7 +68,6 @@ function rig(o: { theme: "default" | "centred"; readable?: boolean; gutter?: num
 		return readable && !centred ? Math.min(box, FILE_LINE_WIDTH) : box;
 	};
 	const contentLeft = (): number => sizerLeft() + gutter;
-	// A centred-lines theme centres each line in the content at min(line width, 88%); the default theme's lines fill it.
 	const centredIn = (box: number): number => (centred && readable ? Math.min(lineWidth, 0.88 * box) : box);
 	const textLeft = (): number => contentLeft() + (contentWidth() - centredIn(contentWidth())) / 2;
 	const titleLeft = (): number => sizerLeft() + (sizerWidth() - centredIn(sizerWidth())) / 2;
@@ -86,7 +81,6 @@ function rig(o: { theme: "default" | "centred"; readable?: boolean; gutter?: num
 	const content = {
 		get offsetWidth() { return hidden ? 0 : Math.round(contentWidth()); },
 		getBoundingClientRect: () => boxOf(contentLeft(), contentWidth()),
-		// Any depth, a nested editor's line is found first; among the content's own children only the note's lines are.
 		querySelector: (sel: string) => (!sel.includes("cm-line") ? null : o.nested !== undefined && !sel.includes(":scope >") ? nestedLine : line),
 		closest: (sel: string) => (sel === ".cm-sizer" ? sizer : null),
 	};
@@ -136,15 +130,11 @@ function rig(o: { theme: "default" | "centred"; readable?: boolean; gutter?: num
 	const reads = () => ({ sizerLeft: sizerLeft(), sizerRight: sizerLeft() + sizerWidth(), text: textLeft(), title: titleLeft(), textWidth: contentWidth() });
 	return {
 		ov,
-		/** A zoom takes the viewport over: the layout is the plugin's own (only the field is read on this path). */
 		takeOver: () => { (ov as unknown as { viewportLayout: unknown }).viewportLayout = { parent: { clientWidth: 0, clientHeight: 0 } }; },
 		start: () => { ov.applyColumnHold(); settle(); },
 		canvas: (on: boolean) => { (ov as unknown as { canvasMode: boolean }).canvasMode = on; ov.applyColumnHold(); settle(); },
-		/** The note's tab to the back or the front; nothing is asked. */
 		tab: (front: boolean) => { hidden = !front; },
-		/** A theme or snippet switch as the plugin hears it. */
 		cssChange: () => { ov.columnCssChanged(); settle(); },
-		/** Any later ask of the hold. */
 		ask: () => { ov.applyColumnHold(); settle(); },
 		reads,
 		firstCapWritten: (): number | null => {
@@ -191,7 +181,6 @@ describe("a theme or snippet switch on a zoomed note keeps the sizer cap of a th
 		expect(want.classes, "premise: the sizer cap is on at rest").toContain(HELD_SIZER_CLASS);
 		expect(want.vars[CAP_SIZER_VAR], "premise: the sizer cap width is written").toBeDefined();
 		r.takeOver();
-		// A pen down: the frame is locked, as the refresh reads it (scheduleViewportStyleRefresh, refreshViewportColumn).
 		(r.ov as unknown as { frame: { locked: boolean } }).frame = { locked: true };
 		r.cssChange();
 		expect(r.written(), "taken over, a pen down, after a css-change: classes and widths as at rest (the sizer cap and its width kept)").toEqual(want);

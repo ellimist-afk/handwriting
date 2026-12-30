@@ -1,4 +1,3 @@
-/** Page boxes the viewer sets aside, boxes it accepts, and where the flattened copy puts the ink on each. */
 import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "../ink/Stroke";
 import { appendInkToPdf } from "../ink/InkPdfAppend";
@@ -16,7 +15,6 @@ function read(src: string): PdfDoc {
 	return doc.value;
 }
 
-/** The one page's box and turn, or the refusal's reason. */
 function pageOf(src: string): { box: Box; rotate: number } | string {
 	const pages = pdfPages(read(src));
 	return pages.ok ? { box: pages.value[0]!.box, rotate: pages.value[0]!.rotate } : `refused: ${pages.reason}`;
@@ -27,7 +25,6 @@ function boxOfPage(src: string): Box | string {
 	return typeof p === "string" ? p : p.box;
 }
 
-/** A one-page document whose page writes `media` (null: none) and the page keys `extra`. */
 function onePage(media: string | null, extra = "", tree = "", after: readonly string[] = []): string {
 	return document(1, () => extra, tree, after, media);
 }
@@ -37,7 +34,6 @@ function stroke(at: readonly [number, number][]): InkStroke {
 	return { id: "s-1", tool: "pen", color: "#202020", width: 3, points, bbox: computeBBox(points, 3), createdAt: 0, page: 1 };
 }
 
-/** A short stroke centred on (115, 201.5) of the stored frame: the page as the viewer showed it. */
 const inked = (): InkStroke =>
 	stroke([
 		[100, 200],
@@ -45,7 +41,6 @@ const inked = (): InkStroke =>
 		[130, 203],
 	]);
 
-/** The page's own ink: the last stream in its content list, as written. */
 function inkStream(doc: PdfDoc, pageNum: number): string {
 	const contents = dictEntries(objectBody(doc, pageNum)!).get("/Contents")!;
 	const refs = contents.match(/\d+ 0 R/g) ?? [];
@@ -57,7 +52,6 @@ function inkStream(doc: PdfDoc, pageNum: number): string {
 
 type M = [number, number, number, number, number, number];
 
-/** Every path point of a content stream, in page space: the stream's own `cm`s applied in order. */
 function placedPoints(content: string): Array<[number, number]> {
 	const out: Array<[number, number]> = [];
 	const stack: M[] = [];
@@ -90,7 +84,6 @@ function placedPoints(content: string): Array<[number, number]> {
 	return out;
 }
 
-/** Where the copy puts the centre of the stroke, to a tenth, or the refusal's reason. */
 function copied(src: string): [number, number] | string {
 	const r = appendInkToPdf(bytesOf(src), [inked()]);
 	if (!r.ok) return `refused: ${r.reason}`;
@@ -107,7 +100,6 @@ function copied(src: string): [number, number] | string {
 const near = (got: [number, number] | string, want: [number, number]): boolean =>
 	typeof got !== "string" && Math.abs(got[0] - want[0]) <= 3 && Math.abs(got[1] - want[1]) <= 3;
 
-// The stored (115, 201.5), flipped into PDF space on the page the viewer showed.
 const ON_LETTER: [number, number] = [115, 792 - 201.5];
 const ON_A4: [number, number] = [115, 842 - 201.5];
 
@@ -157,7 +149,6 @@ describe("a page box the viewer does not accept is read as the viewer reads it",
 		expect.soft(boxOfPage(crop), "/CropBox [36 36 576 4 0 R], 4 = 756, read as").toEqual({ x: 36, y: 36, w: 540, h: 720 });
 		const notANumber = onePage("[0 0 595 4 0 R]", "", "", ["/Foo"]);
 		expect.soft(boxOfPage(notANumber), "/MediaBox [0 0 595 4 0 R], 4 = /Foo, read as").toEqual(LETTER);
-		// The viewer fetches an item once: a reference to a reference is not a number.
 		const twoHops = onePage("[0 0 595 4 0 R]", "", "", ["5 0 R", "842"]);
 		expect.soft(boxOfPage(twoHops), "/MediaBox [0 0 595 4 0 R], 4 = 5 0 R, 5 = 842, read as").toEqual(LETTER);
 	});
@@ -226,7 +217,6 @@ describe("every box the viewer accepts reads as before", () => {
 	});
 });
 
-/** Box numbers with an exponent, read as pdf.js reads them (Lexer.getNumber, pdf.js 5.3.34). */
 describe("a box written with exponent numbers reads as the viewer reads it", () => {
 	it("media boxes with exponent numbers read as the numbers they are", () => {
 		const cases: Array<[string, Box]> = [
@@ -238,7 +228,6 @@ describe("a box written with exponent numbers reads as the viewer reads it", () 
 			["[0 0 5.e2 1.E3]", { x: 0, y: 0, w: 500, h: 1000 }],
 			["[-5e1 -5e1 5.45e2 7.92e2]", { x: -50, y: -50, w: 595, h: 842 }],
 			["[+0e0 0 595 8.42e2]", A4],
-			// A sign with no digits after it: no exponent.
 			["[0 0 595e+ 842e-]", A4],
 		];
 		for (const [media, want] of cases) expect.soft(boxOfPage(onePage(media)), `/MediaBox ${media} read as`).toEqual(want);
@@ -257,21 +246,18 @@ describe("a box written with exponent numbers reads as the viewer reads it", () 
 	});
 
 	it("the value is pdf.js's: the mantissa times ten to the exponent", () => {
-		// 5.95 * 10 ** -2 is 0.059500000000000004; the token's own number is 0.0595.
 		const x = 5.95 * 10 ** -2;
 		expect(x, "premise: the two differ").not.toBe(0.0595);
 		expect(boxOfPage(onePage("[5.95e-2 0 595 842]")), "/MediaBox [5.95e-2 0 595 842] read as").toEqual({ x, y: 0, w: 595 - x, h: 842 });
 	});
 
 	it("pins: what pdf.js does not read as four numbers is set aside, as before", () => {
-		// Each box here is not four numbers to pdf.js, or has no width.
 		for (const media of ["[0 0 595e 842]", "[0 0 5.95e2.5 842]", "[0 0 e5 842]", "[0e400 0 595 842]"]) {
 			expect.soft(boxOfPage(onePage(media)), `/MediaBox ${media} read as`).toEqual(LETTER);
 		}
 	});
 
 	it("a box item too large to be a number is set aside, Letter, where the viewer takes an endless page", () => {
-		// An item of 1e400, or a plain run of 310 digits, is Infinity; the box is set aside.
 		const digits = `1${"0".repeat(309)}`;
 		for (const media of ["[0 0 1e400 842]", "[0 0 595 1e400]", "[-1e400 0 595 842]", `[0 0 ${digits} 842]`]) {
 			const src = onePage(media);

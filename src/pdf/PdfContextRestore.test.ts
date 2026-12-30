@@ -1,17 +1,3 @@
-/**
- * A PDF page's saved ink after a graphics reset.
- *
- * On desktop and Android a GPU reset gives each canvas back blank, at the same
- * size, and fires `contextrestored` on it. Nothing else about the page changed:
- * same scale, same strokes, same band, same turn, same layer. These cells hold
- * that the page whose saved pen canvas or highlight canvas came back blank is
- * painted again at the next sync, that the restore asks for that sync itself,
- * and that a page with no reset is not painted again.
- *
- * Driven through the controller's own sync and paint over a small element
- * fake that keeps a child list and its listeners. The viewer probe's page list
- * is injected and the pixel read is stubbed light.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOp } from "../inline/InkHistory";
 import { computeBBox, InkStroke } from "../ink/Stroke";
@@ -53,7 +39,6 @@ class NoopObserver {
 	}
 }
 
-/** What one canvas's 2d context was asked to do: clears and fills, nothing else kept. */
 class Ctx {
 	clears = 0;
 	fills = 0;
@@ -219,10 +204,6 @@ class El {
 		const list = this.listeners.get(type);
 		if (list) this.listeners.set(type, list.filter((f) => f !== fn));
 	}
-	/**
-	 * The browser gives the backing back blank: the same size, the context at its
-	 * default state, no pixels, then `contextrestored` to every listener.
-	 */
 	restoreBlank(): void {
 		this.ctx = null;
 		for (const fn of [...(this.listeners.get("contextrestored") ?? [])]) fn({ type: "contextrestored" });
@@ -245,7 +226,6 @@ function stroke(id: string, tool: "pen" | "highlighter", cx: number, cy: number,
 	const width = tool === "highlighter" ? 12 : 2;
 	return { id, tool, color: tool === "highlighter" ? "#ffd60a" : "#000000", width, points, bbox: computeBBox(points, width), createdAt: 0, page };
 }
-/** Two pages, each with saved pen ink and a saved highlight crossing it. */
 const twoPages = (): InkStroke[] => [
 	stroke("a1", "pen", 300, 200, 1),
 	stroke("h1", "highlighter", 300, 200, 1),
@@ -264,9 +244,7 @@ interface Priv {
 interface Rig {
 	priv: Priv;
 	pageEl(n: number): El;
-	/** One sync of the controller's own, the probe fresh. */
 	sync(): void;
-	/** Run every timer and animation frame the controller asked for, until none is left; how many ran. */
 	drain(): number;
 }
 
@@ -297,7 +275,6 @@ function rig(ink: InkStroke[]): Rig {
 			page.clientWidth = PAGE_W;
 			page.clientHeight = PAGE_H;
 		}
-		// Both pages in view, so both are in the band.
 		scroller.clientWidth = PAGE_W;
 		scroller.clientHeight = 2 * PAGE_H + GAP;
 		scroller.scrollWidth = PAGE_W;
@@ -369,24 +346,19 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The page's saved pen canvas. */
 function penCanvas(r: Rig, n: number): El {
 	const a = r.priv.overlays.get(n);
 	if (!a) throw new Error(`no saved-ink canvas on page ${n}`);
 	return a.canvas;
 }
-/** The page's highlight canvas, inside the group of ours directly under the page. */
 function highlightCanvas(r: Rig, n: number): El {
 	const group = r.pageEl(n).children.find((c) => c.tag === "div" && c.classes.has(OVERLAY_CLASS));
 	const canvas = group?.children.find((c) => c.tag === "canvas" && c.classes.has(OVERLAY_CLASS));
 	if (!canvas) throw new Error(`no highlight canvas on page ${n}`);
 	return canvas;
 }
-/** Clears and fills since the context was last made: a blank backing starts from none. */
 const painted = (c: El) => ({ clears: c.ctx?.clears ?? 0, fills: c.ctx?.fills ?? 0 });
 
-/** Both pages painted once, settled, and every canvas's context counts started fresh. */
-/** Each page's two canvases: the saved pen canvas and the highlight canvas. */
 type Canvases = { pen1: El; hl1: El; pen2: El; hl2: El };
 
 function paintedTwice(): { r: Rig; canvases: () => Canvases } {

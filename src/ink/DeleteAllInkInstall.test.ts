@@ -1,19 +1,3 @@
-/**
- * The delete-all-ink methods live in ink/DeleteAllInk.ts and are installed on
- * HandwritingPlugin.prototype when main.ts loads. Two things a type check
- * cannot see are held here.
- *
- * LOAD ORDER. main.ts imports the install function; DeleteAllInk.ts imports
- * only types from main, so there is no cycle. This file imports the delete-all
- * file first, and one cell loads main first in a fresh module graph, so a
- * value import added back from main fails here, in either order, at load and
- * not on a device.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the module augmentation declares it, and would only
- * fail when that delete-all path ran.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installDeleteAllInk } from "./DeleteAllInk";
@@ -33,7 +17,6 @@ const MOVED = [
 	"notePathFor",
 ] as const;
 
-/** The fields noteNameFor and notePathFor read, on a plugin built without its constructor. */
 type BarePlugin = {
 	pageIds: { owner(noteId: string): string | null };
 	app: { vault: { getMarkdownFiles(): unknown[] } };

@@ -1,7 +1,3 @@
-/**
- * The overlay's half of the layer line: the ink layer is made with no hit test, and the router's claim callback
- * turns it on and off. The overlay is the real one, mounted up to the router (PenReticleOpacity.test.ts's scaffold).
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -68,7 +64,6 @@ class RecCtx {
 						return undefined;
 				}
 				if (prop in self.state) return self.state[prop];
-				// Every other member is a drawing method (beginPath, arc, moveTo, clearRect, ...).
 				return () => undefined;
 			},
 			set(_t, prop, value) {
@@ -200,11 +195,9 @@ function build(path = PATH): { o: O; layer: El } {
 	} catch (e) {
 		thrown = e;
 	}
-	// mount() ran for real up to the router: the only permitted stop is our sentinel.
 	expect((thrown as Error | null)?.message).toBe(SENTINEL);
 	const o = overlayForPath(path) as unknown as O;
 	expect(o).not.toBeNull();
-	// No layout here: these two read DOM geometry / build chrome, neither paints ink.
 	o.syncCamera = () => {};
 	o.ensurePenTools = () => {};
 	const container = scrollDOM.children.find((c) => c.classes.has("handwriting-ink-overlay"))!;
@@ -247,10 +240,8 @@ interface HoverCb {
 
 let rigs = 0;
 
-/** What is down in another pane: nothing, a claimed pen, or a finger or mouse stroke. */
 type Elsewhere = "none" | "pen" | "other";
 
-/** The real overlay's callbacks with the clock and the layer window's timers under the test's hand; the ring is recorded, not drawn. */
 function hoverRig(): {
 	cb: HoverCb;
 	layer: El;

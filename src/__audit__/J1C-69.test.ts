@@ -1,9 +1,3 @@
-/**
- * J1C-69: after a pinch is interrupted with two fingers still down, the
- * re-engaged pinch must report ratios relative to where it re-engaged.
- * Fingers start 100 apart, spread to 200 (ratio 2), interruption, spread to 300:
- * correct re-engaged ratio is 1.5. Real code: InlinePenRouter on the element fake.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "../inline/InlinePenRouter";

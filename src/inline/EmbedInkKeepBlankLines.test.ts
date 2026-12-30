@@ -1,7 +1,3 @@
-/**
- * Blank lines that hold ink keep their editor height in read-only views: which runs
- * are kept, where their lines sit, and the room laid for them on a modelled layout whose margins collapse.
- */
 import { describe, expect, it } from "vitest";
 import type { InkStroke, LineAnchor } from "../ink/Stroke";
 import { keptRuns, lineTopIn, splitLines, type BlockLines, type LineSpans } from "./EmbedInkLines";
@@ -13,7 +9,6 @@ const SIG = { width: 668, fontPx: 16, charWidth: 0 };
 const FM = ["---", "handwriting-page-id: 6a670000-0000-4000-8000-00000000000b", "---"];
 const RUN1 = ["Warm air rises.", "", "", "", "", "Droplets merge."];
 
-/** A stroke anchored on 1-based line n of `lines`, as the editor takes it. */
 function anchored(lines: readonly string[], n: number, over: Partial<LineAnchor> = {}): InkStroke {
 	const y = (n - 1) * LINE + 4;
 	const above = aboveOf(newAboveRun(), n, (k) => lineKey(lines[k - 1]!));
@@ -21,7 +16,6 @@ function anchored(lines: readonly string[], n: number, over: Partial<LineAnchor>
 	return { id: `k${n}`, tool: "pen", color: "#000", width: 2, createdAt: 0, points: [], bbox: { x: 8, y, width: 30, height: 4 }, lineAnchor: a } as InkStroke;
 }
 
-/** Spans of `lines` with one block per text line at the given tops, 24 px tall. */
 function spansOf(lines: readonly string[], tops: readonly number[], skip: LineSpans["skip"] = []): LineSpans {
 	const blocks: BlockLines[] = [];
 	let k = 0;
@@ -70,13 +64,8 @@ describe("a kept run's lines sit at their editor distance", () => {
 	});
 });
 
-/** A length as a browser's style keeps it: six significant digits, no trailing zeros ("144.00px" reads back "144px"). */
 const browserLength = (v: string) => (Number.isFinite(parseFloat(v)) ? `${+parseFloat(v).toPrecision(6)}px` : v);
 
-/**
- * A modelled column: blocks stacked, each child's 16 px margin collapsing with its own, our margins inline. `browser`: the
- * style keeps a length in its own text and the computed margin is the inline one, as in a browser. `line`: the line height.
- */
 function column(n: number, browser = false, line = LINE) {
 	const writes: string[] = [];
 	const root = { tag: "root" } as unknown as HTMLElement;
@@ -102,7 +91,6 @@ function column(n: number, browser = false, line = LINE) {
 	};
 	for (let k = 0; k < n; k++) {
 		const props = new Map<string, string>();
-		// The style attribute as a browser keeps it: absent until a property is set, "" once the last one is removed.
 		let attr: string | null = null;
 		const text = () => [...props].map(([p, v]) => `${p}: ${v};`).join(" ");
 		const el = {

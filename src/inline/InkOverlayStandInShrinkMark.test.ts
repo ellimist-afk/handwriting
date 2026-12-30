@@ -1,24 +1,10 @@
-/**
- * The whole committed paint and a stand-in shrunk under it, held by behaviour.
- *
- * A whole paint reads the stand-in's mark first: the mark says the layers already hold that stand-in's last whole
- * copy at this camera, so a queued frame with nothing changed paints nothing. The same paint may arm the extent
- * build, and an arm may shrink the stand-in (shrinkStandIn), which replaces it with a smaller picture. The layers
- * then hold a copy of the old picture, and the mark read before the arm is the old one's. Kept, it would hand that
- * mark to the shrunk stand-in and paint nothing: the pane would show the old copy while the zoom preview shows the
- * shrunk picture. This file runs the real `paintCommittedWork` on a stand-in overlay whose every other step is a
- * stub and asserts that a shrink at the arm makes the paint copy the shrunk stand-in, and that a paint whose arm
- * leaves the stand-in alone still keeps it.
- */
 import { describe, expect, it } from "vitest";
 
 import { InkOverlayPlugin } from "./InkOverlay";
 import { SelectionModel } from "../objects/SelectionModel";
 
-/** The overlay's whole paint in a queued frame, with a stand-in whose mark holds, and an arm that shrinks it or not. */
 function wholePaintWithStandIn(shrinks: boolean) {
 	const proto = Object.create(InkOverlayPlugin.prototype) as object;
-	// Own data properties, so a getter on the prototype is replaced rather than assigned through.
 	const o = new Proxy(proto, {
 		set(target, key, value) {
 			Object.defineProperty(target, key, { value, writable: true, configurable: true, enumerable: true });
@@ -46,7 +32,6 @@ function wholePaintWithStandIn(shrinks: boolean) {
 	o.retryStandInLater = () => undefined;
 	o.usableStandIn = () => o.standIn;
 	o.inQueuedFrame = true;
-	// The camera, backing, size and stroke set are those of the held stand-in's last copy.
 	o.standInMarkHolds = () => true;
 	o.copyFromStandIn = (stand: unknown) => { copied.push(stand); return true; };
 	o.committedCtx = new Proxy({}, { get: () => () => undefined });

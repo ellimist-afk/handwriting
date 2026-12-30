@@ -1,21 +1,9 @@
-/**
- * THE PLUGIN'S INLINE INK HOST PASSES THE TWO REOPEN CHECKS THROUGH TO THE APP.
- *
- * A note opened again takes another device's ink only when no save is queued
- * for the page and every pane on the note is quiet. The store asks its host for
- * both; the cells for the reopen itself drive the store through a test host.
- * This cell runs the host block main.ts builds in onload, read from its source
- * as the unload and identity cells do, and asks the host it attaches: the
- * queued-write answer comes from the page store, the pane answer from the panes
- * bound to that note only.
- */
 import { expect, it } from "vitest";
 import { transformSync } from "esbuild";
 import mainSource from "./main.ts?raw";
 import onloadSource from "./PluginOnload.ts?raw";
 import type { InlineInkHost } from "./inline/InlineInkStore";
 
-// The onload phases live in PluginOnload.ts, read here with main.ts.
 const main = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const START = "\t\tinlineInk.attachHost({", END = "\n\t\t});";
 const at = main.indexOf(START);

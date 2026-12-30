@@ -1,32 +1,3 @@
-/**
- * The tool pop is SOLID, and the strip it hangs from is not.
- *
- * The strip is drawn at 0.92 so the page shows faintly through it; the pop
- * under it is meant to be fully opaque, because a swatch that shows ink
- * through itself is not showing its colour (see `.handwriting-slider-pop`).
- * Opacity below 1 on an element paints its whole subtree as one group, so a
- * pop that is a descendant of the 0.92 box paints at 0.92 whatever its own
- * fill says - the owner saw ink through the open pen pop on every device.
- *
- * So this file puts bright ink under everything and reads the pixels back:
- *
- *   - the pop's pixel over the ink is the pop's fill, within 1/255;
- *   - the strip's pixel over the ink is what a 0.92 box of the same fill
- *     paints over that ink - today's look, unchanged - with the pop open and
- *     with it shut, in a row and wrapped;
- *   - collapsed, neither paints at all;
- *   - pen-down hides both, pen-up brings both back;
- *   - the pop still hangs where it did, within a pixel.
- *
- * The references are painted in the same page rather than written down: a
- * plain box with the strip's fill at opacity 0.92 is what "today's strip"
- * means in this engine, and a plain box at opacity 1 is what "solid" means.
- * Neither depends on how the strip is built, so the cell reads the same on
- * the code before the fix and after it.
- *
- * Run: npm run test:render.
- */
-
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser, Page } from "playwright";
 import { hostVars, launch, openStrip, type Harness } from "./harness";
@@ -40,10 +11,8 @@ afterAll(async () => {
 	await browser?.close();
 });
 
-/** Pure green: as far from every theme's grey as a colour gets. */
 const INK = "#00ff00";
 
-/** A dark theme's tokens, laid under the plugin's sheet as Obsidian would. */
 const DARK = hostVars({
 	"--background-secondary": "#262626",
 	"--background-modifier-border": "#363636",
@@ -53,7 +22,6 @@ const DARK = hostVars({
 });
 
 type Rgb = [number, number, number];
-/** A read pixel, or the named miss of a spot that lies off the screenshot: the line that reads it reports it by name. */
 type Px = Rgb | { miss: string };
 
 interface Point {
@@ -61,17 +29,11 @@ interface Point {
 	y: number;
 }
 
-/** Where to read, in page pixels. Device scale is 1, so one CSS px is one pixel. */
 interface Spots {
-	/** Inside the pop's top padding, under the centre of the pop. */
 	pop: Point;
-	/** Inside the strip's top padding, mid-row, clear of every button. */
 	strip: Point;
-	/** Inside the reference box painted at the strip's opacity. */
 	refStrip: Point;
-	/** Inside the reference box painted solid. */
 	refSolid: Point;
-	/** Bare ink, nothing over it. */
 	ink: Point;
 }
 
@@ -82,11 +44,6 @@ interface Boxes {
 	viewport: { width: number };
 }
 
-/**
- * Lay the ink and the two reference boxes into the page the harness built,
- * with the pen pop already open. The ink is FIXED to the viewport, under
- * everything, so a pop that hangs past its pane is still over ink.
- */
 const stage = async (page: Page): Promise<void> => {
 	await page.evaluate((ink: string) => {
 		const under = document.createElement("div");
@@ -105,12 +62,6 @@ const stage = async (page: Page): Promise<void> => {
 	}, INK);
 };
 
-/**
- * Wait until the open pen pop holds still: the same box two frames running, with part of it inside the viewport (on a
- * narrow pane the shipped pop hangs past the left edge, clipped). No fixed frame count - under load the strip's re-layout after a wrap lands later, and a box read before it lands is a box
- * the pop is about to leave. A pop that never settles is measured at its last box, so the cell still reads and reports
- * every pixel there; `settled` says so, and each cell asserts it last (expectSettled), hard.
- */
 let settled = true;
 const settle = async (page: Page): Promise<void> => {
 	const ok = await page.evaluate(async () => {
@@ -134,12 +85,10 @@ const settle = async (page: Page): Promise<void> => {
 	if (!ok) settled = false;
 };
 
-/** Last in every cell that measured: the pop held one box, partly on screen, for two frames. */
 const expectSettled = (): void => {
 	expect(settled, "the open pen pop never held the same box, partly inside the viewport, for two frames").toBe(true);
 };
 
-/** The strip's root, the open pen pop and the pen button, measured once the pop holds still. */
 const measure = async (page: Page): Promise<Boxes> => {
 	await settle(page);
 	return page.evaluate(() => {
@@ -164,10 +113,7 @@ const measure = async (page: Page): Promise<Boxes> => {
 };
 
 const spotsFor = (b: Boxes): Spots => ({
-	// The pop's border is 1px and its padding 8px: 4px down is padding. Across, the middle of the part on screen.
 	pop: { x: Math.round((Math.max(b.pop.left, 0) + Math.min(b.pop.right, b.viewport.width)) / 2), y: Math.round(b.pop.top) + 4 },
-	// The strip's border is 1px and its padding 4px: 3px down is padding,
-	// above the buttons, which start 5px down.
 	strip: { x: Math.round((b.strip.left + b.strip.right) / 2), y: Math.round(b.strip.top) + 3 },
 	refStrip: { x: 40, y: 900 - 40 },
 	refSolid: { x: 100, y: 900 - 40 },
@@ -176,7 +122,6 @@ const spotsFor = (b: Boxes): Spots => ({
 
 type Png = Awaited<ReturnType<Page["screenshot"]>>;
 
-/** Every named spot read off one screenshot taken earlier, so a reference can be read before the state it is compared with. */
 const readShot = async <K extends string>(page: Page, png: Png, at: Record<K, Point>): Promise<Record<K, Px>> => {
 	const url = `data:image/png;base64,${png.toString("base64")}`;
 	return page.evaluate(
@@ -192,8 +137,6 @@ const readShot = async <K extends string>(page: Page, png: Png, at: Record<K, Po
 			ctx.drawImage(img, 0, 0);
 			const out: Record<string, [number, number, number] | { miss: string }> = {};
 			for (const [name, p] of Object.entries(at as Record<string, { x: number; y: number }>)) {
-				// Off the canvas getImageData answers transparent black, which reads as a colour; name it instead.
-				// A miss, not a throw: the cell's other lines still read, and the line that reads this spot reports it.
 				if (p.x < 0 || p.y < 0 || p.x >= canvas.width || p.y >= canvas.height) {
 					out[name] = { miss: `spot ${name} (${p.x}, ${p.y}) is outside the ${canvas.width}x${canvas.height} screenshot` };
 					continue;
@@ -207,11 +150,9 @@ const readShot = async <K extends string>(page: Page, png: Png, at: Record<K, Po
 	) as Promise<Record<K, Px>>;
 };
 
-/** One screenshot now, every named spot read off it. */
 const read = async <K extends string>(page: Page, at: Record<K, Point>): Promise<Record<K, Px>> =>
 	readShot(page, await page.screenshot({ type: "png" }), at);
 
-/** Every channel within `tol` of the reference. A missed spot is never near anything. */
 const near = (got: Px, want: Px, tol = 1): boolean => {
 	if (!Array.isArray(got) || !Array.isArray(want)) return false;
 	const w: Rgb = want;
@@ -227,18 +168,12 @@ const openPen = async (dark: boolean): Promise<Harness> => {
 	return h;
 };
 
-/**
- * A strip with no pop ever opened, the ink laid under it. The harness's plain host holds the pen, so a tap on the
- * pen button opens its pop on THIS host, in whatever layout the pane has then (`tapPen`). `h.pop` cannot: it
- * rebuilds the page at a 1200px pane and opens the pop there.
- */
 const openBare = async (): Promise<Harness> => {
 	const h = await openStrip(browser);
 	await stage(h.page);
 	return h;
 };
 
-/** A finger's tap on the pen button: the tool already held, so the tap opens its pop (the refresh lands a frame later). */
 const tapPen = async (page: Page): Promise<void> => {
 	await page.evaluate(() => {
 		const btn = [...document.querySelectorAll<HTMLElement>(".handwriting-mobile-tool")].find((b) =>
@@ -249,7 +184,6 @@ const tapPen = async (page: Page): Promise<void> => {
 	});
 };
 
-/** Toggle a class on the strip's root, then wait out its transition. */
 const rootClass = async (page: Page, cls: string, on: boolean, waitMs: number): Promise<void> => {
 	await page.evaluate(
 		({ cls, on }) => {
@@ -260,15 +194,9 @@ const rootClass = async (page: Page, cls: string, on: boolean, waitMs: number): 
 	await page.waitForTimeout(waitMs);
 };
 
-/**
- * Shut the pops the way the product does: a tap outside the strip (MobileTools.outsideTap, which calls
- * closeInkSliders). A class toggle alone left the strip's state open, and its next refresh showed the pop again.
- * Then wait until no pop is showing two frames running; fails by name if one stays.
- */
 const shutPops = async (page: Page): Promise<void> => {
 	const ok = await page.evaluate(async () => {
 		const frame = () => new Promise((r) => requestAnimationFrame(r));
-		// The ink underlay `stage` laid first in the body: outside the strip and its pill.
 		const outside = document.body.firstElementChild ?? document.body;
 		outside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
 		let clear = 0;
@@ -281,7 +209,6 @@ const shutPops = async (page: Page): Promise<void> => {
 	if (!ok) throw new Error("a pop was still showing two frames after a tap outside the strip");
 };
 
-/** The strip's 0.92 transition back in is 160ms late and 60ms long. */
 const RETURN_MS = 450;
 const HIDE_MS = 200;
 
@@ -296,8 +223,6 @@ describe("the open pen pop over ink", () => {
 				const spots = spotsFor(await measure(h.page));
 				const px = await read(h.page, spots);
 				console.log("[px]", expect.getState().currentTestName, "px", JSON.stringify(px));
-				// The stage is what it claims to be: ink is ink, and the
-				// translucent reference is visibly not the solid one.
 				expect.soft(near(px.ink, [0, 255, 0]), `ink reads ${say(px.ink)}`).toBe(true);
 				expect.soft(near(px.refStrip, px.refSolid, 3), "the 0.92 reference shows no ink").toBe(false);
 				expect.soft(
@@ -319,8 +244,6 @@ describe("the open pen pop over ink", () => {
 		settled = true;
 		const h = await openBare();
 		try {
-			// The reference: this host, before the pop ever opened. The ink swatch is not one: around the pop spot the page
-			// is a gradient, two spots a pixel apart read 0,254,0 and 0,253,0 with no pop ever opened.
 			const never = await h.page.screenshot({ type: "png" });
 			await tapPen(h.page);
 			const spots = spotsFor(await measure(h.page));
@@ -332,7 +255,6 @@ describe("the open pen pop over ink", () => {
 				near(px.strip, px.refStrip),
 				`strip pixel ${say(px.strip)}, today's 0.92 strip ${say(px.refStrip)}`
 			).toBe(true);
-			// The pop is gone, so its spot reads as it did before the pop first opened.
 			expect.soft(near(px.pop, before.pop), `shut pop spot ${say(px.pop)}, never opened ${say(before.pop)}`).toBe(true);
 			expectSettled();
 		} finally {
@@ -342,8 +264,6 @@ describe("the open pen pop over ink", () => {
 
 	it("is solid on a wrapped strip, and the wrapped strip is unchanged", async () => {
 		settled = true;
-		// Wrap first, then open, as a user on a narrow pane does: the pop hangs in the wrapped layout. A pop opened
-		// before the wrap keeps the place it hung at (shipped behaviour), which is not what this cell reads.
 		const h = await openBare();
 		try {
 			await h.page.evaluate(async () => {
@@ -351,7 +271,6 @@ describe("the open pen pop over ink", () => {
 				const pane = strip?.parentElement;
 				if (!pane) throw new Error("no pane");
 				pane.style.width = "180px";
-				// Until the strip wears the wrap, not a fixed frame count; measure() then waits for the pop to settle.
 				for (let i = 0; i < 60 && !strip?.classList.contains("is-wrapped"); i++) {
 					await new Promise((r) => requestAnimationFrame(r));
 				}
@@ -427,10 +346,6 @@ describe("the open pen pop over ink", () => {
 		const h = await openPen(false);
 		try {
 			const b = await measure(h.page);
-			// Today the pop's `top: 100%` and its `right` are measured from
-			// inside the strip's 1px border, so it sits 3px under the strip's
-			// outer edge (4px margin less the border) and 1px left of dead
-			// centre under its button. Within a pixel of both.
 			expect(Math.abs(b.pop.top - b.strip.bottom - 3), `gap ${b.pop.top - b.strip.bottom}`).toBeLessThanOrEqual(1);
 			const popMid = (b.pop.left + b.pop.right) / 2;
 			const btnMid = (b.button.left + b.button.right) / 2;
@@ -443,19 +358,6 @@ describe("the open pen pop over ink", () => {
 	});
 });
 
-/**
- * The fold budget still counts the strip's border.
- *
- * `layoutOverflow` prices the row against the pane less the strip's border
- * and padding, and reads the border as `offsetWidth - clientWidth`. The
- * border is the face's now; read off the root it is zero, the budget comes
- * out 2px too generous, and in a 2px band above every fold point the plan
- * calls the row a fit that the engine then wraps onto a second line. So the
- * pane is narrowed ONE pixel per frame across the whole band - two would
- * step over half of every such band - and every frame of the unwrapped row
- * must sit on one line: a row either fits or is folded, never wrapped by
- * the engine behind the plan's back.
- */
 describe("the fold decision at every pane width", () => {
 	let h: Harness;
 	let drag: DragProbe;

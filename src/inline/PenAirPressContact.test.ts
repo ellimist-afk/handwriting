@@ -1,13 +1,3 @@
-/**
- * A pen with the side button held, against the same button pressed while the
- * pen hovers. A contact has pressure above zero, whatever its buttons; a press
- * in the air has pressure zero. The router claims the contact at its
- * pointerdown, leaves the air press unclaimed, and claims the tip landing that
- * follows an air press on the landing row.
- *
- * Driven through the real router's handlers on the shared harness element, so
- * a guard that is wired in one handler and not the other shows here.
- */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { harness, installFakeWindow, penEvent } from "../../test/routerHarness";
@@ -15,12 +5,10 @@ import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
 import { captureInlinePenTrace, clearInlinePenTrace } from "./InlinePenRouterTrace";
 import { setSideButtonErases } from "./TipMode";
 
-/** The side button held, as the browser reports it on the pointer's own button. */
 function sideButtonDown(ts: number, pressure: number): PointerEvent {
 	return { ...penEvent("pointerdown", ts, { buttons: 2, pressure }), button: 2 } as unknown as PointerEvent;
 }
 
-/** The notes of every pointerdown the router traced since the last clear. */
 function downNotes(): string[] {
 	return captureInlinePenTrace({}).events.filter((r) => r.type === "pointerdown").map((r) => r.note);
 }

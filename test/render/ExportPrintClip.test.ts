@@ -1,30 +1,3 @@
-/**
- * EXPORTED INK IS PRINTED WHOLE, NOT CUT AT THE TEXT'S BOTTOM EDGE.
- *
- * Obsidian's Export to PDF renders the note into a container of its own: a
- * `.markdown-preview-view.markdown-rendered` with no sizer, the file name as an
- * `h1` only when the export dialog says so, and every top-level block wrapped
- * in its own div. The print rules size that container to its text and make
- * html and body scroll containers of the same height, so an absolutely
- * positioned ink layer that runs below the text is cut off the page: a note
- * with a Properties box (not printed) and a few empty lines printed only a
- * strip from the top of its ink.
- *
- * The page here is that container with three empty paragraphs and a line of
- * ink 600 px tall with a bar across its foot. A screenshot counts the rows the
- * ink paints, with the file name on and off, for the canvas (an export that
- * fires no print event) and for the vector layer a print swaps in. One more
- * case narrows the page at print time so the file name wraps onto a second
- * line, which moves the ink down after it was painted; and a reading view
- * printed alongside keeps its own height.
- *
- * The page's geometry comes from Obsidian's real stylesheet: every rule below
- * is a verbatim slice of app.css 1.13.7 (637090 bytes, sha256
- * f612f1e8f36486fa57f3b8bd45f0c848409d5b168002e757a13c6d286a7b4c41), cited by
- * line, plus this plugin's own styles.css, which the export window copies.
- *
- * Run: npm run test:render -- ExportPrintClip.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
@@ -33,11 +6,9 @@ import { chromium, type Browser, type Page } from "playwright";
 import { decodePng } from "./pngInk";
 
 const OBSIDIAN_PRINT_CSS = `
-/* app.css:3190-3192 */
 * {
   box-sizing: border-box;
 }
-/* app.css:2240-2244 */
 body {
   --file-line-width: 700px;
   --file-folding-offset: 24px;
@@ -45,9 +16,7 @@ body {
   --file-margins-x: var(--size-4-8);
   --file-margins-y: var(--size-4-8);
 }
-/* app.css:2577, 2321, 2421, 2002, 2662, 3122, 2327 (custom properties the rules below read) */
 body { --p-spacing: 1rem; --h1-line-height: 1.2; --line-height-normal: 1.5; --h1-weight: 700; --size-4-8: 32px; --font-text-size: 16px; --h1-size: 1.618em; }
-/* app.css:4464-4478 */
 .markdown-preview-view {
   font-size: var(--font-text-size);
   font-family: var(--font-text);
@@ -63,14 +32,12 @@ body { --p-spacing: 1rem; --h1-line-height: 1.2; --line-height-normal: 1.5; --h1
   -webkit-user-select: text;
   scrollbar-gutter: stable;
 }
-/* app.css:4495-4500 */
 .markdown-rendered > :first-child {
   margin-top: 0;
 }
 .markdown-rendered > :last-child {
   margin-bottom: 0;
 }
-/* app.css:12762-12782 */
 h1,
 h2,
 h3,
@@ -92,13 +59,11 @@ h1,
   font-style: var(--h1-style);
   font-family: var(--h1-font);
 }
-/* app.css:14167-14171 */
 .markdown-rendered p {
   margin-block-start: var(--p-spacing);
   margin-block-end: var(--p-spacing);
   unicode-bidi: plaintext;
 }
-/* app.css:3126-3132, inside @media print at 3125 (applied as plain rules: the export prints this window) */
 html,
 body {
   padding-top: 0 !important;
@@ -106,7 +71,6 @@ body {
   height: auto !important;
   contain: initial !important;
 }
-/* app.css:3146-3150, same @media print block */
 .print .markdown-preview-view {
   -webkit-print-color-adjust: exact;
   color: initial;
@@ -136,12 +100,6 @@ const MIN_ATTR = "data-handwriting-embed-min-height";
 
 let open = null;
 
-/**
- * The page Obsidian's print() builds: div.print > view; the optional h1; three empty paragraphs, each in its own div;
- * no sizer. Ink: a vertical line from the first line's top to 600 px below it, and a bar across its foot. mode "svg"
- * dispatches beforeprint (the print swap); "canvas" fires no print event. narrowAtPrint narrows the page just before
- * the print starts, so a title that fits on one line wraps onto two.
- */
 window.exportClip = async (includeName, mode, narrowAtPrint) => {
 	teardownEmbedInk();
 	document.body.replaceChildren();
@@ -167,17 +125,14 @@ window.exportClip = async (includeName, mode, narrowAtPrint) => {
 	const textBottom = r2(lastBlock.getBoundingClientRect().bottom);
 	return { textBottom, rootBottom: r2(rr.bottom), layerBottom: r2(lr.bottom), minHeight: root.style.minHeight,
 		titleGrew: title ? r2(title.offsetHeight - screenTitleH) : 0,
-		// The strip the line and its foot bar run down, the whole viewport tall.
 		strip: { x: Math.max(0, Math.floor(lr.left + 40 - 8)), y: 0, width: 16, height: window.innerHeight } };
 };
 
-/** End a print the last call started, if it started one. */
 window.exportClipEnd = async () => {
 	if (open && open.mode === "svg") { window.dispatchEvent(new Event("afterprint")); await frame(); }
 	open = null;
 };
 
-/** A reading view (a sizer root) printed: it is not the print container and must not be grown. */
 window.readingViewPrint = async () => {
 	teardownEmbedInk();
 	document.body.replaceChildren();
@@ -215,7 +170,6 @@ beforeAll(async () => {
 });
 afterAll(async () => { await browser?.close(); });
 
-/** Rows of the screenshot strip with at least one magenta pixel (the strokes' #ff00ff), and the first and last. */
 async function paintedRows(strip: { x: number; y: number; width: number; height: number }) {
 	const d = decodePng(await page.screenshot({ clip: strip }));
 	let rows = 0, first = -1, last = -1;
@@ -242,10 +196,8 @@ it.each(CASES)("%s: the whole 600 px line of ink is painted on the exported page
 	await page.evaluate(() => (window as any).exportClipEnd());
 	console.log("EXPORT-PRINT-CLIP", _name, JSON.stringify({ ...r, painted }));
 	expect(r.error, "the page built and painted a layer").toBeUndefined();
-	// The fixture is the clipping case: the ink runs at least 400 px below the bottom of the text.
 	expect(r.layerBottom - r.textBottom).toBeGreaterThan(400);
 	if (narrow) expect(r.titleGrew, "the title wrapped onto a second line at print").toBeGreaterThan(20);
-	// The line is 600 px plus its stroke; a cut page paints only the rows above the text's bottom edge.
 	expect(painted!.rows, `painted rows ${painted!.first}-${painted!.last}, root bottom ${r.rootBottom}, layer bottom ${r.layerBottom}`).toBeGreaterThanOrEqual(590);
 	expect(errors).toEqual([]);
 });

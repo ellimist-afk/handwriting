@@ -1,16 +1,3 @@
-/**
- * One persist per erase gesture (audit item 5, 2026-09-01).
- *
- * A partial erase takes each covered stroke out and puts its survivors back
- * at the same index, once per pointer sample. Removal was already on the
- * live path (`takeLive`), but the reinsertion went through `applyAdd`, which
- * persists - so every sample scheduled a write of the whole page, at input
- * rate, during the one gesture already doing splitting and repainting. The
- * eraser's pen-up calls `save()` and has said "one persist per gesture,
- * never on the erase hot path" in a comment the whole time; `applyAddLive`
- * is what makes that true.
- */
-
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { InkStroke } from "../ink/Stroke";
@@ -71,7 +58,6 @@ describe("applyAddLive", () => {
 	});
 
 	it("schedules nothing, however many samples the eraser takes", () => {
-		// A single slow drag across one stroke is easily this many samples.
 		for (let i = 0; i < 40; i++) {
 			const taken = store.takeLive("note.md", ["a"]);
 			store.applyAddLive("note.md", [stroke(`piece-${i}`)], [taken[0]!.index]);
@@ -102,8 +88,6 @@ describe("applyAddLive", () => {
 	});
 
 	it("applyAdd still persists - history and paste depend on it", () => {
-		// An undone erase that only changed the screen would resurrect on
-		// reload, so the do/undo primitives must keep writing.
 		store.applyAdd("note.md", [stroke("c")]);
 		expect(host.scheduled).toEqual(["p1"]);
 	});

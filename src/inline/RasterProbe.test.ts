@@ -1,13 +1,3 @@
-/**
- * The raster probe line in "Diagnostics: show zoom report": absent a zoom it says so, and with recording off it names
- * recording as the reason; with diagnostics on, one commit that
- * changes the scale arms the probe once, on idle, and the line carries its numbers; a refused commit, a same-scale
- * re-commit and any commit with diagnostics off never arm it.
- *
- * Drives the real `commitCameraScale` on a prototype rig (as ZoomFloorLock.test.ts); the DOM, the idle callback, the
- * canvases (Obsidian's global createEl) and the layout sinks are stubbed. The rig's draws cost nothing, so the numbers are zero; the line's shape and
- * its counts are the subject.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -86,7 +76,6 @@ function makeRig() {
 	overlay.firstSettleConsumer = () => false;
 	const commitCameraScale = (InkOverlayPlugin.prototype as unknown as { commitCameraScale(next: number, scroll?: { left: number; top: number }): boolean }).commitCameraScale;
 	const commit = (next: number): boolean => commitCameraScale.call(overlay, next, { left: 0, top: 0 });
-	/** One idle period with plenty of time left. */
 	const runIdle = () => { const cb = idle.shift(); if (!cb) throw new Error("no idle callback queued"); cb({ didTimeout: false, timeRemaining: () => 40 }); };
 	return { overlay, win, idle, draws, contextOptions, readbacks, canvases, commit, runIdle };
 }
@@ -101,7 +90,6 @@ function probeLine(): string | undefined {
 	}
 }
 
-// The probe arms only with diagnostics on: each cell runs with them on unless it says otherwise.
 beforeEach(() => setDiagnosticsEnabled(true));
 afterEach(() => {
 	setDiagnosticsEnabled(false);
@@ -172,7 +160,6 @@ describe("raster probe line in the zoom report", () => {
 	});
 
 	it("with diagnostics off, a zoom allocates no probe canvas and the line says it has not run", () => {
-		// Defect: every device pays two pane-size canvases at its first zoom for a line only the diagnostics report shows.
 		setDiagnosticsEnabled(false);
 		const rig = makeRig();
 		expect(rig.commit(0.8), "premise: the commit went through").toBe(true);
@@ -182,7 +169,6 @@ describe("raster probe line in the zoom report", () => {
 	});
 
 	it("with recording off, a zoom leaves the line naming recording as the reason, not another zoom", () => {
-		// Defect: the line said "zoom once first", but with recording off no zoom ever runs the probe.
 		setDiagnosticsEnabled(false);
 		const rig = makeRig();
 		expect(rig.commit(0.8), "premise: the commit went through").toBe(true);

@@ -1,5 +1,3 @@
-
-/** Extend the existing cursor fixture with its owned clipping parent. */
 function cursorChildren(createCursor: () => any): (options?: { cls?: string }) => any {
 	return (options) => {
 		const cursor = createCursor();
@@ -15,44 +13,6 @@ function cursorChildren(createCursor: () => any): (options?: { cls?: string }) =
 		return viewport;
 	};
 }
-/**
- * `handwriting-pdf-hover` MUST NOT OUTLIVE ITS REASON.
- *
- * The class's rule is `cursor: none` on `.pdf-viewer-container` AND EVERY
- * DESCENDANT (styles.css:397-400). So a stuck class is not "the reticle went
- * missing" - it is no system cursor anywhere inside that viewer. In a popout
- * window holding one PDF leaf the viewer IS most of the window, which is why
- * the device report reads "the entire window not just the pdf".
- *
- * THE STRAND, measured rather than reasoned. `showCursor` paints the class on
- * `probed.scroller` and records that element. pdf.js rebuilds its viewer
- * routinely - "an ordinary Tuesday", in `showCursor`'s own words - so the
- * painted element is often NOT `boundScroller`. The teardown disposer
- * (`unmount`) removes the class from `boundScroller` only, and then clears the
- * record. The painted element keeps `cursor: none`, and nothing holds a
- * reference to it any more, so no later hide can reach it.
- *
- * NOT A REGRESSION FROM `593e482`, and this file exists partly to keep that
- * answer honest. The same scenario was executed against a verbatim copy of
- * `refs/tags/1.4.12` = c6d0003 and stranded identically (received: painted
- * element still carrying the class after `unmount()` on BOTH). Recording the
- * owner made the hide path more precise, not less. The defect is older than
- * that commit.
- *
- * WHAT THIS FILE CANNOT DO, said plainly: there is no Obsidian here, no real
- * popout, no second `document`, no touchpad. Two controller instances over two
- * fake panes stand for two windows, because the thing that breaks is a
- * reference to an element that the remover cannot reach - and element identity
- * is what carries that, in a real popout or here. A harness that cannot open a
- * popout is not evidence about popouts; it is evidence about the reference.
- *
- * Driven through the rig `PdfRouterRectOnResize.test.ts` established: a REAL
- * `PdfInkController`, a REAL `bindTo`, a REAL `InlinePenRouter` registering
- * REAL capture handlers on the fake element, and REAL fired pointer events.
- * `probeViewer` is mocked per-root so a test can change what the probe answers
- * - which is exactly what a pdf.js viewer rebuild does - while `boundScroller`
- * still holds what `bindTo` saw.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PenSample } from "../input/PointerRouter";
 import { installFakeWindow } from "../../test/routerHarness";
@@ -66,7 +26,6 @@ vi.mock("./PdfViewerProbe", () => ({
 import { PdfInkController } from "./PdfInkController";
 
 const HOVER = "handwriting-pdf-hover";
-/** css px per point; identity keeps the arithmetic legible. */
 const SCALE = 1;
 
 class CapturingResizeObserver {
@@ -92,10 +51,6 @@ interface Rect {
 
 const RECT: Rect = { left: 0, top: 0, width: 300, height: 300 };
 
-/**
- * The router-and-controller-holding element, the `fakeEl` shape from
- * `test/routerHarness.ts` with a class set this file can read.
- */
 function fakePane(rect: Rect = RECT) {
 	const handlers = new Map<string, (ev: Event) => void>();
 	const classes = new Set<string>();
@@ -154,7 +109,6 @@ function fakePane(rect: Rect = RECT) {
 			if (!h) throw new Error(`the router registered no handler for ${ev.type}`);
 			h(ev);
 		},
-		/** The whole point of the file: is `cursor: none` still on this element? */
 		hidesCursor: () => classes.has(HOVER),
 		ringVisible: () => cursorStyle.display === "block",
 	};
@@ -229,7 +183,6 @@ describe("the pdf cursor class must not outlive its reason", () => {
 		uninstallWindow();
 	});
 
-	/** A controller bound to `pane`, with the probe already answering it. */
 	function controllerOn(pane: ReturnType<typeof fakePane>): { controller: Ctl; root: object } {
 		const root = {};
 		probe.byRoot.set(root, probeResult(pane));
@@ -246,17 +199,11 @@ describe("the pdf cursor class must not outlive its reason", () => {
 		return { controller, root };
 	}
 
-	/** What a pdf.js viewer rebuild does: the probe now answers a different element. */
 	function rebuildViewer(root: object, pane: ReturnType<typeof fakePane>): void {
 		probe.byRoot.set(root, probeResult(pane));
 	}
 
-	// ---- the controls, which must hold before AND after the fix -------------
-
 	it("CONTROL: the ordinary single-window path still hides the cursor and un-hides it", () => {
-		// If a fix satisfies the reds below by simply never adding the class,
-		// this is what catches it: the feature is that the system cursor DOES
-		// go away under the reticle.
 		const pane = fakePane();
 		const { controller } = controllerOn(pane);
 
@@ -278,14 +225,7 @@ describe("the pdf cursor class must not outlive its reason", () => {
 		expect(pane.hidesCursor()).toBe(true);
 	});
 
-	// ---- the strand ---------------------------------------------------------
-
 	it("a viewer rebuild then a teardown must not stranded-hide the cursor forever", () => {
-		// pdf.js rebuilds its viewer, so the element the class is painted on is
-		// NOT the one `bindTo` recorded. The teardown then cleans only the
-		// bound one. Received on unmodified production: `true` - the rebuilt
-		// scroller still carries `cursor: none`, and no reference to it
-		// survives, so nothing can ever take it off.
 		const bound = fakePane();
 		const rebuilt = fakePane();
 		const { controller, root } = controllerOn(bound);
@@ -300,9 +240,6 @@ describe("the pdf cursor class must not outlive its reason", () => {
 	});
 
 	it("a second controller's hide clears what the first controller painted", () => {
-		// The two-instance case: a popout is a second window with its own
-		// controller. Whoever hides must be able to find every element that was
-		// given the class, not only the ones this instance recorded.
 		const paneA = fakePane();
 		const paneB = fakePane();
 		const { controller: a } = controllerOn(paneA);
@@ -317,11 +254,6 @@ describe("the pdf cursor class must not outlive its reason", () => {
 		expect(paneA.hidesCursor(), "B's hide must reach the class A left behind").toBe(false);
 	});
 
-	/**
-	 * Hover the REBUILT pane. The router is registered on the BOUND element,
-	 * so the event is fired there; `showCursor` then paints whatever the probe
-	 * currently answers, which is the rebuilt one.
-	 */
 	function pane_hover(_painted: ReturnType<typeof fakePane>, bound: ReturnType<typeof fakePane>): void {
 		bound.fire(hoverEvent(150, 150));
 	}

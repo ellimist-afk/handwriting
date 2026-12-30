@@ -28,7 +28,6 @@ describe("FrontierCache", () => {
 		const cache = new FrontierCache();
 		const strokes = [stroke(0, 0, 10, 10)];
 		const first = cache.get("a.md", strokes);
-		// The store mutates its array in place; a lasso move changes no count.
 		strokes[0] = stroke(0, 0, 100, 100);
 		expect(cache.get("a.md", strokes)).toBe(first);
 		cache.invalidate("a.md");
@@ -41,10 +40,8 @@ describe("FrontierCache", () => {
 		const cache = new FrontierCache();
 		const strokes = [stroke(0, 0, 10, 10)];
 		expect(cache.get("a.md", strokes)).toEqual({ x: 10, y: 10 });
-		// The lazy sidecar load: strokes appear without an ink-changed event.
 		strokes.push(stroke(0, 0, 500, 300));
 		expect(cache.get("a.md", strokes)).toEqual({ x: 500, y: 300 });
-		// And the other direction: an erase that splices strokes out.
 		strokes.length = 1;
 		expect(cache.get("a.md", strokes)).toEqual({ x: 10, y: 10 });
 	});

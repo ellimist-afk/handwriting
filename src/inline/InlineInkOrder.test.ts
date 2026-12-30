@@ -57,7 +57,6 @@ async function storeRig(initial: InkStroke[], store = new InlineInkStore()) {
 	};
 }
 
-/** Production pen-up, publication and replay with real CodeMirror history; fake only I/O and paint. */
 async function historyRig(initial: InkStroke[]) {
 	const r = await storeRig(initial, inlineInk);
 	let state = EditorState.create({ doc: "text", extensions: [history(), inkHistorySupport()] });
@@ -193,7 +192,7 @@ describe.each(addMethods)("%s insertion contract", method => {
 		const reloading = r.store.reloadExternal(r.path);
 		const c = stroke("c"); const b = stroke("b");
 		r.store[method](r.path, [c, stroke("a"), b], [2, 0, 1]);
-		expect(ids(r.strokes())).toEqual(["b", "c"]); // Unchanged cached ink stays hidden during reload.
+		expect(ids(r.strokes())).toEqual(["b", "c"]);
 		const remote = { ...stroke("a"), color: "#ff0000" };
 		finish([remote]);
 		expect(await reloading).toBe(true);

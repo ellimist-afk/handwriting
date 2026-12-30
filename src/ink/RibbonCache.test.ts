@@ -6,20 +6,8 @@ import { computeBBox, InkPoint, InkStroke } from "./Stroke";
 import { bumpStrokeRev } from "./StrokeRev";
 import { drawStroke, resetRibbonCacheStats, ribbonCacheStats } from "./StrokeRenderer";
 
-/**
- * The ribbon cache has exactly one job and exactly one way to be wrong.
- *
- * The job: a committed stroke redrawn unchanged must not be flattened twice.
- * The way to be wrong: committed strokes are mutated in place, so a cache
- * keyed on identity alone would draw the ink where it WAS after a lasso drag.
- * Both are measured here through `ribbonCacheStats().flattens` - a counter
- * incremented inside StrokeRenderer at the flatten itself, so it counts the
- * work rather than trusting a stub of a module export to have been reached.
- */
-
 const CAM: CameraState = { x: 0, y: 0, zoom: 1 };
 
-/** Enough of a 2d context for the ribbon fill path. */
 function fakeCtx(): CanvasRenderingContext2D {
 	return {
 		fillStyle: "",
@@ -86,7 +74,6 @@ describe("the committed ribbon cache", () => {
 		draw(s, 1);
 		draw(s, 2);
 		expect(ribbonCacheStats().flattens).toBe(2);
-		// One entry per stroke: the old zoom is not kept alongside the new.
 		draw(s, 1);
 		expect(ribbonCacheStats().flattens).toBe(3);
 		expect(ribbonCacheStats().hits).toBe(0);
@@ -106,18 +93,11 @@ describe("the committed ribbon cache", () => {
 		draw(s);
 		expect(ribbonCacheStats().flattens).toBe(2);
 		expect(ribbonCacheStats().hits).toBe(0);
-		// And hits again once it has been drawn under the new setting.
 		draw(s);
 		expect(ribbonCacheStats().hits).toBe(1);
 	});
 
 	it("misses after pressure sensitivity flips", () => {
-		// `widthForPressure` substitutes NO_PRESSURE at every sample when this
-		// is off, so it is a second width law with its own setting and its own
-		// command. It was absent from the key, and both writers repaint through
-		// `repaintAllInkOverlays`, which found rev, zoom, shaping and smooth all
-		// unchanged: the page kept the ribbon built under the OTHER law, and a
-		// page with some strokes cached and some not showed both (§5l/AE5).
 		const s = stroke();
 		draw(s);
 		setPressureSensitivity(false);
@@ -126,16 +106,12 @@ describe("the committed ribbon cache", () => {
 		expect(ribbonCacheStats().hits).toBe(0);
 		draw(s);
 		expect(ribbonCacheStats().hits).toBe(1);
-		// And back again: the entry keyed on the old value must not be served.
 		setPressureSensitivity(true);
 		draw(s);
 		expect(ribbonCacheStats().flattens).toBe(3);
 	});
 
 	it("misses when the stroke's tool changes", () => {
-		// The tool decides `flat`, which decides both the shaping and the
-		// centerline. No in-place tool mutation exists today; the key carries it
-		// so that one could not silently serve a pen ribbon for a highlighter.
 		const s = stroke();
 		draw(s);
 		s.tool = "highlighter";
@@ -158,7 +134,6 @@ describe("the committed ribbon cache", () => {
 		drawStroke(fakeCtx(), CAM, s, undefined, true, false);
 		expect(ribbonCacheStats().flattens).toBe(2);
 		expect(ribbonCacheStats().misses).toBe(0);
-		// The opt-out left no entry behind, so the first cached draw misses.
 		draw(s);
 		expect(ribbonCacheStats().misses).toBe(1);
 	});

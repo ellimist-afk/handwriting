@@ -1,19 +1,3 @@
-/**
- * The slide-section functions live in SlidesSections.ts and SlidesInkSurface.ts
- * re-exports them, so every importer keeps its import line. Three things a type
- * check cannot see are held here, in the way the install tests of the other split
- * files hold theirs for a prototype install.
- *
- * LOAD. SlidesSections.ts is imported first and alone, so a dependency that only
- * resolves once the surface file has loaded fails here, at load.
- *
- * ONE COPY. Each moved name must be the very same function or constant from both
- * files, not a second definition that happens to behave alike.
- *
- * NO BODY LEFT BEHIND. The surface file holds no declaration of a moved name, and
- * the new file holds exactly one of each, so a half-finished move cannot pass
- * with the old copy still shadowing the new one.
- */
 import { describe, expect, it } from "vitest";
 
 import { codeOnly } from "../CodeOnly";
@@ -41,10 +25,8 @@ const MOVED_VALUES = [
 	"remapStrokes",
 ] as const;
 
-/** Declared in the new file and used by the surface class, but never re-exported from the surface. */
 const SHARED_HELPERS = ["normaliseSectionText", "renderedNoteText"] as const;
 
-/** Declared in the new file and used by nothing outside it. */
 const PRIVATE_NAMES = [
 	"stripInlineComments",
 	"frontmatterTexts",
@@ -62,11 +44,6 @@ const PRIVATE_NAMES = [
 
 const MOVED_TYPES = ["DeckSectionEl", "StoredSlide"] as const;
 
-/**
- * A module specifier naming SlidesInkSurface.ts, in any import form: side-effect, named,
- * namespace, type, re-export, dynamic or require, with or without the .ts suffix.
- * Run on text with the comments blanked, so prose that mentions the file is not a hit.
- */
 const NAMES_SURFACE = /["'`](?:\.\/|\.\.\/slides\/)SlidesInkSurface(?:\.ts)?["'`]/;
 
 function declarations(source: string, name: string): number {

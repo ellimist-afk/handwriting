@@ -91,7 +91,6 @@ async function harness() {
 type Harness = Awaited<ReturnType<typeof harness>>;
 function holdStat(h: Harness) {
 	const held = gate();
-	// Resolve an observed change after the gate so the poll must recheck its own guards.
 	h.check.mockImplementationOnce(async () => { await held.promise; return true; });
 	return held;
 }
@@ -123,14 +122,9 @@ describe("PDF document-coordinated external reload", () => {
 		expect(h.other.controller.painted).toEqual([900]);
 		expect(h.reload.mock.calls).toEqual([["shared"], ["other"]]);
 		expect(h.check.mock.calls.map(([id]) => id)).toEqual(["shared", "other", "note", "deck.slides"]);
-		// Each live revision is read for hashing, preparation and final
-		// revalidation; both independently recoverable artifacts are read back.
 		const readPaths = h.reads.mock.calls.map(([path]) => path);
 		expect(readPaths.filter(path => path === ".handwriting/shared.json")).toHaveLength(3);
 		expect(readPaths.filter(path => path === ".handwriting/other.json")).toHaveLength(3);
-		// A pair is written, and read back, only for a revision that would lose
-		// something: "add" only adds to the shared document, so only the other
-		// document's changed stroke earns one.
 		expect(readPaths.filter(path => path.includes(".conflict-external-"))).toHaveLength(_name === "add" ? 2 : 4);
 		expect(await h.originalCheck("shared")).toBe(false);
 		await h.tick();
@@ -208,8 +202,6 @@ describe("PDF document-coordinated external reload", () => {
 			expect(joined.controller.refresh).toHaveBeenCalledTimes(1);
 			expect(h.reload.mock.calls).toEqual([["shared"]]);
 		} else {
-			// Joining after the adoption captured its controller set holds the
-			// whole swap. The unchanged incoming revision retries next tick.
 			expect(joined.controller.painted).toEqual([10]);
 			expect(joined.controller.refresh).not.toHaveBeenCalled();
 			await h.tick();
@@ -304,7 +296,7 @@ describe("PDF document-coordinated external reload", () => {
 		for (let i = 0; i < 5; i++) await h.tick();
 		const checks = h.check.mock.calls.length;
 		h.b.controller.idle = true;
-		await h.tick(); // This tick can be spaced; no I/O is manufactured.
+		await h.tick();
 		expect(h.check.mock.calls.length).toBeGreaterThanOrEqual(checks);
 		for (let i = 0; i < 8 && h.b.controller.painted[0] !== 400; i++) await h.tick();
 		expect(h.b.controller.painted).toEqual([400]);

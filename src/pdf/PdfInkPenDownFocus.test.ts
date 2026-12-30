@@ -1,4 +1,3 @@
-/** A pen-down on a PDF takes the keys from every place to type in the pane except the viewer's find bar. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOp } from "../inline/InkHistory";
 import { InkStroke, computeBBox } from "../ink/Stroke";
@@ -7,7 +6,6 @@ import { resetTipModeForTest, setTipMode, tipMode } from "../inline/TipMode";
 import { clearInkClipboard } from "../inline/InkClipboard";
 import { clearToolPicked, setMouseInk } from "../inline/MouseInk";
 
-/** Stand-in observers for the gesture path's sync. */
 class NoopObserver {
 	observe(): void {}
 	unobserve(): void {}
@@ -27,10 +25,8 @@ vi.mock("./PdfViewerProbe", () => ({
 import { PdfInkController } from "./PdfInkController";
 import { applyOp } from "./PdfInkHistory";
 
-/** css px per point, as `--scale-factor` reports it. */
 const SCALE = 2;
 
-/** What is focused, and the body focus falls back to. */
 class Doc {
 	readonly body: El;
 	activeElement: El | null;
@@ -40,7 +36,6 @@ class Doc {
 	}
 }
 
-/** An element: a parent chain, a class list, attributes, and focus that moves the document's. */
 class El {
 	parent: El | null = null;
 	readonly isConnected = true;
@@ -48,8 +43,8 @@ class El {
 	scrollLeft = 0;
 	scrollTop = 0;
 	readonly classList = { add: () => {}, remove: () => {} };
-	/** How many times this element lost focus: blurred, or focus moved on. */
 	lost = 0;
+	onLost: (() => void) | null = null;
 	private readonly attrs = new Map<string, string>();
 	constructor(
 		readonly ownerDocument: Doc,
@@ -65,7 +60,6 @@ class El {
 		for (let c = n as El | null; c; c = c.parent) if (c === this) return true;
 		return false;
 	}
-	/** One class name only, the one selector the code under test asks. */
 	closest(selector: string): El | null {
 		const cls = selector.replace(/^\./, "");
 		for (let c: El | null = this; c; c = c.parent) if (c.className.split(" ").includes(cls)) return c;
@@ -73,9 +67,11 @@ class El {
 	}
 	focus(): void {
 		const doc = this.ownerDocument;
-		if (doc.activeElement === this) return;
-		if (doc.activeElement) doc.activeElement.lost++;
+		const before = doc.activeElement;
+		if (before === this) return;
+		if (before) before.lost++;
 		doc.activeElement = this;
+		before?.onLost?.();
 	}
 	blur(): void {
 		const doc = this.ownerDocument;
@@ -104,7 +100,6 @@ function sample(x: number, y: number): PenSample {
 	return { x, y, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 };
 }
 
-/** A short stroke around page point (100,100) - content px (200,200). */
 function inkAt(id: string): InkStroke {
 	const points = [100, 105, 110].map((v, i) => ({ x: v, y: v, pressure: 0.5, t: i * 8 }));
 	return { id, tool: "pen", color: "#000000", width: 2, points, bbox: computeBBox(points, 4), createdAt: 0, page: 1 };
@@ -118,7 +113,6 @@ describe("a pdf pen-down takes the keys from every control in the pane but the f
 	let controller: PdfInkController;
 	let pen: { penDown(s: PenSample): void; penRaw(s: PenSample[]): void; penUp(): void };
 	let keys: { handleKeyDown(ev: KeyboardEvent): void };
-	/** The pane, as Obsidian builds a PDF view: toolbar, find bar and strip outside the scroller, the pages inside it. */
 	let pane: { scroller: El; formField: El; pageBox: El; findInput: El; slider: El; otherFindInput: El };
 
 	beforeEach(() => {
@@ -177,7 +171,6 @@ describe("a pdf pen-down takes the keys from every control in the pane but the f
 		);
 		pen = controller as unknown as typeof pen;
 		keys = controller as unknown as typeof keys;
-		// Already bound, as after the first sync in the app.
 		(controller as unknown as { boundScroller: unknown }).boundScroller = scroller;
 	});
 
@@ -185,7 +178,6 @@ describe("a pdf pen-down takes the keys from every control in the pane but the f
 		clearInkClipboard();
 	});
 
-	/** A keydown sent where focus is, and whether it was consumed. */
 	function press(key: string, mods: { ctrl?: boolean; code?: string } = {}): boolean {
 		let prevented = false;
 		const ev = {
@@ -205,7 +197,6 @@ describe("a pdf pen-down takes the keys from every control in the pane but the f
 		return prevented;
 	}
 
-	/** Select s1 through the real lasso path. */
 	function select(): void {
 		setTipMode("lasso");
 		const corners: [number, number][] = [
@@ -221,7 +212,6 @@ describe("a pdf pen-down takes the keys from every control in the pane but the f
 		expect(controller.hasSelection, "premise: s1 is lassoed").toBe(true);
 	}
 
-	/** With `control` focused, a lasso; then Delete, Ctrl+Z and Escape must each reach the ink. */
 	function keysReachInkAfterLasso(control: El, name: string): void {
 		control.focus();
 		expect(doc.activeElement, `premise: the ${name} has focus`).toBe(control);
@@ -253,10 +243,8 @@ describe("a pdf pen-down takes the keys from every control in the pane but the f
 		select();
 		expect(doc.activeElement === pane.findInput, "the find bar lost focus to the pen").toBe(true);
 		expect(pane.findInput.lost).toBe(0);
-		// Backspace in the search box is the box's, so the lassoed ink stays.
 		expect(press("Backspace"), "Backspace in the find bar was taken by the lasso").toBe(false);
 		expect(ops).toEqual([]);
-		// A find bar in another pane is left, as a tap on this pane would leave it.
 		pane.otherFindInput.focus();
 		select();
 		expect(doc.activeElement === pane.scroller, "another pane's find bar kept focus").toBe(true);
@@ -269,7 +257,6 @@ describe("a pdf pen-down takes the keys from every control in the pane but the f
 		pen.penDown(sample(200, 200));
 		pen.penUp();
 		docId = "doc-1";
-		// Each change of viewer is read afresh.
 		const fresh = (viewer: unknown) => {
 			probe.current = viewer;
 			(controller as unknown as { invalidateProbe(): void }).invalidateProbe();
@@ -278,7 +265,6 @@ describe("a pdf pen-down takes the keys from every control in the pane but the f
 		fresh(null);
 		pen.penDown(sample(200, 200));
 		pen.penUp();
-		// No page laid out yet: the nearest-page rule has nothing to pick.
 		fresh({ ...(probed as object), pages: [] });
 		pen.penDown(sample(200, 200));
 		pen.penUp();
@@ -301,5 +287,41 @@ describe("a pdf pen-down takes the keys from every control in the pane but the f
 		expect(stored.page).toBe(1);
 		expect(stored.points[0]!.x).toBeCloseTo(100, 5);
 		expect(stored.points[0]!.y).toBeCloseTo(100, 5);
+	});
+
+	function typedPageThree(): void {
+		const at = (n: number) => ({ pageNumber: n, leftPx: 0, topPx: 810 * (n - 1), widthPx: 600, heightPx: 800, hasCanvas: n === 1 });
+		probe.current = { ...(probe.current as object), pages: [at(1), at(2), at(3)] };
+		(controller as unknown as { invalidateProbe(): void }).invalidateProbe();
+		pane.pageBox.onLost = () => {
+			pane.scroller.scrollTop = 1620;
+		};
+		pane.pageBox.focus();
+	}
+
+	it("with a page number typed and not confirmed, the stroke is stored on the page the viewer jumped to, under the pen", () => {
+		typedPageThree();
+		pen.penDown(sample(200, 200));
+		pen.penRaw([sample(230, 230), sample(260, 260)]);
+		pen.penUp();
+		expect(pane.scroller.scrollTop, "premise: the viewer jumped at the touch").toBe(1620);
+		expect(pane.pageBox.lost).toBe(1);
+		const added = ops.filter((op) => op.type === "add") as { strokes: InkStroke[] }[];
+		expect(added.length, "one stroke for one contact").toBe(1);
+		const stored = added[0]!.strokes[0]!;
+		expect(stored.page).toBe(3);
+		expect(stored.points[0]!.x).toBeCloseTo(100, 5);
+		expect(stored.points[0]!.y).toBeCloseTo(100, 5);
+		expect(Math.max(...stored.points.map((p) => p.y)), "all of it is on the page").toBeLessThan(400);
+	});
+
+	it("a refused pen-down leaves a typed page number in its box, and the viewer where it is", () => {
+		typedPageThree();
+		(controller as unknown as { rotated: Set<number> }).rotated.add(1);
+		pen.penDown(sample(200, 200));
+		pen.penUp();
+		expect(doc.activeElement === pane.pageBox, "a refused pen-down moved focus").toBe(true);
+		expect(pane.scroller.scrollTop).toBe(0);
+		expect(ops).toEqual([]);
 	});
 });

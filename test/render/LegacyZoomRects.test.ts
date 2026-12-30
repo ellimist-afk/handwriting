@@ -1,25 +1,3 @@
-/**
- * GitHub #32: on an iPad, after zooming out, ink lands at the zoom factor
- * times the pen's distance from the top-left of the screen - at about 55% a
- * stroke in the bottom-right corner is drawn in the middle.
- *
- * WebKit before Safari 26.4 returned getBoundingClientRect in unscaled
- * lengths under CSS zoom: the whole rect divided by the element's effective
- * zoom (WebKit bug 77998, fixed via 300474; Safari 26.4 release notes). The
- * overlay zooms the host with CSS zoom on any engine that supports the
- * property, and measures its scale as band rect width over offsetWidth. On
- * that WebKit the ratio reads 1 at any zoom, so a pen sample is never divided
- * by the zoom and lands where the zoom puts it.
- *
- * The page here stands in for that WebKit: getBoundingClientRect divides by
- * the effective CSS zoom, as the old engine did. The oracle reads the real
- * rects: blue pixels found on the ink canvases, mapped to client px, against
- * where the nib was. A control arm without the stand-in holds the same bound.
- *
- * Numbers from the reporter's call (2026-09-28): landscape viewport of at
- * least 1290 x 960, Infinite Canvas on, Readable line length on, two pinches
- * to about 55%, then a stroke near the bottom-right corner.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build, type Plugin } from "esbuild";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -29,7 +7,6 @@ import { chromium, type Browser } from "playwright";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 let browser: Browser, bundle: string;
 
-// The iPad: the iPhone stub with isPhone false and isTablet true, loaded in memory.
 const ipad: Plugin = {
 	name: "ipad-flags",
 	setup(b) {
@@ -49,7 +26,6 @@ beforeAll(async () => {
 	})).outputFiles[0]!.text;
 }, 180_000);
 
-// Every dot's reading, written once when HW_LEGACYZOOM_REPORT names a file.
 const report: unknown[] = [];
 afterAll(async () => {
 	await browser?.close();
@@ -87,7 +63,6 @@ async function penDot(legacyRects: boolean, zoom: number, fx: number, fy: number
 		const mounted = await page.evaluate((pane) => (window as unknown as { scrollColumnAnchor: Rig }).scrollColumnAnchor.runTearMount(1, 0, pane, false, { fx: 0.5, fy: 0.5 }), PANE);
 		const p = mounted.rects.pane;
 		const at = (x: number, y: number) => [Math.round(p.l + p.w * x / 1290), Math.round(p.t + p.h * y / 960)];
-		// Her two pinches, at her focal points, each half the zoom's ratio.
 		const mid = Math.sqrt(zoom);
 		await page.evaluate(([to, x, y]) => (window as unknown as { scrollColumnAnchor: Rig }).scrollColumnAnchor.runTearPinch(1, to!, 8, x!, y!), [mid, ...at(832, 598)]);
 		await page.evaluate(() => new Promise((r) => setTimeout(r, 400)));
@@ -103,7 +78,6 @@ async function penDot(legacyRects: boolean, zoom: number, fx: number, fy: number
 			}));
 			const raf2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 			const before = w.scrollColumnAnchor.runTearRead().strokes;
-			// A dot: four samples inside a 2 px square; its paint centre is P + (1, 1).
 			pen("pointerdown", P.x, P.y, 1); pen("pointermove", P.x + 2, P.y, 1); pen("pointermove", P.x + 2, P.y + 2, 1);
 			pen("pointermove", P.x, P.y + 2, 1); pen("pointerup", P.x, P.y + 2, 0);
 			await raf2(); await raf2(); await new Promise((r) => setTimeout(r, 300)); await raf2();
@@ -135,7 +109,6 @@ async function penDot(legacyRects: boolean, zoom: number, fx: number, fy: number
 	}
 }
 
-// Two zooms: out to her 55%, and in to 2. Bound: under 2 note px on each axis.
 for (const zoom of [0.55, 2]) for (const legacy of [false, true]) for (const [spot, fx, fy] of [["bottom-right", 1240 / 1290, 830 / 960], ["top-left", 299 / 1290, 190 / 960]] as const) {
 	it(`${legacy ? "WebKit before 26.4 (unscaled rects)" : "current engines"}: after two pinches to ${zoom}, a pen dot at the ${spot} is painted under the nib`, async () => {
 		const r = await penDot(legacy, zoom, fx, fy);

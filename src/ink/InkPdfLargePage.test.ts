@@ -2,16 +2,6 @@ import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "./Stroke";
 import { PX_TO_PT, inkPageBox, inkToPdf } from "./InkPdf";
 
-/**
- * A tall note exported to PDF.
- *
- * Readers that follow the PDF 1.7 implementation limit (the page box at most 14400 units on a side in the default user space)
- * can clip or refuse a larger page. 14400 units is 19200 note pixels at the export's 0.75 scale. A note whose ink runs further
- * down is written as one page whose box is larger than that, with no UserUnit and no page split. Each cell parses the real
- * output: every page's box must stay within 14400 units, or the file must carry a UserUnit that brings the page back inside the
- * limit with the geometry unscaled.
- */
-
 const LIMIT_UNITS = 14400;
 
 function tallStroke(topY: number, bottomY: number): InkStroke {
@@ -39,7 +29,6 @@ interface Parsed {
 	scale: number;
 }
 
-/** The page boxes, the UserUnit (default 1) and the page count, read from the output text. */
 function parse(pdf: string): Parsed {
 	const boxes = [...pdf.matchAll(/\/MediaBox \[\s*0 0 ([\d.]+) ([\d.]+)\s*\]/g)].map((m) => ({ w: Number(m[1]), h: Number(m[2]) }));
 	const unit = /\/UserUnit ([\d.]+)/.exec(pdf);
@@ -97,7 +86,6 @@ function wideStroke(leftX: number, rightX: number): InkStroke {
 	};
 }
 
-/** A tall stroke whose page, margin included, is exactly `pagePx` note pixels high. */
 function strokeForPageHeight(pagePx: number): InkStroke {
 	const probe = tallStroke(0, 19000);
 	return tallStroke(0, 19000 + pagePx - inkPageBox([probe]).h);

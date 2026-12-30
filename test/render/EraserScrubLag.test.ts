@@ -1,30 +1,3 @@
-/**
- * WHAT THE STROKE ERASER COSTS AT ITS LARGEST SIZE, ZOOMED OUT, ON ALAN'S HEAVY CANVAS NOTE.
- *
- * What it looks like: on Orion (vault test 2, note "Untitled 1", 4,969 strokes, Infinite Canvas on by the sidecar) the
- * stroke eraser with the size slider at its maximum (64 px) stutters.
- *
- * It mounts the note's real sidecar (a copy of the vault file, read from HW_ESL_SIDECAR; 7 MB, so it is not checked in)
- * with the note's own text, canvas on, Alan's font 12, the Minimal theme, at device pixel ratio 1.8257 (Orion's page
- * zoom). It pinches to HW_ESL_ZOOM (default 0.25), waits for the extent raster, scrolls to the densest viewport, and
- * scrubs: three horizontal passes across the pane at a quarter, half and three quarters of its height, pen down at the
- * left, one move every 16 ms of 10 css px (600 css px a second), pen up at the right. Every pen event goes through the
- * real router as a PointerEvent, with the eraser on in Stroke mode at radius HW_ESL_RADIUS (default 64).
- *
- * A warm-up (six hovers, a pen down and up at the pane's top-left corner) runs first, unrecorded.
- *
- * Per frame it reads the plugin's own work: every requestAnimationFrame callback of that frame plus every pen handler
- * that ran since the frame before. It counts the frames whose damage ledger handed the repaint "all" while the pen was
- * down, and after the last lift, the frames until the extent raster holds again and whether a pan then copies from it.
- *
- * THE CLAIM: no scrub frame takes more than 8 ms of plugin work, and no frame with the pen down repaints "all". After the
- * last lift the extent raster holds again within 300 frames, and no frame after a lift takes
- * more than 16 ms.
- *
- * Run: HW_ERASER_SCRUB_LAG=1 HW_ESL_SIDECAR=<copy of the vault sidecar> npx vitest run --config vitest.render.mts
- *   test/render/EraserScrubLag.test.ts. HW_ESL_OUT=<file> writes the frames as JSON. HW_ESL_ZOOM=<k>, HW_ESL_RADIUS=<px>.
- *   HW_ESL_RECORD=1 records and prints without asserting the claim (for the base arm).
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -39,7 +12,6 @@ declare const process: { env: Record<string, string | undefined>; platform: stri
 const SIDECAR_PATH = process.env.HW_ESL_SIDECAR ?? "";
 const ENABLED = process.env.HW_ERASER_SCRUB_LAG === "1" && existsSync(SIDECAR_PATH);
 const PAGE_ID = "75d1627a-c4d7-4a11-947d-bc26b7f83c20";
-/** The note's text below its frontmatter, as in the vault file. */
 const NOTE_TEXT = "\tdasdf\n\tasjd\n\tfjas\n\tdjf\n\tasjdf\n\tasjd\n\tfjas\n\tdjf\n\tasdjf\n\tj\nsa\t3d3w3adwmarath";
 const DPR = Number(process.env.HW_ESL_DPR ?? "1.8257");
 const ZOOM = Number(process.env.HW_ESL_ZOOM ?? "0.25");
@@ -127,8 +99,6 @@ window.eraserLag = {
 			await settle(14); await sleep(400); await settle(8);
 		}
 		step("zoomed " + overlay.cssScale);
-		// The densest viewport: the scroll top whose camera shows the most points. Two probes give the scroll-to-world ratio,
-		// so the search scrolls only once more (scrolling a heavy note step by step outlasted the test timeout).
 		const sd = view.scrollDOM, strokes = inlineInk.strokes(path);
 		const maxTop = sd.scrollHeight - sd.clientHeight;
 		sd.scrollTop = 0; await settle(4);
@@ -177,8 +147,6 @@ window.eraserLag = {
 			if (type === "pointerdown") down = true; else if (type === "pointerup") down = false;
 			if (recording) events.push({ phase, type, t: t0, ms: performance.now() - t0 });
 		};
-		// Warm-up, not recorded: the first pen hover and the first pen down pay one-time setup (about 9 ms between them on
-		// both builds at zoom 1, before any erase). Hovers, then a down and up at the pane's top-left corner.
 		const wx = r.left + 6, wy = r.top + 6;
 		for (let i = 0; i < 6; i++) { pen("pointermove", wx + 4 * i, wy); await sleep(16); }
 		const warmBefore = inlineInk.strokes(path).length;
@@ -210,9 +178,6 @@ window.eraserLag = {
 		}
 		const afterMs = performance.now() - lift;
 		phase = "pan";
-		// A pan the length of a touch pan (50 steps of 12 css px, 30 ms apart, as PanBakeRepaint's), toward the side with room
-		// (the densest viewport can sit at the end of the scroll range), then the settle: far enough that the band moves and
-		// owes strips, which copy from the raster when one holds.
 		const panFrom = sd.scrollTop, dir = panFrom + 600 <= sd.scrollHeight - sd.clientHeight ? 1 : -1;
 		for (let i = 0; i < 50; i++) { await sleep(30); sd.scrollTop += dir * 12; }
 		await sleep(900); await settle(4);
@@ -243,7 +208,6 @@ const call = (p: Page, method: string, ...args: unknown[]) => p.evaluate(([m, a]
 type Frame = { ts: number; phase: string; rafMs: number; callbacks: number; at: number };
 type Ev = { phase: string; type: string; t: number; ms: number };
 
-/** Per frame: its callbacks plus every pen handler that ran after the frame before it. */
 function frameWork(frames: Frame[], events: Ev[]) {
 	const out: { phase: string; ms: number; rafMs: number; handlerMs: number; handlers: number }[] = [];
 	let prev = -Infinity;
@@ -288,9 +252,6 @@ gated(`stroke eraser at ${RADIUS} px, zoom ${ZOOM}: three scrubs over the denses
 		if (RECORD_ONLY) return;
 		expect(r.count["scrub:takeAll"] ?? 0, `no frame with the pen down repaints everything${brief}`).toBe(0);
 		expect(summary.over, `scrub frames over ${bound} ms (max ${summary.max})${brief}`).toBe(0);
-		// After the last lift: the lift asks for a build and the raster holds again within the window. The pan after it is recorded,
-		// not asserted: a scripted scroll moves the camera by a fraction of a device pixel, which the raster copy refuses; a touch
-		// pan after a wide erase copying from the raster is PanBakeRepaint's cell.
 		expect(r.toRaster, `the extent raster holds again within 300 frames of the last lift${brief}`).not.toBeNull();
 		const afterBound = timingBound(16), afterLift = fw.filter(f => f.phase === "lift" || f.phase === "after");
 		expect(afterLift.filter(f => f.ms > afterBound).map(f => Math.round(f.ms * 100) / 100), `frames after a lift over ${afterBound} ms${brief}`).toEqual([]);

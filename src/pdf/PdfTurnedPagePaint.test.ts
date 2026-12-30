@@ -1,16 +1,3 @@
-/**
- * Saved ink on a PDF page the viewer has turned.
- *
- * The viewer can turn its pages (90, 180, 270 degrees) and can open a
- * document already turned, because it remembers the turn per document. The
- * saved ink is stored in the frame of the upright page, so the committed
- * canvas has to draw it turned with the page and at the page's scale - not
- * upright and stretched to the turned box.
- *
- * These cells drive the real paint through `sync()` with a canvas fake that
- * tracks the full 2D transform, then read where the ink landed back in the
- * page's own css px. The viewer probe is the only thing stubbed.
- */
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,13 +27,10 @@ vi.mock("./PdfViewerProbe", () => ({
 import { PdfInkController } from "./PdfInkController";
 import { setViewTurnSource } from "./PdfInkBand";
 
-/** css px per point. */
 const SCALE = 1;
-/** The upright page, in points (and css px at SCALE 1). */
 const PAGE_W = 600;
 const PAGE_H = 800;
 
-/** A short stroke around upright page point (100, 200): off every axis of symmetry. */
 function inkNear(id: string, cx: number, cy: number): InkStroke {
 	const points = [-4, 0, 4].map((d, i) => ({ x: cx + d, y: cy + d, pressure: 0.5, t: i * 8 }));
 	return { id, tool: "pen", color: "#000000", width: 2, points, bbox: computeBBox(points, 4), createdAt: 0, page: 1 };
@@ -68,21 +52,13 @@ const invert = (m: M): M => {
 };
 
 interface Paint {
-	/** The transform `paint` set first: device px from the page's css px, offset to the band. */
 	base: M | null;
-	/** Every path point the renderer emitted, in device px. */
 	device: Array<[number, number]>;
 	setTransforms: M[];
 	clears: number[][];
-	/** Raw call log, for the byte-for-byte upright control. */
 	calls: string[];
 }
 
-/**
- * A 2D context that tracks the current transform exactly (set, transform,
- * translate, scale, rotate, save, restore) and maps every path point through
- * it, so a turn applied by ANY of those calls shows up where the ink lands.
- */
 function trackingCtx(canvas: { width: number; height: number }): { ctx: CanvasRenderingContext2D; paints: Paint[] } {
 	const paints: Paint[] = [];
 	let m: M = [1, 0, 0, 1, 0, 0];
@@ -103,8 +79,6 @@ function trackingCtx(canvas: { width: number; height: number }): { ctx: CanvasRe
 			const t = (typeof args[0] === "object" && args[0] !== null
 				? (({ a, b, c, d, e, f }) => [a, b, c, d, e, f])(args[0] as DOMMatrix)
 				: args) as M;
-			// `paint` opens every repaint with this call on a cleared transform;
-			// that is where one paint ends and the next begins.
 			if (stack.length === 0 && (paints.length === 0 || cur().clears.length > 0 || cur().device.length > 0)) {
 				paints.push({ base: null, device: [], setTransforms: [], clears: [], calls: [] });
 			}
@@ -177,36 +151,14 @@ function trackingCtx(canvas: { width: number; height: number }): { ctx: CanvasRe
 interface Rig {
 	controller: PdfInkController;
 	sync(): void;
-	/**
-	 * What the turn source answers, apart from the box: a number the viewer
-	 * reports before its page div has been resized, or null for a read that
-	 * failed. `undefined` goes back to answering the box's own turn.
-	 */
 	report(deg: number | null | undefined): void;
-	/** Turn the page as the viewer would: its box swaps for 90/270 and its layers carry the angle. */
 	turn(deg: 0 | 90 | 180 | 270): void;
-	/** The committed canvas's paints, newest last. */
 	paints(): Paint[];
-	/** The highlight layer's canvas's paints, newest last, or null when the page has no layer. */
 	layerPaints(): Paint[] | null;
-	/** Where the ink of the newest paint landed, as the centre of its points in the page's css px. */
 	inkCentre(): [number, number];
 	isRotated(): boolean;
 }
 
-/**
- * One page, wholly inside the band, at a scale of 1 css px per point.
- * `openTurn` is the turn the viewer is at before the first paint.
- *
- * `assumption` is the "Ink color on PDFs" setting. The call-log cells pass its
- * dark choice ("lighten"). The golden was recorded when that page's
- * highlights were filled on the saved-ink canvas at the wash. Since 1.5.2 F1
- * every page's highlights have a layer of their own (blending normal on a
- * page read as dark): the saved-ink canvas paints the golden without its wash
- * calls ([3, 25)), and the layer's canvas paints those calls, opaque. The
- * layer's turn on the other choices is held by PdfHighlightLayer.test.ts (U6);
- * on a page read as dark, by test/render/PdfDarkCrossing.test.ts (T1).
- */
 function rig(
 	strokes: InkStroke[],
 	openTurn: 0 | 90 | 180 | 270 = 0,
@@ -221,8 +173,6 @@ function rig(
 	const box = () => (deg % 180 === 0 ? { w: PAGE_W * SCALE, h: PAGE_H * SCALE } : { w: PAGE_H * SCALE, h: PAGE_W * SCALE });
 	const canvases: Array<{ width: number; height: number; parentElement: unknown; paints: Paint[] }> = [];
 	const layerCanvases: Array<{ parentElement: { parentElement: unknown } | null; paints: Paint[] }> = [];
-	// pdf.js writes the page's total rotation on the layers it lays over the
-	// canvas; the page div itself carries none.
 	const layer = { getAttribute: (n: string) => (n === "data-main-rotation" ? String(deg) : null) };
 	const pageEl: Record<string, unknown> = {
 		get clientWidth() {
@@ -255,8 +205,6 @@ function rig(
 		},
 		appendChild: () => {},
 		insertBefore: () => {},
-		// The highlight layer's group: a div on the page holding one canvas,
-		// tracked as the saved-ink canvas is.
 		createDiv: () => {
 			const g: Record<string, unknown> & { parentElement: unknown } = {
 				parentElement: pageEl,
@@ -353,8 +301,6 @@ function rig(
 	);
 	const priv = controller as unknown as { mounted: boolean; bindTo(el: unknown): void; sync(): void; invalidateProbe(): void; router: { dispose(): void } | null };
 	cleanups.push(() => priv.router?.dispose());
-	// The viewer's own page turn, as the code that builds the controller reads
-	// it. "none" is a controller nothing registered a source for.
 	if (source === "viewer") setViewTurnSource(controller, () => (reported === undefined ? deg : reported));
 	priv.mounted = true;
 	priv.bindTo(scroller);
@@ -404,10 +350,6 @@ afterEach(() => {
 	probe.current = null;
 });
 
-/**
- * Where the upright point (x, y) shows on the page turned clockwise by `deg`,
- * in the turned page's css px. pdf.js turns clockwise for a positive angle.
- */
 function turned(deg: 0 | 90 | 180 | 270, x: number, y: number): [number, number] {
 	const W = PAGE_W * SCALE;
 	const H = PAGE_H * SCALE;
@@ -425,21 +367,11 @@ function turned(deg: 0 | 90 | 180 | 270, x: number, y: number): [number, number]
 	}
 }
 
-/**
- * The upright control's golden: the full call log of one upright paint,
- * recorded at the base commit (1626e830) before any turn handling existed.
- * Regenerate only at a base, with UPDATE_UPRIGHT_GOLDEN=1.
- */
 const GOLDEN = fileURLToPath(new URL("../../test/fixtures/pdf-upright-paint-calls-1626e830.json", import.meta.url));
 function goldenUpright(): string[] | null {
 	if (process.env.UPDATE_UPRIGHT_GOLDEN === "1") return null;
 	return JSON.parse(readFileSync(GOLDEN, "utf8")) as string[];
 }
-/**
- * The golden split as an upright paint makes it since F1: the saved-ink canvas
- * paints every call but the wash's, [3, 25); the layer's canvas opens as the
- * golden does (transform, clear), sets full alpha, and paints the wash's calls.
- */
 function expectUpright(canvas: string[], layer: string[] | null, golden: string[], what: string): void {
 	expect(canvas, `${what}: the saved-ink canvas`).toEqual([...golden.slice(0, 3), ...golden.slice(25)]);
 	expect(layer, `${what}: no highlight layer`).not.toBeNull();
@@ -449,7 +381,6 @@ function expectUpright(canvas: string[], layer: string[] | null, golden: string[
 }
 const newest = (ps: Paint[] | null) => (ps ? ps[ps.length - 1]!.calls : null);
 
-/** A pen stroke, a highlighter wash and a second pen stroke, spread over the page. */
 function uprightSet(): InkStroke[] {
 	const hl = { ...inkNear("h", 300, 400), tool: "highlighter" as const, color: "#ffff00", width: 12 };
 	return [inkNear("a", 100, 200), hl, inkNear("b", 520, 700)];
@@ -573,12 +504,10 @@ describe("a turn that cannot be read, or that the box does not show yet", () => 
 		const b = none.paints()[none.paints().length - 1]!.calls;
 		expect(a.length).toBeGreaterThan(20);
 		expect(a).toEqual(b);
-		// And the highlight layer, where the wash is painted since F1.
 		const la = newest(withNull.layerPaints());
 		const lb = newest(none.layerPaints());
 		expect(la, "no highlight layer with the null source").not.toBeNull();
 		expect(la, "the highlight layer with the null source against no source").toEqual(lb);
-		// Today's aspect check still refuses ink on it.
 		expect(withNull.isRotated()).toBe(true);
 		expect(none.isRotated()).toBe(true);
 	});
@@ -612,12 +541,10 @@ describe("a turn that cannot be read, or that the box does not show yet", () => 
 	it("a quarter turn reported before the box turns paints upright until the box agrees, then turned", () => {
 		const r = rig([inkNear("a", 100, 200)]);
 		r.sync();
-		// The viewer says 90; the page div is still the upright box.
 		r.report(90);
 		r.sync();
 		expectNear(r.inkCentre(), turned(0, 100, 200));
 		expect(r.isRotated()).toBe(true);
-		// The box turns: the ink turns with it.
 		r.report(undefined);
 		r.turn(90);
 		expectNear(r.inkCentre(), turned(90, 100, 200));

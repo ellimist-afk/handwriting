@@ -1,8 +1,3 @@
-/**
- * Raster's pure functions (§5l L2). `countPaintedPixels` and `inspectRaster`
- * need a live canvas/DOM context and are not covered here.
- */
-
 import { describe, expect, it } from "vitest";
 import { computeCanvasSize, scaleOfTransform } from "./Raster";
 
@@ -38,11 +33,8 @@ describe("computeCanvasSize", () => {
 
 	it("dpr 1.5 - backing store rounds, CSS size is the exact inverse of the rounded backing store", () => {
 		const s = computeCanvasSize(101, 51, 1.5);
-		// 101 * 1.5 = 151.5 -> rounds to 152; 51 * 1.5 = 76.5 -> rounds to 77 (round-half-up).
 		expect(s.backingW).toBe(152);
 		expect(s.backingH).toBe(77);
-		// cssW/cssH are derived back from the rounded backing store, not kept
-		// fractional, so backingW / dpr * dpr === backingW exactly.
 		expect(s.cssW).toBeCloseTo(152 / 1.5, 10);
 		expect(s.cssH).toBeCloseTo(77 / 1.5, 10);
 	});

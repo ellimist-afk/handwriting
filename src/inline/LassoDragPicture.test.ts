@@ -1,13 +1,3 @@
-/**
- * A lasso drag moves the selected ink as a picture: no sample moves a stroke in the store or asks the committed layers to
- * repaint, and the lift moves the store once, by the offset the picture showed (whole backing px), which is within half a
- * backing px of the place the old per-sample moves left every point.
- *
- * Cells count calls and compare coordinates; they never time. Real `lassoDown`, `lassoMove`, `lassoUp`, `commitLiveDrag`,
- * `redrawSelectionUI`, `moveLive`, `rollbackSpaceMove`, `rollbackLiveGesture` and `SelectionModel` on an overlay built with
- * Object.create, as LassoDragBox.test.ts builds it. Substituted: the layer that draws (a proxy that draws nothing), the
- * repaint asks (recorded), and the extent build drop (nothing to drop).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
 import { InsertSpaceRows } from "./InsertSpace";
@@ -38,11 +28,6 @@ function stroke(id: string, x: number, y: number): InkStroke {
 	} as InkStroke;
 }
 
-/**
- * The backing the fixture's committed layers report, the stand-in's ratio, so a drag's offset is not whole backing px. The lift
- * moves the store by the offset the picture showed: each axis's total to whole backing px at the lift's camera, in y the next
- * px down when the nearest would put the grab's box above the note's top (shownLassoOffset).
- */
 const K = 1.8257;
 const q = (v: number, k = K) => Math.round(v * k) / k;
 const qy = (v: number, boxY: number, k = K) => {
@@ -60,14 +45,12 @@ const ALL = [
 
 function overlay() {
 	const o = Object.create(InkOverlayPlugin.prototype) as Record<string, any>;
-	// A shown frame after every sample: the frame runs at once and returns null, as a number would leave a stale frame id.
 	Object.defineProperty(o, "winRef", { value: { requestAnimationFrame: (cb: () => void) => { cb(); return null; }, cancelAnimationFrame: () => {} } }); o.container = {};
 	const noop = () => {};
 	const asks: string[] = [];
 	const tail = new Proxy({}, { get: () => noop });
 	Object.assign(o, {
 		filePath: () => NOTE,
-		// The Attach button's colours read the theme off view.dom; with none they fall back.
 		view: { dom: null },
 		scale: 1,
 		cssScale: 1,
@@ -114,7 +97,6 @@ function overlay() {
 const pts = () => inlineInk.strokes(NOTE).filter((st) => SELECTED.includes(st.id)).map((st) => st.points.map((p) => [p.x, p.y]));
 const staying = () => inlineInk.strokes(NOTE).filter((st) => !SELECTED.includes(st.id)).map((st) => st.points.map((p) => [p.x, p.y]));
 
-/** Seeded steps (mulberry32). */
 function rng(seed: number) {
 	let a = seed >>> 0;
 	return () => {
@@ -138,7 +120,7 @@ afterEach(() => {
 describe("a lasso drag's samples", () => {
 	it("thirty samples in both axes: no stroke moves in the store, no committed repaint is asked, no other pane is repainted", () => {
 		const { o, asks } = overlay();
-		proto.lassoDown!.call(o, s(130, 200)); // inside the selection: grab
+		proto.lassoDown!.call(o, s(130, 200));
 		expect(o.dragTotal, "the pen-down did not grab the selection, so this cell proves nothing").not.toBeNull();
 		const before = pts();
 		const move = vi.spyOn(inlineInk, "moveStrokes");
@@ -161,8 +143,6 @@ describe("a lasso drag's lift", () => {
 			let x = 130 + r() * 10, y = 200 + r() * 10;
 			proto.lassoDown!.call(o, s(x, y));
 			expect(o.dragTotal, "no grab, so this cell proves nothing").not.toBeNull();
-			// The old drag added each sample's step to every point as it came, the top wall clamping the step: the same here, in
-			// order, on a copy.
 			const old = start.map((st) => st.map((p) => [...p]));
 			let fromX = x, fromY = y;
 			const box0 = (o.dragBox as { box: { y: number } }).box.y;
@@ -181,7 +161,6 @@ describe("a lasso drag's lift", () => {
 				fromY += dy;
 			}
 			proto.lassoUp!.call(o);
-			// The picture's offset at the lift's camera (zoom 1, backing K): where the ink was seen when the pen came up.
 			const sx = q(totalX), sy = qy(totalY, box0);
 			const end = pts();
 			let worst = 0, far = 0;
@@ -203,12 +182,10 @@ describe("the lift and the committed layers' painted count", () => {
 		o.paintedStrokeCount = inlineInk.strokes(NOTE).length;
 		proto.lassoDown!.call(o, s(130, 200));
 		expect(o.spaceSnapshot?.kind, "no lasso picture at the grab, so this cell proves nothing").toBe("lasso");
-		// What the grab's whole repaint does: the committed layers paint the note without the selected ink and count that.
 		o.paintedStrokeCount = inlineInk.strokes(NOTE).length - SELECTED.length;
 		o.indexDirty = false;
 		for (let i = 1; i <= 6; i++) proto.lassoMove!.call(o, [s(130 + i * 5, 200 + i * 7)]);
 		proto.lassoUp!.call(o);
-		// The band and bake carries compare the count with the store: the lift's box repaint puts the ink back.
 		expect([o.paintedStrokeCount, o.indexDirty], "after the lift the painted count is not the store's, or the index is not rebuilt")
 			.toEqual([inlineInk.strokes(NOTE).length, true]);
 	});
@@ -225,7 +202,6 @@ describe("the picture's blue overlay", () => {
 					: name === "spaceStrokeOnScreen" ? () => true : () => {},
 			});
 			const ctx = new Proxy({}, { get: () => () => {}, set: () => true });
-			// One point each: drawStroke paints nothing for it, so the cell reads only which strokes get the blue preview.
 			const moving = SELECTED.map((id) => ({ ...stroke(id, 10, 10), points: [{ x: 10, y: 10, pressure: 0.5, t: 0 }] }));
 			const snap = { kind, canvas: { width: 64, height: 64, getContext: () => ctx }, moving, top: 0, lo: 0, done: 0, bottom: 64, col: 0, backing: K, at: { x: 0, y: 0, zoom: 1 } };
 			proto.rasterSpaceRows!.call(o, snap, 64);
@@ -244,7 +220,6 @@ describe("an abandoned lasso drag", () => {
 		for (let i = 1; i <= 6; i++) proto.lassoMove!.call(o, [s(130 + i * 5, 200 + i * 7)]);
 		expect(o.dragTotal.dy, "the drag went nowhere, so this cell proves nothing").toBeGreaterThan(0);
 
-		// resetGestureState's order.
 		proto.rollbackSpaceMove!.call(o);
 		proto.rollbackLiveGesture!.call(o);
 
@@ -260,7 +235,6 @@ describe("the Attach button during a resize or a turn", () => {
 		["a resize from the se corner", "se", 20, 15],
 		["a turn from the knob", "rotate", 30, 0],
 	])("%s: the button is neither drawn nor hit mid-gesture, and is back after the lift", (_name, handle, dx, dy) => {
-		// Defect: the button's rule never hears of the transform, so it is drawn on the turning picture and a tap on it lands mid-resize.
 		const { o } = overlay();
 		const drawn: string[] = [];
 		o.tail = new Proxy({}, { get: (_t, k) => (k === "drawAttachButton" ? () => void drawn.push("button") : () => {}) });

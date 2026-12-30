@@ -6,7 +6,6 @@ import { setPenInk } from "../../src/inline/PenInk";
 import { installObsidianDom } from "./obsidianDom";
 import { editorInfoField } from "./iphoneObsidianStub";
 
-// Painted thickness of one pen stroke at 800% zoom: on the wet layer before the lift, on the committed layer after.
 installObsidianDom();
 const ids = new Map<string, string>();
 inlineInk.attachHost({
@@ -18,7 +17,6 @@ inlineInk.attachHost({
 const frame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
 const settle = async () => { for (let i = 0; i < 8; i++) await frame(); };
 
-/** Ink coverage across one screen column, in device px: alpha summed over the rows near `sy`, scaled from backing to device. */
 function coverage(c: HTMLCanvasElement | undefined, sx: number, sy: number, reachCss: number): number {
 	if (!c || c.width === 0 || c.height === 0) return 0;
 	const rect = c.getBoundingClientRect();
@@ -52,7 +50,6 @@ async function strokeAt(mult: number, label: string) {
 	const host = pane.appendChild(document.createElement("div"));
 	host.className = "markdown-source-view camera-proof";
 	host.style.cssText = "width:100%;height:100%;min-width:0;min-height:0;display:flex;flex:1 1 auto;overflow:hidden;";
-	// Infinite Canvas and pen ink on before the note mounts: a note zooms only with the canvas on, and the zoom step is refused without it.
 	setScrollExpansionEnabled(true);
 	setPenInk(true);
 	const view = new EditorView({
@@ -71,7 +68,6 @@ async function strokeAt(mult: number, label: string) {
 	if (!overlay) throw new Error(`overlay missing: ${label}`);
 	for (let i = 0; i < 60 && !overlay.lineAnchors?.sig; i++) await frame();
 	const canvas = overlay.canvasModeOn(), busy = overlay.getNoteViewportState().busy;
-	// One zoom bar step from 100 percent to 800, then the zoom at rest: no settle hold, no preview, no repaint owed.
 	const stepped = overlay.zoomNoteBy(8);
 	let steps = 0;
 	while (steps < 120 && !(overlay.pinchScaleNow === 8 && overlay.panAnchorHold === null && !overlay.pinchPreview && !overlay.repaintQueued)) { await frame(); steps++; }

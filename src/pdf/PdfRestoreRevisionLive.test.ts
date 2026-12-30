@@ -1,20 +1,6 @@
-/**
- * "Fix ink de-sync" restoring a revision while an erase is live on the PDF.
- *
- * A live erase takes its page out of the document list: `live` holds that page's strokes and the positions they
- * held when the gesture began, and `strokes` is stale for that page until the next whole read folds it back.
- * restoreRevision swaps `strokes` for the picked copy and leaves `live` as it was, so the page read goes on
- * serving the replaced copy's page, and the fold puts that page back into the picked copy at the old positions.
- *
- * Bound: after a restore the record holds the picked copy whole. No later fold, read or save brings back a
- * stroke of the replaced copy or drops a picked one. A restore with no gesture live stays as it is.
- *
- * Every want line is soft, so each one is read and reported on its own.
- */
-
 import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "../ink/Stroke";
-import { PageData, ParseResult, emptyPage } from "../model/PageData";
+import { PageData, ParseResult, emptyPage, parsePage, serializePage } from "../model/PageData";
 import { PdfInkHost, PdfInkStore } from "./PdfInkStore";
 
 const DOC = "pdf-restore-live";
@@ -33,7 +19,6 @@ function page(strokes: InkStroke[]): PageData {
 
 const ids = (list: readonly InkStroke[]): string[] => list.map((s) => s.id);
 
-/** A loaded record with a host that keeps every save. */
 async function loaded(): Promise<{ store: PdfInkStore; saved: PageData[] }> {
 	const saved: PageData[] = [];
 	const empty: ParseResult = { data: page([]), recovered: false };
@@ -48,12 +33,10 @@ async function loaded(): Promise<{ store: PdfInkStore; saved: PageData[] }> {
 	return { store, saved };
 }
 
-/** The eraser takes `a` whole on page 1: page 1 goes live. */
 function eraseLive(store: PdfInkStore, a: InkStroke): void {
 	store.applyLivePage(DOC, { type: "replace", path: DOC, removed: [a], removedAt: [0], inserted: [], insertedAt: [] });
 }
 
-/** Run `act`; the error it threw, or null. */
 function thrownBy(act: () => void): unknown {
 	try {
 		act();
@@ -71,7 +54,6 @@ describe("fix ink de-sync restores a revision while an erase is live", () => {
 		eraseLive(store, a);
 		expect(ids(store.strokesOnPage(DOC, 1)), "premise: the erase is live on page 1").toEqual(["b"]);
 
-		// The other device's copy: different strokes at every position, page 1's at 0 and 2.
 		const picked = [stroke("p", 1), stroke("q", 2), stroke("r", 1), stroke("s", 2)];
 		expect(store.restoreRevision(DOC, page(picked)), "premise: a loaded record took the picked copy").toBe(true);
 
@@ -91,7 +73,6 @@ describe("fix ink de-sync restores a revision while an erase is live", () => {
 		eraseLive(store, a);
 		expect(ids(store.strokesOnPage(DOC, 1)), "premise: the erase is live on page 1, at positions 0 and 2").toEqual(["b"]);
 
-		// The picked copy is one stroke long, so page 1's second position (2) is past its end.
 		const picked = [stroke("p", 1)];
 		expect(store.restoreRevision(DOC, page(picked)), "premise: a loaded record took the picked copy").toBe(true);
 
@@ -113,8 +94,6 @@ describe("fix ink de-sync restores a revision while an erase is live", () => {
 		const picked = [stroke("p", 1), stroke("q", 2), stroke("r", 1), stroke("s", 2)];
 		expect(store.restoreRevision(DOC, page(picked)), "premise: a loaded record took the picked copy").toBe(true);
 
-		// The eraser hit-tests the page read and indexes its op against it (PdfInkPenPath eraseAt). The nib is
-		// over the page's first stroke; a partial erase takes it out and puts one piece back in its place.
 		const onPage = store.strokesOnPage(DOC, 1);
 		const under = onPage[0]!;
 		const piece = stroke(`${under.id}1`, 1);
@@ -141,5 +120,106 @@ describe("fix ink de-sync restores a revision while an erase is live", () => {
 		const thrown = thrownBy(() => store.save(DOC));
 		expect.soft(thrown, "W3 the save does not throw").toBeNull();
 		expect.soft(saved.slice(before).map((d) => ids(d.strokes)), "W4 the save writes the picked copy").toEqual([["p", "q", "r", "s"]]);
+	});
+});
+
+describe("PDF recovery revision", () => {
+	const a = { id: "a", page: 1, strokeIds: ["a"], target: { path: "A.md" } };
+	const b = { id: "b", page: 2, strokeIds: ["b"], target: { path: "B.md" } };
+	const opaque = { future: [null, 7] };
+	function revision(field: unknown): PageData {
+		const sheet = { ...page([stroke("a", 1), stroke("b", 2)]), coordSpace: "page-css@1", pdfPaths: ["Live.pdf"] };
+		return parsePage(JSON.stringify({ ...JSON.parse(serializePage(sheet)), pdfLinks: field, extra: "kept" }), DOC).data;
+	}
+	async function session(first: PageData) {
+		const file = { bytes: serializePage(first) };
+		const open = async () => {
+			const store = new PdfInkStore();
+			store.attachHost({
+				load: async () => parsePage(file.bytes, DOC),
+				schedule: (_, value) => { file.bytes = serializePage(value); },
+				notice: () => {},
+			});
+			await store.ensureLoaded(DOC);
+			return store;
+		};
+		return { store: await open(), file, open };
+	}
+	const rows: [string, unknown, unknown][] = [
+		["decoded over opaque", opaque, [a]], ["opaque over decoded", [a], null],
+		["other opaque", null, opaque], ["absent over opaque", opaque, undefined],
+		["empty over opaque", null, []], ["empty over absent", undefined, []],
+		["absent over decoded", [a], undefined], ["clear", [a], []],
+		["middle opaque slot", null, { z: "kept", a: [{ z: 3, a: 2 }] }],
+	];
+	it.each(rows)("restore %s", async (name, old, pick) => {
+		if (name === "middle opaque slot") return middleSlot(pick);
+		const initial = revision(old), chosen = revision(pick);
+		const { store, file, open } = await session(initial), before = file.bytes;
+		chosen.pdfPaths = ["Other.pdf"];
+		chosen.unknownTop.extra = "unrelated";
+		expect(store.restoreRevision(DOC, chosen)).toBe(true);
+		expect(file.bytes).toBe(before);
+		const carried = store.carrySource(DOC)!;
+		expect(carried.pdfLinks, "chosen decoded slot").toEqual(chosen.pdfLinks);
+		expect(Object.hasOwn(carried.unknownTop, "pdfLinks"), "chosen opaque presence").toBe(Object.hasOwn(chosen.unknownTop, "pdfLinks"));
+		expect(carried.unknownTop.pdfLinks).toEqual(chosen.unknownTop.pdfLinks);
+		expect(store.links(DOC)).toEqual(chosen.pdfLinks ?? []);
+		store.save(DOC);
+		expect(file.bytes).toBe(serializePage(revision(pick)));
+		const reopened = await open();
+		expect(reopened.strokes(DOC)).toEqual(initial.strokes);
+		expect(reopened.links(DOC)).toEqual(chosen.pdfLinks ?? []);
+		expect(reopened.carrySource(DOC)?.unknownTop).toEqual(revision(pick).unknownTop);
+		reopened.save(DOC);
+		expect(file.bytes).toBe(serializePage(revision(pick)));
+	});
+
+	async function middleSlot(pick: unknown) {
+		const initial = revision(null), chosen = revision(pick);
+		initial.unknownTop = { zKeep: { n: 4 }, pdfLinks: null, aKeep: ["live"] };
+		chosen.unknownTop = { before: "other", pdfLinks: pick, after: "other" };
+		chosen.pdfPaths = ["Other.pdf"];
+		const { store, file, open } = await session(initial);
+		const before = file.bytes;
+		expect(before).toContain('"zKeep":{"n":4},"pdfLinks":null,"aKeep":["live"]');
+		const expected = before.replace('"pdfLinks":null', '"pdfLinks":' + JSON.stringify(pick));
+		const rawInk = before.slice(before.indexOf('"strokes":'));
+		expect(store.restoreRevision(DOC, chosen)).toBe(true);
+		expect(file.bytes).toBe(before);
+		const carried = store.carrySource(DOC)!;
+		expect(carried.pdfLinks).toBeUndefined();
+		expect(store.links(DOC)).toEqual([]);
+		expect(serializePage(carried), "middle slot in carry").toBe(expected);
+		store.save(DOC);
+		expect(file.bytes).toBe(expected);
+		expect(file.bytes.slice(file.bytes.indexOf('"strokes":'))).toBe(rawInk);
+		const reopened = await open();
+		expect(reopened.strokes(DOC)).toEqual(initial.strokes);
+		expect(serializePage(reopened.carrySource(DOC)!)).toBe(expected);
+		reopened.save(DOC);
+		expect(file.bytes).toBe(expected);
+		expect(file.bytes.slice(file.bytes.indexOf('"strokes":'))).toBe(rawInk);
+	}
+
+	const damaged: [string, unknown, unknown, boolean][] = [
+		["missing", [a], undefined, false], ["changed", [a], [{ ...a, target: b.target }], false],
+		["opaque", null, undefined, false], ["opaque replaced", opaque, [a], false],
+		["superset", [a], [b, a], true], ["same opaque", opaque, opaque, true],
+	];
+	it.each(damaged)("damaged %s", async (_name, held, target, allowed) => {
+		const initial = revision(held);
+		const { store, file } = await session(initial);
+		file.bytes = "{";
+		expect(await store.reloadExternal(DOC)).toBe(false);
+		expect(store.inkReady(DOC)).toBe(false);
+		expect(store.links(DOC)).toEqual(initial.pdfLinks ?? []);
+		expect(store.damagedLockLosesNothing(DOC, revision(target)), "held links survive").toBe(allowed);
+		expect(file.bytes).toBe("{");
+		file.bytes = serializePage(revision(undefined));
+		expect(await store.reloadExternal(DOC)).toBe(Boolean(initial.pdfLinks?.length));
+		expect(store.inkReady(DOC)).toBe(true);
+		expect(store.links(DOC)).toEqual([]);
+		expect(store.strokes(DOC)).toEqual(initial.strokes);
 	});
 });

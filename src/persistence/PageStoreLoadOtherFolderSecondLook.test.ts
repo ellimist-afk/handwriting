@@ -1,4 +1,3 @@
-/** A page's ink file in another folder than the one the load looked at, which `exists` answers false for. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -29,10 +28,8 @@ function pageOf(id: string, ...labels: string[]): PageData {
 	return p;
 }
 
-/** How the look at one file fails: "access-only", `exists` false while `stat` and `read` work; "unseen", `stat` rejects EACCES too. */
 type Fault = "access-only" | "unseen";
 
-/** The in-memory vault, with a trash listing and looks that fail as the host's do; every adapter call is logged in order. */
 function disk() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -90,7 +87,6 @@ function store(d: Disk, folder: string) {
 	return new PageStore({ vault: { adapter: d.adapter } } as never, folder, () => clock);
 }
 
-/** The store's announcements, as the views would get them. */
 function announced(s: PageStore) {
 	const said = { promoted: [] as string[], keptAside: [] as string[], restored: [] as string[], conflicts: [] as string[] };
 	s.onFlushPromoted = (_id, keptAs) => said.promoted.push(keptAs);
@@ -106,11 +102,10 @@ const strokesIn = (d: Disk, path: string) =>
 	(JSON.parse(d.adapter.files.get(path) ?? "null") as PageData | null)?.strokes.map((x) => x.id);
 const at = (folder: string, id = X) => `${folder}/${id}.json`;
 const vaultFiles = (d: Disk) => [...d.adapter.files.keys()].sort();
-/** Every logged write, rename or remove that names `path` or its `.tmp`. */
+const saveTmp = (path: string) => path.replace(/\.json$/, "+save-local.json.tmp");
 const touching = (d: Disk, path: string) =>
-	d.adapter.log.filter((l) => l.split(" ").some((token) => token === path || token === `${path}.tmp`));
+	d.adapter.log.filter((l) => l.split(" ").some((token) => token === path || token === `${path}.tmp` || token === saveTmp(path)));
 
-/** Configured folder, and the other folder that holds the ink: each well-known folder, and a custom configured one. */
 const CASES: Array<[string, string]> = [
 	[".handwriting", "handwriting"],
 	["handwriting", ".handwriting"],
@@ -119,7 +114,6 @@ const CASES: Array<[string, string]> = [
 ];
 const FOLDERS = [".handwriting", "handwriting", "Ink"];
 
-/** The live ink (s1, s2) in `other` only, which `exists` misses and `stat` and `read` meet. */
 function inkElsewhere(d: Disk, other: string) {
 	const live = at(other);
 	const liveText = JSON.stringify(pageOf(X, "s1", "s2"));
@@ -129,7 +123,6 @@ function inkElsewhere(d: Disk, other: string) {
 	return { live, liveText };
 }
 
-/** An older generation (s0) of the page in the configured folder's trash, put there by a delete. */
 async function trashGeneration(d: Disk, configured: string): Promise<string> {
 	d.adapter.files.set(at(configured), JSON.stringify(pageOf(X, "s0")));
 	d.adapter.mtimes.set(at(configured), 40);
@@ -172,7 +165,6 @@ describe("a page whose ink is only in another folder, which `exists` misses and 
 
 	it.each(CASES)("configured %s, ink in %s: with the fault still on, the next save starts no file in the configured folder", async (configured, other) => {
 		const d = disk();
-		// The hosts refuse a rename onto a file that is there; the fake does too here.
 		d.adapter.refuseRenameOntoFile = true;
 		const a = inkElsewhere(d, other);
 		const s = store(d, configured);
@@ -202,17 +194,21 @@ describe("a page whose ink is only in another folder, which `exists` misses and 
 		expect(d.adapter.files.get(a.live), "the other folder's ink file changed").toBe(a.liveText);
 	});
 
-	it.each(CASES)("configured %s, ink in %s: an older interrupted save beside that file is not moved over it", async (configured, other) => {
+	it.each(CASES)("configured %s, ink in %s: an older interrupted save beside that file is not moved over it, and is kept as a copy", async (configured, other) => {
 		const d = disk();
 		const a = inkElsewhere(d, other);
 		const tmp = `${a.live}.tmp`;
 		const tmpText = JSON.stringify(pageOf(X, "s1"));
 		d.adapter.files.set(tmp, tmpText);
 		d.adapter.mtimes.set(tmp, 41);
-		const got = await store(d, configured).load(X);
+		const s = store(d, configured);
+		const got = await s.load(X);
 		expect(ids(got), "the page served is not the other folder's ink").toEqual(["s1", "s2"]);
 		expect(d.adapter.files.get(a.live), "the older interrupted save was moved over the other folder's ink file").toBe(a.liveText);
-		expect(d.adapter.files.get(tmp), "the older interrupted save was moved").toBe(tmpText);
+		const kept = `${other}/${X}.conflict-41.json`;
+		expect(d.adapter.files.has(tmp), "the older interrupted save was left at its scratch name").toBe(false);
+		expect(d.adapter.files.get(kept), "the older interrupted save was not kept as a copy").toBe(tmpText);
+		expect(s.pendingConflict.get(X), "the kept copy is owed no notice").toEqual([kept]);
 		expect(d.adapter.files.has(at(configured)), "a live file was made in the configured folder").toBe(false);
 	});
 
@@ -245,7 +241,7 @@ describe("a page whose ink is only in another folder, which `exists` misses and 
 		expect(d.adapter.files.get(a.live), "the other folder's ink file changed").toBe(a.liveText);
 	});
 
-	it.each(CASES)("configured %s, ink in %s: with every leftover on disk at once, the load moves none of them", async (configured, other) => {
+	it.each(CASES)("configured %s, ink in %s: with every leftover on disk at once, the load moves only the older interrupted save beside that file, to a kept copy", async (configured, other) => {
 		const d = disk();
 		await trashGeneration(d, configured);
 		const a = inkElsewhere(d, other);
@@ -259,7 +255,10 @@ describe("a page whose ink is only in another folder, which `exists` misses and 
 		const said = announced(s);
 		const got = await s.load(X);
 		expect(ids(got), "the page served is not the other folder's ink").toEqual(["s1", "s2"]);
-		expect(new Map(d.adapter.files), "the load moved, wrote or removed a file").toEqual(before);
+		const after = new Map(before);
+		after.delete(`${a.live}.tmp`);
+		after.set(`${other}/${X}.conflict-41.json`, before.get(`${a.live}.tmp`)!);
+		expect(new Map(d.adapter.files), "the load moved, wrote or removed a file").toEqual(after);
 		expect(said, "something was restored, promoted or kept aside").toEqual(NOTHING_SAID);
 	});
 
@@ -315,23 +314,19 @@ describe("a page whose ink is only in another folder, which `exists` misses and 
 	});
 });
 
-/**
- * Adapter calls per method on a load whose file is met, measured before the fix; key: configured | other | shape.
- * The second stat is one look at a flush carrier `exists` did not see.
- */
 const BASE_COUNTS: Record<string, Record<string, number>> = {
-	".handwriting | handwriting | configured, by exists": { exists: 4, stat: 2, read: 1 },
-	".handwriting | handwriting | other, by exists": { exists: 4, stat: 2, read: 1 },
-	".handwriting | handwriting | configured, by stat": { exists: 4, stat: 2, read: 1 },
-	"handwriting | .handwriting | configured, by exists": { exists: 4, stat: 2, read: 1 },
-	"handwriting | .handwriting | other, by exists": { exists: 4, stat: 2, read: 1 },
-	"handwriting | .handwriting | configured, by stat": { exists: 4, stat: 2, read: 1 },
-	"Ink | .handwriting | configured, by exists": { exists: 5, stat: 2, read: 1 },
-	"Ink | .handwriting | other, by exists": { exists: 4, stat: 2, read: 1 },
-	"Ink | .handwriting | configured, by stat": { exists: 5, stat: 2, read: 1 },
-	"Ink | handwriting | configured, by exists": { exists: 5, stat: 2, read: 1 },
-	"Ink | handwriting | other, by exists": { exists: 5, stat: 2, read: 1 },
-	"Ink | handwriting | configured, by stat": { exists: 5, stat: 2, read: 1 },
+	".handwriting | handwriting | configured, by exists": { exists: 6, stat: 2, read: 1, list: 1 },
+	".handwriting | handwriting | other, by exists": { exists: 6, stat: 2, read: 1, list: 1 },
+	".handwriting | handwriting | configured, by stat": { exists: 6, stat: 2, read: 1, list: 1 },
+	"handwriting | .handwriting | configured, by exists": { exists: 6, stat: 2, read: 1, list: 1 },
+	"handwriting | .handwriting | other, by exists": { exists: 6, stat: 2, read: 1, list: 1 },
+	"handwriting | .handwriting | configured, by stat": { exists: 6, stat: 2, read: 1, list: 1 },
+	"Ink | .handwriting | configured, by exists": { exists: 7, stat: 2, read: 1, list: 1 },
+	"Ink | .handwriting | other, by exists": { exists: 6, stat: 2, read: 1, list: 1 },
+	"Ink | .handwriting | configured, by stat": { exists: 7, stat: 2, read: 1, list: 1 },
+	"Ink | handwriting | configured, by exists": { exists: 7, stat: 2, read: 1, list: 1 },
+	"Ink | handwriting | other, by exists": { exists: 7, stat: 2, read: 1, list: 1 },
+	"Ink | handwriting | configured, by stat": { exists: 7, stat: 2, read: 1, list: 1 },
 };
 
 describe("guards, as today", () => {

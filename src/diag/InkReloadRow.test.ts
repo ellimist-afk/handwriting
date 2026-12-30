@@ -6,7 +6,6 @@ import { emptyPage, type ParseResult } from "../model/PageData";
 import { mountOverlay, type MountedOverlay } from "../inline/mountRig.test.util";
 import { resetTipModeForTest } from "../inline/TipMode";
 
-/** Issue 66 rows: the open note's ink read again from disk, and a note's ink record dropped when its id is gone. */
 const rows = (type: string) =>
 	formatInlinePenTrace()
 		.split("\n")

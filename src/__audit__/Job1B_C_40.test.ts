@@ -1,11 +1,3 @@
-/**
- * Audit #40: one failed read locks a PDF's ink for the session.
- *
- * Today's reopen path retries (PdfInkStore.ensureLoaded). This probes the
- * OTHER half of the fix direction: while the PDF stays open, the production
- * live-reload poll (main.ts, executed via LiveReloadTestHarness) should lift
- * a damage lock once the sidecar reads soundly again.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformSync } from "esbuild";
 import pluginSettingsSource from "../settings/PluginSettings.ts?raw";
@@ -19,8 +11,6 @@ import type { InkStroke } from "../ink/Stroke";
 const PDF_ID = "pdf-a1b2c3d4";
 const PATH = `.handwriting/${PDF_ID}.json`;
 
-// The production host registration, executed from settings/PluginSettings.ts source (same
-// technique as src/persistence/PdfAdoptionRouteEndToEnd.test.ts).
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = source.indexOf("\t\tthis.pdfStore.attachHost({");
 const hostEnd = source.indexOf("\n\t\t});\n", hostStart);
@@ -52,7 +42,6 @@ function pdfPage(ids: string[]): PageData {
 
 function rig() {
 	const adapter = new FakeAdapter();
-	// Mid-sync: a truncated sidecar on open.
 	adapter.externalWrite(PATH, '{"surface":"pdf","strokes":[');
 	const disk = new PageStore({ vault: { adapter } });
 	const ink = new PdfInkStore();
@@ -104,14 +93,12 @@ describe("audit 40: damage lock on a PDF opened mid-sync", () => {
 		const r = rig();
 		await r.ink.ensureLoaded(PDF_ID);
 		expect(r.ink.inkReady(PDF_ID), "precondition: damaged read locks").toBe(false);
-		// The sync client finishes writing the sidecar.
 		r.adapter.externalWrite(PATH, serializePage(pdfPage(["old"])));
 		const stat = vi.spyOn(r.disk, "externallyChanged");
 		for (let i = 0; i < 12; i++) {
 			vi.advanceTimersByTime(1000);
 			await r.tick();
 		}
-		// Precondition: the poll DID notice the changed sidecar and reached the store.
 		const seen = await Promise.all(stat.mock.results.map((x) => x.value));
 		expect(seen, "precondition: poll noticed the sidecar change").toContain(true);
 		expect(r.ink.strokes(PDF_ID).map((s) => s.id), "ink still hidden while the PDF stays open").toEqual(["old"]);

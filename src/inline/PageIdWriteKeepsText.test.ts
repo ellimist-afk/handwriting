@@ -1,28 +1,3 @@
-/**
- * The page id write keeps the text where it was.
- *
- * What it looks like: on a new note with a long paste, the first pen stroke writes the note's page id. Before: the
- * pasted text jumped up off the screen while the scroll stayed put, and the page showed only the ink. Now: the text
- * stays where it was.
- *
- * Rule: just before our page id write, every open editor of that note notes the character at its top edge, its
- * distance from the body's first character and its offset from the edge. When the write reaches that editor (a change
- * holding the id), the anchor is the body's new first character plus that distance, checked by its text; the editor is
- * asked once, after its update and in the same task, for that character at that offset. Nothing is read back and nothing
- * is asked again, in the task or in any frame after. Nothing is asked when the body's first line or the anchor's line is
- * one the editor draws in parts: 20,000 characters or more when lines wrap, 4,000 or more when they do not; there the
- * page stays as the write leaves it (not covered). A pane with no layout is never asked. An anchor is dropped when the
- * claim writes nothing, when another edit comes first, when the page scrolled, when its text reads different, or after
- * 3 s. What is written to the note does not change.
- *
- * The real store (claim, persist) and the real update. The editor is a fake that shows what CodeMirror does with the
- * view's top inside one long wrapped line: Obsidian's reload after the write is one replace range from the start, which
- * leaves the line's height an estimate, so the text in it goes up by the measured jump while the line's own top and the
- * scroll stay flat. A request for a line's top (a scroll snapshot) leaves the text moved; a request for a character in
- * the line lays the line out around it again, except while its heights are still collapsed (a line drawn in parts, or
- * the id block not laid out yet), where it lands off. A layout read while a measure is pending runs that measure first,
- * as CodeMirror's readMeasured does; each measure, read-run or in a frame, settles one step of collapsed heights.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorSelection, EditorState, Transaction, type SelectionRange, type TransactionSpec } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
@@ -44,30 +19,21 @@ import type { InkStroke } from "../ink/Stroke";
 
 const PATH = "page-id-write-keeps-text.md";
 const OTHER = "page-id-write-other-note.md";
-/** The pasted line's length on the rig's 18,876 case. */
 const LONG = 18876;
-/** The pasted line's length on the rig's 22,022 case (g7). */
 const G7 = 22022;
-/** A long pasted line of distinct words, `n` characters. */
 const paste = (n: number) => { let s = ""; for (let i = 0; s.length < n; i++) s += `w${i} `; return s.slice(0, n); };
 const PASTE = paste(LONG);
-/** The 12 Enters: the tail Obsidian's reload leaves out of its one replace range (v15h). */
 const TAIL = "\n".repeat(12);
 const DOC = PASTE + TAIL;
-/** How far the text went up on the rig (v15g), px. */
 const JUMP = 2087.4;
-/** How far a request lands off while a line drawn in parts has collapsed heights, px. */
 const PART_MISS = 782.2;
 const SCROLL = 3202.8;
-/** The fake's layout: a row is 10 px and holds 50 characters; the scroller's top is at 100 px on screen. */
 const ROW = 10, PER_ROW = 50, BOX = 100, LEFT = 40;
-/** The view's size, px. */
 const VIEW_H = 800, VIEW_W = 1000;
 
 let claims: { path: string; id: string }[] = [];
 let landing: { resolve: (r: { pageId: string; futureVersion?: number }) => void; reject: (e: unknown) => void }[] = [];
 let readId: string | null = null;
-/** The next frame's callbacks, and each editor's measure in that frame (run first, as CodeMirror's own frame is). */
 let frames: FrameRequestCallback[] = [];
 let measures: (() => void)[] = [];
 
@@ -111,7 +77,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The editor's DOM as ownsMarkdownEditorRoot reads it: inside a Markdown source view. */
 function editorDom() {
 	const doc = {};
 	const sourceView = { ownerDocument: doc, querySelector: (sel: string) => (sel === ".cm-editor" ? dom : null) };
@@ -126,32 +91,20 @@ function editorDom() {
 
 interface PaneOptions {
 	path?: string; scroll?: number; source?: boolean; hidden?: boolean;
-	/** Text above the pasted line: body lines, or a frontmatter block. */
 	above?: string;
-	/** Measures the text's heights stay collapsed after the write: a line drawn in parts, or the id block not laid out yet. */
 	parts?: number;
-	/** The pasted line's length. */
 	long?: number;
-	/** Whether the editor wraps lines. */
 	wrap?: boolean;
-	/** The page's scroll left, px: an Infinite canvas page panned right. */
 	left?: number;
-	/** Blank page above the text, px. */
 	gap?: number;
-	/** Where the text's left edge sits in the scroller, px. */
 	inset?: number;
-	/** The note's zoom: a scale on the editor's DOM, so a screen px is a layout px times this. */
 	zoom?: number;
-	/** A real pen router for the overlay: the editor then runs its scroll handlers (the issue 66 guard) before each request. */
 	router?: unknown;
-	/** The scroll handlers run inside the editor's update, where a layout read throws, as CodeMirror 6.38.6's measure runs them. */
 	inMeasure?: boolean;
 }
 
-/** The scroll handlers our extension puts on an editor, highest first. */
 const guardChain = () => EditorState.create({ doc: "a", extensions: inkOverlayExtension() }).facet(EditorView.scrollHandler);
 
-/** The editor's own request path (DocView.scrollIntoView, @codemirror/view 6.38.6): the first handler to answer true takes it. */
 function guardTakes(view: unknown, target: { range: SelectionRange }, thrown: unknown[]): boolean {
 	for (const h of guardChain()) {
 		try {
@@ -163,38 +116,31 @@ function guardTakes(view: unknown, target: { range: SelectionRange }, thrown: un
 	return false;
 }
 
-/** The last line of a leading frontmatter block (its closing fence), 0 when there is none. */
 function fenceEnd(doc: EditorState["doc"]): number {
 	if (doc.lines < 3 || doc.line(1).text !== "---") return 0;
 	for (let n = 2; n < doc.lines; n++) if (doc.line(n).text === "---") return n;
 	return 0;
 }
 
-/** One open editor of `path`, with an overlay whose every update runs the real update. */
 function pane({ path = PATH, scroll = SCROLL, source = false, hidden = false, above = "", parts = 0, long = LONG, wrap = true, left = 0, gap = 0, inset = LEFT, zoom = 1, router, inMeasure = false }: PaneOptions = {}) {
 	const dom = editorDom();
 	let state = EditorState.create({ doc: above + (long === LONG ? PASTE : paste(long)) + TAIL });
-	/** lineFrom: where the pasted line starts; lineTop: its top in the content; drift: how far the text in it went up; domThrows: the page's own box read throws. */
 	const screen = { scrollTop: scroll, scrollLeft: left, lineFrom: above.length, lineTop: 0, drift: 0, reads: 0, updateState: 0, collapsed: 0, pending: false, measured: 0, domThrows: false };
 	const sent: Transaction[] = [];
-	/** Requests a scroll handler took, and what the handlers threw. */
 	const taken: object[] = [];
 	const thrown: unknown[] = [];
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const overlay = Object.create(InkOverlayPlugin.prototype) as any;
-	/** The editor's measure: one step of collapsed heights settles. */
 	const measure = () => { screen.pending = false; screen.measured++; if (screen.collapsed > 0) screen.collapsed--; };
 	const noLayoutRead = () => {
 		if (screen.updateState === 2) throw new Error("Reading the editor layout isn't allowed during an update");
 		screen.reads++;
 		if (screen.pending) measure();
 	};
-	/** A block line's top in the content: every line above shows in Source mode; Live Preview hides the frontmatter. */
 	const blockTop = (pos: number) => {
 		const n = state.doc.lineAt(pos).number;
 		return (n - 1 - (source ? 0 : Math.min(fenceEnd(state.doc), n - 1))) * ROW;
 	};
-	/** The pasted line: the first line as long as the paste that starts with its words. */
 	const findLine = () => {
 		for (let n = 1; n <= state.doc.lines; n++) {
 			const line = state.doc.line(n);
@@ -204,7 +150,6 @@ function pane({ path = PATH, scroll = SCROLL, source = false, hidden = false, ab
 	};
 	screen.lineTop = blockTop(screen.lineFrom);
 	measures.push(measure);
-	/** Where a position's row sits in the content. */
 	const contentY = (pos: number): number => {
 		if (pos < screen.lineFrom) return blockTop(pos);
 		const at = pos - screen.lineFrom;
@@ -212,9 +157,7 @@ function pane({ path = PATH, scroll = SCROLL, source = false, hidden = false, ab
 		return screen.lineTop + y - screen.drift;
 	};
 	const screenTop = (pos: number) => (hidden ? 0 : BOX + (gap + contentY(pos) - screen.scrollTop) * zoom);
-	/** The text's left edge on screen. */
 	const screenLeft = () => (inset - screen.scrollLeft) * zoom;
-	/** The position at a screen height, at the row's start; above the text, its first. */
 	const posAt = (y: number): number => {
 		if (hidden) return 0;
 		const c = (y - BOX) / zoom + screen.scrollTop - gap;
@@ -239,13 +182,11 @@ function pane({ path = PATH, scroll = SCROLL, source = false, hidden = false, ab
 		contentDOM: { getBoundingClientRect: () => (hidden ? { left: 0 } : { left: screenLeft() }), contains: () => true },
 		posAtCoords: (c: { x: number; y: number }) => { noLayoutRead(); return posAt(c.y); },
 		coordsAtPos: (pos: number) => { noLayoutRead(); const top = screenTop(pos), x = screenLeft(); return { top, bottom: top + ROW * zoom, left: x, right: x + zoom }; },
-		/** The character's text node; a DOM range over it reads the page's own box, no editor layout read, so it holds inside the update. */
 		domAtPos: (pos: number) => {
 			if (screen.domThrows) throw new Error("the page's box read failed");
 			const rects = () => { const top = screenTop(pos), x = screenLeft(); return [{ top, bottom: top + ROW * zoom, left: x, right: x + zoom, width: zoom, height: ROW * zoom }]; };
 			return { node: { nodeType: 3, length: 1, nodeValue: "w", ownerDocument: { createRange: () => ({ setStart() {}, setEnd() {}, getClientRects: rects }) } }, offset: 0 };
 		},
-		/** CodeMirror's snapshot: the line block at the view's top and its offset; put back, it sets that line's top. */
 		scrollSnapshot: () => {
 			const from = state.doc.lineAt(posAt(BOX)).from;
 			const top = from >= screen.lineFrom ? screen.lineTop : blockTop(from);
@@ -253,7 +194,6 @@ function pane({ path = PATH, scroll = SCROLL, source = false, hidden = false, ab
 			(effect.value as { isSnapshot: boolean }).isSnapshot = true;
 			return effect;
 		},
-		/** The editor's measure reads are not run here: the scroll requests in the dispatch stand for its measure. */
 		requestMeasure() {},
 		dispatch: (input: Transaction | TransactionSpec) => {
 			if (screen.updateState === 2) throw new Error("Calls to EditorView.update are not allowed while an update is in progress");
@@ -265,7 +205,6 @@ function pane({ path = PATH, scroll = SCROLL, source = false, hidden = false, ab
 				let atStart = false;
 				tr.changes.iterChangedRanges((fromA) => { if (fromA === 0) atStart = true; });
 				screen.lineFrom = findLine();
-				// A change from the start: the pasted line's height is an estimate again, so the text in it goes up.
 				if (atStart) { screen.drift += JUMP; screen.lineTop = blockTop(screen.lineFrom); screen.collapsed = parts; }
 			}
 			for (const e of tr.effects) {
@@ -282,10 +221,6 @@ function pane({ path = PATH, scroll = SCROLL, source = false, hidden = false, ab
 					try { took = guardTakes(view, target as { range: SelectionRange }, thrown); } finally { if (inMeasure) screen.updateState = 0; }
 					if (took) { taken.push(target); continue; }
 				}
-				// A request for a character: the editor lays out the line holding it, then puts its row at the margin, cut to the
-				// view's height as CodeMirror does; on collapsed heights the row lands off. Sideways ("nearest"), a character off the
-				// view's left or right edge is brought in by the x margin. Zoomed, the move is in screen px and the scroll takes it
-				// divided by the scale, and the view's edges on screen are its client size times the scale (scrollRectIntoView).
 				if (head >= screen.lineFrom) screen.drift = 0;
 				const yMargin = Math.max(Math.min(target.yMargin, VIEW_H), -VIEW_H);
 				screen.scrollTop = Math.max(0, screen.scrollTop + (screenTop(head) - (BOX + yMargin)) / zoom);
@@ -315,34 +250,24 @@ function pane({ path = PATH, scroll = SCROLL, source = false, hidden = false, ab
 		unmount() { this.container = null; },
 	});
 	instances.add(overlay);
-	/** The text at the view's top and its row's offset from the top edge (posAtCoords of the edge + 1 px). */
 	const top = () => { const p = posAt(BOX + 1); return { pos: p, text: state.doc.sliceString(p, p + 24), offset: Math.round((screenTop(p) - BOX) * 10) / 10 }; };
 	return {
 		overlay, screen, sent, top, taken, thrown,
-		/** A request not ours: the same character, side, edge and margin as `like`, a new object. */
 		askLike(like: { range: SelectionRange; y: string; yMargin: number }) {
 			view.dispatch({
 				effects: EditorView.scrollIntoView(EditorSelection.cursor(like.range.head, like.range.assoc as 1 | -1), { y: like.y as "start", yMargin: like.yMargin }),
 				annotations: Transaction.addToHistory.of(false),
 			});
 		},
-		/** The cursor line (the last of the 12 Enters): its top on screen. */
 		cursorTop: () => screenTop(state.doc.length),
-		/** The pasted line's first character: its top on screen. */
 		pasteTop: () => screenTop(screen.lineFrom),
-		/**
-		 * Obsidian's setViewData after the write (its "set", v15h): one range replaced from the start to the 12 Enters, holding
-		 * our write's bytes (claimMarkdown with `id`); `edit` changes those bytes first.
-		 */
 		writeLands(id: string, edit: (next: string) => string = (next) => next) {
 			const old = state.doc.toString();
 			const next = edit(claimMarkdown(old, id).content);
 			view.dispatch({ changes: { from: 0, to: old.length - TAIL.length, insert: next.slice(0, next.length - TAIL.length) }, userEvent: "set" });
 		},
-		/** The rig's dry shape: one insert at the start holding the id block. */
 		writeLandsAsInsert(id: string) { view.dispatch({ changes: { from: 0, insert: `---\nhandwriting-page-id: ${id}\n---\n` } }); },
 		type(text: string, at = state.doc.length) { view.dispatch({ changes: { from: at, insert: text }, userEvent: "input.type" }); },
-		/** Runs `work` as if inside this editor's update. */
 		inEditorUpdate(work: () => void) {
 			screen.updateState = 2; overlay.inUpdate = true;
 			try { work(); } finally { screen.updateState = 0; overlay.inUpdate = false; }
@@ -351,32 +276,25 @@ function pane({ path = PATH, scroll = SCROLL, source = false, hidden = false, ab
 	};
 }
 
-/** The pane holds an anchor waiting for the write. */
 const held = (e: ReturnType<typeof pane>): boolean =>
 	typeof reload.claimAnchorHeldForTest === "function" ? reload.claimAnchorHeldForTest(e.overlay) : false;
 
-/** Everything queued in this task runs; no timer and no frame. */
 async function beforePaint() { for (let i = 0; i < 6; i++) await Promise.resolve(); }
 
-/** One frame: each editor's measure, then the frame's callbacks, then what they queued. */
 async function frame() {
 	for (const measure of measures) measure();
 	for (const cb of frames.splice(0)) cb(0);
 	await beforePaint();
 }
 
-/** The first pen stroke on a note with no id: the store claims it. */
 async function firstStroke(path = PATH) {
 	await inlineInk.ensureLoaded(path);
 	inlineInk.commit(path, stroke("s1"));
 }
 
-/** The id the store proposed in its one claim. */
 const firstId = () => claims[0]!.id;
-/** The claim settles with the proposed id: the write happened. */
 const land = () => landing[0]!.resolve({ pageId: firstId() });
 
-/** The text at the top is the same characters at the same offset, within 1 px. */
 function expectTextHeld(e: ReturnType<typeof pane>, before: { text: string; offset: number }) {
 	const now = e.top();
 	expect(now.text, `TEXT MOVED: the top shows "${now.text}" for "${before.text}"`).toBe(before.text);
@@ -605,7 +523,6 @@ describe("the page id write keeps the text in place", () => {
 });
 
 describe("a line the editor draws in parts is never asked for: the page stays as the write leaves it (not covered)", () => {
-	/** The write lands on a pane; the number of requests in the task and after five frames, and the layout reads after the write. */
 	async function asksAfterWrite(e: ReturnType<typeof pane>) {
 		await firstStroke();
 		expect(held(e), "no anchor taken before the write").toBe(true);
@@ -813,10 +730,8 @@ describe("an anchor that cannot be right is dropped, never asked for", () => {
 });
 
 describe("an Infinite canvas page: the editor is asked only for a character on screen, and the page never moves sideways", () => {
-	/** A short note: four rows of text, then the 12 Enters. */
 	const SHORT = 200;
 
-	/** The first stroke, the write reaching the editor, the task, then one frame. */
 	async function strokeAndWrite(e: ReturnType<typeof pane>) {
 		await firstStroke();
 		const anchored = held(e);
@@ -952,7 +867,6 @@ describe("an Infinite canvas page: the editor is asked only for a character on s
 });
 
 describe("with the issue 66 guard: the write's own request goes through in the lift tail, a request not ours is still taken", () => {
-	/** A second note whose real overlay lends its real pen router. */
 	const RIG = "pen66/page-id-rig.md";
 	let rig: MountedOverlay;
 	let seen: { el: unknown; type: string; fn: (ev: unknown) => void }[];
@@ -969,7 +883,6 @@ describe("with the issue 66 guard: the write's own request goes through in the l
 	type Target = { range: SelectionRange; y: string; yMargin: number };
 	const asked = (e: ReturnType<typeof pane>): Target => e.asks()[0]!.effects[0]!.value as Target;
 
-	/** A tool lit, a pen stroke on this note's router, its lift 36 ms before the write lands (g1: 24137.6 to 24173.5). */
 	async function strokeThenWrite(e: ReturnType<typeof pane>, beforeWrite: () => void = () => {}) {
 		down();
 		lift();

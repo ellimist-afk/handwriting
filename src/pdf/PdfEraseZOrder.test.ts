@@ -1,5 +1,3 @@
-// JOB6A: a partial erase that also takes a stroke BELOW the split one lifts
-// the split stroke's surviving pieces above ink drawn after it.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOp } from "../inline/InkHistory";
 import { InkStroke, computeBBox } from "../ink/Stroke";
@@ -51,7 +49,6 @@ describe("PDF partial erase keeps z-order", () => {
 			(page) => store.strokesOnPage("doc", page),
 			() => "doc",
 			() => store.strokes("doc"),
-			// main.ts's sink, verbatim in shape.
 			(op: InkOp, mode?: string) => {
 				if (mode === "live-page") return store.applyLivePage(op.path, op);
 				const next = applyOp(store.strokes(op.path), op);
@@ -67,16 +64,12 @@ describe("PDF partial erase keeps z-order", () => {
 	});
 
 	it("a split stroke's pieces stay under the stroke that was drawn over it", () => {
-		// Drawn in this order: a dot, a horizontal line through it, then a
-		// vertical line crossing the horizontal one well away from the eraser.
 		const dot = line("dot", [[100, 100], [101, 100]]);
 		const under = line("under", [[20, 100], [60, 100], [100, 100], [140, 100], [180, 100]]);
 		const over = line("over", [[160, 60], [160, 100], [160, 140]]);
 		store.replaceAll("doc", [dot, under, over]);
 
 		setTipMode("eraser");
-		// One tap of the eraser at page point (100,100): it swallows the dot
-		// whole and cuts "under" in two.
 		pen.penDown(sample(200, 200));
 		pen.penUp();
 
@@ -84,7 +77,6 @@ describe("PDF partial erase keeps z-order", () => {
 		expect(order).not.toContain("dot");
 		expect(order).not.toContain("under");
 		expect(order).toContain("over");
-		// Every piece of "under" must still paint BELOW "over".
 		const overAt = order.indexOf("over");
 		const piecesAbove = order.slice(overAt + 1);
 		expect(piecesAbove, `stroke order after the erase: ${order.join(", ")}`).toEqual([]);

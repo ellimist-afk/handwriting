@@ -1,11 +1,6 @@
-/**
- * A palm-sized touch on a note does not scroll or zoom. Alan's report (build 4f9e5215): 464 ms after the pen left
- * range his hand landed, a 31.5 x 32 px finger and a 21.5 x 42 px palm (touch radii), and the pair zoomed the note
- * from 74.6% to 29.8%; again to 14.6%. The two replays below are his rows 1795-1806 and 1807-1820.
- * Sizes here are radii; a pointer's width and height are twice that.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { forgetPenForTest } from "./HandReach";
 import { InlinePenRouter } from "./InlinePenRouter";
 import { resetPenToolsForTest } from "./PenToolsMode";
 import { captureInlinePenTrace, clearInlinePenTrace } from "./InlinePenRouterTrace";
@@ -23,6 +18,7 @@ beforeEach(() => {
 	clock = 1000;
 	vi.spyOn(performance, "now").mockImplementation(() => clock);
 	resetPenToolsForTest();
+	forgetPenForTest();
 	setDiagnosticsEnabled(true);
 	clearInlinePenTrace();
 });
@@ -41,12 +37,10 @@ const PALM: Size = { rx: 21.5, ry: 42 };
 const SMALL: Size = { rx: 16, ry: 16 };
 const START_TOP = 1000;
 
-/** A selection on the page: its pin, a 20 px circle at 400, 300, above its box, 200-600 x 320-480 (client px). */
 const PIN = { x: 400, y: 300 };
 const onSelection = (s: { x: number; y: number }): boolean | "pin" =>
 	Math.hypot(s.x - PIN.x, s.y - PIN.y) <= 20 ? "pin" : s.x >= 200 && s.x <= 600 && s.y >= 320 && s.y <= 480;
 
-/** `more`: further callbacks for the router, over the recorder's. */
 function rig(claimTouch?: (s: { x: number; y: number }) => boolean | "pin", more: object = {}) {
 	const el = fakeEl();
 	Object.assign(el, { scrollWidth: 800, clientWidth: 800, scrollHeight: 6000, clientHeight: 600, scrollTop: START_TOP });
@@ -111,7 +105,6 @@ function rig(claimTouch?: (s: { x: number; y: number }) => boolean | "pin", more
 		pointer("pointerup", id, p.x, p.y, sizes.get(id)!);
 		native("touchend", id, sizes.get(id)!);
 	};
-	/** Each contact walks from where it is to its goal in `n` even steps, the moves interleaved as a hand's are. */
 	const walk = (goals: Record<number, { x: number; y: number }>, n = 10) => {
 		const from = new Map([...Object.keys(goals)].map((k) => [Number(k), { ...at.get(Number(k))! }]));
 		for (let i = 1; i <= n; i++)
@@ -124,31 +117,49 @@ function rig(claimTouch?: (s: { x: number; y: number }) => boolean | "pin", more
 		const ev = penEvent("pointermove", (clock += 8), { pointerId: 9, pointerType: "pen", x: 600, y: 200, pressure: 0, buttons: 0 });
 		el.handlers.get("pointermove")!(ev as unknown as Event);
 	};
-	return { el, pinches, down, move, up, walk, hoverPen, top: () => el.scrollTop, downs: () => rec.downs };
+	const penBefore = (ms: number) => { hoverPen(); clock += ms - 8; };
+	return { el, pinches, down, move, up, walk, hoverPen, penBefore, top: () => el.scrollTop, downs: () => rec.downs };
 }
 
 const notes = (type: string): string[] => captureInlinePenTrace({}).events.filter((r) => r.type === type).map((r) => r.note);
 
 describe("his rows, replayed: the hand that zoomed his note", () => {
-	it("rows 1795-1806: a 31.5 x 32 finger and a 21.5 x 42 palm land together and close: no pinch, the zoom stays at 74.6%", () => {
-		const h = rig();
+	const first = (h: ReturnType<typeof rig>) => {
 		h.down(1, 396, 362.5, FINGER);
 		h.down(2, 375.5, 705, PALM);
 		h.walk({ 1: { x: 418, y: 463 }, 2: { x: 372, y: 560 } });
 		h.up(1);
 		h.up(2);
-		expect(h.pinches, "no pinch phase reached the page").toEqual([]);
-	});
-
-	it("rows 1807-1820: a 31.75 x 31.5 finger pans, a 21.25 x 42.5 palm lands and the pair closes: no pinch, the zoom stays at 29.8%", () => {
-		const h = rig();
+	};
+	const second = (h: ReturnType<typeof rig>) => {
 		h.down(1, 355.5, 358.5, { rx: 31.75, ry: 31.5 });
 		h.walk({ 1: { x: 361.5, y: 363 } }, 3);
 		h.down(2, 377.5, 670, { rx: 21.25, ry: 42.5 });
 		h.walk({ 1: { x: 374, y: 384.5 }, 2: { x: 365.5, y: 520 } });
 		h.up(2);
 		h.up(1);
+	};
+	it("rows 1795-1806, 464 ms after his pen: a 31.5 x 32 finger and a 21.5 x 42 palm land together and close: no pinch, the zoom stays at 74.6%", () => {
+		const h = rig();
+		h.penBefore(464);
+		first(h);
 		expect(h.pinches, "no pinch phase reached the page").toEqual([]);
+	});
+
+	it("rows 1807-1820, a second after his pen: a 31.75 x 31.5 finger pans, a 21.25 x 42.5 palm lands and the pair closes: no pinch, the zoom stays at 29.8%", () => {
+		const h = rig();
+		h.penBefore(1000);
+		second(h);
+		expect(h.pinches, "no pinch phase reached the page").toEqual([]);
+	});
+
+	it("the same two with no pen for three seconds: a flat thumb and a finger, and each pair pinches", () => {
+		for (const pair of [first, second]) {
+			const h = rig();
+			h.penBefore(3000);
+			pair(h);
+			expect([h.pinches[0], h.pinches.at(-1)], "a whole pinch").toEqual(["start", "end"]);
+		}
 	});
 });
 
@@ -191,8 +202,20 @@ describe("bound 1: a palm-sized touch starts no pan and joins no pinch, pen near
 		expect(h.pinches).toEqual([]);
 	});
 
-	it("pen away: the palm first, a finger second, the pair closes: no pinch", () => {
+	it("no pen for three seconds: the palm first, a finger second, the pair closes: a pinch", () => {
 		const h = rig();
+		h.penBefore(3000);
+		h.down(1, 400, 600, PALM);
+		h.down(2, 400, 250, SMALL);
+		h.walk({ 1: { x: 400, y: 450 }, 2: { x: 400, y: 330 } });
+		h.up(2);
+		h.up(1);
+		expect([h.pinches[0], h.pinches.at(-1)], "a whole pinch").toEqual(["start", "end"]);
+	});
+
+	it("a pen seen a second before: the palm first, a finger second, the pair closes: no pinch", () => {
+		const h = rig();
+		h.penBefore(1000);
 		h.down(1, 400, 600, PALM);
 		h.down(2, 400, 250, SMALL);
 		h.walk({ 1: { x: 400, y: 450 }, 2: { x: 400, y: 330 } });
@@ -358,13 +381,11 @@ describe("bound 4: a finger beside a palm, or after one, behaves as a finger doe
 		h.down(1, 400, 300, SMALL);
 		h.walk({ 1: { x: 400, y: 360 } }, 3);
 		h.move(1, 400, 380, { rx: 45, ry: 45 });
-		// A lone pan goes on at palm size, so a lift while it still moves would glide, and a tap on a gliding page stops it.
 		clock += 200;
 		h.move(1, 400, 380, { rx: 45, ry: 45 });
 		const frames = rafCallbacks.size;
 		h.up(1);
 		expect(rafCallbacks.size, "premise: no glide was started at the lift").toBe(frames);
-		// It panned, so its lift leaves the page to the browser for a second, as any pan's lift does; then the guard is back.
 		clock += 1000;
 		vi.advanceTimersByTime(1000);
 		vi.useRealTimers();
@@ -422,7 +443,6 @@ describe("where contact sizes are not honest, the size says nothing", () => {
 	});
 });
 
-/** His wide finger on the pin (build 4f9e5215): 64 px across, a 32 px radius. A palm-sized touch: 84 px across. */
 const WIDE: Size = { rx: 32, ry: 32 };
 const PALM_84: Size = { rx: 42, ry: 42 };
 const ANDROID = { userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8)", platform: "Linux armv8l", maxTouchPoints: 5 };

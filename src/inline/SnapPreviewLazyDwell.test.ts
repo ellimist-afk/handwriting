@@ -2,9 +2,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SnapPreview } from "./SnapPreview";
 import { StrokeBuilder } from "../ink/StrokeBuilder";
 
-// The dwell runs on one timer that re-arms for the rest when a move came since it was set, instead of a timer replaced
-// per move. These hold what that must never change: a pen in motion sets one timer per dwell, not one per move, the
-// shape shows exactly 350 ms after the last meaningful move, and a lift or commit before then leaves nothing to show.
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 

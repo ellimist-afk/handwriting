@@ -1,24 +1,6 @@
-/**
- * Grid paper's vertical-rule box follows the note's content height.
- *
- * syncGridPaperBox sized the box from the sizer when it ran, and nothing on the content-growth path ran it again
- * with Infinite Canvas off and no ink (no extent spacer): the rules stopped partway down a grown note, or a
- * shortened one kept the old height as blank scroll room.
- *
- * Asserted: after the content grows, the box covers the content; after it shrinks below the pane, the box adds no
- * scroll range.
- *
- * Rig: the real InkOverlayPlugin off its prototype. Real: onContentResize (the content ResizeObserver's callback),
- * syncGridPaperBox, updatePaperSpacing, writePaperVars, capturePaperOrigin, syncCamera, syncBand, updateExtent,
- * shrinkSideways, deferPinchRaster, surfaceExtents, FrontierCache. Stubbed: pure layout readers inside
- * syncCamera/updateExtent and scheduleRepaint (recorded; the rig then runs the repaint's only paper-reaching steps
- * itself: syncBand, handleResize's paper line if the band resized, and updateExtent). The scroller is a fake whose
- * scrollHeight counts the absolutely placed box and spacer like a browser's would.
- */
 import { describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
-// Node environment: `sizer instanceof HTMLElement` needs the global to exist.
 if (typeof (globalThis as { HTMLElement?: unknown }).HTMLElement === "undefined") {
 	(globalThis as { HTMLElement?: unknown }).HTMLElement = class ProbeHTMLElement {};
 }
@@ -44,7 +26,6 @@ interface FakeEl {
 function makeRig(path: string, contentAtMount: number) {
 	const state = { contentH: contentAtMount };
 	const H = (globalThis as unknown as { HTMLElement: { prototype: object } }).HTMLElement;
-	// `.cm-sizer`: the content box syncGridPaperBox reads.
 	const sizer = Object.create(H.prototype) as Record<string, unknown>;
 	Object.defineProperties(sizer, {
 		offsetTop: { get: () => 0 },
@@ -79,7 +60,6 @@ function makeRig(path: string, contentAtMount: number) {
 		clientWidth: 800, clientHeight: 600, clientTop: 0, clientLeft: 0,
 		get firstElementChild() { return children[0] ?? null; },
 		get firstChild() { return children[0] ?? null; },
-		// Like a browser: the content, plus every absolutely placed child of the relative scroller.
 		get scrollWidth() { return Math.max(800, 700, box()?.w ?? 0, (spacer()?.left ?? -1) + 1); },
 		get scrollHeight() { return Math.max(600, state.contentH, box()?.h ?? 0, (spacer()?.top ?? -1) + 1); },
 		getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }),
@@ -106,7 +86,6 @@ function makeRig(path: string, contentAtMount: number) {
 		clearTimeout: () => undefined,
 		requestAnimationFrame: () => 1,
 		cancelAnimationFrame: () => undefined,
-		// Global grid paper: the stylesheet states --handwriting-paper-grid: 1 on the scroller.
 		getComputedStyle: (el: unknown) => ({
 			position: "relative", overflowX: "hidden", overflowY: "auto", fontSize: "16px", paddingTop: "0px",
 			getPropertyValue: (name: string) => (el === scroller && name === "--handwriting-paper-grid" ? "1" : ""),
@@ -134,7 +113,6 @@ function makeRig(path: string, contentAtMount: number) {
 		contentDOM,
 		documentTop: 0, scaleX: 1, scaleY: 1,
 	};
-	// Field initialisers the real methods read (Object.create runs none). Infinite Canvas OFF, no ink, no pen.
 	o.canvasMode = false;
 	o.router = { setCanvasMomentumDisabled: () => undefined, refreshRect: () => undefined, cameraTransformChanged: () => undefined };
 	o.container = {
@@ -178,7 +156,6 @@ function makeRig(path: string, contentAtMount: number) {
 	o.sidewaysView = null;
 	o.bandMarginReleasePending = false;
 	o.scrollExpansion = null;
-	// Paper state (field initialisers).
 	o.paperKindWatch = [];
 	o.paperGridBox = null;
 	o.paperGridBoxSize = null;
@@ -194,7 +171,6 @@ function makeRig(path: string, contentAtMount: number) {
 	o.paperSnapResidual = { x: 0, y: 0 };
 	o.paperRewrapY = 0;
 	o.paperColumnDrift = 0;
-	// syncCamera's state: the font has NOT changed (typing).
 	o.contentStyle = { fontSize: "16px", paddingTop: "0px" };
 	o.lastSyncFontStr = "16px";
 	o.refFontPx = 16;
@@ -204,7 +180,6 @@ function makeRig(path: string, contentAtMount: number) {
 	o.anchorAdoptionEvent = false;
 	o.anchorCameraYLayout = Number.NaN;
 	o.scaleGeometryValid = true;
-	// Pure layout readers: fixed values (none of them touches paper or the box).
 	o.columnLeft = () => 100;
 	o.documentTopUnpanned = () => 0;
 	o.panX = () => 0;
@@ -221,7 +196,6 @@ function makeRig(path: string, contentAtMount: number) {
 
 	const call = (name: string, ...args: unknown[]): unknown => (o[name] as Call).call(o, ...args);
 	const bandResults: string[] = [];
-	/** The paper-reaching steps of repaint(): syncBand (handleResize's paper line if RESIZED), updateExtent. */
 	const repaint = (): void => {
 		const r = call("syncBand") as string;
 		bandResults.push(r);
@@ -230,19 +204,15 @@ function makeRig(path: string, contentAtMount: number) {
 	};
 	return {
 		o, state, scroller, classes, repaints, bandResults, call, box, spacer,
-		/** Mount: handleResize's paper line after the first band sync, then the first repaint. */
 		mount() {
 			call("syncBand");
 			call("updatePaperSpacing");
 			call("updateExtent", true);
 		},
-		/** A text edit that changes the content height: CM update() (font unchanged: scheduleRepaint only),
-		 *  the content ResizeObserver callback, the repaint it schedules, then a forced settle pass. */
 		edit(nextContentH: number) {
 			state.contentH = nextContentH;
 			o.scheduleRepaint = (why?: string) => { repaints.push(why ?? "default"); };
 			(o.scheduleRepaint as Call)("scroll");
-			// The content ResizeObserver's callback, then the repaint it schedules.
 			call("onContentResize");
 			repaint();
 			call("updateExtent", true);
@@ -255,8 +225,6 @@ describe("grid paper's vertical-rule box follows the note's content", () => {
 		const r = makeRig("grid-box-grow.md", 1000);
 		r.mount();
 		const b0 = r.box();
-		// PRECONDITIONS: the box exists, is the scroller's first child, the split class is on (the scroller paints
-		// only the horizontal layer), it was sized from the content at mount, and there is no spacer (no grant).
 		expect(b0, "grid box was created").toBeDefined();
 		expect(r.scroller.firstElementChild).toBe(b0);
 		expect(r.classes.has("handwriting-paper-grid-split")).toBe(true);
@@ -267,14 +235,10 @@ describe("grid paper's vertical-rule box follows the note's content", () => {
 		r.edit(3000);
 		const b1 = r.box()!;
 		console.log(`[grid box grow] content 1000 -> 3000; box h ${b1.h}; scrollHeight ${r.scroller.scrollHeight}; band ${JSON.stringify(r.bandResults)}; repaints ${JSON.stringify(r.repaints)}; spacer ${r.o.spacer ? "placed" : "none"}`);
-		// Precondition of the trigger held through the edit: still no spacer, font unchanged.
 		expect(r.o.spacer).toBeNull();
 		expect(r.bandResults.includes("resized"), "band resized (would heal via handleResize)").toBe(false);
-		// CORRECT: the vertical-rule box covers the content after it grew.
 		expect.soft(b1.h, `box height ${b1.h} does not cover content bottom 3000: vertical rules stop at ${b1.h}px`).toBeGreaterThanOrEqual(3000);
 
-		// CONTROL: the same rig through a path that DOES run syncGridPaperBox (a pane resize / font change /
-		// paper change reaches updatePaperSpacing) sizes the box to the content: the measurement is honest.
 		r.call("updatePaperSpacing");
 		console.log(`[grid box grow] control after updatePaperSpacing: box h ${r.box()!.h}`);
 		expect(r.box()!.h, "control: updatePaperSpacing re-sizes the box from the current content").toBe(3000);
@@ -292,7 +256,6 @@ describe("grid paper's vertical-rule box follows the note's content", () => {
 		console.log(`[grid box shrink] content 3000 -> 400; box h ${b1.h}; scrollHeight ${r.scroller.scrollHeight}; scroll range past pane ${phantom}; band ${JSON.stringify(r.bandResults)}`);
 		expect(r.o.spacer).toBeNull();
 		expect(r.bandResults.includes("resized")).toBe(false);
-		// CORRECT: the box is no taller than max(pane, content), so it adds no scroll range past a short note.
 		expect.soft(b1.h, `box height ${b1.h} exceeds max(pane 600, content 400)`).toBeLessThanOrEqual(600);
 		expect.soft(phantom, "scroll range past the pane on a note shorter than the pane").toBe(0);
 	});

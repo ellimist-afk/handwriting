@@ -1,4 +1,3 @@
-/** Audit 46: the store's font-reference accessor. Set once, rides an ordinary save. */
 import { describe, expect, it } from "vitest";
 import { InkStroke } from "../ink/Stroke";
 import { emptyPage } from "../model/PageData";
@@ -39,13 +38,6 @@ function rig(stored?: PageData) {
 
 const PATH = "a.md";
 
-/**
- * The accessor pair, reached the way a caller that may not have it would: an
- * absent method answers undefined instead of throwing, so every cell below
- * fails on its own BEHAVIORAL assertion at a base that lacks the accessors
- * (the note's saved reference, or the accessor's answer), not on a missing
- * method.
- */
 function fontRef(store: InlineInkStore) {
 	const api = store as unknown as {
 		fontRefPx?(path: string): number | null;
@@ -91,7 +83,7 @@ describe("InlineInkStore font reference", () => {
 		stored.surface = "inline";
 		stored.fontRefPx = 16;
 		const { store, saves } = rig(stored);
-		store.commit(PATH, stroke("s0")); // the record exists; the sidecar read is still ahead
+		store.commit(PATH, stroke("s0"));
 		expect(fontRef(store).set(PATH, 18)).toBe(true);
 		await store.ensureLoaded(PATH);
 		expect(fontRef(store).get(PATH)).toBe(16);

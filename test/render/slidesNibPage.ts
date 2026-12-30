@@ -1,28 +1,3 @@
-/**
- * The Slides host's `nib()`, executed through its production caller, in real
- * Chromium.
- *
- * The nib is a closure inside `HandwritingPlugin.startSlidesInk` (main.ts). No
- * test had ever run it: every Slides suite hands `SlidesDeck` a host of its
- * own whose nib is a literal. So this page runs the REAL chain, unedited:
- *
- *   startSlidesInk() builds the host  ->  setSlidesInk(true, host)
- *   -> scanForSlides() finds `.slides-container > .reveal > .slides`
- *   -> new SlidesDeck(..., host)  ->  a pen `pointerdown` on `.reveal`
- *   -> SlidesDeck.onPointerDown  ->  host.nib()  ->  StrokeBuilder, wet layer,
- *   commit, repaint, persist  ->  host.scheduleSidecar  ->  plugin.store.schedule
- *
- * The plugin instance is `Object.create(HandwritingPlugin.prototype)` (the
- * pattern `SettingsUnknownKeys.test.ts` established), and only the Obsidian
- * boundary the host's OTHER members read is supplied by hand: the active
- * file, the vault read, the page-id pair and the page store. `nib` reads none
- * of those; it reads the session's tool, colour and size, which this page sets
- * through the same setters the commands and the strip call.
- *
- * THE PAGE THIS MIRRORS: a presentation of a two-slide deck in Obsidian's dark
- * theme, a 960x700 Reveal slide at scale 1 inside a container that is not at
- * the window origin (31,27), written on with a pen: a row per nib setting.
- */
 import HandwritingPlugin from "../../src/main";
 import { setInkSizeMult, setInlineTool } from "../../src/inline/InkOverlay";
 import { setPenInk } from "../../src/inline/PenInk";
@@ -65,7 +40,6 @@ function buildDeck(): { container: HTMLElement; slides: HTMLElement } {
 	reveal.style.cssText = "position:relative;width:100%;height:100%;overflow:hidden;";
 	const slides = reveal.appendChild(document.createElement("div"));
 	slides.className = "slides";
-	// Reveal's own arrangement: a fixed logical slide size, scaled by transform.
 	slides.style.cssText =
 		"position:absolute;left:20px;top:30px;width:960px;height:700px;transform:scale(1);transform-origin:0 0;";
 	for (let i = 0; i < 2; i++) {
@@ -77,7 +51,6 @@ function buildDeck(): { container: HTMLElement; slides: HTMLElement } {
 	return { container, slides };
 }
 
-/** The production plugin method, on an instance with only the boundary supplied. */
 function startProductionSlidesInk(): void {
 	if (started) return;
 	started = true;
@@ -90,8 +63,6 @@ function startProductionSlidesInk(): void {
 			cachedRead: async () => SOURCE,
 		},
 	};
-	// Shadow the two prototype methods the id members call: the vault's
-	// frontmatter is not what is under test, and nib() never reads them.
 	plugin.notePageId = () => "deck-page";
 	plugin.claimNotePageId = async (_path: string, proposed: string) => ({ pageId: proposed });
 	plugin.store = {
@@ -113,8 +84,6 @@ async function mount(): Promise<{ slides: HTMLElement; reveal: HTMLElement }> {
 	const { container, slides } = buildDeck();
 	startProductionSlidesInk();
 	await frames(10);
-	// Let the deck's sidecar load settle, so a stroke persists rather than
-	// parking behind the load window.
 	await new Promise((r) => setTimeout(r, 50));
 	await frames(4);
 	return { slides, reveal: container.querySelector<HTMLElement>(".reveal")! };
@@ -124,24 +93,19 @@ export interface NibRow {
 	tool: InkTool;
 	mult: number;
 	pressure: number;
-	/** Row centre, client px. */
 	y: number;
-	/** Painted thickness at the row's middle, css px, from the committed backing. */
 	paintedCss: number;
 }
 
 export interface NibRun {
 	rows: NibRow[];
-	/** The strokes the deck handed its store, last write. */
 	stored: Array<Pick<InkStroke, "tool" | "color" | "width">>;
-	/** css px per logical slide px. */
 	k: number;
 	committedFound: boolean;
 }
 
 const HEX: Record<InkTool, string> = { pen: "#e6e6e6", highlighter: "#4cc9f0" };
 
-/** Contiguous run of alpha >= 128 through (x, y) on the committed backing, in css px. */
 function thicknessAt(canvas: HTMLCanvasElement, x: number, y: number): number {
 	const r = canvas.getBoundingClientRect();
 	const bx = Math.floor(((x - r.left) * canvas.width) / r.width);
@@ -159,10 +123,6 @@ function thicknessAt(canvas: HTMLCanvasElement, x: number, y: number): number {
 	return ((bottom - top + 1) * r.height) / canvas.height;
 }
 
-/**
- * One stroke per setting, each on its own row: pen in the left column,
- * highlighter in the right, sizes x1/x2/x4 at pressures 0.5 and 1.
- */
 async function nibRun(): Promise<NibRun> {
 	const { slides, reveal } = await mount();
 	setPenInk(true);
@@ -216,7 +176,6 @@ export interface SlidesScene {
 	storedTools: InkTool[];
 }
 
-/** The highlighter composite marks, on a slide. See `HighlighterPixels.test.ts`. */
 async function slidesScene(opts: { order: Order; penHex: string }): Promise<SlidesScene> {
 	const { slides } = await mount();
 	setPenInk(true);

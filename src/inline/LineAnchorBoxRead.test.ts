@@ -1,17 +1,9 @@
-/**
- * A drawn line's top read from its line box (LineAnchors.boxesRead) answers only when it disagrees with the height map by more
- * than a sixty-fourth of a px, the layout quantum. The box is read at the rendered scale, the quotient CodeMirror measures its
- * own scale by, so at a resting zoom the two readers agree to float noise at every line, however far down: that noise must move
- * no ink, or the first box read after a zoom settle repaints the whole note by path. A gap past the bar, as the 3 px a 60.4
- * percent rest leaves under CodeMirror's 0.005 scale threshold, is the line where the text is painted, and the ink follows it.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
 
 const PATH = "box.md";
-// The stand-in rig at its 10 percent rest: CodeMirror's scale times the font zoom, and its line pitch in editor px.
 const PX_PER_WORLD = 0.11151960784313726;
 const PITCH = 25.5 * PX_PER_WORLD;
 
@@ -23,7 +15,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** A surface with one stroke anchored on each of `lines`, all drawn and reading no correction. */
 function surface(lines: number[]): { a: LineAnchors; src: InkStroke[] } {
 	const a = new LineAnchors(() => layout);
 	a.setSignature({ width: 892, fontPx: 19, charWidth: 10 });
@@ -36,7 +27,6 @@ function surface(lines: number[]): { a: LineAnchors; src: InkStroke[] } {
 	return { a, src };
 }
 
-/** Box tops in world units: each line's height-map top plus `gapPx(n)` editor px. */
 function boxTops(lines: number[], gapPx: (n: number) => number): Map<number, number> {
 	return new Map(lines.map((n) => [n, (layout.lineTop(n) + gapPx(n)) / PX_PER_WORLD]));
 }

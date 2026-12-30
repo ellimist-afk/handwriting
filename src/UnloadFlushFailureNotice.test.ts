@@ -1,16 +1,3 @@
-/**
- * A save that fails at plugin unload is told to the user.
- *
- * `finishPersistence` flushes the page store when the plugin unloads (reload,
- * disable, update). A write that fails is not thrown out of `flush`: the store
- * puts the newest ink back in its queue and carries on, so the unload sees a
- * flush that resolved and logs nothing at all. At unload the retry timer never
- * runs, so that ink is not on disk, and nobody has been told.
- *
- * Real `finishPersistence` on the plugin prototype, real `PageStore` over a
- * `FakeAdapter` whose writes fail. Substituted: the settings flush and the PDF
- * store's settle (neither is in question), and `Notice`, which records.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const signals = vi.hoisted(() => ({ notices: [] as string[] }));

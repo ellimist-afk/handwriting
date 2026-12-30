@@ -1,27 +1,3 @@
-/**
- * HOW MANY TIMES THE LASSO'S RESIZE, ROTATE AND DRAG PREVIEW IS REDRAWN PER SHOWN FRAME, WITH A 240 HZ PEN.
- *
- * What it costs: while a lassoed selection is resized, rotated or dragged, every pen sample redraws the whole selection
- * layer (clear, picture, box, handles, attach chrome). A 240 Hz pen sends a raw sample every 4.17 ms, so a 60 Hz screen
- * would show one of about four redraws and throw the rest away. Measured, not fixed: this file counts.
- *
- * The page is LassoTransformLift.test.ts's (a plain editor, dark, font 26, one magenta stroke drawn by real pen events
- * through the router and selected by a real lasso loop; device scale 2). The gesture: a real pen-down on the handle (or
- * inside the box for the drag), then pen samples the way Chromium delivers a 240 Hz pen while a contact is claimed: a
- * pointerrawupdate every 4.17 ms (the router binds that listener at the claim) and one pointermove per animation frame
- * at the newest place; then the lift. The moves are timed off performance.now in a message-channel loop, so the timer
- * clamp does not stretch them.
- *
- * Read per gesture, over the move window only:
- *  - raw samples sent, animation frames shown, redrawSelectionUI calls, and the redraws in each frame (max, mean, and
- *    how many frames held more than one);
- *  - the selection layer's own timers (spaceTime): sel.clear and sel.box calls and their total and largest ms.
- * Each line is printed as TF-SPEED-S1 and, with HW_TFS_OUT=<file>, written as JSON.
- *
- * Off unless HW_TF_SPEED=1: a measure, not a gate. With HW_TFS_BOUND=1 the cell asserts at most one redraw per shown
- * frame (the fix's bar).
- * Run: HW_TF_SPEED=1 npx vitest run --config vitest.render.mts test/render/TransformPreviewRedraws.test.ts
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -105,7 +81,6 @@ window.tfSpeed = {
 		await settle(6);
 		return rig.overlay.selection.size;
 	},
-	/** One gesture: grab, o.samples raw samples 4.17 ms apart along (dx, dy), one pointermove per frame, lift. */
 	async measure(o) {
 		const { overlay } = rig, box = overlay.selectionBounds(), cam = overlay.camera.snapshot;
 		const at = o.gesture === "drag" ? toClient({ x: box.x + box.width / 2, y: box.y + box.height / 2 }) : toClient(handlePoints(box, cam.zoom)[o.gesture === "rotate" ? "rotate" : "se"]);
@@ -115,7 +90,6 @@ window.tfSpeed = {
 		await frame();
 		const snap = overlay.spaceSnapshot;
 		const began = o.gesture === "drag" ? !!(snap && snap.kind === "lasso" && !snap.transform) : !!(snap && snap.transform);
-		// Counters armed for the move window only.
 		let redraws = 0, inFrame = 0;
 		const perFrame = [];
 		const timers = {};
@@ -128,7 +102,6 @@ window.tfSpeed = {
 		const PERIOD = 1000 / 240;
 		let sent = 0, moves = 0, last = at;
 		const place = (i) => ({ x: at.x + o.dx * i / o.samples, y: at.y + o.dy * i / o.samples });
-		// pointermove once per frame, at the newest place, as Chromium aligns it.
 		const moveTick = () => { if (!ticking) return; ptr("pointermove", last.x, last.y, 1); moves++; requestAnimationFrame(moveTick); };
 		requestAnimationFrame(moveTick);
 		const t0 = performance.now();
@@ -148,7 +121,6 @@ window.tfSpeed = {
 		overlay.spaceTime = null;
 		ptr("pointerup", last.x, last.y, 0);
 		await settle(8);
-		// The first entry counts the time before the first frame of the window; frames are the callbacks after it.
 		const frames = perFrame.slice(1);
 		const max = Math.max(0, ...frames), over1 = frames.filter(n => n > 1).length;
 		const mean = frames.length ? frames.reduce((s, n) => s + n, 0) / frames.length : 0;
@@ -207,9 +179,7 @@ for (const g of GESTURES) gated(`${g.gesture}: preview redraws per shown frame w
 		expect(r.began, `premise: the grab started the ${g.gesture}`).toBe(true);
 		expect(r.samples, "premise: every raw sample was sent").toBe(g.samples);
 		expect(r.frames, "premise: frames were shown during the moves").toBeGreaterThan(5);
-		// A counter that missed every redraw would read as the fix's bar; zero redraws voids the line.
 		expect(r.redraws, "premise: the preview redraws were counted").toBeGreaterThan(0);
-		// Written after the premises and before the bound, so every line in the file is one whose premises held, and a bound red keeps its numbers.
 		if (OUT) appendFileSync(OUT, JSON.stringify({ dpr: m.dpr, selected, ...r }) + "\n");
 		if (BOUND) expect(r.redrawsPerFrame.max, "redraws in one shown frame").toBeLessThanOrEqual(1);
 	} finally {

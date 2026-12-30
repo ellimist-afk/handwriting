@@ -1,11 +1,3 @@
-/**
- * A hover pop-up of one section of an inked note gets an overlay of its own, which the plugin does not mount, so it sits in
- * the overlay set with no container. A theme or snippet switch, the Infinite Canvas toggle, or a line signature asked by any
- * other route must not take a stored stroke's line anchor from the pop-up's lines: the next save of the note would write them.
- * The overlay is the real class, built by its real constructor inside a pop-up's element tree, so the real mount refuses it.
- * Each measure it asks for runs as CodeMirror runs it (every read, then every write); its timers fire in order with the clock
- * moved by each one's delay.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Text } from "@codemirror/state";
 import { editorInfoField } from "obsidian";
@@ -28,7 +20,6 @@ const PAGE_ID = "popup-anchors-unowned-id";
 const STORED_WIDTH = 700;
 const POPUP_WIDTH = 450;
 const LINE_PX = 24;
-/** The section the pop-up shows: [[Note#Heading]], heading line dropped, three body lines. */
 const SECTION = Text.of(["Section line one.", "Section line two.", "Section line three."]);
 const noop = (): void => undefined;
 
@@ -40,7 +31,6 @@ function stroke(id: string, y: number): InkStroke {
 	};
 }
 
-/** A small element tree with a real ancestor walk and class list, so the ownership gate and the column hold decide for themselves. */
 class Node {
 	readonly classes: Set<string>;
 	readonly children: Node[] = [];
@@ -90,11 +80,6 @@ class Node {
 
 type Spec = { key?: unknown; read?: (v: unknown) => unknown; write?: (r: unknown, v: unknown) => void };
 
-/**
- * The note's ink in the store (three strokes near its top, one far down, none anchored yet, as an older build's ink or ink its
- * tab never measured), its stored column width, and a hover pop-up of its section built as Obsidian 1.13.7 builds it:
- * body > .popover.hover-popover > .markdown-embed > .markdown-embed-content > .markdown-source-view > .cm-editor.
- */
 async function popupRig() {
 	inlineInk.attachHost({
 		readPageId: (p: string) => (p === NOTE ? PAGE_ID : null),
@@ -137,7 +122,6 @@ async function popupRig() {
 	const dom = new Node(doc, "cm-editor", pane);
 	const specs: Spec[] = [];
 	const owner = { file: { path: NOTE }, editor: {} };
-	// The content box: the pop-up's own width, or the held width once the plugin's held class is on its source view.
 	const contentWidth = (): number => (pane.classes.has("handwriting-note-column-held") ? Number.parseFloat(pane.vars.get("--handwriting-note-column-hold") ?? "0") : POPUP_WIDTH);
 	const view = {
 		dom,
@@ -161,14 +145,12 @@ async function popupRig() {
 	};
 	const ov = new InkOverlayPlugin(view as never) as unknown as InkOverlayPlugin & Record<string, unknown>;
 	const anchorsNow = () => Object.fromEntries(inlineInk.strokes(NOTE).map((s) => [s.id, s.lineAnchor === undefined ? null : JSON.stringify(s.lineAnchor)]));
-	/** CodeMirror's next measure: every read, then every write, of what was asked since the last. */
 	const measure = (): number => {
 		const run = specs.splice(0);
 		const reads = run.map((s) => (s.read ? s.read(view) : undefined));
 		run.forEach((s, i) => s.write?.(reads[i], view));
 		return run.length;
 	};
-	/** The overlay's timers in the order set, the clock moved by each one's delay. */
 	const fireTimers = (rounds: number): number[] => {
 		const fired: number[] = [];
 		for (let i = 0; i < rounds && timers.length > 0; i++) {

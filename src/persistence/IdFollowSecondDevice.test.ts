@@ -1,25 +1,3 @@
-/**
- * TWO DEVICES, AN ID EDIT FOLLOWED ON THE SECOND DEVICE. Notes O (the owner) and C (its copy) carry one id on both
- * devices. On the first device O's id value is edited: O's ink file moves to the new id, C is left alone on the old id,
- * and C saves what it shows (its strokes drawn while locked with them) under the old id. The sync then brings three
- * writes to the second device: O's frontmatter naming the new id, the new id's ink file, and C's file under the old id.
- *
- * This is the second device's view: O's ink loaded on the old id (opened there earlier), C locked as its copy, its ink
- * loaded too. The three writes land in each order, inside the grace O's frontmatter change starts, then the grace runs
- * out and the second device follows O's edit itself. Wanted in every order: C's file stays under the old id, and the new
- * id's file stays O's.
- *
- * A known limit in every order (it.fails), the after-release row TWO-DEVICE-ID-FOLLOW. The second device's move sets C's
- * file beside the new id as a listed copy (the new id's file is there already), and C, left alone on the old id, finds
- * no file at its lift and saves what it shows on this device under the old id. C's strokes drawn on the first device
- * while it was locked are kept, in the listed copy against O's new id, and no longer under C's id. The new id's file
- * stays O's.
- *
- * Real pieces: the identity check, the declaim grace, followEditedId and its move (PageIdentity), inline ink, PageStore.
- * Synthetic: FakeAdapter, note metadata from an in-memory map, the sync's writes as outside writes to the adapter, the
- * frontmatter change heard by a direct identity check (the metadata "changed" handler's call). Inline ink only, no
- * Slides file. Not device acceptance.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -55,7 +33,6 @@ function stroke(id: string, x = 10): InkStroke {
 
 const ids = (list: readonly { id: string }[]): string[] => list.map((s) => s.id);
 
-/** An inline page under `id` holding these strokes, as the first device wrote it. */
 function pageText(id: string, strokeIds: string[]): string {
 	const page = emptyPage(id);
 	page.surface = "inline";
@@ -63,7 +40,6 @@ function pageText(id: string, strokeIds: string[]): string {
 	return serializePage(page);
 }
 
-/** The second device: O and C on the old id, the old id's file holding p0, the census run. */
 function rig() {
 	const fake = new FakeAdapter();
 	const store = new PageStore({ vault: { adapter: fake } } as never);
@@ -115,12 +91,10 @@ function rig() {
 		notify: () => undefined,
 	};
 	inlineInk.attachHost(host);
-	/** The stroke ids in a live ink file, or null when there is none. */
 	const fileIds = (path: string, id: string): string[] | null => {
 		const t = fake.files.get(path);
 		return t === undefined ? null : ids(parsePage(t, id).data.strokes).sort();
 	};
-	/** Every ink file holding stroke `id`, trash left out. */
 	const filesWith = (id: string): string[] => {
 		const out: string[] = [];
 		for (const [k, t] of fake.files) {
@@ -137,12 +111,6 @@ function rig() {
 	return { plugin, fake, store, saves, idOf, fileIds, filesWith, drain };
 }
 
-/**
- * The sync's three writes from the first device, after its own move and C's save there:
- * - frontmatter: O's id line names the new id, as the cache indexes it, and the change is heard;
- * - new id: the new id's ink file, O's page as the first device's move made it;
- * - copy: C's file under the old id, the shared stroke and c1, drawn on C there while it was locked.
- */
 type Write = "frontmatter" | "new id" | "copy";
 const WRITES: Write[] = ["frontmatter", "new id", "copy"];
 

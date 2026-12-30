@@ -1,20 +1,3 @@
-/**
- * THE PEN STOPS A NATIVE SCROLL THE HAND STARTED IN THE OPEN WINDOW.
- *
- * For a second after a finger pan lifts, the next touch gesture in the note is the browser's own (the open window). A
- * finger or the writing hand that lands there and drags pans the note natively, and the browser fixed that gesture at
- * contact: the pen arming the guard later does not stop it, so the page slid under the stroke while the hand moved.
- *
- * THE FIX: a pen that comes near or down while the window is open and a touch is down holds the scroller (overflow
- * hidden, the scrollbar's room kept) until the pen is up and no touch is down for a few frames in a row; then the
- * scroller's own inline styles go back as they were. A shut window, no touch down, or nothing to scroll holds nothing.
- * The hold also ends by itself within a second once the pen is neither near nor down, so a touch whose end never
- * reached the router cannot keep the note from scrolling.
- *
- * The browser's half (a hidden overflow stops a pan already under way) is real Chromium's, read by the pen-over-pan
- * arm (test/render/InlinePanPalmPen.arm.test.ts). These cells read the router's half: when the hold starts, what it
- * writes, when it ends, and what it puts back.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { clearInlinePenTrace, InlinePenRouter } from "./InlinePenRouter";
@@ -38,7 +21,6 @@ afterEach(() => {
 	rafCallbacks.clear();
 });
 
-/** An inline style that keeps names, values and priorities, as a browser's does. */
 function fakeStyle() {
 	const props = new Map<string, { value: string; priority: string }>();
 	return {
@@ -55,7 +37,6 @@ function fakeStyle() {
 	};
 }
 
-/** Runs every frame callback due now, `n` times over. */
 function frames(n: number): void {
 	for (let i = 0; i < n; i++) {
 		const due = [...rafCallbacks.entries()];
@@ -64,7 +45,6 @@ function frames(n: number): void {
 	}
 }
 
-/** One note pane on a long page. `bar`: the vertical scrollbar's room in px (0: an overlay scrollbar or none). */
 function pane(opts: { bar?: number } = {}) {
 	resetPenToolsForTest();
 	const bar = opts.bar ?? 12;
@@ -94,11 +74,9 @@ function pane(opts: { bar?: number } = {}) {
 	routers.push(router);
 	const peek = router as unknown as { manip: { current: string }; guardApplied: boolean; penScrollHold: unknown };
 	const send = (type: string, pointerType: string, id: number, x: number, y: number, buttons: number) => {
-		// Every touch here lands with no other on the glass, so each is the primary one.
 		el.handlers.get(type)!(penEvent(type, clock, { pointerId: id, pointerType, x, y, pressure: buttons ? 0.5 : 0, buttons, isPrimary: true }));
 	};
 	const live = new Set<number>();
-	/** The touch stream's own event, as the window hears it. */
 	const native = (type: "touchstart" | "touchend", id: number) => {
 		if (type === "touchstart") live.add(id);
 		else live.delete(id);
@@ -117,7 +95,6 @@ function pane(opts: { bar?: number } = {}) {
 		peek,
 		guard: () => peek.manip.current,
 		held: () => (peek.penScrollHold ?? null) !== null,
-		/** A finger pan carried by the router, then its lift: the window opens. */
 		panAndLift(id = 31): void {
 			send("pointerdown", "touch", id, 400, 300, 1);
 			native("touchstart", id);
@@ -129,7 +106,6 @@ function pane(opts: { bar?: number } = {}) {
 			send("pointerup", "touch", id, 400, 270, 0);
 			native("touchend", id);
 		},
-		/** A contact in the open window that the browser takes for its own pan: down, then pointercancel; still on the glass. */
 		nativePan(id = 32): void {
 			clock += 300;
 			send("pointerdown", "touch", id, 500, 400, 1);
@@ -137,7 +113,6 @@ function pane(opts: { bar?: number } = {}) {
 			clock += 16;
 			send("pointercancel", "touch", id, 500, 380, 0);
 		},
-		/** A contact under the standing guard: the router carries it. */
 		fingerDown(id = 33): void {
 			send("pointerdown", "touch", id, 500, 400, 1);
 			native("touchstart", id);
@@ -159,7 +134,6 @@ function pane(opts: { bar?: number } = {}) {
 			clock += 16;
 			send("pointerup", "pen", 9, 260, 220, 0);
 		},
-		/** The pen goes out of range: its leave, to no element. */
 		penLeaves(): void {
 			clock += 16;
 			const e = penEvent("pointerleave", clock, { pointerId: 9, pointerType: "pen", x: 230, y: 215, pressure: 0, buttons: 0, isPrimary: true });
@@ -264,7 +238,6 @@ describe("a pen over a native scroll in the open window holds the scroller until
 		const p = pane();
 		p.style.setProperty("overflow-y", "scroll");
 		p.panAndLift();
-		// Its start comes; its end never reaches the router (a touch whose target left the page while it was down).
 		p.nativePan();
 		let now = performance.now();
 		const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
@@ -272,8 +245,6 @@ describe("a pen over a native scroll in the open window holds the scroller until
 			p.hover();
 			expect(p.held(), "premise: the pen's hover holds the scroller").toBe(true);
 			const hold = p.peek.penScrollHold;
-			// Near for a second and a half, a hover sample every frame: the one hold stands on every frame, past the
-			// bound. A hold that ended and was taken again by the next sample is not the same hold.
 			for (let ms = 0; ms < 1500; ms += 16) {
 				now += 16;
 				p.hover();
@@ -297,14 +268,12 @@ describe("a pen over a native scroll in the open window holds the scroller until
 	});
 });
 
-/** A clock that only moves when a cell moves it: the gate's hover tail and the hold's away count both read it. */
 function stillClock() {
 	const t = { now: performance.now() };
 	const spy = vi.spyOn(performance, "now").mockImplementation(() => t.now);
 	return { t, restore: () => spy.mockRestore() };
 }
 
-/** Frames pass with the pen away until the hold ends or a second is up; returns how long the hold stood. */
 function untilReleased(p: { held(): boolean }, t: { now: number }): number {
 	const left = t.now;
 	while (p.held() && t.now - left < 1000) {
@@ -362,7 +331,6 @@ describe("the pen comes back while a touch that was down when a hold started is 
 			p.hover();
 			expect(p.held(), "premise: the pen's hover holds the scroller").toBe(true);
 			expect(p.peek.guardApplied, "premise: the pen put the guard up").toBe(true);
-			// The writing hand comes down under the standing guard.
 			p.fingerDown(33);
 			p.penLeaves();
 			untilReleased(p, t);
@@ -391,7 +359,6 @@ describe("the pen comes back while a touch that was down when a hold started is 
 		const p = pane();
 		p.style.setProperty("overflow-y", "scroll");
 		p.panAndLift();
-		// Its start comes; its end never reaches the router.
 		p.nativePan();
 		const { t, restore } = stillClock();
 		try {
@@ -447,7 +414,6 @@ describe("nothing is held where the browser has no pan of its own", () => {
 		const p = pane();
 		p.panAndLift();
 		p.nativePan();
-		// The page fits by the time the pen comes (the note was cut short); the window and the touch are as before.
 		Object.assign(p.el, { scrollHeight: 600 });
 		expect(p.peek.guardApplied, "premise: the window is open").toBe(false);
 		p.hover();

@@ -1,18 +1,3 @@
-/**
- * THE START BLOT ON ALAN'S TRACES (bug report 28d6c5e4; RibbonEdgeSlope.test.ts
- * holds the committed synthetic of the same stroke).
- *
- * Alan's traces are never committed (public repository), so these cells run only
- * when HW_BLOT_TRACE names 28d6c5e4.json (and, for the second control,
- * HW_INK_LOSS_TRACE names d1c16bdb.json); the gate skips them.
- *
- * The traces do not record the zoom or the pen size, so every cell runs the
- * grid the read measured: world = the trace's CSS px divided by 1, 2 and 4,
- * and the slider's 0.3, 1, 1.8 and 3 sizes. Dividing after the replay keeps
- * the builder's sample dedupe at 100 percent, which is a small difference from
- * a stroke written at that zoom, not a difference in any sample's pressure.
- */
-
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { installFakeWindow } from "../../test/routerHarness";
@@ -72,7 +57,6 @@ describe.skipIf(!BLOT || !existsSync(BLOT))("28d6c5e4: the landing press is capp
 				if (nib >= 2.2 * 1.8) {
 					expect(maxSlope(pts, shapedHalfWidths(pts, style, UNCAPPED)), `uncapped outruns it, scale ${s}, nib ${nib}`).toBeGreaterThan(RIBBON_EDGE_SLOPE);
 				}
-				// The wet layer draws the same capped widths; only a held lift sample differs, by design.
 				const shaper = new IncrementalShaper();
 				shaper.reset(pts[0], style);
 				const wet = [shaper.last(), ...pts.slice(1).map((p) => shaper.push(style, p))];

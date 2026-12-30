@@ -1,12 +1,6 @@
-/**
- * Decode half of the page sidecar, moved from PageData.ts: what a migration had to discard (DecodeLoss and the
- * functions that count and describe it) and the tolerant migration itself. Pure functions on parsed JSON; the save
- * path stays in PageData.ts. Bodies moved unchanged; PageData.ts imports the migration back for parsePage and
- * re-exports migratePageData and DecodeLoss, so importers keep their paths.
- */
 import { InkPoint, InkTool, computeBBox, isStrokeGen } from "../ink/Stroke";
 import { validColumnRef } from "../ink/ColumnRef";
-import { isOpaqueAttachment, KNOWN_ATTACHMENT, liveAttachments, readAttachment, type AttachmentData } from "../inline/InkAttachments";
+import { isOpaqueAttachment, liveAttachments, readAttachment, unknownAttachmentKeys, type AttachmentData } from "../inline/InkAttachments";
 import {
 	coord,
 	emptyPage,
@@ -21,6 +15,7 @@ import {
 	type NotePaperKind,
 	num,
 	type PageData,
+	type PdfLinkData,
 	type PointLoss,
 	readLineAnchor,
 	str,
@@ -29,63 +24,20 @@ import {
 	unpackPointsV2,
 } from "./PageData";
 
-/**
- * Tolerant by design (§61: "sidecar missing, malformed sidecar"). A page whose
- * sidecar is corrupt must still open, with whatever survived, rather than
- * throwing the user out of their note.
- *
- * See DecodeLoss below for the other half of that bargain: what it survived
- * WITHOUT has to travel with it, or the next save writes the remnant back.
- */
-
-/**
- * What a migration had to discard, counted per call.
- *
- * The migration is deliberately tolerant (§61): a stroke it cannot use is
- * skipped so the rest of the page still opens. Tolerant is right for OPENING
- * and catastrophic for SAVING - the skipped strokes are gone from the model,
- * and writing that model back over the file destroys the only copy of them.
- * So the loss has to leave the migration with the data, which is what this
- * carries and what `parsePage` turns into a damage verdict.
- */
 export interface DecodeLoss {
-	/** Strokes dropped because the sidecar gave them no usable id. */
 	unusableId: number;
-	/** Strokes whose nonempty point payload decoded to nothing at all. */
 	unreadablePoints: number;
-	/**
-	 * Strokes dropped because their points sit only under a key this build does
-	 * not read: a newer build's points, most likely. Damage like the rest, but
-	 * the one kind that says nothing is wrong with the file itself.
-	 */
 	unknownPointKeys: number;
-	/** Strokes that decoded some of their samples, but not all of them. */
 	partialPoints: number;
-	/** Text boxes dropped because the entry was not an object at all. */
 	unreadableBoxes: number;
-	/** Text boxes dropped because the sidecar gave them no usable id or position. */
 	unusableBoxes: number;
-	/** Images dropped because the entry was not an object at all. */
 	unreadableImages: number;
-	/** Images dropped because the sidecar gave them no usable id or position. */
 	unusableImages: number;
-	/** Strokes dropped because the entry was not an object at all. */
 	unreadableStrokes: number;
-	/**
-	 * The sidecar HAD a `strokes` key and it was not an array, so every stroke
-	 * it claimed to hold was skipped without any of the counters above seeing
-	 * it. A boolean, not a count, because the loop never ran: there is nothing
-	 * to count. An ABSENT key is not this - absent means the page has none,
-	 * which is what every sidecar written before a field existed looks like.
-	 */
 	unreadableStrokeList: boolean;
-	/** Same for `textBoxes`: the key was there and was not an array. */
 	unreadableBoxList: boolean;
-	/** Same for `images`: the key was there and was not an array. */
 	unreadableImageList: boolean;
-	/** Attachment records dropped because the entry was not an object, had no usable id, or a version 1 field was wrong. */
 	unusableAttachments: number;
-	/** Same for `attachments`: the key was there and was not an array. */
 	unreadableAttachmentList: boolean;
 }
 
@@ -127,15 +79,10 @@ export function wasLossy(loss: DecodeLoss): boolean {
 	);
 }
 
-/** True when ink under a key this build does not read is the file's only fault. */
 export function onlyUnknownPointKeys(loss: DecodeLoss): boolean {
 	return loss.unknownPointKeys > 0 && !wasLossy({ ...loss, unknownPointKeys: 0 });
 }
 
-/**
- * Counts only, never content: this string travels into logs, and a sidecar's
- * coordinates are the user's handwriting.
- */
 export function describeDecodeLoss(loss: DecodeLoss): string {
 	const groups: string[] = [];
 	const parts: string[] = [];
@@ -163,19 +110,47 @@ export function describeDecodeLoss(loss: DecodeLoss): string {
 	return `partly decodable sidecar: ${groups.join("; ")}`;
 }
 
-/**
- * A content collection the sidecar HAS and this build cannot read.
- *
- * `Array.isArray` alone cannot tell ABSENT from PRESENT-AND-WRONG, and the
- * two mean opposite things: absent is "this page has none", which every
- * sidecar written before the field existed looks like, while a present
- * non-array claims a collection whose entries we then silently drop. Only
- * the second is damage. A JSON-parsed object never holds `undefined`, so
- * `!== undefined` is exactly "the key is present" for anything parsePage
- * can hand us.
- */
 function unreadableList(v: unknown): boolean {
 	return v !== undefined && !Array.isArray(v);
+}
+
+function readPdfLink(item: unknown): PdfLinkData | null {
+	if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+	const link = item as Partial<PdfLinkData>;
+	if (typeof link.id !== "string" || !link.id) return null;
+	if (typeof link.page !== "number" || !Number.isSafeInteger(link.page) || link.page < 1) return null;
+	if (typeof link.target?.path !== "string" || !link.target.path) return null;
+	if (!Array.isArray(link.strokeIds) || !link.strokeIds.length) return null;
+	if (!link.strokeIds.every((id) => typeof id === "string" && id !== "")) return null;
+	return item as PdfLinkData;
+}
+
+export type PdfLinkEntry = { link: PdfLinkData } | { record: unknown };
+
+export function pdfLinkEntries(value: unknown): PdfLinkEntry[] | null {
+	if (!Array.isArray(value)) return null;
+	const ids = new Set<string>();
+	const strokes = new Set<string>();
+	const entries: PdfLinkEntry[] = [];
+	for (const item of value as unknown[]) {
+		const link = readPdfLink(item);
+		if (link === null) {
+			entries.push({ record: item });
+			continue;
+		}
+		if (ids.has(link.id)) return null;
+		ids.add(link.id);
+		for (const id of link.strokeIds) {
+			if (strokes.has(id)) return null;
+			strokes.add(id);
+		}
+		entries.push({ link });
+	}
+	return entries;
+}
+
+function isPdfLinkList(value: unknown): value is PdfLinkData[] {
+	return pdfLinkEntries(value)?.every((entry) => "link" in entry) === true;
 }
 
 export function migratePageData(
@@ -186,37 +161,31 @@ export function migratePageData(
 	const page = emptyPage(fallbackPageId);
 	if (!raw || typeof raw !== "object") return page;
 	const o = raw as Record<string, unknown>;
-	// The sidecar's own id is as untrusted as the frontmatter's: it names
-	// the file we write back to. An unusable one falls back to the id the
-	// caller opened the page under, which is the one already checked.
 	page.pageId = isSafePageId(o.pageId) ? o.pageId : fallbackPageId;
 	if (o.surface === "inline") page.surface = "inline";
-	// The pdf surface is a separate coordinate world - page-local css px at
-	// scale 1 - and must never be confused with note-surface geometry. The
-	// stores are separate instances and each refuses the other's sidecars.
 	if (o.surface === "pdf") page.surface = "pdf";
-	// The slides surface is a third coordinate world - Reveal's logical deck
-	// units, which are negative in the letterbox margin - and it is isolated
-	// the same way the pdf one is, one step harder: its sidecar does not even
-	// share the note's id. It lives at `<pageId>.slides`, an id the note and
-	// canvas paths can never ask for because they only ever load the bare
-	// `handwriting-page-id` out of frontmatter. So an old build cannot open
-	// slides ink as a page, and this build cannot open a note as slides ink.
 	if (o.surface === "slides") page.surface = "slides";
+	if (o.surface === "canvas-board") page.surface = "canvas-board";
+	if (o.surface === "block") page.surface = "block";
 	if (typeof o.coordSpace === "string" && o.coordSpace !== "") page.coordSpace = o.coordSpace;
-	// Both are slides fields and both are optional, but they fail differently
-	// on purpose. `deck` is all-or-nothing: a size with one bad number says
-	// nothing about the other, so the pair is dropped whole. `slides` is
-	// filtered PER ENTRY: a bad entry is skipped and its siblings are kept,
-	// because the list is a set of independent index->hash facts and throwing
-	// away the good ones would strand every slide's ink on its old number.
-	// Dropped either way means "unknown", which is what an absent field means
-	// too, and neither ever deletes a stroke.
 	if (o.deck && typeof o.deck === "object") {
 		const d = o.deck as Record<string, unknown>;
 		const w = coord(d.width);
 		const h = coord(d.height);
 		if (w !== undefined && h !== undefined && w > 0 && h > 0) page.deck = { width: w, height: h };
+	}
+	if (page.surface === "block" && o.blockBox && typeof o.blockBox === "object") {
+		const b = o.blockBox as Record<string, unknown>;
+		const w = coord(b.width);
+		const h = coord(b.height);
+		if (w !== undefined && h !== undefined && w > 0 && h > 0) {
+			page.blockBox = { width: w, height: h };
+			const made = coord(b.madeWidth);
+			if (made !== undefined && made > 0) page.blockBox.madeWidth = made;
+			const strip = coord(b.strip);
+			if (strip !== undefined && strip > 0 && strip < w) page.blockBox.strip = strip;
+			if (b.locked === true) page.blockBox.locked = true;
+		}
 	}
 	if (Array.isArray(o.slides)) {
 		const list: { index: number; hash: string }[] = [];
@@ -230,42 +199,49 @@ export function migratePageData(
 		}
 		if (list.length > 0) page.slides = list;
 	}
-	// Finite and above zero, else absent: a bad value says nothing about the
-	// size, and absent is what "unknown" already means.
 	if (typeof o.fontRefPx === "number" && Number.isFinite(o.fontRefPx) && o.fontRefPx > 0) {
 		page.fontRefPx = o.fontRefPx;
 	}
-	// A whole number of px above zero, else absent, for the same reason.
 	if (validColumnRef(o.columnRefPx)) page.columnRefPx = o.columnRefPx;
 	if (Array.isArray(o.pdfPaths)) {
 		const paths = o.pdfPaths.filter((p): p is string => typeof p === "string" && p !== "");
 		if (paths.length > 0) page.pdfPaths = paths;
 	}
+	if (Array.isArray(o.boardPaths)) {
+		const paths = o.boardPaths.filter((p): p is string => typeof p === "string" && p !== "");
+		if (paths.length > 0) page.boardPaths = paths;
+	}
 	if (typeof o.noteCanvas === "boolean") page.noteCanvas = o.noteCanvas;
 	if (NOTE_PAPER_KINDS.includes(o.notePaper as NotePaperKind)) page.notePaper = o.notePaper as NotePaperKind;
 	page.unknownTop = unknownKeys(o, KNOWN_TOP);
-	// A choice this build cannot read (a paper kind from a later release) is
-	// not dropped: it rides as an unknown field, so the note follows the
-	// setting here and keeps its value for the build that wrote it.
+	if (page.blockBox) delete page.unknownTop.blockBox;
+	if (page.surface === "canvas-board" && Array.isArray(o.gone) && o.gone.every((value: unknown): value is NonNullable<PageData["gone"]>[number] => {
+		if (typeof value !== "object" || value === null) return false;
+		const entry = value as Record<string, unknown>;
+		return Object.keys(entry).length === 4 &&
+			typeof entry.id === "string" && entry.id.length > 0 &&
+			typeof entry.form === "string" && /^\d+:\d+:\d+$/.test(entry.form) &&
+			typeof entry.n === "number" && Number.isSafeInteger(entry.n) && entry.n > 0 &&
+			typeof entry.live === "boolean";
+	})) {
+		page.gone = o.gone;
+		delete page.unknownTop.gone;
+	}
+	if (page.surface === "pdf" && isPdfLinkList(o.pdfLinks)) {
+		page.pdfLinks = o.pdfLinks;
+		delete page.unknownTop.pdfLinks;
+	}
 	if (o.noteCanvas !== undefined && page.noteCanvas === undefined) page.unknownTop.noteCanvas = o.noteCanvas;
 	if (o.notePaper !== undefined && page.notePaper === undefined) page.unknownTop.notePaper = o.notePaper;
 
 	if (loss && unreadableList(o.textBoxes)) loss.unreadableBoxList = true;
 	if (Array.isArray(o.textBoxes)) {
 		for (const item of o.textBoxes) {
-			// Dropped exactly as before, and now counted: the entry is still on
-			// disk, so losing it silently is what lets the next save overwrite it.
 			if (!item || typeof item !== "object") {
 				if (loss) loss.unreadableBoxes++;
 				continue;
 			}
 			const b = item as Record<string, unknown>;
-			// The id becomes a key of unknownByObject and, on the next save, is
-			// echoed straight back into the sidecar - the same shape check that
-			// guards a page id (isSafePageId/SAFE_PAGE_ID) guards an object id
-			// too, and for the same reason: "__proto__" as a plain-object key is
-			// a prototype write, not a data write. An id that fails is dropped
-			// with the object, same as a bad coordinate. K1, audit-fixes-design.md 5k.
 			const id = isSafePageId(b.id) ? b.id : undefined;
 			const x = coord(b.x);
 			const y = coord(b.y);
@@ -288,13 +264,11 @@ export function migratePageData(
 	if (loss && unreadableList(o.images)) loss.unreadableImageList = true;
 	if (Array.isArray(o.images)) {
 		for (const item of o.images) {
-			// See the textBoxes loop above: same two exits, counted the same way.
 			if (!item || typeof item !== "object") {
 				if (loss) loss.unreadableImages++;
 				continue;
 			}
 			const im = item as Record<string, unknown>;
-			// See the textBoxes loop above: same id shape check, same reason.
 			const id = isSafePageId(im.id) ? im.id : undefined;
 			const x = coord(im.x);
 			const y = coord(im.y);
@@ -317,25 +291,14 @@ export function migratePageData(
 
 	if (loss && unreadableList(o.strokes)) loss.unreadableStrokeList = true;
 	if (Array.isArray(o.strokes)) {
-		// Two strokes under one id are still two strokes. Every consumer keys
-		// strokes by id, so the second one gets a name of its own here: the
-		// first `<id>-N` no object in the file carries (strokes, text boxes and
-		// images share one id space through unknownByObject), so a real
-		// `<id>-2` keeps its name and the same file always reads the same.
-		// An exact copy, equal in every field, is one stroke written twice and
-		// loads once: kept twice, a highlighter copy would draw darker.
 		const taken = fileObjectIds(o);
-		// Raw entries by file id. Compared (canonicalJson) only when an id
-		// repeats, so an ordinary file pays one map write per stroke.
 		const variants = new Map<string, Array<Record<string, unknown>>>();
 		for (const item of o.strokes) {
-			// Counted like its two neighbours: the entry is still on disk.
 			if (!item || typeof item !== "object") {
 				if (loss) loss.unreadableStrokes++;
 				continue;
 			}
 			const s = item as Record<string, unknown>;
-			// See the textBoxes loop above: same id shape check, same reason.
 			let id = isSafePageId(s.id) ? s.id : undefined;
 			if (id !== undefined) {
 				const seen = variants.get(id);
@@ -347,23 +310,15 @@ export function migratePageData(
 					while (taken.has(`${id}-${n}`)) n++;
 					const own = `${id}-${n}`;
 					taken.add(own);
-					// A name the id rules refuse is an unusable id at this read:
-					// the note locks rather than the stroke being lost.
 					id = isSafePageId(own) ? own : undefined;
 				} else {
 					variants.set(id, [s]);
 				}
 			}
-			// Skipped exactly as before - an id we cannot write back to is
-			// unusable - but the stroke's points are still on disk, so losing
-			// it silently is what the caller must not do.
 			if (!id) {
 				if (loss) loss.unusableId++;
 				continue;
 			}
-			// Accept every shape ever written: v2 deltas, v1 packed, and a
-			// raw points array, so a hand-edited or future-written sidecar
-			// still loads.
 			const sample: PointLoss = { lost: false };
 			const points = Array.isArray(s.ptsd)
 				? unpackPointsV2(s.ptsd, sample)
@@ -373,15 +328,7 @@ export function migratePageData(
 						? unpackObjectPoints(s.points, sample)
 						: [];
 			if (points.length === 0) {
-				// A stroke with no readable samples still cannot be drawn, so
-				// it is dropped as before. Whether that is LOSS depends on
-				// what was there: an empty array (or no point field at all)
-				// had nothing to lose; a nonempty one did.
 				if (loss && sample.lost) loss.unreadablePoints++;
-				// No point list this build reads, yet the stroke holds a field it
-				// does not know: a newer build's points, most likely. Dropping it
-				// quietly let the next save write the page without it, so it
-				// counts as unreadable and the damage lock holds the file.
 				else if (
 					loss &&
 					s.ptsd === undefined &&
@@ -394,10 +341,6 @@ export function migratePageData(
 				continue;
 			}
 			if (loss && sample.lost) loss.partialPoints++;
-			// Width is bbox padding as well as a line thickness, so an absurd
-			// one reaches the index the same way an absurd coordinate does.
-			// Out of range falls back to the default instead of clamping: the
-			// stroke is still drawable, and the number was never a width.
 			const rawWidth = num(s.width);
 			const width =
 				rawWidth !== undefined && rawWidth > 0 && rawWidth <= MAX_WIDTH ? rawWidth : 2.2;
@@ -409,8 +352,6 @@ export function migratePageData(
 				color: str(s.color) ?? "#4b7bec",
 				width,
 				points,
-				// Recomputed rather than trusted: a stale bbox silently breaks
-				// culling and eraser hit-testing.
 				bbox: computeBBox(points, width * 2),
 				createdAt: num(s.createdAt) ?? 0,
 				...(s.device === "mouse" ? { device: "mouse" as const } : {}),
@@ -420,22 +361,15 @@ export function migratePageData(
 					? { pressureSensitivity: s.pressureSensitivity }
 					: {}),
 				...(isStrokeGen(s.gen) ? { gen: s.gen } : {}),
-				// Page numbers are 1-based; anything else is not a page and is
-				// dropped rather than stored as a number that indexes nowhere.
 				...(Number.isInteger(s.page) && (s.page as number) >= 1
 					? { page: s.page as number }
 					: {}),
 				...(lineAnchor ? { lineAnchor } : {}),
 			});
 			const extra = unknownKeys(s, KNOWN_STROKE);
-			// The discriminator is known only for the one generation this build
-			// understands. Preserve future values through the opaque field map.
 			if (s.pressureProfile !== undefined && s.pressureProfile !== "exp7") {
 				extra.pressureProfile = s.pressureProfile;
 			}
-			// The same for a tool, device or width mode this build has no
-			// meaning for: the stroke is drawn with the fallback, and a re-save
-			// writes back the value it was written with, not the fallback.
 			if (s.tool !== undefined && s.tool !== "pen" && s.tool !== "highlighter") extra.tool = s.tool;
 			if (s.device !== undefined && s.device !== "mouse") extra.device = s.device;
 			if (s.widthMode !== undefined && s.widthMode !== "uniform") extra.widthMode = s.widthMode;
@@ -448,10 +382,6 @@ export function migratePageData(
 		}
 	}
 
-	// Ink attached to text (InkAttachments.ts), read after the strokes so a group keeps only members the page holds; a
-	// group left with none is dropped here, which is where an erase's empty group goes. A version this build cannot read
-	// is kept as found and written back as found. A version 1 record with a wrong field, or any record without a safe id
-	// (see the textBoxes loop), is dropped and counted.
 	if (loss && unreadableList(o.attachments)) loss.unreadableAttachmentList = true;
 	if (Array.isArray(o.attachments)) {
 		const read: AttachmentData[] = [];
@@ -463,7 +393,7 @@ export function migratePageData(
 			}
 			read.push(a);
 			if (isOpaqueAttachment(a)) continue;
-			const extra = unknownKeys(item as Record<string, unknown>, KNOWN_ATTACHMENT);
+			const extra = unknownAttachmentKeys(item as Record<string, unknown>);
 			if (Object.keys(extra).length > 0) page.unknownByObject[a.id] = extra;
 		}
 		const live = liveAttachments(read, new Set(page.strokes.map((s) => s.id)));
@@ -472,7 +402,6 @@ export function migratePageData(
 	return page;
 }
 
-/** Every id an object in the raw file carries: strokes, text boxes and images, as written. */
 function fileObjectIds(o: Record<string, unknown>): Set<string> {
 	const out = new Set<string>();
 	for (const list of [o.strokes, o.textBoxes, o.images]) {
@@ -485,7 +414,6 @@ function fileObjectIds(o: Record<string, unknown>): Set<string> {
 	return out;
 }
 
-/** JSON with object keys sorted, so two entries equal in every field compare equal however they were written. */
 function canonicalJson(value: unknown): string {
 	if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
 	if (value && typeof value === "object") {
@@ -505,7 +433,81 @@ function unpackObjectPoints(arr: unknown[], loss?: PointLoss): InkPoint[] {
 		if (x === undefined || y === undefined) continue;
 		out.push({ x, y, pressure: num(p.pressure) ?? 0.5, t: num(p.t) ?? 0 });
 	}
-	// One object per point, so the arithmetic is simply how many came back.
 	if (loss && arr.length > 0 && out.length < arr.length) loss.lost = true;
 	return out;
+}
+
+type WrittenNumber = { readonly rawJSON: string };
+const RAW_JSON = JSON as unknown as { rawJSON?: (text: string) => WrittenNumber; isRawJSON?: (value: unknown) => boolean };
+
+const isWritten = (value: unknown): value is WrittenNumber => RAW_JSON.isRawJSON?.(value) === true;
+
+export function writtenJson(text: string): unknown {
+	const keep = RAW_JSON.rawJSON;
+	if (typeof keep !== "function") return null;
+	try {
+		const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+		return JSON.parse(body, (_key: string, value: unknown, context?: { source?: unknown }) =>
+			typeof value === "number" && !Number.isSafeInteger(value) && typeof context?.source === "string" && /^-?\d+$/.test(context.source)
+				? keep(context.source)
+				: value);
+	} catch {
+		return null;
+	}
+}
+
+function ownCopy(from: Record<string, unknown>): Record<string, unknown> {
+	const out = Object.create(Object.getPrototypeOf(from) as object | null) as Record<string, unknown>;
+	for (const key of Object.keys(from)) Object.defineProperty(out, key, { value: from[key], enumerable: true, writable: true, configurable: true });
+	return out;
+}
+
+function copyChanged<T>(value: T, change: (part: unknown, key: string) => unknown): T {
+	if (!value || typeof value !== "object" || isWritten(value)) return value;
+	const from = value as Record<string, unknown>;
+	let out: Record<string, unknown> | null = null;
+	for (const key of Object.keys(from)) {
+		const next = change(from[key], key);
+		if (next === from[key]) continue;
+		out ??= Array.isArray(from) ? ([...(from as unknown[])] as unknown as Record<string, unknown>) : ownCopy(from);
+		Object.defineProperty(out, key, { value: next, enumerable: true, writable: true, configurable: true });
+	}
+	return (out ?? value) as T;
+}
+
+export function withWrittenNumbers<T>(value: T, written: unknown): T {
+	if (typeof value === "number") return (isWritten(written) && Number(written.rawJSON) === value ? written : value) as T;
+	if (!written || typeof written !== "object" || Array.isArray(value) !== Array.isArray(written)) return value;
+	const at = written as Record<string, unknown>;
+	return copyChanged(value, (part, key) => (Object.hasOwn(at, key) ? withWrittenNumbers(part, at[key]) : part));
+}
+
+export function withPlainNumbers<T>(value: T): T {
+	if (isWritten(value)) return Number(value.rawJSON) as T;
+	return copyChanged(value, (part) => withPlainNumbers(part));
+}
+
+export function withWrittenFields(page: PageData, written: unknown): PageData {
+	if (!written || typeof written !== "object" || Array.isArray(written)) return page;
+	const file = written as Record<string, unknown>;
+	const unknownTop = withWrittenNumbers(page.unknownTop, file);
+	let pdfLinks = page.pdfLinks;
+	if (pdfLinks?.length && Array.isArray(file.pdfLinks)) {
+		const byId = new Map<string, unknown>();
+		for (const item of file.pdfLinks as unknown[]) {
+			const id = item && typeof item === "object" ? (item as { id?: unknown }).id : undefined;
+			if (typeof id === "string" && !byId.has(id)) byId.set(id, item);
+		}
+		pdfLinks = copyChanged(pdfLinks, (link) => withWrittenNumbers(link, byId.get((link as PdfLinkData).id)));
+	}
+	if (unknownTop === page.unknownTop && pdfLinks === page.pdfLinks) return page;
+	const out: PageData = { ...page, unknownTop };
+	if (pdfLinks !== page.pdfLinks) out.pdfLinks = pdfLinks;
+	return out;
+}
+
+export function holdsWrittenNumbers(value: unknown): boolean {
+	if (isWritten(value)) return true;
+	if (!value || typeof value !== "object") return false;
+	return Object.values(value as Record<string, unknown>).some(holdsWrittenNumbers);
 }

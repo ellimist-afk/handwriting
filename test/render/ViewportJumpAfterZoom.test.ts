@@ -1,28 +1,3 @@
-/**
- * THE VIEW JUMPS AFTER A PINCH IS LET GO, FAR INTO A NOTE WITH INFINITE CANVAS ON.
- *
- * Seen on a device (SCROLL-PROBE-alan-20261006-1d091c72.txt): far right and down in an inked note, a pinch from 89 to 221 percent
- * was let go, the spacer was written, and the scroller then moved by (-317.5, +320.5) with no finger down. A second pinch, to 123
- * percent, wrote the spacer again, started a bounce of 158 px to the left, and the scroller went 2129.5, 1976.5, 2129.5 on three
- * frames in a row before it moved again by (+467, -171.5).
- *
- * The rule: nothing moves at the lift. Once at rest the page stands where the last preview frame left it, to 1 px, and nothing is
- * animated over that: a page far from every edge has no bound to ease to. Only an edge of the scroll range in the pane at the lift
- * lets the page ease, to the bound only. Every scroll write after the lift asks for the settled value, and the settle's hold ends ready.
- *
- * Arms: Readable line length on (the device's setting: Minimal at 19 px) and off (the control). With it on, a zoom out widens the
- * column's margin, and the settle pays that margin back as scroll and a bounce, so the page glides sideways after the lift.
- *
- * Each arm mounts the large ink at 89 percent, scrolls far right and down and bakes that, then pinches to the arm's zoom with the
- * fingers at the pane's centre and lets go. Every frame from the last preview frame until the page has been still for 20 frames
- * records the scroll, the spacer, the resting pan, the bounce, the camera, and where the text column's top left corner is on
- * screen. The text column stands for the page: it rides the bounce with the ink. Each settle also records the scroll target before
- * the commit's corrections and what each correction moved it by, the margin debt, the painted column inset before and after the
- * commit, and whether the settle returned or threw.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/ViewportJumpAfterZoom.test.ts
- * HW_VJ_OUT=<file> writes every arm's frames as JSON.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -52,7 +27,6 @@ function strokeJson(i: number, x: number, y: number, rnd: () => number) {
 	}
 	return { id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, tool: "pen", color: "#2f6de0", width: 2.6, createdAt: 1788552785194, pts };
 }
-/** `count` strokes spread over a world `w` by `h` css px from (40, 40). */
 function ink(count: number, w: number, h: number): string {
 	const rnd = seeded(41);
 	const strokes = [];
@@ -64,8 +38,13 @@ const ENTRY = `import "./panBakeRepaintPage.ts";
 import { overlayForPath } from "../../src/inline/InkOverlay";
 const frame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
+const columnTop = (content: HTMLElement): number => {
+	const box = content.getBoundingClientRect();
+	let slant = 0;
+	for (let at: HTMLElement | null = content; at && !at.classList.contains("cm-editor"); at = at.parentElement) { const form = getComputedStyle(at).transform; if (form !== "none") slant += new DOMMatrix(form).b; }
+	return box.top + Math.abs(slant) * box.width / 2;
+};
 (window as any).vj = {
-	/** Scroll to left, top at the mounted zoom and let the repaint that bakes it run. */
 	async scrollTo(path: string, left: number, top: number) {
 		const o: any = overlayForPath(path), sd = o.view.scrollDOM;
 		sd.scrollLeft = left; sd.scrollTop = top;
@@ -74,7 +53,6 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
 		await settle(12);
 		return { left: sd.scrollLeft, top: sd.scrollTop, scrollWidth: sd.scrollWidth, scrollHeight: sd.scrollHeight, bake: !!o.rasterPanNeedsBake(), canvasMode: !!o.canvasMode, zoom: o.pinchScaleNow };
 	},
-	/** Readable line length on (the pane's class, as Obsidian sets it), then a commit at the same zoom so the layout is measured again. */
 	async readable(path: string) {
 		const o: any = overlayForPath(path);
 		o.view.dom.closest(".markdown-source-view").classList.add("is-readable-line-width");
@@ -83,7 +61,6 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
 		await settle(12);
 		return ok;
 	},
-	/** Every scroll write the overlay makes through setViewportScroll, with what the scroller kept. */
 	spyScroll(path: string) {
 		const o: any = overlayForPath(path), w = (window as any).vjWrites = [] as any[], orig = o.setViewportScroll;
 		o.setViewportScroll = function (this: any, left: number, top: number) {
@@ -93,21 +70,13 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
 			return r;
 		};
 	},
-	/**
-	 * Per settle: the scroll target's x before the commit's corrections and the by of each (the page box, the margin debt, a fitting
-	 * column), the margin debt around the debt's correction, the painted column inset in host-local px before and after the commit,
-	 * and whether applyPinchScale returned or threw.
-	 */
 	spySettle(path: string) {
 		const o: any = overlayForPath(path), log = (window as any).vjSettle = [] as any[];
 		const inset = () => {
-			// Host-local px from the scrolled content's left edge: a scroll of dS moves painted content by -dS times the effective scale.
 			const sd = o.view.scrollDOM, s = sd.getBoundingClientRect(), c = o.view.contentDOM.getBoundingClientRect(), k = o.cssScale;
 			const shown = k > 0 ? (c.left - s.left) / k + sd.scrollLeft : null;
-			// The first rendered line, the same way: where the margin lands when the theme centres lines.
 			const e = o.view.contentDOM.firstElementChild as HTMLElement | null, ln = e && k > 0 ? (e.getBoundingClientRect().left - s.left) / k + sd.scrollLeft : null;
 			const less = (o.viewportPan.x + o.bounceOffset.x) / k;
-			// Less the resting pan and the bounce's offset (screen px): the column's own inset.
 			return { local: shown === null ? null : shown - less, line: ln === null ? null : ln - less, lineMargin: e ? parseFloat(getComputedStyle(e).marginLeft) : null, shown, pan: o.viewportPan.x, offset: o.bounceOffset.x, scrollLeft: sd.scrollLeft, applied: o.appliedColumnMargin(o.pinchScaleNow),
 				css: o.view.dom.style.getPropertyValue("--handwriting-column-margin-left") };
 		};
@@ -140,15 +109,12 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
 		const o: any = overlayForPath(path), sd = o.view.scrollDOM, c = o.view.contentDOM.getBoundingClientRect(), b = o.overscrollBounceReadout();
 		return { t: performance.now(), left: sd.scrollLeft, top: sd.scrollTop, spacer: [o.spacerLeft, o.spacerTop], pan: [o.viewportPan.x, o.viewportPan.y],
 			bounce: b.active ? [b.x, b.y, b.fromX, b.fromY] : null, offset: [o.bounceOffset.x, o.bounceOffset.y], cam: [o.camera.x, o.camera.y],
-			// With Readable line length on the theme centres each LINE (the content's children carry the margin), so the
-			// content box alone does not show where the text is: the first rendered line's left edge and margin are kept too.
 			line: (() => { const e = o.view.contentDOM.firstElementChild as HTMLElement | null; return e ? [e.getBoundingClientRect().left, parseFloat(getComputedStyle(e).marginLeft)] : null; })(),
-			col: [c.left, c.top], zoom: o.pinchScaleNow, preview: !!o.pinchPreview,
+			col: [c.left, columnTop(o.view.contentDOM)], zoom: o.pinchScaleNow, preview: !!o.pinchPreview,
 			layout: o.viewportLayout ? { ownLines: o.viewportLayout.ownLines, sizerColumn: o.viewportLayout.sizerColumn, columnInset: o.viewportLayout.columnInset } : null,
 			margin: [o.restingColumnMargin, o.columnMarginDebt, o.leftReserveHeld], writes: ((window as any).vjWrites ?? []).splice(0),
 			range: [sd.scrollWidth - sd.clientWidth, sd.scrollHeight - sd.clientHeight], settle: ((window as any).vjSettle ?? []).splice(0) };
 	},
-	/** Pinch from the current zoom to \`to\`, fingers at the pane's centre, in \`steps\` frames; record from the last preview frame on. */
 	async pinch(path: string, to: number, steps: number) {
 		const o: any = overlayForPath(path), r = o.view.scrollDOM.getBoundingClientRect(), from = o.pinchScaleNow;
 		const focal = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
@@ -209,14 +175,6 @@ async function withNote(zoom: number, body: (page: Page) => Promise<void>) {
 	} finally { await context.close(); }
 }
 
-/**
- * The rule over one pinch's frames, per axis, on the text column's screen position: once the page is at rest it stands where the
- * last preview frame left it (to 1 px). Nothing else moves at the lift, and nothing is animated over: no bounce plays after it and
- * no pan is left standing at rest (to 1 px). Only where an edge of the scroll range sat in the pane at the lift (the scroll at
- * either end of its range) may the page ease, and then to the bound only; that axis is reported and not held. On x the column is
- * the first line when there is one, since with Readable line length on the theme carries the margin on each line. Returns the
- * breaches.
- */
 function breach(rows: any[]): string[] {
 	const pre = rows.find(r => r.phase === "preview"), lift = rows.find(r => r.phase === "lift"), rest = rows[rows.length - 1];
 	const out: string[] = [];
@@ -246,7 +204,6 @@ for (const rll of [false, true]) for (const [name, legs] of [
 			await page.evaluate((p) => { (window as any).vj.spyScroll(p); (window as any).vj.spySettle(p); }, PATH);
 			const at = await page.evaluate(([p, l, t]) => (window as any).vj.scrollTo(p, l, t), [PATH, START.left, START.top] as const) as any;
 			expect(at.canvasMode, `premise: Infinite Canvas is on (${JSON.stringify(at)})`).toBe(true);
-			// The scroller under css zoom keeps fractions of a px.
 			expect(Math.max(Math.abs(at.left - START.left), Math.abs(at.top - START.top)), `premise: the scroll reached the start (${JSON.stringify(at)})`).toBeLessThan(1);
 			expect(at.bake, "premise: the scroll is baked").toBe(false);
 			const legsOut: any[] = [];
@@ -256,7 +213,6 @@ for (const rll of [false, true]) for (const [name, legs] of [
 				OUT[`rll ${rll ? "on" : "off"}: ${name}`] = legsOut;
 				await sleep(300);
 			}
-			// The rule first, then the scroll writes and the settle's hold; every failure is reported together.
 			const found = legsOut.flatMap((l, i) => breach(l.rows).map(b => `leg ${i + 1} (to ${l.to}): ${b}`));
 			const writes = legsOut.map(l => l.rows.filter((r: any) => r.phase !== "preview").flatMap((r: any) => r.writes));
 			legsOut.forEach((l, i) => {

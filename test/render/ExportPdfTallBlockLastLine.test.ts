@@ -1,4 +1,3 @@
-/** An export to PDF: the stroke under a tall block's last line prints on a page. */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -57,7 +56,6 @@ const line = (id, x0, y0, x1, y1, o = {}) => stroke(id, Array.from({ length: 9 }
 let cur = null;
 const log = [];
 const box = el => el ? { top: r2(el.offsetTop), h: r2(el.offsetHeight), laid: !!el.offsetParent } : null;
-// Every number the container's foot is made of, read without changing anything.
 function readFoot(phase) {
 	const { root, fm, para } = cur;
 	const layer = root.querySelector(":scope > svg.handwriting-embed-ink");
@@ -69,7 +67,6 @@ function readFoot(phase) {
 		layer: layer ? { top: layer.style.top, h: layer.getAttribute("height"), viewBox: layer.getAttribute("viewBox"), stripped: layer.classList.contains("is-stripped") } : null,
 		strips: [...root.querySelectorAll("svg.handwriting-embed-ink-strip")].map(s => ({ top: s.style.top, h: s.getAttribute("height"), viewBox: s.getAttribute("viewBox"), paths: s.querySelectorAll("path").length })) };
 }
-// The container's end against the ink's foot (the lowest strip, else the layer), document px.
 function endRead(phase) {
 	const root = cur.root, sy = window.scrollY, rb = root.getBoundingClientRect().bottom + sy;
 	const strips = [...root.querySelectorAll("svg.handwriting-embed-ink-strip")].map(s => s.getBoundingClientRect().bottom + sy);
@@ -87,11 +84,8 @@ window.tbDesk = async (o) => {
 	document.body.replaceChildren();
 	log.length = 0;
 	if (o.theme) {
-		// The app's bottom gap (the last block's margin) and padding, one pair per media.
 		const rule = v => ".print > .markdown-preview-view { padding-bottom: " + v.pad + "px !important; } .print > .markdown-preview-view > div > p { margin-bottom: " + v.gap + "px !important; }";
-		// In print: the container's min-height off, or held at printMin (arm TG).
 		const noMin = ".print > .markdown-preview-view { min-height: " + (o.printMin ?? 0) + "px !important; }";
-		// held: on screen the container is the window's height, as in the app, so its min-height sets its end.
 		const held = o.theme.held ? " .print { height: 100%; }" : "";
 		document.head.appendChild(document.createElement("style")).textContent = "@media screen { " + rule(o.theme.screen) + held + " } @media print { " + rule(o.theme.print) + " " + noMin + " }";
 	}
@@ -108,17 +102,14 @@ window.tbDesk = async (o) => {
 	addEventListener("beforeprint", () => log.push({ ev: "beforeprint", media: matchMedia("print").matches }));
 	addEventListener("afterprint", () => log.push({ ev: "afterprint", media: matchMedia("print").matches }));
 	matchMedia("print").addEventListener("change", e => log.push({ ev: "media", print: e.matches, strips: document.querySelectorAll("svg.handwriting-embed-ink-strip").length }));
-	// Made before the plugin attaches, so it reads at the flip, before the plugin's print-media call.
 	if (o.theme) matchMedia("print").addEventListener("change", e => { if (e.matches && cur && !cur.flip) cur.flip = endRead("flip"); });
 	const div = document.body.appendChild(document.createElement("div"));
 	div.className = "print";
-	// The app's print(): the container, the file name, then each top-level element in a div of its own.
 	const root = div.appendChild(document.createElement("div"));
 	root.className = o.fm ? "markdown-preview-view markdown-rendered show-properties" : "markdown-preview-view markdown-rendered";
 	root.appendChild(document.createElement("h1")).textContent = o.title;
 	let fm = null;
 	if (o.fm) {
-		// The frontmatter renders as a pre.frontmatter; the app's post-processor hides it and marks its div mod-frontmatter mod-ui.
 		fm = root.appendChild(document.createElement("div"));
 		fm.className = "mod-frontmatter mod-ui";
 		const pre = fm.appendChild(document.createElement("pre"));
@@ -129,13 +120,11 @@ window.tbDesk = async (o) => {
 	const para = root.appendChild(document.createElement("div"));
 	const p = para.appendChild(document.createElement("p"));
 	o.source.slice(o.paraStart, o.paraEnd + 1).forEach((t, j) => { if (j) p.appendChild(document.createElement("br")); p.append(t); });
-	// o.tail: a short last block after the tall one, the ink under its last line.
 	const last = o.tail ? root.appendChild(document.createElement("div")) : para;
 	const lastP = o.tail ? last.appendChild(document.createElement("p")) : p;
 	if (o.tail) o.source.slice(o.tail.start, o.tail.end + 1).forEach((t, j) => { if (j) lastP.appendChild(document.createElement("br")); lastP.append(t); });
 	const lastEnd = o.tail ? o.tail.end : o.paraEnd;
 	await frame();
-	// Level strokes, 36 px long, 56 px apart, each on its line's middle; a line's top as the editor lays it out from the block's foot.
 	const a = last.getBoundingClientRect(), p0 = p.getBoundingClientRect();
 	const lh = parseFloat(getComputedStyle(lastP).lineHeight);
 	const strokes = o.inkLines.map((n, k) => {
@@ -147,7 +136,6 @@ window.tbDesk = async (o) => {
 	live = strokes;
 	const text = o.source.join("\\n");
 	if (o.cached) {
-		// One post-process call on the whole container, no section info: the cached sections, laid onto the blocks.
 		const sections = [...(o.fm ? [{ type: "yaml", lineStart: 0, lineEnd: o.fmLines - 1 }] : []), { type: "paragraph", lineStart: o.paraStart, lineEnd: o.paraEnd },
 			...(o.tail ? [{ type: "paragraph", lineStart: o.tail.start, lineEnd: o.tail.end }] : [])];
 		attachEmbedInkOnceReady(root, root, o.path, provide, undefined, false, { section: () => null, cached: () => ({ sections, text }) });
@@ -164,7 +152,6 @@ window.tbDesk = async (o) => {
 	cur.reads.push(readFoot("screen call"));
 	if (o.theme) {
 		cur.ends.push(endRead("screen call"));
-		// Made after the plugin's print listener, so it reads after the plugin's print-media call, inside the PDF print.
 		matchMedia("print").addEventListener("change", e => { if (e.matches && cur && cur.ends.length === 1) cur.ends.push(endRead("print call")); });
 	}
 	return { strokes: strokes.length, lh };
@@ -204,7 +191,6 @@ window.readInk = async (url) => {
 	const R = 4;
 	for (let p = 1; p <= doc.numPages; p++) {
 		const page = await doc.getPage(p);
-		// The page's text items that are not blank.
 		out.texts.push((await page.getTextContent()).items.filter(t => (t.str ?? "").trim() !== "").length);
 		const view = page.view;
 		const W = (view[2] - view[0]) / 0.75, H = (view[3] - view[1]) / 0.75;
@@ -242,7 +228,6 @@ window.readInk = async (url) => {
 window.ready = true;
 `;
 
-// The app's dialog: Letter, portrait, margin code "2" (margins 0 in printToPdfDesktop's options), scale 1.
 const SETTINGS = { includeName: true, pageSize: "Letter", landscape: false, margin: "2", downscalePercent: 100 };
 const pdfOptions = { format: "Letter", landscape: false, margin: { top: "0", right: "0", bottom: "0", left: "0" }, printBackground: true, scale: 1 };
 
@@ -253,16 +238,10 @@ type W = Window & { tbDesk(o: unknown): Promise<any>; tbFrames(): Promise<void>;
 const FM = ["---", "handwriting-page-id: 6a670000-0000-4000-8000-0000000a0065", "---"];
 const igOf = (extra = 0) => [...Array.from({ length: 107 + extra }, (_, k) => `Above line ${String(k + 1).padStart(2, "0")} of ig108.`), "Paragraph above."];
 interface Gap { gap: number; pad: number }
-/** `past`: placed from that arm's print so the lowest stroke starts just past a page end (`extra` lines, strokes moved `dy` px in their lines). */
-/** `heldFrom`: the print min-height held `heldLess` px under that arm's print-call min-height, its ink's foot (`printMin`). */
-/** `tail`: lines in a short last block after the tall one. `near`: placed from that arm so the lowest stroke's foot prints `above` px over a page end. */
 interface Arm { name: string; fm: boolean; cached: boolean; fontPx: number; scale?: number; inPdf?: boolean; theme?: Theme; past?: string; extra?: number; dy?: number; heldFrom?: string; heldLess?: number; printMin?: number; tail?: number; near?: string; above?: number }
-/** `held`: on screen the container is the window's height, so its min-height sets its end and the padding sits inside it. */
 interface Theme { screen: Gap; print: Gap; held?: boolean }
-// The app's gap and padding under the last block, px, read in the app at the screen call and the print call.
 const THEME_U = { screen: { gap: 22, pad: 8 }, print: { gap: 0, pad: 8 } };
 const THEME_U16 = { screen: { gap: 28, pad: 8 }, print: { gap: 0, pad: 8 } };
-// A last block whose margin prints, the container's screen height held as in the app.
 const THEME_K: Theme = { screen: { gap: 22, pad: 8 }, print: { gap: 22, pad: 8 }, held: true };
 const ARMS: Arm[] = [
 	{ name: "A", fm: true, cached: true, fontPx: 12 },
@@ -275,11 +254,8 @@ const ARMS: Arm[] = [
 	{ name: "TU", fm: false, cached: false, fontPx: 12, inPdf: true, theme: THEME_U },
 	{ name: "TU16", fm: false, cached: false, fontPx: 16, inPdf: true, theme: THEME_U16 },
 	{ name: "TG", fm: false, cached: false, fontPx: 12, inPdf: true, theme: THEME_U, heldFrom: "TU", heldLess: 5 },
-	// Recorded, not asserted: TU's values with the ink's foot just past a page end, where the page count may not reach it.
 	{ name: "TP", fm: false, cached: false, fontPx: 12, inPdf: true, theme: THEME_U, past: "TU" },
-	// A short last block with the ink under its last line, its margin printed; one line added so no stroke falls on a page end (a stroke there prints cut, as at the base).
 	{ name: "TS", fm: false, cached: false, fontPx: 12, inPdf: true, theme: THEME_K, tail: 3, extra: 1 },
-	// TS with the lowest stroke's foot 4 px above a page end; strokes 4 px up after placing: at TF's line count the paged block prints 4 px lower than TS's.
 	{ name: "TF", fm: false, cached: false, fontPx: 12, inPdf: true, theme: THEME_K, tail: 3, near: "TS", above: 4, dy: -4 },
 ];
 
@@ -288,7 +264,6 @@ function armArgs(a: Arm) {
 	const ig = igOf(a.extra);
 	const tail = Array.from({ length: a.tail ?? 0 }, (_, k) => `Short line ${k + 1} of the last block.`);
 	const source = [...(a.fm ? FM : []), ...ig, ...(tail.length ? ["", ...tail] : []), "", "", ""];
-	// The three blank lines at the file's end: 1-based file lines.
 	const last = fmLines + ig.length + (tail.length ? 1 + tail.length : 0);
 	const tailAt = fmLines + ig.length + 1;
 	return { path: "ig108.md", title: "ig108", source, fm: a.fm, fmLines, cached: a.cached, paraStart: fmLines, paraEnd: fmLines + ig.length - 1,
@@ -296,12 +271,9 @@ function armArgs(a: Arm) {
 		inkLines: [last + 1, last + 2, last + 3], column: 670, fontPx: a.fontPx, settings: SETTINGS, theme: a.theme ?? null, dy: a.dy ?? 0, printMin: a.printMin ?? null };
 }
 
-/** Letter at 96 px an inch, margins 0, scale 1: one page's height in the PDF read's px. */
 const PAGE_PX = 1056;
 const r2 = (v: number) => Math.round(v * 100) / 100;
-/** From arm `from`'s print: the lines to add and the px to move the strokes so the lowest stroke's top prints 2 px past a page end; null if none. */
 function pastPageEnd(from: string): { extra: number; dy: number; step: number; third: number; want: number } | null {
-	// A lost stroke is the lowest, so the two leftmost blobs are the first two strokes when they sit one stroke (56 px) apart.
 	const [s0, s1] = [...(results.get(from)?.r.inks ?? [])].sort((p, q) => p.cx - q.cx);
 	if (!s0 || !s1 || s0.page !== s1.page || Math.abs(s1.cx - s0.cx - 56) > 2) return null;
 	const step = r2(s1.y0 - s0.y0), third = r2(s0.y0 + 2 * step);
@@ -310,7 +282,6 @@ function pastPageEnd(from: string): { extra: number; dy: number; step: number; t
 	const extra = Math.round(want / step);
 	return { extra, dy: r2(want - extra * step), step, third, want: r2(want) };
 }
-/** From arm `from`'s print call: the lines to add and the px to move the strokes so the lowest stroke's foot prints `above` px over a page end, counted from `from`'s own lines and move; null if none. */
 function footNearPageEnd(from: string, above: number): { extra: number; dy: number; step: number; foot: number; want: number } | null {
 	const u = results.get(from), own = ARMS.find(x => x.name === from);
 	const foot = u?.end.ends?.[1]?.foot as number | undefined, step = u?.mounted.lh as number | undefined;
@@ -329,7 +300,6 @@ const errors: string[] = [];
 const results = new Map<string, { mounted: any; during: any; r: PdfRead; end: any }>();
 let appCss = "", stylesCss = "", pageJs = "";
 
-/** A page at the paper's size with app.css, the plugin's styles and the page script; its errors kept under `name`. */
 async function openPage(name: string, scale = 1): Promise<Page> {
 	const p = await browser.newPage({ viewport: { width: 816, height: 1056 }, deviceScaleFactor: scale });
 	p.on("pageerror", e => errors.push(`${name}: ${e.message}`));
@@ -378,7 +348,6 @@ async function readPdf(name: string, pdf: Bytes): Promise<PdfRead> {
 	return r;
 }
 
-/** One export on a fresh page: the screen call, then the print-media call and the PDF in the rig's order, or (inPdf) the PDF straight from screen media. */
 async function runArm(a: Arm) {
 	const page = await openPage(a.name, a.scale ?? 1);
 	try {
@@ -417,7 +386,6 @@ for (const a of ARMS) {
 	}, T);
 }
 
-/** The arm's printed blobs, left to right, and whether all three strokes are on a page, each the size of the others. */
 function threePrint(name: string) {
 	const inks = [...results.get(name)!.r.inks].sort((p, q) => p.cx - q.cx);
 	const sized = inks.length === 3 && inks.every(k => Math.abs(k.w - inks[0]!.w) <= 1 && Math.abs(k.h - inks[0]!.h) <= 1);
@@ -443,7 +411,6 @@ itA("the app's shape with the print-media call inside the PDF print: the three s
 	holds("AP");
 }, T);
 
-/** A TU arm: the app's gap and padding held in each media, and at the print call the container ends at the ink's foot, 0 to 1 px below it. */
 function endsAtFoot(name: string, theme: { screen: Gap; print: Gap }) {
 	const [screen, print] = results.get(name)!.end.ends as Array<{ media: boolean; padB: string; off: number; strips: number }>;
 	expect({ screen: screen && [screen.media, screen.padB], print: print && [print.media, print.padB, print.strips > 0] }, `premise ${name}: the app's padding in each media, strips at the print call: ${JSON.stringify([screen, print])}`)
@@ -461,7 +428,6 @@ itA("a print min-height 5 px above the ink's foot, font 12: the print container 
 	endsAtFoot("TG", THEME_U);
 }, T);
 
-/** At the flip (before the plugin's print-media call): where the container ends against the ink's foot as the print call lays it out, and each page's text and ink. */
 function flipOf(name: string) {
 	const u = results.get(name);
 	const flip = u?.end.flip as { media: boolean; strips: number; rootBottom: number } | null | undefined, foot = u?.end.ends?.[1]?.foot as number | undefined;
@@ -472,7 +438,6 @@ function flipOf(name: string) {
 	return f;
 }
 
-/** The flip read is in print media before any strip, and there the container ends within 1 px of the ink's foot. */
 function endsAtFlip(name: string) {
 	const f = flipOf(name);
 	expect({ media: f.media, strips: f.strips }, `premise ${name}: the flip read in print media, before the print call's strips: ${JSON.stringify(f)}`).toEqual({ media: true, strips: 0 });

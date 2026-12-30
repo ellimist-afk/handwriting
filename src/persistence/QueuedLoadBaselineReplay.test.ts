@@ -56,8 +56,6 @@ function counts(watches: ReturnType<typeof watchAdapter>) {
 }
 
 function diskPages() {
-	// This fixture contains only p1. Keep every live, tmp and retained copy,
-	// including its bytes and full parsed data, before asserting safety.
 	return [...fake.files].map(([path, bytes]) => {
 		const parsed = parsePage(bytes, PAGE_ID);
 		return { path, bytes, damaged: parsed.damaged, data: capture(parsed.data) };
@@ -139,8 +137,6 @@ describe("queued load must not acknowledge an external revision for an older sav
 		const observation = { loaded: capture(loaded), before, after: counts(watches) };
 		expect(store.hasQueuedWrite(PAGE_ID), "the load did not settle the write").toBe(true);
 
-		// Do not abort on the bad load: finish the real retry and capture every
-		// durable revision before checking either safety observation.
 		await vi.advanceTimersByTimeAsync(1501);
 		await store.flush();
 		const disk = evidence(`queued-${arm}`, observation);
@@ -181,8 +177,6 @@ describe("same-id note rename while the last stroke is queued", () => {
 		expect(fake.writeAttempts, "still before the 700 ms debounce").toBe(0);
 		expect(parsePage(fake.files.get(LIVE)!, PAGE_ID).data.strokes).toEqual(pageWith("base").strokes);
 
-		// main.ts's Markdown delete event calls handleDelete, not remove or
-		// handleRename. The recreated note carries the same frontmatter id.
 		if (arm === "load") inline.handleDelete("n1.md");
 		else inline.handleRename("n1.md", "r1.md");
 		noteIds.delete("n1.md");
@@ -242,8 +236,6 @@ describe("direct load must not acknowledge external bytes during an in-flight sa
 			if (arm === "load") loaded = await store.load(PAGE_ID);
 			observation = { loaded: capture(loaded), before, after: counts(watches), settledAtLoad: settled, queuedAtLoad: store.hasQueuedWrite(PAGE_ID) };
 		} finally {
-			// Finally also protects a rejected load; teardown protects any
-			// earlier failed premise. Nothing awaits the held write itself.
 			fake.writeGate = null;
 			hold.release();
 		}
@@ -296,8 +288,6 @@ it("a queued save preserves a newer-version file after a second public load", as
 		futureBytes, parsedFuture: capture(parsedFuture), localPage: capture(localPage),
 	};
 
-	// Finish the real writer and capture every durable page before judging
-	// the load or the loss of the future revision.
 	await store.flush();
 	const disk = evidence("queued-newer-version-public-load", observation);
 	expect(fake.writeAttempts, "the scheduled write actually reached the adapter").toBeGreaterThan(0);
@@ -314,7 +304,6 @@ it("a queued save preserves a newer-version file after a second public load", as
 	expect.soft(live?.data, "the complete local page must remain durable").toEqual(localPage);
 	assertCompleteInk(disk, "base", "mine", "other-device");
 
-	// Queued-load observations are secondary to the complete durability oracle.
 	expect.soft(observation.queuedAtLoad, "load must leave the scheduled write queued").toBe(true);
 	expect.soft(observation.writeAttemptsAtLoad, "load must finish before the writer starts").toBe(0);
 	expect.soft(observation.loaded?.data.strokes, "queued load must serve complete memory ink").toEqual(localPage.strokes);

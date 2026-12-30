@@ -1,23 +1,13 @@
-/**
- * The zoom bar's + and − move on one grid, 100% x 1.25^n: each tap a quarter
- * larger or smaller, never a double or a half.
- *
- * The pure cells drive nextZoomStep with the bar's own floor and ceiling
- * (MIN_PINCH_SCALE, MAX_PINCH_SCALE). The last block builds the real
- * NoteZoomControls over a fake viewport whose zoomNoteBy keeps the real clamp,
- * clicks the buttons and reads the readout the user sees.
- */
 import { describe, expect, it } from "vitest";
 import { FakeDoc, FakeEl } from "../testUtils/fakeDom";
 import { NoteZoomControls } from "./NoteZoomControls";
-import { MAX_PINCH_SCALE, MIN_PINCH_SCALE } from "./PinchScale";
+import { MAX_PINCH_SCALE, MIN_PINCH_SCALE, tooNear } from "./PinchScale";
 import { ZOOM_GRID_TOLERANCE, ZOOM_STEP_RATIO, nextZoomStep } from "./ZoomStep";
 
 const plus = (z: number): number => nextZoomStep(z, 1, MIN_PINCH_SCALE, MAX_PINCH_SCALE);
 const minus = (z: number): number => nextZoomStep(z, -1, MIN_PINCH_SCALE, MAX_PINCH_SCALE);
 const grid = (n: number): number => Math.pow(ZOOM_STEP_RATIO, n);
 
-/** Tap `count` times from `start`, each tap starting where the last one landed. */
 function taps(step: (z: number) => number, start: number, count: number): number[] {
 	const out: number[] = [];
 	let z = start;
@@ -33,7 +23,7 @@ function expectScales(actual: number[], expected: number[], what: string): void 
 describe("zoom bar step grid", () => {
 	it("the grid is a quarter per step through 100%", () => {
 		expect(ZOOM_STEP_RATIO).toBe(1.25);
-		expect(ZOOM_GRID_TOLERANCE).toBe(0.005);
+		expect(ZOOM_GRID_TOLERANCE).toBe(0.012);
 		expect(MIN_PINCH_SCALE, "the floor this file is written against").toBe(0.1);
 		expect(MAX_PINCH_SCALE, "the ceiling this file is written against").toBe(8);
 	});
@@ -71,7 +61,8 @@ describe("zoom bar step grid", () => {
 
 	it("minus near the floor lands on 10%, and at or below it does nothing", () => {
 		expect(minus(0.12), "12% minus: 10.7% is still a grid value above the floor").toBeCloseTo(0.1073741824, 10);
-		expect(minus(0.105), "10.5% minus: the next grid value is under 10%, so 10%").toBe(MIN_PINCH_SCALE);
+		expect(minus(0.1065), "10.65% minus: the next grid value is under 10%, so 10%").toBe(MIN_PINCH_SCALE);
+		expect(minus(0.105), "10.5% minus: 10% is too near, so nothing").toBe(0.105);
 		expect(minus(0.1), "10% minus does nothing").toBe(0.1);
 		expect(minus(0.07), "7% (after Fit) minus does nothing; Fit alone goes lower").toBe(0.07);
 		expect(plus(0.07), "7% (after Fit) plus climbs onto the grid").toBeCloseTo(grid(-11), 10);
@@ -86,9 +77,19 @@ describe("zoom bar step grid", () => {
 		expect(minus(8), "800% is off the grid, so minus lands on 745%").toBeCloseTo(7.450580596923828, 10);
 	});
 
+	it.each([[0.323, 1, 0.4096], [0.164, 1, 0.2097152], [0.13, 1, 0.16777216], [0.332, -1, 0.262144], [0.1045, -1, 0.1045]] as const)("from %s, direction %s, the nearest step is too near for the editor: the tap lands on %s", (from, direction, to) => {
+		expect(nextZoomStep(from, direction, MIN_PINCH_SCALE, MAX_PINCH_SCALE)).toBeCloseTo(to, 10);
+	});
+
+	it("a tap from anywhere lands on 100%, stays, or goes far enough for the editor to take the new scale", () => {
+		for (let z = 0.02; z <= 8.3; z *= 1.0031) for (const to of [plus(z), minus(z)]) {
+			if (to !== 1 && to !== z) expect(tooNear(z, to), `from ${z} to ${to}`).toBe(false);
+		}
+	});
+
 	it("no tap from anywhere on the bar's range ever doubles, halves, or moves the wrong way", () => {
-		const most = ZOOM_STEP_RATIO * (1 + ZOOM_GRID_TOLERANCE) / (1 - ZOOM_GRID_TOLERANCE);
 		for (let z = 0.05; z <= 8.3; z *= 1.0137) {
+			const most = ZOOM_STEP_RATIO * Math.max((1 + ZOOM_GRID_TOLERANCE) / (1 - ZOOM_GRID_TOLERANCE), 1 / (1 - 0.006 / z));
 			const up = plus(z);
 			const down = minus(z);
 			expect(up, `plus from ${z}`).toBeGreaterThanOrEqual(z);
@@ -96,12 +97,11 @@ describe("zoom bar step grid", () => {
 			expect(up / z, `plus from ${z} went to ${up}`).toBeLessThanOrEqual(most);
 			expect(z / down, `minus from ${z} went to ${down}`).toBeLessThanOrEqual(most);
 			if (z < MAX_PINCH_SCALE * (1 - ZOOM_GRID_TOLERANCE)) expect(up, `plus from ${z} did nothing`).toBeGreaterThan(z);
-			if (z > MIN_PINCH_SCALE * (1 + ZOOM_GRID_TOLERANCE)) expect(down, `minus from ${z} did nothing`).toBeLessThan(z);
+			if (z > MIN_PINCH_SCALE + 0.006) expect(down, `minus from ${z} did nothing`).toBeLessThan(z);
 		}
 	});
 });
 
-/** A note viewport whose zoomNoteBy keeps the real clamp (InkOverlayZoomApi.ts). */
 function fakeViewport(start = 1) {
 	let zoom = start;
 	const factors: number[] = [];

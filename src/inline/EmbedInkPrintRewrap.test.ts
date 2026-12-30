@@ -4,9 +4,6 @@ import { shiftedStroke } from "./LineAnchor";
 import { inkSvgLayers } from "../ink/SvgExport";
 import type { InkStroke } from "../ink/Stroke";
 
-// A desktop PDF export of a note whose print font is unlike the screen's (a snippet sets it): the block's text wraps
-// into another count of rows at print, each row of another height that keeps its middle. The print runs at 1.
-
 function tall(id: string, y0: number, y1: number): InkStroke {
 	return {
 		id,
@@ -120,7 +117,6 @@ class FEl {
 	}
 }
 
-/** A text node of a block: one rect per line it lays out on, read in the screen layout or the paged print layout. */
 interface FText {
 	nodeType: 3;
 	rects(print: boolean): Rect[];
@@ -131,7 +127,6 @@ class FDoc {
 	readonly documentElement = { clientHeight: 0 };
 	printMedia = true;
 	computed: Record<string, string> = { position: "relative", paddingLeft: "32px", paddingRight: "32px", boxSizing: "border-box" };
-	/** Each block's text nodes in text order (document order), as a tree walk meets them. */
 	readonly texts = new Map<FEl, FText[]>();
 	readonly defaultView = {
 		devicePixelRatio: 1,
@@ -171,17 +166,13 @@ class FDoc {
 }
 
 const FIRST_TOP = 100;
-/** A paragraph 100 px tall, then the block: its lines 24 px apart. */
 const BLOCK_TOP = 100;
 const LINE = 24;
-/** The rows at the screen call: 20 lines, each row 2 px under its line's top and 20 px tall. */
 const SCREEN_ROWS = 20;
-/** At print the font is another: each row 3 px under its line's top and 18 px tall, so its middle stays where it was. */
 const PRINT_DOWN = 3;
 const PRINT_H = 18;
 const SCREEN_DOWN = 2;
 const SCREEN_H = 20;
-/** With a page end, it falls above print line 15 (0-based): from there down the block prints GAP lower. */
 const CUT_LINE = 15;
 const GAP = 40;
 const STRIP_CLS = "handwriting-embed-ink-strip";
@@ -192,9 +183,7 @@ function rect(top: number, height: number): Rect {
 
 let doc: FDoc;
 let ink: InkStroke[];
-/** One stroke near the block's foot (410 to 428 from its top), below where a page end falls in every layout here. */
 const LOW = (): InkStroke => tall("low", BLOCK_TOP + 410, BLOCK_TOP + 428);
-/** One stroke on the block's third line (50 to 68 from its top), above where a page end falls. */
 const HIGH = (): InkStroke => tall("high", BLOCK_TOP + 50, BLOCK_TOP + 68);
 
 beforeEach(() => {
@@ -208,7 +197,6 @@ afterEach(() => {
 	teardownEmbedInk();
 });
 
-/** The tops of `n` lines from 0, `steps[k]` apart below line k (LINE past the list). */
 const lineTops = (n: number, steps: readonly number[] = []): number[] => {
 	const out = [0];
 	for (let k = 1; k < n; k++) out.push(out[k - 1]! + (steps[k - 1] ?? LINE));
@@ -216,19 +204,13 @@ const lineTops = (n: number, steps: readonly number[] = []): number[] => {
 };
 
 interface Layout {
-	/** The lines' tops at the screen call, from the block's top. */
 	screen: number[];
-	/** The lines' tops at print before paging. */
 	print: number[];
-	/** A page end above print line CUT_LINE: that line and the ones below print GAP lower. */
 	pageEnd: boolean;
-	/** The page end above the block's first line: every line prints GAP lower, the block's box stays. */
 	pushed?: boolean;
-	/** A row read after print line 5 that lies above it (as a table's next cell does): rows out of text order. */
 	backRow?: boolean;
 }
 
-/** A paragraph, then the block, its text one node whose rows are `layout`'s lines. */
 function note(layout: Layout): { root: FEl; blocks: FEl[]; block: FEl } {
 	const root = new FEl("div", doc);
 	root.attrs.set("class", "markdown-preview-view markdown-rendered");
@@ -263,7 +245,6 @@ function note(layout: Layout): { root: FEl; blocks: FEl[]; block: FEl } {
 	return { root, blocks, block };
 }
 
-/** The screen call, then the print-media call, as Chromium makes them for one export. */
 function exportCalls(): void {
 	doc.printMedia = false;
 	doc.fire("beforeprint");
@@ -273,7 +254,6 @@ function exportCalls(): void {
 
 const strips = (block: FEl): FEl[] => block.children.filter((c) => c.attrs.get("class") === STRIP_CLS);
 
-/** Each strip in the block that draws a stroke: its paths and whether its top matches its viewBox. */
 function drawnStrips(block: FEl): Array<{ d: string[]; placed: boolean }> {
 	return strips(block)
 		.filter((s) => s.children.some((p) => p.tag === "path"))
@@ -288,7 +268,6 @@ function drawnStrips(block: FEl): Array<{ d: string[]; placed: boolean }> {
 
 const pathOf = (s: InkStroke, dy: number): string => inkSvgLayers([shiftedStroke(s, dy)], "#ffffff", { penPerStroke: true }).pen[0]!.d;
 
-/** Run the export over `layout` and return the block's drawn strips. */
 function exported(layout: Layout): Array<{ d: string[]; placed: boolean }> {
 	const { root, block } = note(layout);
 	attachEmbedInk(root as unknown as HTMLElement, "a.md", ink);
@@ -296,15 +275,12 @@ function exported(layout: Layout): Array<{ d: string[]; placed: boolean }> {
 	return drawnStrips(block);
 }
 
-/** The stroke above the page end where it stood, the one below GAP lower: two strips. */
 const cutAtPageEnd = (): Array<{ d: string[]; placed: boolean }> => [
 	{ d: [pathOf(ink[0]!, 0)], placed: true },
 	{ d: [pathOf(ink[1]!, GAP)], placed: true },
 ];
-/** No cut: one strip, both strokes where they stood. */
 const oneStrip = (): Array<{ d: string[]; placed: boolean }> => [{ d: [pathOf(ink[0]!, 0), pathOf(ink[1]!, 0)], placed: true }];
 
-/** A list: its first item the long one, then items whose gaps are not one line height. */
 const LIST_STEPS = [26, 25, 27, 24, 26, 25, 27, 24, 26, 25, 27, 24, 26, 25];
 const list = (firstItem: number): number[] => lineTops(firstItem + LIST_STEPS.length, [...Array<number>(firstItem - 1).fill(LINE), ...LIST_STEPS]);
 

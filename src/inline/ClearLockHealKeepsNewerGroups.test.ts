@@ -1,20 +1,7 @@
-/**
- * A note and its copy carry the same page id, and only the copy is duplicate-locked. The shared file holds strokes A, B
- * and D and one attached group, g0 (A and D). While the copy is locked the original attaches B as a new group, g1, and
- * saves it; the copy changes g0 to hold A alone. The original is deleted, and the delete's clear reads the shared file
- * again before saving the copy's own changes over it.
- *
- * Whichever read lands after the clear, the file's newer group stays: the group the original attached is in the copy and
- * in the file, beside the copy's version of the group it changed. The clear's own read lands; or the clear's read throws
- * and a later read heals it: the note opened again, the sync poll, or a third read after a second one threw. After a heal
- * the file is asked first, whatever the copy's list shows.
- *
- * Real InlineInkStore (the plugin's), real PageStore over FakeAdapter, the real delete handler on a plugin built without
- * its constructor.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
+import { copySaveHold } from "../persistence/PageIdentity";
 import { inlineInk } from "./InkOverlay";
 import type { InlineInkHost } from "./InlineInkStore";
 import { targetAt, type AttachmentData, type AttachmentRecord } from "./InkAttachments";
@@ -29,7 +16,6 @@ const C = "Original 1.md";
 const X = "shared-id";
 const FILE = `.handwriting/${X}.json`;
 
-/** A straight stroke, a point every 2 px. */
 function line(id: string, x0: number, y0: number, x1: number, y1: number): InkStroke {
 	const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / 2;
 	const points: InkStroke["points"] = [];
@@ -50,16 +36,9 @@ function group(id: string, strokeIds: string[]): AttachmentRecord {
 		layout: { width: 600, font: 16 }, probe: { id: strokeIds[0]!, x: 0, y: 100 },
 	};
 }
-/** Each group as "id:member,member", in order. */
 const groupNames = (list: readonly AttachmentData[]): string[] =>
 	list.map((a) => `${a.id}:${(a as AttachmentRecord).strokeIds.join(",")}`);
 
-/**
- * Two notes on one id, the shared file holding A, B, D and g0 (A, D) unless given. `throwNext` makes the next read of
- * the shared file throw in the adapter, as a busy disk or a sync client mid-write does, so the store answers that the
- * file is not readable yet. `holdNext` keeps the next read of it out until the release it returns. `sent` holds the
- * groups of every page handed to a save, in order; `notices` every notice.
- */
 function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentData[] } = {}) {
 	const fake = new FakeAdapter();
 	let throwing = false;
@@ -124,9 +103,7 @@ function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentData[] } = {}) {
 			sent.push(groupNames(page.attachments ?? []));
 			return store.saveNow(pageId, page);
 		},
-		// As the plugin's host answers: whether this page's own write landed.
 		sidecarLanded: (page) => store.hasLanded(page),
-		// The sync poll's adoption: a record held after a thrown read never reaches these, it is read again through the heal.
 		prepareExternalAdoption: async () => ({ kind: "unavailable" }) as never,
 		acceptExternalAdoption: () => undefined,
 		notify: (text: string) => {
@@ -140,7 +117,6 @@ function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentData[] } = {}) {
 	};
 	const onDisk = (): string[] => (filePage()?.strokes ?? []).map((s) => s.id);
 	const groupsOnDisk = (): string[] => groupNames(filePage()?.attachments ?? []);
-	/** The original is deleted: the plugin's delete handler, then the inline store's, as Obsidian calls them. */
 	const deleteOriginal = async (): Promise<void> => {
 		listed.delete(N);
 		const handled = plugin.onFileDeleted(files.get(N));
@@ -166,25 +142,42 @@ function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentData[] } = {}) {
 	const removeFile = (): void => {
 		fake.files.delete(FILE);
 	};
-	return { onDisk, groupsOnDisk, deleteOriginal, throwNext, holdNext, held, removeFile, sent, notices, drain };
+	return { plugin, fake, onDisk, groupsOnDisk, deleteOriginal, throwNext, holdNext, held, removeFile, sent, notices, drain };
 }
 
-/**
- * The copy locked alone, as a failed repair leaves it; both notes open on the shared page. The original attaches B as g1
- * and saves; the copy changes g0 to hold A alone.
- */
-async function bothChangeGroups(r: ReturnType<typeof rig>): Promise<void> {
+function acceptGroupBeforeLock(r: ReturnType<typeof rig>, groups: AttachmentData[]) {
+	const host = inlineInk.host!;
+	expect(inlineInk.isDuplicateLocked(C)).toBe(false);
+	expect(inlineInk.strokes(C).some(s => s.id === "A")).toBe(true);
+	const sent = r.sent.length, bytes = r.fake.files.get(FILE);
+	host.copySaveHold = (path, id, waiting) => copySaveHold(r.plugin, path, id, waiting);
+	inlineInk.setAttachments(C, groups, true);
+	expect(groupNames(inlineInk.attachments(C))).toEqual(groupNames(groups));
+	const rec = inlineInk.byPath.get(C)!;
+	const history = rec.historyIdentity, generation = rec.mutationGeneration;
+	const before = structuredClone({ ink: rec.strokes, groups: rec.attachments });
 	inlineInk.markDuplicateLocked(C, N);
+	delete host.copySaveHold;
+	expect(inlineInk.isDuplicateLocked(C)).toBe(true);
+	inlineInk.setAttachments(C, [], true);
+	expect({ ink: rec.strokes, groups: rec.attachments }).toEqual(before);
+	expect(rec.historyIdentity).toBe(history);
+	expect(rec.mutationGeneration).toBe(generation);
+	expect(r.sent).toHaveLength(sent);
+	expect(r.fake.files.get(FILE)).toBe(bytes);
+}
+
+async function bothChangeGroups(r: ReturnType<typeof rig>): Promise<void> {
+
 	await inlineInk.ensureLoaded(C);
 	await inlineInk.ensureLoaded(N);
-	expect(inlineInk.isDuplicateLocked(C), "precondition: the copy is locked").toBe(true);
+
 	inlineInk.setAttachments(N, [group("g0", ["A", "D"]), group("g1", ["B"])], true);
 	await r.drain();
 	expect(r.groupsOnDisk(), "precondition: the original's new group reached the file").toEqual(["g0:A,D", "g1:B"]);
-	inlineInk.setAttachments(C, [group("g0", ["A"])], true);
+	acceptGroupBeforeLock(r, [group("g0", ["A"])]);
 }
 
-/** The lock clears on the original's delete; then everything queued is flushed. */
 async function clear(r: ReturnType<typeof rig>): Promise<void> {
 	await r.deleteOriginal();
 	await r.drain();
@@ -265,7 +258,6 @@ describe("a group the original attached while the copy was locked stays after th
 	});
 });
 
-/** After the heal: the file first, whatever the copy shows, then the copy. */
 function healed(r: ReturnType<typeof rig>): void {
 	expect.soft(r.groupsOnDisk(), "the heal's save dropped the original's new group from the file, or the copy's g0").toEqual(["g0:A", "g1:B"]);
 	expect.soft(r.onDisk(), "the file lost a stroke").toEqual(["A", "B", "D"]);
@@ -302,17 +294,17 @@ describe("the read that heals a clear's thrown read merges the groups before any
 	it("a stroke of a group the file changed, erased by the original while the copy was locked, is not drawn again by the heal", async () => {
 		const E = line("E", 0, 300, 100, 300);
 		const r = rig({ strokes: [A(), B(), D(), E], groups: [group("g0", ["A", "D"]), group("g2", ["B", "E"])] });
-		inlineInk.markDuplicateLocked(C, N);
+
 		await inlineInk.ensureLoaded(C);
 		await inlineInk.ensureLoaded(N);
-		expect(inlineInk.isDuplicateLocked(C), "precondition: the copy is locked").toBe(true);
+
 		inlineInk.takeLive(N, ["E"]);
 		inlineInk.setAttachments(N, [group("g0", ["A", "D"]), group("g2", ["B"])], true);
 		inlineInk.save(N);
 		await r.drain();
 		expect(r.onDisk(), "precondition: the original erased E").toEqual(["A", "B", "D"]);
 		expect(r.groupsOnDisk(), "precondition: the original's g2 lost E").toEqual(["g0:A,D", "g2:B"]);
-		inlineInk.setAttachments(C, inlineInk.attachments(C).map((g) => (g.id === "g0" ? group("g0", ["A"]) : g)), true);
+		acceptGroupBeforeLock(r, inlineInk.attachments(C).map((g) => (g.id === "g0" ? group("g0", ["A"]) : g)));
 		r.throwNext();
 		await clear(r);
 		expect(inlineInk.isDamagedLocked(C), "precondition: the clear's read threw and holds the copy").toBe(true);
@@ -335,7 +327,16 @@ describe("the read that heals a clear's thrown read merges the groups before any
 		expect(inlineInk.isDamagedLocked(C), "precondition: the clear's read threw and holds the copy").toBe(true);
 		r.removeFile();
 		const told = r.notices.length;
+		const sent = r.sent.length;
 
+		await inlineInk.ensureLoaded(C);
+		await r.drain();
+		expect(inlineInk.isDamagedLocked(C)).toBe(true);
+		expect(r.sent).toHaveLength(sent);
+		expect(r.onDisk()).toEqual([]);
+		expect(groupNames(inlineInk.attachments(C))).toEqual(["g0:A"]);
+		expect(inlineInk.strokes(C).map(s => s.id)).toEqual(["A", "B", "D"]);
+		expect(r.notices.slice(told).filter(n => n.includes("is gone"))).toHaveLength(0);
 		await inlineInk.ensureLoaded(C);
 		await r.drain();
 
@@ -346,13 +347,105 @@ describe("the read that heals a clear's thrown read merges the groups before any
 	});
 });
 
-/**
- * A locked copy whose read threw when it opened holds no page and no group. The original adds g1 and saves; the copy sets
- * g0 to A alone. Whether the clear lands before the heal, while the heal reads, or after it, the file's groups stand at the
- * heal and the copy's g0 joins them: g0 as the copy left it and the original's g1, in the file and the copy, no stroke lost.
- */
-describe("a copy unreadable when it opened, healed around its clear, keeps the file's groups beside its own", () => {
-	/** The copy, locked, reads damaged at open; the original adds g1 and saves; the copy sets g0 to A alone. */
+
+describe("pending copy edits across a failed read and a second lock", () => {
+	for (const mode of ["own group", "known membership"] as const) {
+		it.each(["before", "during", "after"] as const)(mode + ": clear %s healing", async order => {
+			const r = rig();
+			const host = inlineInk.host!;
+			const load = host.loadSidecar.bind(host);
+			let release = () => {};
+			const wait = new Promise<void>(done => { release = done; });
+			let reading = false;
+			function failHeldRead() {
+				r.throwNext();
+				host.loadSidecar = async id => {
+					host.loadSidecar = load;
+					expect(id).toBe(X);
+					reading = true;
+					await wait;
+					return load(id);
+				};
+			}
+			const start = r.fake.files.get(FILE);
+			if (mode === "own group") {
+				failHeldRead();
+				const loading = inlineInk.ensureLoaded(C);
+				await vi.advanceTimersByTimeAsync(0);
+				expect(reading).toBe(true);
+				const e = line("E", 0, 300, 100, 300);
+				inlineInk.commit(C, e);
+				inlineInk.setAttachments(C, [group("gE", ["E"])], true);
+				expect(inlineInk.strokes(C)).toEqual([e]);
+				expect(groupNames(inlineInk.attachments(C))).toEqual(["gE:E"]);
+				inlineInk.markDuplicateLocked(C, N);
+				expect(inlineInk.isDuplicateLocked(C)).toBe(true);
+				const rec = inlineInk.byPath.get(C)!;
+				const history = rec.historyIdentity, generation = rec.mutationGeneration;
+				inlineInk.setAttachments(C, [group("g0", ["A"])], true);
+				expect(groupNames(inlineInk.attachments(C))).toEqual(["gE:E"]);
+				expect(rec.historyIdentity).toBe(history);
+				expect(rec.mutationGeneration).toBe(generation);
+				release();
+				await loading;
+				expect(inlineInk.isDamagedLocked(C)).toBe(true);
+				expect(r.sent).toHaveLength(0);
+				expect(r.fake.files.get(FILE)).toBe(start);
+				await inlineInk.ensureLoaded(N);
+				inlineInk.setAttachments(N, [group("g0", ["A", "D"]), group("g1", ["B"])], true);
+				await r.drain();
+			} else {
+				await bothChangeGroups(r);
+				const bytes = r.fake.files.get(FILE), sent = r.sent.length;
+				failHeldRead();
+				await r.deleteOriginal();
+				await vi.advanceTimersByTimeAsync(10);
+				expect(reading).toBe(true);
+				inlineInk.markDuplicateLocked(C, "Original 2.md");
+				release();
+				await r.drain();
+				expect(r.sent).toHaveLength(sent);
+				expect(r.fake.files.get(FILE)).toBe(bytes);
+			}
+			expect(r.groupsOnDisk()).toEqual(["g0:A,D", "g1:B"]);
+			expect(inlineInk.isDamagedLocked(C)).toBe(true);
+			expect(inlineInk.isDuplicateLocked(C)).toBe(true);
+			const from = r.sent.length;
+			const lift = async () => {
+				if (mode === "own group") await r.deleteOriginal();
+				else inlineInk.clearDuplicateLock(C);
+			};
+			if (order === "before") { await lift(); await r.drain(); }
+			const finish = order === "during" ? r.holdNext() : null;
+			const healing = inlineInk.ensureLoaded(C);
+			if (finish) {
+				await vi.advanceTimersByTimeAsync(0);
+				expect(r.held()).toBe(true);
+				await lift();
+				finish();
+			}
+			await healing;
+			await r.drain();
+			if (order === "after") {
+				expect(r.sent).toHaveLength(from);
+				await lift();
+				await r.drain();
+			}
+			expect(inlineInk.isDuplicateLocked(C)).toBe(false);
+			expect(inlineInk.isDamagedLocked(C)).toBe(false);
+			const expected = mode === "own group" ? ["g0:A,D", "g1:B", "gE:E"] : ["g0:A", "g1:B"];
+			const ink = mode === "own group" ? ["A", "B", "D", "E"] : ["A", "B", "D"];
+			expect(r.sent.length).toBeGreaterThan(from);
+			for (const sent of r.sent.slice(from)) expect(sent).toEqual(expected);
+			expect(r.groupsOnDisk()).toEqual(expected);
+			expect(r.onDisk()).toEqual(ink);
+			expect(groupNames(inlineInk.attachments(C))).toEqual(expected);
+			expect(inlineInk.strokes(C).map(s => s.id)).toEqual(ink);
+		});
+	}
+});
+
+describe("a copy unreadable when it opened refuses changes to an unseen group through healing", () => {
 	async function damagedCopyAndNewGroup(r: ReturnType<typeof rig>): Promise<void> {
 		inlineInk.markDuplicateLocked(C, N);
 		r.throwNext();
@@ -363,15 +456,27 @@ describe("a copy unreadable when it opened, healed around its clear, keeps the f
 		inlineInk.setAttachments(N, [group("g0", ["A", "D"]), group("g1", ["B"])], true);
 		await r.drain();
 		expect(r.groupsOnDisk(), "precondition: the original's new group reached the file").toEqual(["g0:A,D", "g1:B"]);
+		const rec = inlineInk.byPath.get(C)!;
+		expect(inlineInk.strokes(C)).toEqual([]);
+		expect(inlineInk.attachments(C)).toEqual([]);
+		const state = () => structuredClone({
+			strokes: rec.strokes, groups: rec.attachments, generation: rec.mutationGeneration,
+			edits: rec.attachOnlyEdits, local: rec.localStrokeIds, queued: r.plugin.store.latestUnlanded(X),
+			sent: r.sent, bytes: r.fake.files.get(FILE),
+		});
+		const history = rec.historyIdentity, before = state();
 		inlineInk.setAttachments(C, [group("g0", ["A"])], true);
+		expect(state()).toEqual(before);
+		expect(rec.historyIdentity).toBe(history);
 	}
 
 	function healedWithBoth(r: ReturnType<typeof rig>): void {
 		expect(inlineInk.isDuplicateLocked(C), "precondition: the clear lifted the lock").toBe(false);
 		expect(inlineInk.isDamagedLocked(C), "precondition: the heal healed").toBe(false);
-		expect.soft(r.groupsOnDisk(), "the file lost the original's new group, or the copy's g0").toEqual(["g0:A", "g1:B"]);
+		expect.soft(r.groupsOnDisk(), "the file must retain both saved groups").toEqual(["g0:A,D", "g1:B"]);
 		expect.soft(r.onDisk(), "the file lost a stroke").toEqual(["A", "B", "D"]);
-		expect.soft(groupNames(inlineInk.attachments(C)), "the copy lost the original's new group, or its own g0").toEqual(["g0:A", "g1:B"]);
+		expect.soft(groupNames(inlineInk.attachments(C)), "the copy must show both saved groups").toEqual(["g0:A,D", "g1:B"]);
+		expect(inlineInk.strokes(C).map(s => s.id)).toEqual(["A", "B", "D"]);
 	}
 
 	it("the clear lands while the heal reads the file", async () => {

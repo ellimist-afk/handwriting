@@ -1,13 +1,3 @@
-/**
- * The user-visible path, not InkClipboard in isolation: copy selected ink from
- * one real mounted ordinary-note overlay, paste into a second mounted overlay
- * whose note and scroll extent are empty, then let the queued paint settle.
- *
- * A successful count is not visibility. These assertions keep four facts
- * separate: the destination store gained the stroke, paste selected it, the
- * first paint expanded the blank note's scroll range, and the viewport moved
- * soon enough for that same paint to contain the stroke.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -89,18 +79,12 @@ describe("selection geometry", () => {
 			expectPasted(trace, 0);
 			expect(trace.destinationBefore).toBe(0);
 			expect(trace.loadedBeforePaste).toBe(phase === "loaded");
-			// Sideways room only where the ink reaches past the pane's right edge: the tall stroke stays inside the pane's
-			// width and extends only downward, so it gets none; the wide and spanning strokes reach x 1400.
 			if (size === "tall") expect(trace.afterPaint.scrollWidth).toBe(trace.afterPaint.clientWidth);
 			else expect(trace.afterPaint.scrollWidth).toBeGreaterThan(trace.afterPaint.clientWidth);
 			expect(trace.afterPaint.scrollHeight).toBeGreaterThan(trace.afterPaint.clientHeight);
 
-			// Control: the stored stroke is drawable. Once a user scrolls manually,
-			// that same viewport gains pixels without another paste.
 			expect(trace.afterManualScroll.visibleCommitted.alphaPixels).toBeGreaterThan(0);
 
-			// Actual visible intersection only: overscan pixels outside the
-			// scroller cannot make this green.
 			expect(trace.afterPaint.visibleCommitted.alphaPixels).toBeGreaterThan(0);
 		}
 	);
@@ -117,8 +101,6 @@ describe("selection geometry", () => {
 		const trace = await run("loaded", "l-shaped", "other-note");
 		expectPasted(trace, 0);
 		expect(trace.storedFirstPoint).toEqual({ x: 1200, y: 20 });
-		// The manual target is the real first point, not bbox.x/y. Seeing pixels
-		// there proves the pasted stroke is drawable and the crop is honest.
 		expect(trace.afterManualScroll.visibleCommitted.alphaPixels).toBeGreaterThan(0);
 		expect(trace.afterPaint.visibleCommitted.alphaPixels).toBeGreaterThan(0);
 	});

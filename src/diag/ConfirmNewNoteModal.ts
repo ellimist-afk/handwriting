@@ -1,7 +1,6 @@
 import { App, Modal } from "obsidian";
 import { tl } from "../i18n/tl";
 
-/** Asks before a new note is made: the title names it, and only Create runs the write. */
 export class ConfirmNewNoteModal extends Modal {
 	private created = false;
 

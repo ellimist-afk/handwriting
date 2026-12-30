@@ -1,15 +1,3 @@
-/**
- * The replay harness: a recorded pen trace, driven back through the REAL
- * router, so a stranger's Boox session becomes a regression test that runs
- * on this desk forever. The reference failure is Ink's issue #193 - a Wacom
- * regression its author cannot fix because the hardware is gone.
- *
- * Injection is at InlinePenRouter deliberately: every input bug actually
- * fought here lived in the router (cold-pen dead zone, palm parole, cancel
- * handling, the standing guard), and the trace already records the router's
- * own verdicts because it was built to debug exactly that layer.
- */
-
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
 import { setMouseInk } from "./MouseInk";
@@ -37,16 +25,9 @@ const FIXTURE_MAP: Record<string, unknown> = {
 	"synthetic-hover-only.json": hoverOnly,
 	"surface-pen-first-real.json": surfacePenFirstReal,
 };
-// Through JSON.parse(JSON.stringify()) so a test mutating a fixture cannot
-// leak into its neighbor - imports are shared module objects.
 const fixture = (name: string): TraceCapture =>
 	JSON.parse(JSON.stringify(FIXTURE_MAP[name])) as TraceCapture;
 
-// replayTrace() now flips DiagSwitch itself (test/replayTrace.ts, audit doc
-// §5j/J3), so the describes below that go through it no longer need the
-// switch set here. The capture-fidelity describe still calls
-// captureInlinePenTrace() directly, without a replay, so it keeps its own
-// scoped on/off beside the tests that need it.
 let uninstallWindow: () => void = () => {};
 beforeAll(() => {
 	uninstallWindow = installFakeWindow();
@@ -61,12 +42,7 @@ afterEach(() => {
 	markPenSeen();
 });
 
-// ---- capture fidelity -------------------------------------------------------
-
 describe("capture: the trace records what the ink consumed", () => {
-	// These call captureInlinePenTrace() directly, not through replayTrace(),
-	// so they still need the switch on themselves - trace rows are only
-	// pushed while diagnosticsEnabled() (InlinePenRouter's tr()).
 	beforeAll(() => setDiagnosticsEnabled(true));
 	afterAll(() => setDiagnosticsEnabled(false));
 
@@ -96,8 +72,6 @@ describe("capture: the trace records what the ink consumed", () => {
 			if (!handler) throw new Error(`router registered no handler for ${ev.type}`);
 			handler(ev);
 		};
-		// Rect moves between build (the constructor's read) and down: only a
-		// row that reads this.rect AFTER refreshRect() sees (12,8), not (0,0).
 		el.getBoundingClientRect = () => ({
 			left: 12,
 			top: 8,
@@ -119,18 +93,12 @@ describe("capture: the trace records what the ink consumed", () => {
 		);
 		expect(guardIdx).toBeGreaterThan(downIdx);
 		const row = cap.events[guardIdx]!;
-		// rect (12,8) post-refresh, scale 2, pan (3,4):
-		// sample = ((110 - 12 - 3) / 2, (220 - 8 - 4) / 2) = (47.5, 104).
 		expect(row.note).toBe(
 			"geo rect=(12.000,8.000) scale=2.000 pan=(3.000,4.000) offset=(50.000,100.000) tgt=1 sample=(47.500,104.000)"
 		);
 	});
 
 	it("keeps every coalesced sample, not just the dispatched event", () => {
-		// The RC4 comment in the router says it plainly: the coalesced array
-		// is NOT diagnostic, it IS the ink. A capture without it replays an
-		// iPad's 4-samples-per-move stream as single points - different
-		// geometry, silently.
 		const h = harness();
 		h.fire(penEvent("pointerdown", 100));
 		h.fire(
@@ -197,6 +165,7 @@ describe("capture: the trace records what the ink consumed", () => {
 		const h = harness();
 		h.fire(penEvent("pointerdown", 100));
 		h.fire(penEvent("pointerrawupdate", 110, { pressure: 0, buttons: 0 }));
+		h.fire(penEvent("pointermove", 110, { pressure: 0, buttons: 0 }));
 		const cap = captureInlinePenTrace({ note: "silent" });
 		const silent = cap.events.find((event) => event.note.includes("SILENT LIFT"));
 		expect(silent?.role).toBe("lifecycle");
@@ -205,17 +174,6 @@ describe("capture: the trace records what the ink consumed", () => {
 	});
 });
 
-// ---- suppressed native events -----------------------------------------------
-//
-// traceSuppressed() (the ownership guard's window-capture listener, armed for
-// the life of a claimed stroke) does its own de-dupe bookkeeping - at most one
-// "suppressed" trace line per native event TYPE per ownership window, tracked
-// in a Set the router clears at the next armOwnership(). That bookkeeping must
-// run strictly BEHIND the diagnostics gate: a type marked "already traced"
-// while recording was off has never actually appeared in any trace, so it
-// must still write its first line once recording turns on.
-
-/** A native event the ownership guard's window listener can suppress. */
 function nativeEvent(type: string): PointerEvent {
 	let prevented = false;
 	return {
@@ -235,12 +193,12 @@ describe("suppressed native events: de-dupe bookkeeping stays behind the gate", 
 	it("a type suppressed while OFF still gets its first trace line once ON", () => {
 		setDiagnosticsEnabled(false);
 		const h = harness();
-		h.fire(penEvent("pointerdown", 100)); // claims the stroke, arms ownership
+		h.fire(penEvent("pointerdown", 100));
 
-		h.fireWin(nativeEvent("click")); // suppressed, but recording is off
+		h.fireWin(nativeEvent("click"));
 
 		setDiagnosticsEnabled(true);
-		h.fireWin(nativeEvent("click")); // same type, now recording
+		h.fireWin(nativeEvent("click"));
 
 		const events = captureInlinePenTrace({}).events;
 		const suppressedLines = events.filter((e) => e.type === "suppressed");
@@ -270,8 +228,6 @@ describe("suppressed native events: de-dupe bookkeeping stays behind the gate", 
 
 		clearInlinePenTrace();
 
-		// A fresh router: a fresh de-dupe set, so this is a clean single count
-		// rather than a dedupe artifact of the router used above.
 		const h2 = harness();
 		h2.fire(penEvent("pointerdown", 200));
 		h2.fireWin(nativeEvent("click"));
@@ -281,26 +237,14 @@ describe("suppressed native events: de-dupe bookkeeping stays behind the gate", 
 	});
 
 	it("a new recording starts with the SAME router's de-dupe set empty", () => {
-		// The test above says it out loud - "a fresh router: a fresh de-dupe
-		// set" - and that was the only reason it could count at all. A bug
-		// report is recorded from a pane that has been open all along, so the
-		// router is the one that was already there: `clearInlinePenTrace()`
-		// reset the buffer and the counter and left every live router's
-		// `suppressedTraced` holding whatever the PREVIOUS recording had
-		// already de-duped. The first click of the new recording - the strip
-		// tap this trace exists to explain - then wrote nothing, and nothing
-		// on the timeline said a line had been withheld.
 		setDiagnosticsEnabled(true);
 		const h = harness();
-		h.fire(penEvent("pointerdown", 100)); // claims the stroke, arms ownership
+		h.fire(penEvent("pointerdown", 100));
 		h.fireWin(nativeEvent("click"));
 		expect(
 			captureInlinePenTrace({}).events.filter((e) => e.type === "suppressed")
 		).toHaveLength(1);
 
-		// The recording the user actually keeps, started without the pen ever
-		// lifting: the ownership window is the same one, so nothing calls
-		// `armOwnership()` to clear the set on the way in.
 		clearInlinePenTrace();
 		h.fireWin(nativeEvent("click"));
 
@@ -310,11 +254,6 @@ describe("suppressed native events: de-dupe bookkeeping stays behind the gate", 
 	});
 });
 
-// ---- replay invariants ------------------------------------------------------
-
-// surface-pen-first-real.json is the one real device capture in the repo
-// (a Surface pen, Obsidian 1.12.7 / Chromium) - the other three are
-// synthetic. It gets the same invariants below, plus its own explicit case.
 const FIXTURES = [
 	"synthetic-chromium-stream.json",
 	"synthetic-webkit-stream.json",
@@ -349,18 +288,11 @@ describe("replay invariants, every fixture", () => {
 	});
 });
 
-// ---- goldens ---------------------------------------------------------------
-
 describe("goldens: counts and rounded bboxes, never full point arrays", () => {
-	// Full point snapshots churn on every legitimate retune (the prediction
-	// horizon halved in 1.3.9 and would have broken all of them). Counts and
-	// a rounded bbox catch "the letters came out wrong" without that.
 	it("chromium stream", () => {
 		const r = replayTrace(fixture("synthetic-chromium-stream.json"));
 		expect(r.strokes.length).toBe(1);
 		expect(r.strokes[0]!.points.length).toBe(6);
-		// Painted extent, not point extent: computeBBox pads by the stroke
-		// width, so the corner sits half a nib above-left of the first point.
 		const b = r.strokes[0]!.bbox;
 		expect([Math.round(b.x), Math.round(b.y)]).toEqual([97, 97]);
 	});
@@ -372,10 +304,6 @@ describe("goldens: counts and rounded bboxes, never full point arrays", () => {
 	});
 
 	it("surface pen, real device capture: one claimed stroke, densely sampled", () => {
-		// 370 events, one pointerdown/up pair, 185 pointerrawupdate rows - the
-		// point count depends on prediction and coalescing tuning that legitimately
-		// drifts, so this asserts "densely sampled" (> 100) rather than an exact
-		// count. Audit doc §5j/J3.
 		const r = replayTrace(fixture("surface-pen-first-real.json"));
 		expect(r.counts.claimed).toBe(1);
 		expect(r.strokes.length).toBe(1);

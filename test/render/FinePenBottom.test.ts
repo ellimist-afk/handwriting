@@ -1,4 +1,3 @@
-// A pen stroke at the slider's bottom paints one width wet and settled at 800% zoom, device scale 2.
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { chromium, type Browser } from "playwright";

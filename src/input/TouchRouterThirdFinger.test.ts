@@ -34,11 +34,11 @@ describe("PointerRouter: third finger, then one of the pinch pair lifts", () => 
 		const h = rig();
 		h.fire("pointerdown", 1, 100);
 		h.fire("pointerdown", 2, 200);
-		h.fire("pointerdown", 3, 600);      // third finger lands at x=600
-		h.fire("pointermove", 3, 650);      // ...and slides to x=700 while the pair pinches
+		h.fire("pointerdown", 3, 600);
+		h.fire("pointermove", 3, 650);
 		h.fire("pointermove", 3, 700);
-		h.fire("pointerup", 1, 100);        // finger 1 lifts: pair is now (2 @200, 3 @700)
-		h.fire("pointermove", 3, 702);      // third finger moves 2px
+		h.fire("pointerup", 1, 100);
+		h.fire("pointermove", 3, 702);
 		const last = h.pinches.at(-1)!;
 		expect(last.nextDist / last.prevDist).toBeCloseTo(502 / 500, 2);
 	});

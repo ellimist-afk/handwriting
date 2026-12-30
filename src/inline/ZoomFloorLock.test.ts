@@ -1,15 +1,3 @@
-/**
- * Below the 10% floor, zoom-out is locked (Alan 2026-09-14).
- *
- * Fit may commit under MIN_PINCH_SCALE to show all ink. From there a pinch or
- * the buttons may only zoom in, and may not zoom back out either, until a
- * committed scale is at 10% again. Fit itself is always allowed.
- *
- * Drives the real `pinch`, `zoomNoteBy` and `commitCameraScale` guard on a
- * prototype rig; only the DOM, frame clock and layout sinks are stubbed. The
- * Fit commit is the call `fitHandwriting` makes: `commitCameraScale(zoom,
- * scroll, undefined, false, true)`.
- */
 import { describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -41,12 +29,6 @@ function makeRig(start = 1) {
 		clientWidth: 640, clientHeight: 480,
 		ownerDocument: { defaultView: win },
 		getBoundingClientRect: () => ({ left: 0, top: 0 }),
-		// The host's `style` is a CSSStyleDeclaration, and production reads it as one: the resting
-		// column margin is read back before it is written so an unchanged value writes nothing
-		// (InkOverlay.ts, `restColumnAgainstCurrentGrant`). This stub carried `removeProperty`
-		// alone, so that read threw. The two it was missing are stubbed per the DOM API and over
-		// the SAME `hostStyles` record `removeProperty` already uses, so the three agree with each
-		// other: what `setProperty` writes, `getPropertyValue` reads back.
 		style: {
 			getPropertyValue(name: string): string { return hostStyles[name] ?? ""; },
 			setProperty(name: string, value: string): void { hostStyles[name] = value; },
@@ -60,11 +42,6 @@ function makeRig(start = 1) {
 	overlay.view = { dom: host, scrollDOM: scroller, contentDOM: { getBoundingClientRect: () => ({ left: 0, top: 0 }), children: [] as unknown[] }, posAtCoords: () => null, requestMeasure: vi.fn(), measure: vi.fn() };
 	overlay.container = { setCssStyles: vi.fn() };
 	overlay.frame = { locked: false };
-	// THIS RIG'S SUBJECT IS ZOOM MECHANICS, so its note is a CANVAS note. With the canvas off a
-	// two-finger gesture is not a zoom at all (`pinch` returns on its first line), and a fixture left in
-	// that mode would run none of the code these arms are about while still reporting a result - measured,
-	// the mode gate alone turned several of them green by doing nothing. `canvasMode` is a class field and
-	// `Object.create` runs no field initializers, so it is set here rather than assumed.
 	overlay.canvasMode = true;
 	overlay.cssScale = start; overlay.fontZoom = 1; overlay.scale = start;
 	overlay.pinchScaleNow = start;
@@ -106,11 +83,6 @@ function makeRig(start = 1) {
 		entry[1](0);
 	};
 	const pinch = (phase: Phase, ratio: number): void => methods.pinch.call(overlay, phase, ratio, centroid);
-	/**
-	 * One gesture through the listed scales, then lift. Each move paints the
-	 * frame it requested; a move clamped to the scale already on screen
-	 * requests none.
-	 */
 	const gesture = (...targets: number[]): number => {
 		const from = scale();
 		pinch("start", 1);
@@ -120,7 +92,6 @@ function makeRig(start = 1) {
 		expect(frames.size, "a frame survived the lift").toBe(0);
 		return scale();
 	};
-	/** As `gesture`, but the fingers lift before the last move's frame paints. */
 	const gestureLiftPending = (...targets: number[]): number => {
 		const from = scale();
 		pinch("start", 1);
@@ -139,7 +110,6 @@ function makeRig(start = 1) {
 	const commit = (next: number): boolean => methods.commitCameraScale.call(overlay, next, { left: 0, top: 0 });
 	const recommit = (): boolean => methods.commitCameraScale.call(overlay, scale(), undefined, undefined, true);
 	const button = (factor: number): boolean => methods.zoomNoteBy.call(overlay, factor);
-	/** A live preview frame, left hanging mid-gesture (no "end") - the applyPinchScale preview branch only, not the settle commit a lift triggers. */
 	const previewTo = (target: number): number => {
 		const from = scale();
 		pinch("start", 1);
@@ -195,9 +165,6 @@ describe("zoom-out is locked below the 10% floor", () => {
 	});
 
 	it("(a) a lift before the ease-back's frame lands the painted frame: 7% -> 9% painted -> 8% unpainted settles 9%", () => {
-		// The painted preview wrote 9% as the live scale and the 8% move was never
-		// drawn, so the lift lands 9%. The floor is judged against the gesture's 7%
-		// start, and 9% is above it.
 		const rig = makeRig();
 		rig.fit(0.05);
 		rig.gesture(0.07);
@@ -259,24 +226,6 @@ describe("zoom-out is locked below the 10% floor", () => {
 	});
 });
 
-/**
- * MAXZOOM-6: MAX_PINCH_SCALE moved from 4 to 6, but the note's zoom-in
- * ceiling is written at three call sites and only one of them is the named
- * constant read directly. Each cell below is red against the old bare `4`
- * literal it replaces and green against MAX_PINCH_SCALE:
- *
- *   `applyPinchScale`'s preview branch (InkOverlay.ts, live pinch, no commit)
- *   `commitCameraScale`'s own refusal (InkOverlay.ts, the settle/commit gate)
- *   `zoomNoteBy`'s clamp (InkOverlay.ts, the +/- buttons and commands)
- *
- * None of these can be caught by `PinchScale.test.ts`'s
- * `pinchScale(1, 100) === MAX_PINCH_SCALE` assertion: that pin already reads
- * the constant symbolically, so it stays green whether the constant is 4 or
- * 6. Nothing there drives an actual preview frame, a real commit, or a
- * button click past the old ceiling - which is exactly what let two bare `4`
- * literals sit unnoticed the first time this same ceiling moved (a review finding
- * on 772960c7).
- */
 describe("the pinch-in ceiling reaches MAX_PINCH_SCALE, not the old 400%", () => {
 	it("a commit driven to the ceiling succeeds and reads that scale", () => {
 		const rig = makeRig();
@@ -310,7 +259,6 @@ describe("the pinch-in ceiling reaches MAX_PINCH_SCALE, not the old 400%", () =>
 		expect(rig.scale(), "the old ceiling: a literal 4 here would already be capped").toBe(4);
 		expect(rig.button(2)).toBe(true);
 		expect(rig.scale(), "zoomNoteBy's own Math.min must read MAX_PINCH_SCALE, not 4").toBe(MAX_PINCH_SCALE);
-		// Once at the ceiling, another zoom-in is a no-op rather than a jump past it.
 		expect(rig.button(2)).toBe(true);
 		expect(rig.scale()).toBe(MAX_PINCH_SCALE);
 	});

@@ -1,27 +1,3 @@
-/**
- * AUDIT PROBE R5-L-hosts-2 (1.4.21, tag 1a05f62c). Read-only probe, not a fix.
- *
- * Claim: the editor of an Obsidian Canvas TEXT card is a markdown editor whose
- * `editorInfoField` is its owner K7, and K7 has no file (Obsidian 1.13.7
- * app.js @3304946: `e.call(this,t.app,t.contentEl,null)`, then
- * `editable=!0,useIframe=!0`; i1 stores `o.file=i` = null @2581199; the edit
- * mode t1 builds the HJ editor whose local extensions include
- * `MJ.init(() => e.owner)` @2540838, MJ being `editorInfoField` @255414; t1
- * detaches HJ's `.markdown-source-view` editorEl, adds `mod-inside-iframe` and
- * reparents it into the iframe body @2577470/@2578962). The note overlay
- * mounts on that editor anyway, builds its pen router with a pen gate that
- * never looks at the file, so the pen is claimed; the stroke is drawn wet and
- * then discarded at lift because `filePath()` is null.
- *
- * The Obsidian half (the card editor's DOM and owner) is modelled from the
- * app.js offsets above. The plugin half is REAL production code: the mount
- * gate, the constructor's mount() up to the router and its real `penOff`
- * closure, `filePath()`, `penDown`, `penRaw`, `penUp`.
- *
- * Assertions state the CORRECT behaviour: an editor whose owner has no file
- * must not claim the pen (router not built, or penOff() true), and a stroke
- * the overlay has drawn wet must not vanish unsaved at lift.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { editorInfoField } from "obsidian";
@@ -35,7 +11,6 @@ const g = globalThis as unknown as Record<string, unknown>;
 g.ResizeObserver ??= NoopObserver;
 g.MutationObserver ??= NoopObserver;
 
-/** What the real mount() handed the router: the editor and the callbacks, incl. the real penOff closure. */
 const captured = vi.hoisted(() => ({
 	scrollEl: null as unknown,
 	built: 0,
@@ -71,7 +46,6 @@ const LINE_PX = 20;
 
 const noop = (): void => undefined;
 
-/** K7, the Canvas text card's embed: `file` is null (constructed with null). */
 const cardOwner = { file: null, editor: {}, editable: true, useIframe: true };
 
 function cardState(): { doc: EditorState["doc"]; field(f: unknown, req?: boolean): unknown } {
@@ -82,12 +56,10 @@ function cardState(): { doc: EditorState["doc"]; field(f: unknown, req?: boolean
 	};
 }
 
-/** A small element tree with a REAL ancestor walk, so the gate decides for itself. */
 class Node {
 	readonly classes: Set<string>;
 	readonly children: Node[] = [];
 	readonly style = { removeProperty: noop };
-	/** A visible card's box: what a real layout measures once the card editor shows. */
 	offsetWidth = 400;
 	offsetHeight = 2 * LINE_PX;
 	clientWidth = 400;
@@ -141,7 +113,6 @@ class Node {
 	addEventListener = noop;
 	removeEventListener = noop;
 	getContext(): unknown {
-		// A 2D context that accepts every paint call (no pixels in Node).
 		return new Proxy({} as Record<string, unknown>, {
 			get: (t, k: string) => (k in t ? t[k] : () => undefined),
 			set: (t, k: string, v) => {
@@ -174,11 +145,6 @@ function win(): Record<string, unknown> {
 	};
 }
 
-/**
- * The Canvas text card editor in 1.13.7 after t1.reparent: the iframe's body
- * holds HJ's editorEl (`markdown-source-view cm-s-obsidian mod-cm6
- * mod-inside-iframe`), whose child is the CodeMirror view.
- */
 function cardEditor(attached: boolean): { dom: Node; scroller: Node; doc: Record<string, unknown> } {
 	const doc: Record<string, unknown> = { defaultView: win() };
 	const body = new Node(doc, "");
@@ -193,7 +159,6 @@ function cardEditor(attached: boolean): { dom: Node; scroller: Node; doc: Record
 	return { dom, scroller, doc };
 }
 
-/** Control: a table-cell editor (UJ removed its own markdown-source-view class). */
 function tableCellEditor(): Node {
 	const doc: Record<string, unknown> = { defaultView: win() };
 	const source = new Node(doc, "markdown-source-view mod-cm6");
@@ -228,7 +193,6 @@ function contact(x: number, y: number): PointerEvent {
 	} as unknown as PointerEvent;
 }
 
-/** A proxy that answers every paint call with a no-op and logs the call name. */
 function paintStub(log: string[], answers: Record<string, unknown> = {}): Record<string, unknown> {
 	const store: Record<string, unknown> = { ...answers };
 	return new Proxy(store, {
@@ -254,12 +218,6 @@ function paintStub(log: string[], answers: Record<string, unknown> = {}): Record
 	});
 }
 
-/**
- * EraserColdPage/R5-L-hosts-1 rig: a REAL constructed overlay (class fields
- * run) with zero origins, constructed with the field absent (mount() takes its
- * inert exit), then handed the card editor's state so `filePath()` is the real
- * method reading K7 through editorInfoField.
- */
 function cardOverlay(): { overlay: Record<string, unknown>; view: Record<string, unknown> } {
 	const view: Record<string, unknown> = {
 		dom: {
@@ -328,15 +286,10 @@ describe("R5-L-hosts-2: a Canvas text card editor (owner with no file) takes the
 			const { dom, scroller } = cardEditor(attached);
 			const view = { state: cardState(), dom, scrollDOM: scroller, contentDOM: scroller, scaleX: 1, scaleY: 1, documentTop: 0 };
 
-			// Preconditions: the field is DEFINED (the owner K7), its file is null,
-			// pen ink is at its default (on).
 			expect(view.state.field(editorInfoField)).toBe(cardOwner);
 			expect(proto.filePath.call({ view }), "precondition: real filePath() is null for the card").toBeNull();
 			expect(penInkEnabled(), "precondition: pen ink default on").toBe(true);
 
-			// Tracked cell for audit #13 (1.4.22 lane R): the fix is the mount
-			// gate, so the real mount() must build no router on a file-less card.
-			// R5-L-hosts-1 carries the positive control (a note editor mounts).
 			new InkOverlayPlugin(view as never);
 			expect(
 				captured.built,

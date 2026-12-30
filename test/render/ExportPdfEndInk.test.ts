@@ -1,17 +1,3 @@
-/**
- * AN EXPORT TO PDF: INK DRAWN UNDER A NOTE'S LAST BLOCK PRINTS WHOLE (row 19, R19-1).
- *
- * Desktop flow (mount, beforeprint, print media, two frames, page.pdf Letter portrait at the 0.16 in margin, scale 1),
- * Obsidian 1.15.1's app.css from the asar, the plugin's styles.css, font 12 px, column 670. The note: a title and one
- * paragraph of 108 lines broken over pages, three level strokes on the three blank lines at
- * the file's end. Arms: U (app.css), U0 (the container's bottom padding 0), UM (the Minimal 9.0.2 theme), PAD (120 px);
- * the folded arms P, P0, PM (one text line under the ink); controls CZ, CZM (a one-page note); NI (ink inside the text).
- * UZ, PZ, U0Z, P0Z: U, P, U0, P0 at column 800 (a print zoom under 1); UX: U with beforeprint fired twice.
- * NI0: NI's note with no ink. UMA, PMA: UM, PM in the app's order, the print call inside the PDF print.
- * CV: CZ as a canvas note with its ink 100 px left of the text, so it prints as one page.
- * UPH: U through the phone or tablet export, on its own page: no print event, the div's zoom, the page string printed.
- * Env: HW_OBSIDIAN_ASAR (required; every cell skips without it), HW_R19_OUT (keeps the PDFs).
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -69,7 +55,6 @@ function stroke(id, pts, o) {
 const line = (id, x0, y0, x1, y1, o = {}) => stroke(id, Array.from({ length: 9 }, (_, j) => [x0 + (x1 - x0) * j / 8, y0 + (y1 - y0) * j / 8]), o);
 
 let cur = null;
-// The phone or tablet export (printToPdfMobile): no print event; the div's zoom, two frames for the app's 200 ms, the page string.
 async function phoneExport(div, root, strokes, scale) {
 	div.style.zoom = String(scale);
 	await frame(); await frame();
@@ -117,7 +102,6 @@ window.r19Desk = async (o) => {
 	if (o.padBottom) root.style.paddingBottom = o.padBottom;
 	await frame();
 	let screenH = 0;
-	// Level strokes, 36 px long, 56 px apart, each on its line's middle; a line's top as the editor lays it out from the ink block's foot.
 	const p0 = root.querySelector("p").getBoundingClientRect();
 	const a = sections[o.inkBlock].getBoundingClientRect();
 	const lh = parseFloat(getComputedStyle(sections[o.inkBlock].querySelector("p")).lineHeight);
@@ -137,7 +121,6 @@ window.r19Desk = async (o) => {
 	if (o.phone) return phoneExport(div, root, strokes.length, o.settings.downscalePercent / 100);
 	window.dispatchEvent(new Event("beforeprint"));
 	await frame(); await frame();
-	// An export started again before the print: a second screen call.
 	if (o.twice) {
 		window.dispatchEvent(new Event("beforeprint"));
 		await frame(); await frame();
@@ -155,7 +138,6 @@ window.r19PrintRead = () => {
 window.r19End = async () => {
 	window.dispatchEvent(new Event("afterprint"));
 	await frame();
-	// The screen after the export: the container's height before beforeprint, and no end block left.
 	const back = { screenH: cur.screenH, rootH: cur.root.offsetHeight, ends: cur.root.querySelectorAll(".handwriting-embed-ink-end").length };
 	teardownEmbedInk();
 	document.body.replaceChildren();
@@ -222,14 +204,12 @@ window.readInk = async (url) => {
 window.ready = true;
 `;
 
-// The rig vault's paper: Letter portrait, margin code "2" (0.16 in); the viewport is the paper's content box.
 const SETTINGS = { includeName: true, pageSize: "Letter", landscape: false, margin: "2", downscalePercent: 100 };
 const pdfOptions = { format: "Letter", landscape: false, margin: { top: "0.16in", right: "0.16in", bottom: "0.16in", left: "0.16in" }, printBackground: true, scale: 1 };
 
 interface Ink { page: number; x0: number; y0: number; x1: number; y1: number; w: number; h: number; cx: number; count: number }
 interface PdfRead { pages: number; inks: Ink[]; texts: number[] }
 
-/** Each named arm's pages that hold neither text nor ink. */
 function emptyPages(names: string[]): Array<[string, number[]]> {
 	return names.map(n => {
 		const r = results.get(n)!.r;
@@ -239,7 +219,6 @@ function emptyPages(names: string[]): Array<[string, number[]]> {
 type W = Window & { r19Desk(o: unknown): Promise<any>; r19Frames(): Promise<void>; r19PrintRead(): any; r19End(): Promise<any>; readInk(u: string): Promise<PdfRead> };
 
 const IG = [...Array.from({ length: 107 }, (_, k) => `Above line ${String(k + 1).padStart(2, "0")} of ig108.`), "Paragraph above."];
-/** `inPdf`: no print-media call before the PDF; the print call runs inside the PDF print, in the app's order. */
 interface Arm { name: string; title: string; source: string[]; sections: Array<{ start: number; end: number }>; inkBlock: number; inkLines: number[]; padBottom?: string; theme?: boolean; column?: number; twice?: boolean; canvas?: boolean; dx?: number; inPdf?: boolean }
 const U: Arm = { name: "U", title: "ig108", source: [...IG, "", "", ""], sections: [{ start: 0, end: 107 }], inkBlock: 0, inkLines: [109, 110, 111] };
 const P: Arm = { name: "P", title: "ig108", source: [...IG, "", "", "", "Below the ink."], sections: [{ start: 0, end: 107 }, { start: 111, end: 111 }], inkBlock: 0, inkLines: [109, 110, 111] };
@@ -260,7 +239,6 @@ const ARMS: Arm[] = [
 	{ ...U, name: "UX", twice: true },
 	{ ...CZ, name: "CV", canvas: true, dx: -100 },
 ];
-// Outside ARMS: NI's note with no ink; UM and PM printed in the app's order.
 const MORE: Arm[] = [
 	{ ...U, name: "NI0", inkLines: [] },
 	{ ...U, name: "UMA", theme: true, inPdf: true },
@@ -276,14 +254,12 @@ const errors: string[] = [];
 const results = new Map<string, { mounted: any; during: any; r: PdfRead; after: any }>();
 let appCss = "", stylesCss = "", pageJs = "";
 
-/** A page with app.css, the plugin's styles, the theme (off) and the page script; its errors kept under `name`. */
 async function openPage(name: string): Promise<Page> {
 	const p = await browser.newPage({ viewport: { width: 785, height: 1025 } });
 	p.on("pageerror", e => errors.push(`${name}: ${e.message}`));
 	await p.setContent("<!doctype html><html><head></head><body></body></html>");
 	await p.addStyleTag({ content: appCss });
 	await p.addStyleTag({ content: stylesCss });
-	// The theme after the plugin's styles, as Obsidian orders a theme; off until an arm asks for it.
 	const tag = await p.addStyleTag({ content: MINIMAL_CSS });
 	await tag.evaluate((el) => { const s = el as HTMLStyleElement; s.id = "r19-theme"; s.media = "not all"; });
 	await p.addScriptTag({ content: pageJs });
@@ -322,7 +298,6 @@ afterAll(async () => { await browser?.close(); });
 
 const armArgs = (a: Arm, phone = false) => ({ path: `${a.title}.md`, title: a.title, source: a.source, sections: a.sections, inkBlock: a.inkBlock, inkLines: a.inkLines, padBottom: a.padBottom, theme: !!a.theme, column: a.column ?? 670, twice: !!a.twice, canvas: !!a.canvas, dx: a.dx ?? 0, phone, fontPx: 12, settings: SETTINGS });
 
-/** A printed PDF's ink, read on the reader page. */
 async function readPdf(name: string, pdf: Bytes): Promise<PdfRead> {
 	const path = `/pdf/${++seq}.pdf`;
 	pdfs.set(path, pdf);
@@ -332,7 +307,6 @@ async function readPdf(name: string, pdf: Bytes): Promise<PdfRead> {
 	return r;
 }
 
-/** The phone or tablet export on a fresh page (its triggers arm at a window's first attach); its string printed with scripts off. */
 async function runPhone(a: Arm) {
 	const p = await openPage("phone");
 	try {
@@ -350,7 +324,6 @@ async function runPhone(a: Arm) {
 	}
 }
 
-/** One export on the shared page; an `inPdf` arm on a fresh page with no media set, so the PDF print sets print media. */
 async function runArm(a: Arm) {
 	const p = a.inPdf ? await openPage(a.name) : page;
 	try {
@@ -394,7 +367,6 @@ for (const a of MORE) {
 	}, T);
 }
 
-/** Each stroke matched to its control's printed blob by x: the blobs there, the one blob's page and top, and whether its size is the control's within 1. */
 function rows(name: string, control: string) {
 	const ref = [...results.get(control)!.r.inks].sort((p, q) => p.cx - q.cx);
 	const inks = results.get(name)!.r.inks;
@@ -405,7 +377,6 @@ function rows(name: string, control: string) {
 	});
 }
 
-/** Three whole strokes in `name`, no strays, each on the page of the folded arm's stroke and within 2 css of its top. */
 function holdsAsFolded(name: string, folded: string, control: string) {
 	const got = rows(name, control), want = rows(folded, control);
 	const strays = results.get(name)!.r.inks.length - got.filter(g => g.blobs === 1).length;
@@ -415,7 +386,6 @@ function holdsAsFolded(name: string, folded: string, control: string) {
 		.toEqual({ read: want.map((w, k) => ({ stroke: k, blobs: 1, size: true, page: w.page, near: true })), strays: 0 });
 }
 
-/** Three whole strokes in `name`, no strays, in line order down the pages; premise: a page end falls inside the ink under the last block. */
 function wholeInOrder(name: string, control: string) {
 	const got = rows(name, control);
 	const strays = results.get(name)!.r.inks.length - got.filter(g => g.blobs === 1).length;
@@ -426,14 +396,12 @@ function wholeInOrder(name: string, control: string) {
 		.toEqual({ got: got.map((_, k) => ({ stroke: k, blobs: 1, size: true })), strays: 0, order: true });
 }
 
-/** Three whole strokes and no strays. */
 function whole(name: string, control: string) {
 	const got = rows(name, control);
 	expect({ got: got.map(g => ({ stroke: g.stroke, blobs: g.blobs, size: g.size })), inks: results.get(name)!.r.inks.length }, `${name} whole: ${JSON.stringify(got)}`)
 		.toEqual({ got: got.map((_, k) => ({ stroke: k, blobs: 1, size: true })), inks: 3 });
 }
 
-// Printed in the app's order: the print call inside the PDF print.
 itA("R19-1: under the Minimal theme, ink under the last block prints whole, where the folded arm prints it", () => {
 	expect(rows("CZM", "CZM").length, "premise: the Minimal control prints three blobs").toBe(3);
 	holdsAsFolded("UMA", "PMA", "CZM");
@@ -456,7 +424,6 @@ itA("ink inside the text prints whole", () => {
 	whole("NI", "CZ");
 }, T);
 
-// Page counts from the fix that starts a paragraph with ink on page 1: each is the base's or one fewer, never more.
 itA("a note with no ink under its last block prints the page count it printed at the base, or one fewer, and no page with neither text nor ink", () => {
 	const names = ["P", "P0", "PM", "CZ", "CZM"];
 	const pages = Object.fromEntries([...names, "NI"].map(n => [n, results.get(n)!.r.pages]));
@@ -477,7 +444,6 @@ itA("ink under the last block prints on as many pages as the base printed, or on
 	expect(emptyPages(names), "a page with neither text nor ink").toEqual(names.map(n => [n, []]));
 }, T);
 
-// The padded arm is the reference here: at this base the folded twins print their ink lower under a zoom (PZ 13 css under UZ).
 itA("under a print zoom under 1, ink under the last block with no bottom padding prints whole, where the padded arm prints it", () => {
 	for (const name of ["UZ", "PZ", "P0Z"]) whole(name, name);
 	holdsAsFolded("U0Z", "UZ", "UZ");
@@ -489,7 +455,6 @@ itA("an export started twice before the print, a page end inside the ink under t
 	expect(Object.values(ends).every(n => n <= 1), `at most one end block during the print: ${JSON.stringify(ends)}`).toBe(true);
 }, T);
 
-// Each container's height during the print as read at the base, which has no end block.
 const BASE_PRINT_H = { U: 2066, P: 2135, CZ: 208, PAD: 2151, U0: 2066, P0: 2087, CZM: 213, UM: 2047, PM: 2104, NI: 2063, UZ: 2066, PZ: 2135, U0Z: 2066, P0Z: 2087, UX: 2066, CV: 208 };
 
 itA("during the print the end block adds no height: each container is as tall as at the base", () => {

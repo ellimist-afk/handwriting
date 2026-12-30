@@ -1,9 +1,3 @@
-/**
- * The lines-above hash on a line anchor (`above`, Stroke.ts) in the file: an older file without it reads, and its anchors
- * are honoured as that build honoured them until the editor's quiet pass gives them the hash, with no change to where the
- * ink shows; a file with it round-trips byte for byte; a record an older build wrote with the keys it knows drops it, and
- * the anchor then reads as that build read it.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, aboveOf, lineKey, newAboveRun, type LineLayout } from "./LineAnchor";
@@ -14,12 +8,10 @@ const PATH = "above.md";
 const ROW = 40;
 const doc = Text.of(Array.from({ length: 12 }, (_, i) => `line ${i + 1} words`));
 
-/** Line 1 `first` px tall, every other line ROW. */
 function layoutOf(d: Text, first: number): LineLayout {
 	return { lines: d.lines, lineText: (n) => d.line(n).text, lineTop: (n) => (n === 1 ? 0 : first + (n - 2) * ROW), pxPerWorld: 1 };
 }
 
-/** A surface on `d`, measured; line 1 `first` px tall, so an honoured anchor taken at ROW shows `first - ROW` lower. */
 function surface(d: Text, first = ROW): LineAnchors {
 	const layout = layoutOf(d, first);
 	const a = new LineAnchors(() => layout);
@@ -34,7 +26,6 @@ function strokeAt(id: string, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** A page holding one stroke anchored on line 6 by a surface, as the file holds it. */
 function writtenPage(): string {
 	const s = strokeAt("s", ROW * 5 + 3);
 	const a = surface(doc);
@@ -47,7 +38,6 @@ function writtenPage(): string {
 
 const read = (text: string): InkStroke => parsePage(text, "above").data.strokes[0]!;
 
-/** The same file with each line anchor's record cut to the keys an older build writes. */
 function knownKeysOnly(text: string): string {
 	const o = JSON.parse(text) as { strokes: { lineAnchor?: Record<string, unknown> }[] };
 	for (const s of o.strokes) {
@@ -86,8 +76,6 @@ describe("the lines-above hash in the file", () => {
 		const a = surface(doc, ROW + 10);
 		a.tracks(PATH, [s]);
 		expect(a.dyOf(s), "honoured as an older build honours it: the stroke rides its line").toBe(10);
-		// The quiet pass takes nothing new; it gives the anchor the hash of the text above its line now, and the correction
-		// stays. The next save writes it.
 		const line = s.lineAnchor!.line, top = s.lineAnchor!.top;
 		a.drawn(1, doc.lines);
 		a.drawn(1, doc.lines, true, true);
@@ -100,7 +88,6 @@ describe("the lines-above hash in the file", () => {
 		page.strokes = [s];
 		const saved = serializePage(page);
 		expect(saved).toContain('"above"');
-		// From then on an edit above made where no surface saw it is caught: the next mount does not honour it.
 		const edited = doc.replace(doc.line(2).from, doc.line(2).to, Text.of(["line 2 words, edited where no surface saw it"]));
 		const b = surface(edited, ROW + 10);
 		const again = read(saved);
@@ -135,8 +122,6 @@ describe("the lines-above hash in the file", () => {
 });
 
 describe("a page write between a sync capture and its re-check", () => {
-	// A sync preparation captures the note's ink, writes the page (settleLineAnchors), and checks the ink again. An anchor
-	// the quiet pass or a lasso drop took must already carry its hash, so that write changes nothing the capture holds.
 	const capture = (strokes: readonly InkStroke[]) => JSON.stringify(strokes);
 
 	it("leaves an anchor the quiet pass took as captured", () => {
@@ -188,13 +173,8 @@ describe("a page write between a sync capture and its re-check", () => {
 });
 
 describe("a saved anchor's hash through a live edit before its first read", () => {
-	// Mounted on a note, the anchor not read yet; the user types above it. A hash that matched the text before the typing
-	// still matches after it, and one that did not (an edit above that no surface saw) still does not: on the shift log (a
-	// line typed, every line read whole) and on the eager path's keep-the-line-count branch (line 1 edited in place, the
-	// anchor below it not re-taken).
 	function typedAbove(text: Text, lazy: boolean): { above: number | undefined; now: number; line: number } {
 		const s = read(writtenPage());
-		// Every line as tall as when the anchor was taken: the stroke shows where it was drawn whether honoured or not.
 		let layout = layoutOf(text, ROW);
 		const a = new LineAnchors(() => layout);
 		a.setSignature({ width: 892, fontPx: 26, charWidth: 14 });

@@ -1,14 +1,6 @@
-/**
- * Helpers for GridFallbackPixels.test.ts on top of the scroll column anchor
- * rig: the tear rig's overlay is found by its note path, so this page adds
- * reads and switches without touching the rig.
- */
 import "./scrollColumnAnchorPage";
 import { setShapeSnap } from "../../src/inline/InkOverlay";
 
-// This page tests the wet tile and the committed draw, not shape snapping. Every pen arm holds the pen still while
-// it reads the pen-down screenshots and bitmaps; under load that hold passes ShapeSnap's DWELL_MS and the stroke
-// is replaced by a snapped line at pressure 0.5, which reads as a thinner commit. Snap is off for the whole page.
 setShapeSnap(false);
 import { inlineInk, overlayForPath } from "../../src/inline/InkOverlay";
 import { pressureSensitivityEnabled } from "../../src/ink/PenStyle";
@@ -25,7 +17,6 @@ const frames = (n: number) => new Promise<void>(res => {
 	step(n);
 });
 
-/** Fit's own commit, the one path allowed below the manual floor, then a settle. */
 async function fitCommit(scale: number) {
 	const o = overlay();
 	if (!o.commitCameraScale(scale, { left: 0, top: 0 }, undefined, false, true)) throw new Error(`fit commit at ${scale} refused`);
@@ -35,7 +26,6 @@ async function fitCommit(scale: number) {
 	return { pinchScaleNow: o.pinchScaleNow as number, cssScale: o.cssScale as number };
 }
 
-/** The full-canvas arm: the wet tile switched off and the tail sized to the band, as when no grid exists. */
 function fullCanvasArm() {
 	const o = overlay();
 	if (!o.wet.setWetTile(false)) throw new Error("wet tile switch refused");
@@ -45,11 +35,6 @@ function fullCanvasArm() {
 	return { wetTile: o.wet.wetTileEnabled as boolean, tailTileW: t.inlineBacking.tileW as number };
 }
 
-/**
- * The wet tile's placement read from the screen: its rect against the wet
- * canvas's rect in device px, beside the tile origin and size in backing px.
- * A backing px is a device px when the fallback holds, so the two agree.
- */
 function tileGeometry() {
 	const o = overlay();
 	const dpr = window.devicePixelRatio;
@@ -67,11 +52,6 @@ function tileGeometry() {
 let meter: { events: number; ms: number[]; fullDraws: number; tileGeom: ReturnType<typeof tileGeometry> | null } | null = null;
 const DRAW_CALLS = ["fill", "stroke", "drawImage", "fillRect", "putImageData"] as const;
 
-/**
- * Count draws into the full wet canvas and time each penRaw call until
- * meterRead. Instance overrides: the router calls this.penRaw, and the wet
- * renderer draws through its context object.
- */
 function meterStart() {
 	const o = overlay();
 	const m = { events: 0, ms: [] as number[], fullDraws: 0, tileGeom: null as ReturnType<typeof tileGeometry> | null };
@@ -100,7 +80,6 @@ function meterRead() {
 		totalMs: m.ms.reduce((a, b) => a + b, 0), p50: q(0.5), p90: q(0.9), max: sorted.at(-1) ?? 0, tileGeom: m.tileGeom };
 }
 
-/** What the live layers are: wet tile backing and grid, tail mode and grid, backing, ratio. */
 function layers() {
 	const o = overlay();
 	const tail = o.tail.inlineGrid as { grid: number | null; mode: string } | null;
@@ -113,12 +92,6 @@ function layers() {
 	};
 }
 
-/**
- * Ink weight and centroid in one canvas's bitmap, mapped to absolute device px
- * through the canvas's rect, over an absolute device px window. Pixel centres;
- * alpha is the weight. Read after the screenshots: a readback can change how
- * the canvas is rastered after it.
- */
 function canvasInk(field: "wetTileCanvas" | "wetCanvas" | "committedCanvas", win: { x0: number; x1: number; y0: number; y1: number }) {
 	const o = overlay();
 	const dpr = window.devicePixelRatio;
@@ -141,13 +114,6 @@ function canvasInk(field: "wetTileCanvas" | "wetCanvas" | "committedCanvas", win
 	return { field, w, cx: wx / w, cy: wy / w };
 }
 
-/**
- * Commit draw source, per stroke (looped runs only): tile flushes, strips and
- * where each strip went while the pen was down; then every committed paint
- * from pen-down to the read, split into the draw at the lift itself
- * (markCommittedPaint outside a repaint) and whole or damaged repaints
- * (paintCommittedWork), each with the backing, ratio and camera it drew at.
- */
 type Cam = { x: number; y: number; zoom: number } | null;
 type CommitDraw = { kind: "lift" | "repaint"; tool?: string; work?: string; strokes?: number; backing: number; dpr: number; overlayDpr: number; cssScale: number;
 	pinchPreview: boolean; cam: Cam; lastPaintCam: Cam; paintCam: Cam; floor: { backing: number; dpr: number } | null;
@@ -160,7 +126,6 @@ function sourceStart() {
 	if (o.__commitSource) return;
 	o.__commitSource = true;
 	const flush = wet.flushTile, target = wet.target, paint = o.paintCommittedWork, mark = o.markCommittedPaint;
-	// The stroke the lift draws, as the store holds it at that moment: its width and pressures are the width inputs drawStroke reads.
 	const lastStroke = (self: any) => {
 		const path = self.lastPath as string | null;
 		const s = (path ? inlineInk.strokes(path) : []).at(-1) as any;
@@ -172,8 +137,6 @@ function sourceStart() {
 	};
 	let inRepaint = 0;
 	const cam = (c: any) => (c ? { x: c.x, y: c.y, zoom: c.zoom } : null);
-	// The lift draw's own inputs (InkOverlay.ts, the drawStroke after markCommittedPaint): paintCam is the last paint's camera
-	// under a pinch preview, else the camera; the floor is committedFloorFor(committedBacking, dpr).
 	const draw = (self: any, extra: Partial<CommitDraw> & { kind: CommitDraw["kind"] }): CommitDraw => ({
 		backing: self.committedBacking, dpr: window.devicePixelRatio, overlayDpr: self.dpr, cssScale: self.cssScale, pinchPreview: !!self.pinchPreview,
 		cam: cam(self.camera?.snapshot), lastPaintCam: cam(self.lastPaintCam),

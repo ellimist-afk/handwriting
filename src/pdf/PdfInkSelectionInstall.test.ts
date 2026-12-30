@@ -1,20 +1,3 @@
-/**
- * The pdf surface's selection and clipboard methods live in PdfInkSelection.ts
- * and are installed on PdfInkController.prototype when PdfInkController.ts
- * loads. Two things a type check cannot see are held here, as the install
- * tests of the other split files hold them for theirs.
- *
- * LOAD ORDER. PdfInkController.ts imports the install function. The selection
- * file imports only types back, so there is no cycle at run time, but this
- * file still imports the selection file first, so a change that adds a value
- * import back into the controller fails here, at load, in the order that
- * breaks.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when
- * that selection path ran on a device.
- */
 import { describe, expect, it } from "vitest";
 
 import { installPdfSelection } from "./PdfInkSelection";

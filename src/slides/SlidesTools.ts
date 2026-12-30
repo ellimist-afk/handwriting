@@ -47,7 +47,6 @@ export function requestSlidesAction(app: App, actions: SlidesActions, action: Sl
 	new ClearPresentationModal(app).open();
 }
 
-/** Registered callbacks capture no note view and resolve again on execution. */
 export function presentationCommands(resolve: () => SlidesActions | null, execute: (actions: SlidesActions, action: SlidesAction) => void) {
 	return SLIDES_COMMANDS.map(spec => ({ id: spec.id, name: spec.name, checkCallback: (checking: boolean): boolean => {
 		const target = resolve();
@@ -57,12 +56,9 @@ export function presentationCommands(resolve: () => SlidesActions | null, execut
 	} }));
 }
 
-function buildSlidesTools(parent: HTMLElement, actions: SlidesActions, app: App, exec: (id: string) => void, toast: (text: string) => void): () => void {
+function buildSlidesTools(parent: HTMLElement, actions: SlidesActions, app: App, exec: (id: string) => void, toast: (text: string) => void): { strip: MobileTools; remove: () => void } {
 	const root = parent.createDiv({ cls: "handwriting-slides-tools" });
 	root.setCssStyles({ position: "absolute", inset: "0", pointerEvents: "none", zIndex: "40" });
-	// Reveal blurs a deck when a pointerdown outside `.reveal` reaches its
-	// document handler. Let the strip's own buttons handle the press, then stop
-	// that bubble before it leaves the sibling toolbar.
 	if (typeof root.addEventListener === "function") root.addEventListener("pointerdown", ev => ev.stopPropagation());
 	const shared = new Set(["handwriting:inline-tool-pen", "handwriting:inline-tool-highlighter", "handwriting:inline-tool-eraser"]);
 	const supportedCommands = new Set([...shared, "editor:undo", "editor:redo", "handwriting:slides-clear-current", "handwriting:slides-clear-all"]);
@@ -83,7 +79,6 @@ function buildSlidesTools(parent: HTMLElement, actions: SlidesActions, app: App,
 		eraserRadiusPx: getEraserRadiusPx,
 		setEraserRadiusPx: (px, commit) => { if (!actions.status().live) return; setEraserRadiusPx(px); if (commit) commitEraserRadius(); },
 		inkSizeMult: tool => getInkSizeMult(tool as InkTool),
-		// A release (commit) is saved, as on the note's toolbar; the drag before it only shows.
 		setInkSizeMult: (tool, mult, commit) => {
 			if (!actions.status().live) return;
 			if (commit) applyInkSize(tool as InkTool, mult);
@@ -126,22 +121,21 @@ function buildSlidesTools(parent: HTMLElement, actions: SlidesActions, app: App,
 	const off = actions.onChange(refresh);
 	const offShared = addStripSurface(refresh, () => actions.finishGesture(), undefined, undefined, () => actions.finishGesture());
 	refresh();
-	return () => { off(); offShared(); strip.destroy(); root.remove(); };
+	return { strip, remove: () => { off(); offShared(); strip.destroy(); root.remove(); } };
 }
 
-/** Follow the shared auto/show/hide rule, including changes during a presentation. */
 export function mountSlidesTools(parent: HTMLElement, actions: SlidesActions, app: App, exec: (id: string) => void, toast: (text: string) => void): () => void {
-	let unmount: (() => void) | null = null;
-	// The strip can be hidden while the presentation remains live. Keep its
-	// render-only settings repaint registered for the whole deck lifetime.
-	const offRepaint = addStripSurface(() => {}, undefined, () => actions.repaintSettings?.());
+	let built: ReturnType<typeof buildSlidesTools> | null = null;
+	const offRepaint = addStripSurface(() => actions.checkEraserRing?.(), undefined, () => actions.repaintSettings?.(), () => actions.hideHoverEraserRing?.());
+	const workspace = app.workspace as unknown as { on?(name: string, fn: () => void): unknown; offref?(ref: unknown): void } | undefined;
+	const paneRef = typeof workspace?.on === "function" ? workspace.on("active-leaf-change", () => actions.hideHoverEraserRing?.()) : null;
 	const ensure = () => {
 		const want = actions.status().live && penToolsVisible(getPenToolsMode(), Platform.isMobileApp, penSeenThisSession());
-		if (want && !unmount) unmount = buildSlidesTools(parent, actions, app, exec, toast);
-		else if (!want && unmount) { const remove = unmount; unmount = null; remove(); }
+		if (built && (!want || built.strip.stale())) { const { remove } = built; built = null; remove(); }
+		if (want && !built) built = buildSlidesTools(parent, actions, app, exec, toast);
 	};
 	const offMode = onPenToolsChanged(ensure);
 	const offDeck = actions.onChange(ensure);
 	ensure();
-	return () => { offMode(); offDeck(); offRepaint(); unmount?.(); unmount = null; };
+	return () => { offMode(); offDeck(); offRepaint(); if (paneRef) workspace?.offref?.(paneRef); built?.remove(); built = null; };
 }

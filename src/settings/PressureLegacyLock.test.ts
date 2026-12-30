@@ -1,9 +1,3 @@
-/**
- * The legacy pressure lock's wiring: what strokes saved without their own pressure setting draw under on this device.
- * It is taken in loadSettings, after the baseline and before the runtime is told, from the device store
- * (LegacyPressureLock.ts; PressureLockOnDevice.test.ts runs it end to end). Once it is taken, a toggle of the switch
- * sets new strokes only and redraws nothing; until then unmarked ink follows the switch and a toggle redraws.
- */
 import { describe, expect, it } from "vitest";
 import HandwritingPlugin from "../main";
 import tabSource from "./HandwritingSettingTab.ts?raw";

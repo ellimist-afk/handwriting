@@ -1,10 +1,3 @@
-/**
- * PalmGate is the palm policy shared by both routers (§5l L1: it had never
- * had a test). The header comment states the rules in prose; each describe
- * block below pins one sentence of it. Times are injected performance.now()
- * values so nothing here depends on a clock or a fake timer.
- */
-
 import { describe, expect, it } from "vitest";
 import {
 	PAROLE_DIST_PX,
@@ -98,7 +91,6 @@ describe("PalmGate.blocksNewTouch - active stroke", () => {
 		const gate = new PalmGate();
 		gate.penStrokeStarted();
 		expect(gate.blocksNewTouch(1_000)).toBe(true);
-		// Still true much later - an active stroke doesn't time out.
 		expect(gate.blocksNewTouch(1_000_000)).toBe(true);
 	});
 });
@@ -108,9 +100,7 @@ describe("PalmGate.blocksNewTouch - release tail after the pen lifts", () => {
 		const gate = new PalmGate();
 		gate.penStrokeStarted();
 		gate.penStrokeEnded(1_000);
-		// Just inside the 250ms tail.
 		expect(gate.blocksNewTouch(1_000 + 249)).toBe(true);
-		// At and past the tail, with no other reason to block.
 		expect(gate.blocksNewTouch(1_000 + 250)).toBe(false);
 	});
 });
@@ -136,11 +126,7 @@ describe("penStrokeEnded lifts the active-stroke block", () => {
 		expect(gate.isPenStrokeActive).toBe(true);
 		gate.penStrokeEnded(3_000);
 		expect(gate.isPenStrokeActive).toBe(false);
-		// The active-stroke veto is gone, but the release tail still applies
-		// right at the moment of lift.
 		expect(gate.blocksNewTouch(3_000)).toBe(true);
-		// Once both the release tail and (absent) hover tail have elapsed,
-		// the block is fully lifted.
 		expect(gate.blocksNewTouch(3_000 + 250)).toBe(false);
 	});
 });
@@ -164,9 +150,3 @@ describe("PalmGate.isPenNear", () => {
 		expect(gate.isPenNear(7_000)).toBe(false);
 	});
 });
-
-// NOT testable through PalmGate's public surface: "Touch contacts that began
-// BEFORE the pen arrived are handled by the TouchController (it drops its
-// gesture when the pen goes active)." That rule lives in TouchController's
-// behaviour, not in any PalmGate method - PalmGate only ever sees the
-// pen-side state transitions and the query methods above.

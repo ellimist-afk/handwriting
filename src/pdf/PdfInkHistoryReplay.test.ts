@@ -83,8 +83,6 @@ describe("PDF replay insertion identity", () => {
 	});
 });
 
-// Exercise the production controller history boundary and real store with only
-// painting and host I/O replaced. Each schedule captures the actual sidecar bytes.
 async function sharedPanes() {
 	const store = new PdfInkStore();
 	const saved = new Map<string, string>();
@@ -130,7 +128,7 @@ async function sharedPanes() {
 			expect(new Set(written).size).toBe(written.length);
 		}
 	};
-	return { store, saved, a, b, gesture, onOp, expectInk, expectUniqueWrites };
+	return { store, saved, writes, a, b, gesture, onOp, expectInk, expectUniqueWrites };
 }
 
 describe("PDF shared-pane history replay", () => {
@@ -148,16 +146,22 @@ describe("PDF shared-pane history replay", () => {
 			: { type: "replace", path: ID, removed: [s], removedAt: [0], inserted: [], insertedAt: [] });
 		r.expectInk([]);
 		if (crossPane) {
+			const count = r.writes.length;
 			expect(r.a.historyStep(false)).toBe(true);
-			expect(r.a.historyStep(true)).toBe(true);
+			expect(r.a.historyStep(true)).toBe(false);
+			expect(r.writes).toHaveLength(count);
+			r.expectInk([]);
 		}
 		expect(r.b.historyStep(false)).toBe(true);
 		r.expectInk(["s"]);
 		for (let cycle = 0; cycle < 8; cycle++) {
 			expect(r.b.historyStep(true)).toBe(true);
 			r.expectInk([]);
-			expect(r.a.historyStep(false)).toBe(true);
-			expect(r.a.historyStep(true)).toBe(true);
+			const count = r.writes.length;
+			expect(r.a.historyStep(false)).toBe(!crossPane && cycle === 0);
+			expect(r.a.historyStep(true)).toBe(false);
+			expect(r.writes).toHaveLength(count);
+			r.expectInk([]);
 			expect(r.b.historyStep(false)).toBe(true);
 			r.expectInk(["s"]);
 		}
@@ -173,16 +177,15 @@ describe("PDF shared-pane history replay", () => {
 			type: "replace", path: ID, removed: [original], removedAt: [0], inserted: pieces, insertedAt: [0, 1],
 		});
 		r.gesture(r.b, { type: "remove", path: ID, strokes: pieces, indices: [0, 1] });
-		// The step takes out strokes that are gone, so it does not run at all: the
-		// original does not come back over what the other pane removed.
 		expect(r.a.historyStep(false)).toBe(true);
 		r.expectInk([]);
 		expect(r.b.historyStep(false)).toBe(true);
 		r.expectInk(["left", "right"]);
 		r.onOp({ type: "move", path: ID, strokeIds: ["left"], dx: 45, dy: 12 });
 		const moved = r.store.strokes(ID)[0];
-		// The original is absent, so the redo refuses and the pieces stay as they are.
-		expect(r.a.historyStep(true)).toBe(true);
+		const count = r.writes.length;
+		expect(r.a.historyStep(true)).toBe(false);
+		expect(r.writes).toHaveLength(count);
 		r.expectInk(["left", "right"]);
 		expect(r.store.strokes(ID)[0]).toBe(moved);
 		expect(parsePage(r.saved.get(ID)!, ID).data.strokes[0]!.points[0]).toMatchObject({ x: 45, y: 12 });
@@ -198,7 +201,6 @@ describe("PDF shared-pane history replay", () => {
 		r.gesture(r.a, {
 			type: "replace", path: ID, removed: [original], removedAt: [0], inserted: pieces, insertedAt: [0, 1],
 		});
-		// The other pane draws somewhere else: nothing the erase took out or left is touched.
 		r.gesture(r.b, { type: "add", path: ID, strokes: [unrelated] });
 		for (let cycle = 0; cycle < 8; cycle++) {
 			expect(r.a.historyStep(false)).toBe(true);
@@ -218,8 +220,11 @@ describe("PDF shared-pane history replay", () => {
 		r.gesture(r.a, { type: "add", path: ID, strokes: [one, two] });
 		r.gesture(r.b, { type: "remove", path: ID, strokes: [one], indices: [0] });
 		r.a.documentId = r.b.documentId = () => "other-pdf";
+		const count = r.writes.length;
 		expect(r.a.historyStep(false)).toBe(true);
-		expect(r.a.historyStep(true)).toBe(true);
+		r.expectInk(["two"]);
+		expect(r.a.historyStep(true)).toBe(false);
+		expect(r.writes).toHaveLength(count);
 		expect(r.b.historyStep(false)).toBe(true);
 		r.expectInk(["one", "two"]);
 		expect(r.store.strokesOnPage(ID, 1)).toEqual([one]);

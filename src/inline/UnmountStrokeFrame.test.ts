@@ -1,21 +1,3 @@
-/**
- * A stroke still being drawn when the pane goes is stored in the note's stored frame, as a lift stores it.
- *
- * The note's ink file stores a font size (20 px) other than the one the editor measures (16 px), and the file lands
- * while the pen is down: the adoption is held for the contact (adoptStoredFontRef) and the store moves its own ink into
- * the stored frame. Then the pane closes with the pen still down: unmount commits the live stroke through the router's
- * finishActiveStroke, which runs the real penUp. A lift with the pane staying (endLiveStroke, the way a window blur
- * ends a stroke) commits the same stroke through the same path. Both must store the same stroke: its points, box,
- * width and the line it remembers (line, that line's top, its y). A retiring overlay re-measures nothing: unmount makes
- * no resize call.
- *
- * Rig: the Object.create overlay of A1-2-ink-during-load-font-ref.test.ts (the real handleResize, loadInk and
- * adoptStoredFontRef over the real inlineInk store, the ink file's read held open by the test), with the fields the
- * real unmount reads seeded as RemountFontRef.test.ts seeds them. A router stand-in whose finishActiveStroke runs the
- * real penUp at once and which has dispose; a frame locked by the contact, with end() and cancel() that unlock it; a
- * builder that hands back the drawn stroke; a view with a document and a height map (lines PITCH editor px apart), so
- * the line anchors read a layout. Each cell uses a note of its own: the store is one for the whole module.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -32,14 +14,12 @@ type Fields = Record<string, unknown>;
 
 const EDITOR_FONT = 16;
 const STORED_REF = 20;
-/** Editor px between line tops. */
 const PITCH = 24;
 const LINES = 80;
 const SIG = { width: 700, fontPx: EDITOR_FONT, charWidth: 8 };
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1}`));
 
 let releaseRead: (() => void) | null = null;
-/** The font size stored in each note's ink file, by page id; absent = none stored. */
 const storedRef = new Map<string, number>();
 
 const host: InlineInkHost = {
@@ -84,15 +64,10 @@ const proto = InkOverlayPlugin.prototype as unknown as {
 	adoptStoredFontRef: (path: string) => void;
 };
 
-/**
- * The drawn stroke, in the frame the contact began in (font zoom 1: note px = screen px). One sample, as in
- * A1-2-ink-during-load-font-ref.test.ts: the committed paint draws nothing, where the stroke is stored is the question.
- */
 function drawnStroke(id: string): InkStroke {
 	return {
 		id, tool: "pen", color: "#000000", width: 2,
 		points: [{ x: 100, y: 300, pressure: 0.5, t: 0 }],
-		// The box the builder makes: the point padded by twice the width on every side.
 		bbox: { x: 96, y: 296, width: 8, height: 8 },
 		createdAt: 1,
 	} as InkStroke;
@@ -144,7 +119,6 @@ function makeRig() {
 		placeInline: () => undefined, restoreFullSurface: () => undefined, prepareLive: () => undefined,
 		clear: () => undefined,
 	};
-	// Scale state, as the field initialisers leave it.
 	o.contentStyle = null;
 	o.refFontPx = 0;
 	o.lastFontStr = "";
@@ -173,7 +147,6 @@ function makeRig() {
 	o.pinchRasterScale = 1;
 	o.mobileTools = null;
 	o.noteZoomControls = null;
-	// What the real unmount reads, seeded as RemountFontRef.test.ts seeds it.
 	o.builder = null;
 	o.mode = "ink";
 	o.erased = [];
@@ -215,7 +188,6 @@ function makeRig() {
 	o.scrollPositionPatched = false;
 	o.hostPositionPatched = false;
 	o.chromeHostPatched = null;
-	// The lift's own state.
 	o.resizeDeferred = false;
 	o.canvasOffResetPending = false;
 	o.bandSyncDeferred = false;
@@ -233,7 +205,6 @@ function makeRig() {
 	o.canvasMode = false;
 	o.camera = { snapshot: {} };
 	o.activeWet = { clearStroke: () => undefined };
-	// Not under test, and they want a real canvas context or a real editor.
 	const noop = () => undefined;
 	o.repaint = noop;
 	o.scheduleRepaint = noop;
@@ -245,15 +216,12 @@ function makeRig() {
 	o.repaintPath = noop;
 	o.updateExtent = noop;
 	o.filePath = () => openPath;
-	// The handleResize calls made while the test watches, through the real method.
 	let resizes = 0;
 	let counting = false;
 	o.handleResize = () => {
 		if (counting) resizes++;
 		proto.handleResize.call(o);
 	};
-	// The router: finishActiveStroke ends the contact the way InlinePenRouterEnd does, with a synchronous pen-up
-	// carrying no event.
 	let routerLive = false;
 	const router = {
 		finishActiveStroke: () => {
@@ -263,6 +231,7 @@ function makeRig() {
 			return true;
 		},
 		dispose: noop,
+		settleHeldLift: () => false,
 		cameraTransformChanged: noop,
 		refreshRect: noop,
 		sampleAt: () => null,
@@ -279,12 +248,12 @@ function makeRig() {
 		},
 		openNow(path: string) {
 			openPath = path;
+			o.lastPath = path;
 			proto.loadInk.call(o, path);
 		},
 		renameTo(path: string) {
 			openPath = path;
 		},
-		/** The pen goes down: the contact owns the frame, the router holds it and the builder holds the stroke. */
 		penDown(stroke: InkStroke) {
 			const frame = { locked: true, end() { frame.locked = false; }, cancel() { frame.locked = false; } };
 			o.frame = frame;
@@ -310,7 +279,6 @@ const settle = async () => {
 	for (let i = 0; i < 10; i++) await Promise.resolve();
 };
 
-/** Open `note`, put the pen down, let the ink file land while it is down, then give the anchors their signature. */
 async function heldThroughLoad(note: string, ref: number | null, opts: { firstFont?: string; lockBeforeOpen?: boolean } = {}): Promise<Rig> {
 	if (ref === null) storedRef.delete(`pg-${note}`);
 	else storedRef.set(`pg-${note}`, ref);
@@ -329,7 +297,6 @@ async function heldThroughLoad(note: string, ref: number | null, opts: { firstFo
 	return rig;
 }
 
-/** The full premise of the held state the cells start from. */
 function expectHeld(rig: Rig, note: string, stored: number | null, before: number): void {
 	const o = rig.overlay;
 	expect(inlineInk.fontRefPx(note), "premise: the stored size as the landed file set it").toBe(stored);
@@ -361,7 +328,6 @@ function committedOf(path: string): Committed {
 	};
 }
 
-/** Every field compared, each on its own (soft), so a red run names all that differ. */
 function expectSame(got: Committed, want: Committed, label: string): void {
 	expect(got.points.length, `${label}: point count`).toBe(want.points.length);
 	got.points.forEach((p, i) => {
@@ -376,7 +342,6 @@ function expectSame(got: Committed, want: Committed, label: string): void {
 	expect.soft(got.anchor!.y, `${label}: anchor y`).toBeCloseTo(want.anchor!.y, 9);
 }
 
-/** The stroke as drawn, scaled by `k` about the note's origin, with the anchor the layout gives it at font zoom `zoom`. */
 function expected(k: number, zoom: number): Committed {
 	const s = drawnStroke("in-flight");
 	const bboxY = s.bbox.y * k;
@@ -401,7 +366,6 @@ describe("a stroke committed as the pane goes is stored in the note's stored fra
 		proto.endLiveStroke.call(rig.overlay);
 		const got = committedOf(note);
 		expectSame(got, expected(K, STORED_ZOOM), "lift");
-		// The line under the pen as drawn: y 298 editor px at font zoom 1.
 		expect(got.anchor!.line).toBe(Math.floor(298 / PITCH) + 1);
 		expect(rig.overlay.fontZoom, "the lift puts the pane in the stored frame").toBeCloseTo(STORED_ZOOM, 12);
 	});
@@ -479,8 +443,6 @@ describe("a stroke committed as the pane goes is stored in the note's stored fra
 		expect(rig.overlay.fontZoom, "factor 1: the font zoom is not written").toBe(zoomBefore);
 	});
 
-	// The size the stroke is drawn at is the font zoom times the font reference. When that product is no usable size the
-	// factor is 1 and nothing is written: the zoom helper's own 1 for a bad input is not a frame to store the stroke in.
 	it.each([
 		["zero", 0],
 		["not a number", Number.NaN],
@@ -502,7 +464,6 @@ describe("a stroke committed as the pane goes is stored in the note's stored fra
 		expect.soft(got.width, "width").toBeCloseTo(d.width, 9);
 		expect.soft(o.fontZoom, "the font zoom is not written").toBe(zoom);
 		expect(resizes).toBe(0);
-		// As before the pane went: at that zoom the editor gives no line layout, so no line is remembered.
 		expect(got.anchor, "no line anchor, as the zoom the stroke was drawn at gives").toBeNull();
 	});
 });

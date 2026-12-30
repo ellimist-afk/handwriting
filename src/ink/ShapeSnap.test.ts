@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { DWELL_MS, dwellStart, snapStroke } from "./ShapeSnap";
 import { InkPoint, InkStroke, computeBBox } from "./Stroke";
 
-/** Deterministic jitter so the suite never flakes. */
 function jitter(i: number, amp: number): number {
 	return Math.sin(i * 12.9898) * amp;
 }
@@ -19,7 +18,6 @@ function strokeOf(points: InkPoint[]): InkStroke {
 	} as InkStroke;
 }
 
-/** Append a stationary hold at the final point, so the snap is requested. */
 function withDwell(points: InkPoint[]): InkPoint[] {
 	const last = points[points.length - 1]!;
 	const out = [...points];
@@ -105,11 +103,7 @@ describe("snapStroke", () => {
 	it("a held noisy circle becomes a circle", () => {
 		const s = snapStroke(strokeOf(withDwell(noisyCircle(100, 100, 40))));
 		expect(s).not.toBe(null);
-		// Every synthesized point is equidistant from the center (a true
-		// circle), at a radius honest to the drawn size.
-		// Equidistance from the FITTED center (the drawn bbox center sits a
-		// jitter-offset from the ideal 100,100 - the circle is still true).
-		const ring = s!.points.slice(0, -3); // drop the closure + seam-overlap points
+		const ring = s!.points.slice(0, -3);
 		const cx = ring.reduce((a, p) => a + p.x, 0) / ring.length;
 		const cy = ring.reduce((a, p) => a + p.y, 0) / ring.length;
 		const radii = ring.map((p) => Math.hypot(p.x - cx, p.y - cy));
@@ -135,7 +129,6 @@ describe("snapStroke", () => {
 	it("a held noisy rectangle squares up to its bounds", () => {
 		const s = snapStroke(strokeOf(withDwell(noisyRect(10, 20, 120, 80))));
 		expect(s).not.toBe(null);
-		// All points on the synthesized outline hug one of the four edges.
 		for (const p of s!.points) {
 			const onX = Math.abs(p.x - 10) < 2 || Math.abs(p.x - 130) < 2;
 			const onY = Math.abs(p.y - 20) < 2 || Math.abs(p.y - 100) < 2;
@@ -194,7 +187,6 @@ describe("snapStroke", () => {
 	});
 
 	it("a soft-cornered square is a rectangle, never a circle (hardware repro)", () => {
-		// Rounded hand corners: chamfer each corner across ~15% of the side.
 		const pts: InkPoint[] = [];
 		const corners = [
 			{ x: 0, y: 0 },
@@ -212,23 +204,20 @@ describe("snapStroke", () => {
 				pts.push({ x: a.x + (b.x - a.x) * f + jitter(t, 0.8), y: a.y + (b.y - a.y) * f + jitter(t + 4, 0.8), pressure: 0.4, t: t * 10 });
 				t++;
 			}
-			// the rounded corner: two soft steps cutting toward the next side
 			pts.push({ x: b.x + (a.x - b.x) * 0.06 + (nxt.x - b.x) * 0.02, y: b.y + (a.y - b.y) * 0.06 + (nxt.y - b.y) * 0.02, pressure: 0.4, t: t++ * 10 });
 			pts.push({ x: b.x + (a.x - b.x) * 0.02 + (nxt.x - b.x) * 0.06, y: b.y + (a.y - b.y) * 0.02 + (nxt.y - b.y) * 0.06, pressure: 0.4, t: t++ * 10 });
 		}
 		const s2 = snapStroke(strokeOf(withDwell(pts)));
 		expect(s2).not.toBe(null);
-		// rectangle: the outline hugs the axis-aligned bounds, corners intact
 		const b = s2!.bbox;
 		expect(b.width).toBeGreaterThan(90);
 		expect(b.height).toBeGreaterThan(90);
 		const xs = s2!.points.map((p) => p.x);
 		const nearLeft = xs.filter((x) => Math.abs(x - Math.min(...xs)) < 3).length;
-		expect(nearLeft).toBeGreaterThan(3); // a circle has ONE leftmost point
+		expect(nearLeft).toBeGreaterThan(3);
 	});
 
 	it("a square started mid-edge still squares (hardware repro)", () => {
-		// Start halfway along the top and go around: the seam sits mid-edge.
 		const path = [
 			{ x: 50, y: 0 },
 			{ x: 100, y: 0 },

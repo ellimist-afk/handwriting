@@ -1,33 +1,15 @@
-/**
- * The S Pen side button pressed and released in the air switches the tip
- * between pen and eraser, on Android only (GitHub issue 45).
- *
- * Android gives a pen contact that begins with the button held to the
- * browser's own text selection and never forwards it, so the in-contact
- * `buttons & 2` read in `penContactIntent` cannot fire there. What the page
- * does see is the hover stream: rows with buttons 0, then 1 while the button
- * is held, then 0 again. That press-and-release with no contact between is
- * the one signal that avoids the selection popup, and it is what this state
- * machine turns into a switch.
- *
- * These cells drive the state machine with the rows the device trace showed
- * (defects/issue-45-s-pen-side-button-20261020/READ-trace-ff7102b5.md item 4).
- * The router feeds are held by SideButtonAirRouter.test.ts.
- */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Platform } from "obsidian";
 
 import { resetSideButtonAirForTest, sideButtonAirHover, sideButtonAirInterrupt } from "./SideButtonAir";
 import { resetTipModeForTest, setTipMode, setTipModeListener, tipMode } from "./TipMode";
 
-/** One hover row, as the router hands it over: pointer type, buttons, pressure. */
 type Row = [pointerType: string, buttons: number, pressure: number];
 const up: Row = ["pen", 0, 0];
 const held: Row = ["pen", 1, 0];
 
 let notified = 0;
 let lines: string[] = [];
-/** Event clock for rows fed without a stamp: each such row is 10 ms after the last. */
 let clock = 0;
 
 function feed(rows: Row[]): void {
@@ -38,7 +20,6 @@ function feed(rows: Row[]): void {
 	}
 }
 
-/** Rows with their own event stamps, as the device delivered them. */
 function feedAt(rows: Array<[buttons: number, timeStamp: number]>): void {
 	for (const [buttons, timeStamp] of rows) {
 		const line = sideButtonAirHover("pen", buttons, 0, timeStamp);
@@ -155,10 +136,6 @@ describe("side button pressed in the air (Android)", () => {
 			expect(tipMode()).toBe("eraser");
 		}
 	});
-	// Trace ff7102b5 at 24.500 s (Galaxy Tab S9+): the pointerrawupdate release (2:3113, buttons 0, stamp 726235.2)
-	// came first, then a pointermove row still pressed but OLDER (2:3114, buttons 1, stamp 726231), then the
-	// pointermove copy of the release (2:3115, buttons 0, stamp 726235.2). The two streams do not keep each
-	// other's order; the event stamps do.
 	it("(j) a clean click with a late press copy between two copies of its release switches once", () => {
 		feedAt([[0, 726000], [1, 726100], [1, 726200], [0, 726235.2], [1, 726231], [0, 726235.2]]);
 		expect(tipMode()).toBe("eraser");
@@ -168,7 +145,7 @@ describe("side button pressed in the air (Android)", () => {
 
 	it("(i) the trace's three rows after a spent press (the held touch) do not switch, null each", () => {
 		feedAt([[0, 721000], [1, 721263]]);
-		interrupt(); // the pen pointerleave at 721659
+		interrupt();
 		feedAt([[1, 724000], [0, 726235.2], [1, 726231], [0, 726235.2]]);
 		expect(tipMode()).toBe("nib");
 		expect(notified).toBe(0);
@@ -183,7 +160,6 @@ describe("side button pressed in the air (Android)", () => {
 
 	it("(l) a dropped row changes no state: the press it arrived inside still clicks on the real release", () => {
 		feedAt([[0, 100], [1, 200]]);
-		// A release copy older than the press already fed: dropped, null, the press stays armed.
 		expect(sideButtonAirHover("pen", 0, 0, 150)).toBeNull();
 		expect(tipMode()).toBe("nib");
 		expect(sideButtonAirHover("pen", 0, 0, 300)).toBe("side button in the air: nib -> eraser");

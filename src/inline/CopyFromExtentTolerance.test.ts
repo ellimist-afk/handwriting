@@ -1,8 +1,3 @@
-/**
- * The copy from the extent raster lands on whole device pixels. A camera that moved since the build by layout jitter (a layout
- * unit is 1/64 css px, under 1/16 device px at any backing up to 4) still copies, to the nearest whole pixel; a move of a
- * half pixel or more is a real move and the copy refuses without touching the layers, so the caller paints by path.
- */
 import { describe, expect, it } from "vitest";
 
 import { InkOverlayPlugin } from "./InkOverlay";

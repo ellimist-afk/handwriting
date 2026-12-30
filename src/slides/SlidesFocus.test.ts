@@ -1,36 +1,3 @@
-/**
- * AUDIT PROBE Slides-2-3 (1.4.21, 1a05f62c). Verifier, lens EXECUTION.
- *
- * Claim: the presentation pen-tools strip is mounted on `.slides-container`
- * (SlidesInkSurface.ts:2170 -> main.ts:5065 -> SlidesTools.ts:60), a sibling
- * of `.reveal`, and its buttons only preventDefault their pointerdown
- * (MobileTools.ts:1519-1520). The press bubbles to the document, where
- * Reveal's Focus controller (embedded, keyboardCondition "focused") blurs the
- * deck because the target is not inside `.reveal`; the arrow keys and a
- * clicker then stop moving slides until the next pointerdown on `.reveal`.
- *
- * Production code run: the REAL SlidesDeck (constructor, pointer listeners,
- * ensureDeckFocused, mount timer) with host.mountTools wired exactly as
- * main.ts:5065 wires it (the REAL mountSlidesTools -> buildSlidesTools -> REAL
- * MobileTools). DOM: src/testUtils/fakeDom.ts, the presentation rig
- * UnloadFlushColdReopen.test.ts uses, plus the real body > .slides-container >
- * .reveal parentage (Obsidian 1.13.7 app.js: r.createDiv("reveal")).
- *
- * Harness, not code under test: (1) a DOM event dispatcher with capture /
- * target / bubble phases and stopPropagation, because FakeEl.dispatch only
- * calls the element's own listeners; (2) Reveal's Focus + keyboard gate,
- * transcribed from the reveal.js that Obsidian 1.13.7 ships
- * (obsidian-1.13.7.asar @23350200 class W: onRevealPointerDown -> focus();
- * onDocumentPointerDown: closest(target,".reveal") === revealEl || blur();
- * @23327300 onDocumentKeyDown: "focused"===keyboardCondition &&
- * !isFocused() -> return).
- *
- * Asserts the CORRECT behaviour: after a strip press Reveal is still focused
- * and Right Arrow still advances. Controls: a press on `.reveal` keeps focus
- * and a press on an unrelated outside element blurs, so the emulated gate
- * discriminates; the strip exists and its button carries the production
- * pointerdown listener, so a green would mean something.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeDoc, FakeEl } from "../testUtils/fakeDom";
 import { SlidesDeck, type SlidesInkHost, setSlidesInk } from "./SlidesInkSurface";
@@ -39,10 +6,6 @@ import { resetPenToolsForTest, setPenToolsMode } from "../inline/PenToolsMode";
 import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
 import { repaintAllInkOverlays } from "../inline/InkOverlay";
 
-// ---------------------------------------------------------------- listener registry
-// FakeEl/FakeDoc drop the options argument; record capture-ness beside them so
-// the dispatcher can run real phases. Registration still goes through to the
-// fake's own map (unchanged behaviour for every other reader).
 type Entry = { fn: (ev: unknown) => void; capture: boolean };
 const registry = new WeakMap<object, Map<string, Entry[]>>();
 function record(self: object, type: string, fn: (ev: unknown) => void, opts: unknown): void {
@@ -66,7 +29,6 @@ docProto.addEventListener = function (this: object, type: unknown, fn: unknown, 
 	return origDoc.call(this, type, fn, opts);
 };
 
-/** DOM dispatch: capture (doc, ancestors top-down), target, bubble (ancestors, doc). */
 function dispatch(doc: FakeDoc, target: FakeEl, init: Record<string, unknown>): { stopped: boolean } {
 	const state = { stopped: false, immediate: false };
 	const ev: Record<string, unknown> = {
@@ -111,9 +73,6 @@ function dispatch(doc: FakeDoc, target: FakeEl, init: Record<string, unknown>): 
 	return state;
 }
 
-// ---------------------------------------------------------------- Reveal emulation
-// reveal.js as shipped in Obsidian 1.13.7 (see header). Only the Focus
-// controller and the keyboardCondition gate of onDocumentKeyDown.
 class RevealFocusEmu {
 	state: "focus" | "blur" | undefined = undefined;
 	slide = 0;
@@ -121,12 +80,8 @@ class RevealFocusEmu {
 		private readonly doc: FakeDoc,
 		private readonly revealEl: FakeEl
 	) {
-		// configure(): embedded -> blur(); bind(): embedded -> reveal pointerdown.
 		this.blur();
 		revealEl.addEventListener("pointerdown", () => this.focus());
-		// Bound once here; real Reveal adds/removes it in focus()/blur(), and
-		// onDocumentPointerDown only does anything while focused, so gating on
-		// state is the same behaviour.
 		doc.addEventListener("pointerdown", (e) => this.onDocumentPointerDown(e as { target: FakeEl }));
 		doc.addEventListener("keydown", (e) => this.onDocumentKeyDown(e as { key: string }));
 	}
@@ -142,19 +97,17 @@ class RevealFocusEmu {
 		return this.state === "focus";
 	}
 	private onDocumentPointerDown(e: { target: FakeEl }): void {
-		if (this.state !== "focus") return; // listener not attached while blurred
+		if (this.state !== "focus") return;
 		let t: FakeEl | null = e.target;
 		while (t && !t.classes.has("reveal")) t = t.parentElement;
 		if (!(t && t === this.revealEl)) this.blur();
 	}
 	private onDocumentKeyDown(e: { key: string }): void {
-		// keyboardCondition: "focused" (Obsidian's presenter config)
 		if (!this.isFocused()) return;
 		if (e.key === "ArrowRight" || e.key === "PageDown") this.slide++;
 	}
 }
 
-// ---------------------------------------------------------------- presentation rig
 function presentation(): { doc: FakeDoc; container: FakeEl; reveal: FakeEl; slides: FakeEl; outside: FakeEl } {
 	const doc = new FakeDoc();
 	const bodyEl = new FakeEl("body", doc);
@@ -177,7 +130,6 @@ function presentation(): { doc: FakeDoc; container: FakeEl; reveal: FakeEl; slid
 		if (i === 0) s.classes.add("present");
 		slides.children.push(s);
 	}
-	// Same answers the UnloadFlushColdReopen rig gives (findDeck's lookups).
 	container.querySelector = ((sel: string) => (sel === ".reveal" ? reveal : null)) as never;
 	reveal.querySelector = ((sel: string) => (sel === ".slides" ? slides : null)) as never;
 	doc.container = container;
@@ -186,7 +138,6 @@ function presentation(): { doc: FakeDoc; container: FakeEl; reveal: FakeEl; slid
 
 function host(exec: (id: string) => void = () => {}): SlidesInkHost {
 	return {
-		// main.ts:5065, with a do-nothing command registry and notice.
 		mountTools: (parent, actions) => mountSlidesTools(parent, actions, {} as never, exec, () => {}),
 		activeFilePath: () => "Deck.md",
 		readSource: async () => "slide 0\n\n---\n\nslide 1\n\n---\n\nslide 2",
@@ -228,7 +179,7 @@ describe("Slides-2-3: a press on the presentation pen strip must not unfocus Rev
 			disconnect(): void {}
 		};
 		resetPenToolsForTest();
-		setPenToolsMode("show"); // strip visible (trigger: mode show / pen seen)
+		setPenToolsMode("show");
 	});
 
 		afterEach(async () => {
@@ -246,7 +197,6 @@ describe("Slides-2-3: a press on the presentation pen strip must not unfocus Rev
 		const p = presentation();
 		(globalThis as { document?: unknown }).document = p.doc;
 		const reveal = new RevealFocusEmu(p.doc, p.reveal);
-		// Obsidian's presenter: setTimeout(() => s.dispatchEvent(new PointerEvent("pointerdown")), 0)
 		dispatch(p.doc, p.reveal, { type: "pointerdown", pointerType: "", pointerId: 0, isPrimary: false, button: 0, buttons: 0, clientX: 0, clientY: 0 });
 		expect(reveal.isFocused(), "rig: Obsidian's synthetic pointerdown did not focus Reveal").toBe(true);
 		deck = new SlidesDeck(p.container as never, p.reveal as never, p.slides as never, host(exec));
@@ -290,11 +240,9 @@ describe("Slides-2-3: a press on the presentation pen strip must not unfocus Rev
 			await settle(p.doc);
 			const { root, button } = stripButton(p.container);
 
-			// Precondition facts about where production code put the strip.
 			let insideReveal = false;
 			for (let a: FakeEl | null = button; a; a = a.parentElement) if (a === p.reveal) insideReveal = true;
 			const rootParent = root.parentElement;
-			// Recorded, not the red: the outcome assertions below are.
 			const placement = `tools root parent=${rootParent?.classes.has("slides-container") ? ".slides-container" : String(rootParent?.tagName)}, button "${button.dataset.tipLabel ?? button.attrs.get("aria-label") ?? "?"}" inside .reveal=${insideReveal}`;
 			expect(p.revealEmu.isFocused(), "precondition: Reveal focused before the press").toBe(true);
 

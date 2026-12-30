@@ -1,15 +1,3 @@
-/**
- * The PDF wet pair after a zoom: once the sync that paints a page at its new size has run, with no gesture down, a pair
- * seated on that page has the page's size, band and transform now, or is off the page, with or without a selection; a
- * live selection's box is drawn again once at the new size; a clear leaves no box pixel; no pixel of a box, a stroke's
- * wet copy or a divider is left on the pair; nothing is drawn off its ink. Under a live gesture the pair is not moved,
- * resized or cleared.
- *
- * The page (test/render/pdfLassoBoxPage.ts) runs the real controller on two page divs; a zoom sweeps the page divs as
- * the viewer does, through the real DOM, with the old page canvas kept on the page while the new one draws, so the
- * controller's root observer gets the browser's own records and puts our canvases back. Pixels are read after the
- * sync, when the document is quiet.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -37,13 +25,11 @@ afterAll(async () => {
 type Pt = { x: number; y: number };
 type Ink = Array<{ page: number; a: Pt; b: Pt }>;
 
-/** Two strokes in the lower right of page 1: past the top left quarter, so a zoom out to half leaves them outside it. */
 const LOWER_RIGHT: Ink = [
 	{ page: 1, a: { x: 380, y: 560 }, b: { x: 540, y: 560 } },
 	{ page: 1, a: { x: 380, y: 660 }, b: { x: 540, y: 660 } },
 ];
 const LOOP = { x: 350, y: 520, w: 220, h: 180 };
-/** The box is drawn a few px outside the ink's bounds; this much room either way is "on its ink". */
 const PAD = 16;
 
 async function open(ink: Ink): Promise<Page> {
@@ -60,7 +46,6 @@ const st = (p: Page) => p.evaluate(() => window.pdfLassoBox.state());
 const fit = (p: Page, n = 1) => p.evaluate((k) => window.pdfLassoBox.pairFit(k), n);
 const quiet = (p: Page) => p.evaluate(() => window.pdfLassoBox.quiet());
 
-/** Pixels on the pair outside the selection's bounds, padded: a box off its ink. */
 async function offInk(p: Page): Promise<number> {
 	return p.evaluate((pad) => {
 		const b = window.pdfLassoBox.bounds(1);

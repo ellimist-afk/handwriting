@@ -1,10 +1,3 @@
-/**
- * The pen's whole-pixel smoothing hears its deltas in device px. Above 100 percent the host zoom is a CSS transform (cssScale),
- * and a pen sample has already been divided by it, so one device px is 1 / (devicePixelRatio * cssScale * fontZoom) world px.
- * The pen-down must hand the grid that whole factor, not the font zoom alone, or whole device px read as half px at 200
- * percent and six of them switch the filter off.
- * The same bare overlay as InkOverlayPenPathTransform.test.ts: the real penDown and the real StrokeBuilder, no DOM.
- */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { InkOverlayPlugin, setInlineTool } from "./InkOverlay";
@@ -13,10 +6,6 @@ import { resetTipModeForTest, setTipMode } from "./TipMode";
 import { DEFAULT_PEN } from "../ink/PenStyle";
 import { COARSE_GRID_RUN, type CoarseGrid, type StrokeBuilder } from "../ink/StrokeBuilder";
 
-/**
- * A bare overlay at css scale `cssScale` and font zoom 1 on a screen at devicePixelRatio 1. The camera maps a sample to world
- * px one to one, as the real one does at font zoom 1 once the router has divided by cssScale.
- */
 function penDownAt(cssScale: number): { builder: StrokeBuilder; grid: CoarseGrid } {
 	const view = Object.create(InkOverlayPlugin.prototype) as Record<string, unknown>;
 	view.mode = "ink";
@@ -70,13 +59,11 @@ function penDownAt(cssScale: number): { builder: StrokeBuilder; grid: CoarseGrid
 	expect(builder, "premise: the pen-down started a stroke").toBeTruthy();
 	const grid = (builder as unknown as { grid: CoarseGrid | undefined }).grid;
 	expect(grid, "premise: a screen at devicePixelRatio 1 runs the grid").toBeTruthy();
-	// The verdict is kept across strokes; each cell starts from an engaged grid.
 	grid!.engaged = true;
 	grid!.run = 0;
 	return { builder, grid: grid! };
 }
 
-/** Samples one device px apart along x, after the pen-down's own, in world px: 1 / cssScale at devicePixelRatio 1. */
 function whole(builder: StrokeBuilder, cssScale: number, n: number): void {
 	for (let i = 1; i <= n; i++) builder.add(50 + i / cssScale, 50, 0.5, i * 8);
 }
@@ -86,7 +73,6 @@ describe("the pen's whole-pixel grid at the host zoom", () => {
 	afterEach(() => resetTipModeForTest());
 
 	it("at 200 percent, whole device px samples keep the grid engaged", () => {
-		// Defect: the grid is told dpr * font zoom = 1 device px per world px, so a 0.5 world px step reads as half a device px.
 		const { builder, grid } = penDownAt(2);
 		whole(builder, 2, COARSE_GRID_RUN * 2);
 		expect(grid.engaged, "whole device px read off-grid at 200 percent").toBe(true);
@@ -101,7 +87,6 @@ describe("the pen's whole-pixel grid at the host zoom", () => {
 	});
 
 	it("control: at 200 percent, half device px samples release it", () => {
-		// The grid still tells a fine pen from a coarse one at the host zoom: half device px steps are off-grid.
 		const { builder, grid } = penDownAt(2);
 		for (let i = 1; i <= COARSE_GRID_RUN * 2; i++) builder.add(50 + i / 4, 50, 0.5, i * 8);
 		expect(grid.engaged).toBe(false);

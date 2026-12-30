@@ -1,17 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * The website demo's canvas after the device pixel ratio changes (a window dragged to another monitor).
- *
- * The demo sizes its canvas backing from the ratio when it starts and again when the canvas box changes. A ratio change that
- * leaves the box alone calls neither, yet every paint scales the drawing by the ratio it reads then. The backing and the
- * scale must agree whenever the canvas is painted: ink is drawn at (CSS size x scale) device pixels into a backing that is
- * (CSS size x the ratio it was sized at).
- *
- * The module wires itself to the page when it loads, so each cell stubs the few globals it touches, loads it fresh, and
- * drives the canvas through the pointer events the page would deliver.
- */
-
 type Call = { name: string; args: unknown[] };
 
 const RECT = { left: 0, top: 0, width: 100, height: 50, right: 100, bottom: 50, x: 0, y: 0 };
@@ -81,7 +69,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The drawing scale of the last full paint: the `scale` call that follows the last `setTransform` reset. */
 function lastScale(calls: Call[]): number {
 	let at = -1;
 	calls.forEach((c, i) => {

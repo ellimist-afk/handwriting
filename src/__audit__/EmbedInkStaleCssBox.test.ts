@@ -2,21 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachEmbedInk, disarmPrintSwaps, embedInkChanged, embedInkScale, initEmbedInkRefresh, teardownEmbedInk } from "../inline/EmbedInk";
 import { InkStroke } from "../ink/Stroke";
 
-/**
- * An embed ink canvas whose box grows past the pixel budget.
- *
- * Claim: EmbedInk.ts paint writes the canvas css size only inside the guard that fires when the
- * BACKING size changed. A note whose ink box is over the 4M pixel budget gets a backing store
- * scaled down to the budget; when one more stroke grows the box by (nearly) the same ratio both
- * ways, the rounded backing size is unchanged, the guard skips the css write, and the canvas
- * keeps the old css box while the ink is drawn for the new one: shrunk toward the top-left.
- *
- * The cells assert the CORRECT behaviour, so they go red only if the bug is real. The rig is the
- * fake element tree of EmbedPrintRefresh.test.ts at a device pixel ratio of 2; the code under
- * test is the real attachEmbedInk and embedInkChanged.
- */
-
-/** A stroke whose box is exactly w by h from the origin. */
 function box(id: string, w: number, h: number): InkStroke {
 	return {
 		id,
@@ -114,7 +99,6 @@ class FDoc {
 			this.mqFns.splice(0, this.mqFns.length, ...this.mqFns.filter((f) => f !== fn));
 		},
 	};
-	/** The print media query changes, as it does on a print path that never dispatches beforeprint. */
 	media(matches: boolean): void {
 		for (const fn of [...this.mqFns]) fn({ matches });
 	}
@@ -156,7 +140,6 @@ function layer(root: FEl): FEl {
 	return canvas;
 }
 
-/** Attach with the first box, then repaint with the second, as a saved stroke does. */
 function grow(from: [number, number], to: [number, number]): { root: FEl; before: { w: number; h: number; css: string[] } } {
 	const doc = new FDoc();
 	const root = new FEl("div", doc);

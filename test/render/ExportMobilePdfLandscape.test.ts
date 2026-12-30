@@ -1,55 +1,9 @@
-/**
- * A PHONE OR TABLET EXPORT TO PDF ON A LANDSCAPE PAGE: THE HOST'S INK AFTER A PDF EMBED, ON ITS WORDS.
- *
- * Obsidian 1.15.1's app.css caps a PDF embed in print media: inside its @media print block,
- * `.pdf-embed:not(.canvas-node-content){align-items:center;border:none;justify-content:center;max-height:80vh}` (app.asar
- * byte 418065). On screen the embed is 800 px tall (`.internal-embed.pdf-embed:not(.image-embed){...;height:800px}`, byte
- * 417199). A phone or tablet export cuts the host's ink into one strip per block from the page as it stands
- * (EmbedInkMobileExport, buildPrintStrips), and the native side lays the export's string out again for the paper. In a
- * print, vh is the page's: on a page under 1000 css px tall (Letter or A4 in landscape, 816 or 794 px) 80vh is under 800,
- * so the embed prints shorter than on the page the ink was cut on, and every block after it sits higher in the print.
- *
- * The question, a measure: does the host's ink in a block after the embed print on its words?
- *
- * The note: the file name; block 0 a paragraph (Earlyword, before the embed); block 1 "![[Paper.pdf]]" alone on its line
- * (the reading view's p holding the embed's span, app.js @3018566, the viewer not built yet: the span empty); block 2
- * (Laterword, right after the embed); block 3 (Lastword, the block after that). A cross on each of the three words,
- * attached to its line, placed from the phone or tablet page as it lays the note out before the export (the editor holds
- * the embed at the same 800 px). The export is replayed as ExportMobilePdf.test.ts replays printToPdfMobile (app.js
- * @2682211): the plugin live on the page, the div's zoom written, two frames for the 200 ms, head and div cloned into one
- * string.
- *
- * Two reads of that string, each loaded with scripts off, as the native side loads it:
- *   1. The print layout, with vh taken as the page box: the string at a viewport of the page's size in print media. Each
- *      marked word's box against its own block's strip, less the same on the phone or tablet page when the string was
- *      taken, css px. The bar: 0.5 css px across and down.
- *   2. Chromium's own print of the string at the dialog's page (page.pdf: size, orientation, the default margin, scale 1),
- *      read with ExportMobilePdf.test.ts's pdf.js reader (READER_JS, verbatim at b04241aa): each cross's centre against
- *      its green word's centre within 1 page px, one ink blob in each word's window, no ink outside them. The embed's
- *      span carries a blue background (a test instrument, as the green words are), so the reader's blue blob is the
- *      embed's printed height: which vh Chromium's print takes, measured, not assumed.
- *
- * Cases: LAND, a landscape page under 1000 px tall (the read at 1056 x 780, so 80vh is 624; the print Letter landscape,
- * 816 px tall); PORT, the portrait control (the read at 794 x 1123, 80vh 898.4; the print A4 portrait, where 80vh is over
- * 800 whether vh is the page box, 1123, or its content box, 1046). Phone (360 x 780, column 312) and tablet (800 x 1280,
- * column 700), at the saved 100 % downscale (zoom 1).
- *
- * Premise, per run: three crosses, one strip in each marked word's block on the page and after the parse, the parse in
- * print media at the case's viewport; and the cap binds in LAND (the parsed span over 100 px shorter than the page's) and
- * not in PORT (within 0.5 px). A LAND row on its words is only an answer when the blocks after the embed moved.
- *
- * Env: HW_OBSIDIAN_ASAR (required; every cell skips with a loud line without it), HW_LAND_OUT (a directory that keeps
- * each PDF).
- *
- * Run: npx vitest run --config vitest.render.mts test/render/ExportMobilePdfLandscape.test.ts
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 
-/** The asar is read as bytes; test/render/node-builtins.d.ts declares only the utf8 read. */
 declare module "node:fs" { export function readFileSync(path: string): Uint8Array; }
 declare const process: { env: Record<string, string | undefined> };
 type Bytes = Awaited<ReturnType<Page["pdf"]>>;
@@ -62,7 +16,6 @@ if (!HAVE_ASAR) console.log("EXPORT-MOBILE-LANDSCAPE SKIP: HW_OBSIDIAN_ASAR is u
 const itA = (HAVE_ASAR ? it : it.skip) as typeof it;
 const T = 180_000;
 
-/** One file out of an asar archive (ExportMobilePdf.test.ts's reader of it). */
 function asarFile(asar: Uint8Array, path: string): Uint8Array {
 	const dv = new DataView(asar.buffer, asar.byteOffset, asar.byteLength);
 	const jsonLen = dv.getUint32(12, true);
@@ -74,16 +27,8 @@ function asarFile(asar: Uint8Array, path: string): Uint8Array {
 	return asar.subarray(base + off, base + off + node.size!);
 }
 
-/** Test instrument, not Obsidian's: the marked words print a green box, the PDF embed's span a blue one. */
-/**
- * body.land-cap (LAND only): the app's own print cap again, test-side, as a rule an inline value does not beat. The plugin
- * holds a PDF embed above drawn ink at its screen height in print (inline max-height, print-cap-01), so without this the
- * cap no longer binds and LAND would not move the blocks after the embed; with it they still move, and the strips must
- * carry them.
- */
 const INSTRUMENT_CSS = ".mark-word{background:#00ff00} .pdf-embed{background:#0000ff} @media print{body.land-cap .pdf-embed:not(.canvas-node-content){max-height:80vh!important}}";
 
-/** The marked words: id, token, block. Block 1 is the PDF embed's line. */
 const MARKS = [
 	{ id: "w-early", token: "Earlyword", block: 0 },
 	{ id: "w-later", token: "Laterword", block: 2 },
@@ -126,7 +71,6 @@ function stroke(id, pts, o) {
 }
 const line = (id, x0, y0, x1, y1, o = {}) => stroke(id, Array.from({ length: 12 }, (_, j) => [x0 + (x1 - x0) * j / 11, y0 + (y1 - y0) * j / 11]), o);
 
-/** A block: one paragraph, its first word in a green span when the block is marked. */
 function textBlock(root, text, id) {
 	const d = root.appendChild(document.createElement("div"));
 	const p = d.appendChild(document.createElement("p"));
@@ -139,7 +83,6 @@ function textBlock(root, text, id) {
 	p.append(" " + words.slice(1).join(" "));
 	return d;
 }
-/** The embed alone on its line: the p holds span.internal-embed.pdf-embed, empty (the viewer not built yet). */
 function pdfBlock(root) {
 	const d = root.appendChild(document.createElement("div"));
 	const p = d.appendChild(document.createElement("p"));
@@ -149,10 +92,6 @@ function pdfBlock(root) {
 	embed.setAttribute("alt", "Paper.pdf");
 	return d;
 }
-/**
- * A cross (magenta, 32 x 14) on each marked word, attached to its block's line: x from the first paragraph's left, y and
- * the line's top from that paragraph's top, as this page lays the note out.
- */
 function crosses(root, sections, o) {
 	const p0 = root.querySelector("p").getBoundingClientRect();
 	const strokes = [], at = {};
@@ -168,7 +107,6 @@ function crosses(root, sections, o) {
 	return { strokes, at };
 }
 
-/** printToPdfMobile replayed with the plugin live, as ExportMobilePdf.test.ts's mobileExport does it, the note above. */
 window.landExport = async (o) => {
 	teardownEmbedInk();
 	document.body.replaceChildren();
@@ -198,14 +136,12 @@ window.landExport = async (o) => {
 	const text = o.source.join("\\n");
 	sections.forEach((el, i) => attachEmbedInkOnceReady(el, root, PATH, provide, undefined, false, {
 		section: () => ({ text, lineStart: 2 * i, lineEnd: 2 * i }), cached: () => null }));
-	// print() resolves; the zoom, then two frames in place of the app's 200 ms.
 	await Promise.resolve();
 	const scale = Math.min(2, Math.max(0.1, o.settings.downscalePercent / 100));
 	div.style.zoom = scale.toString();
 	await frame(); await frame();
 	const geom = window.landGeom();
 	const zf = zoomOf(div) * zoomOf(root);
-	// The clone (app.js @2682591, @2682815, @2682963).
 	const s = document.documentElement.cloneNode(false);
 	const head = document.head.cloneNode(true);
 	head.querySelectorAll("script").forEach(h => h.remove());
@@ -225,11 +161,6 @@ window.landExport = async (o) => {
 };
 `;
 
-/**
- * The read, in the app page when the string is taken and in the string loaded again: each marked word's box against the
- * one strip in its own block (zoomed px), its block's and its own top below the root's, and the PDF embed's span as laid
- * out (its height, its computed max-height). A string expression, so it runs with scripts off.
- */
 interface WordRel { strips: number; x: number | null; y: number | null; h: number; block: number; top: number }
 interface Geom { words: Record<string, WordRel | null>; span: { h: number; maxHeight: string; parent: string | null } | null; vh: number; print: boolean; rootW: number }
 const LAND_GEOM = `(() => {
@@ -254,13 +185,6 @@ const LAND_GEOM = `(() => {
 		vh: window.innerHeight, print: matchMedia("print").matches, rootW: r2(rr.width) };
 })()`;
 
-/**
- * The reader, in its own page: pdf.js as Obsidian ships it. Each page rasterised at R canvas px per page px; pixels
- * classed by hue (chroma >= 30; ink 300, mark 120, hl 50, span 240, +-28 degrees); 8-connected blobs with their box and
- * core centroid (chroma >= 120). Per green word: a window of centre +- (width / 2 + height + 4) across and
- * +- (height + 4) down, page px, rendered at
- * R = clamp(ceil(8 / (height / 18)), 6, 48). Page px are CSS px of the page: PDF points / 0.75.
- */
 const READER_JS = `
 import * as pdfjs from "/pdf.min.mjs";
 pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
@@ -314,7 +238,6 @@ async function raster(page, R, win) {
 }
 const r2 = v => v === null ? null : Math.round(v * 100) / 100;
 const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
-/** Green blobs split by a cross's bar merged back into one word box. */
 function words(greens, gap) {
 	const groups = [];
 	for (const b of greens) {
@@ -340,15 +263,11 @@ window.readPdf = async (url, tokens, zf) => {
 		const items = tc.items.filter(it => it.str && it.str.trim()).map(it => {
 			const t = it.transform, fh = Math.hypot(t[2], t[3]) || it.height;
 			const yb = (view[3] - t[5]) / 0.75;
-			// The font the PDF holds for the run: its embedded name (subset prefix and all), loaded by the raster above.
 			const font = it.fontName && page.commonObjs.has(it.fontName) ? (page.commonObjs.get(it.fontName)?.name ?? it.fontName) : (tc.styles?.[it.fontName]?.fontFamily ?? null);
 			return { str: it.str, font, x0: (t[4] - view[0]) / 0.75, x1: (t[4] - view[0] + it.width) / 0.75, y0: yb - fh * 0.8 / 0.75, y1: yb + fh * 0.2 / 0.75 };
 		});
 		const windows = [];
 		for (const gw of words(blobs.filter(b => b.cls === "mark" && b.count >= 2), gap)) {
-			// The window: the word's line only (a height above and below), and a height beyond each end, so the next
-			// line's word and its cross stay out.
-			// The pad is 4 css px of the note, so at a 10 % downscale the next line's word and its cross stay out too.
 			const h = gw.y1 - gw.y0, ww = gw.x1 - gw.x0, hx = ww / 2 + h + 4 * zf, hy = h + 4 * zf;
 			const cx = (gw.x0 + gw.x1) / 2, cy = (gw.y0 + gw.y1) / 2;
 			const win = { x0: cx - hx, y0: cy - hy, x1: cx + hx, y1: cy + hy };
@@ -364,9 +283,6 @@ window.readPdf = async (url, tokens, zf) => {
 			const cross = big ? { x: big.cx ?? (big.x0 + big.x1) / 2, y: big.cy ?? (big.y0 + big.y1) / 2 } : null;
 			let best = null, bestArea = 0;
 			for (const it of items) { const a = overlap(it, gw); if (a > bestArea) { bestArea = a; best = it; } }
-			// A word can come in more than one text run: Chromium embeds a variable font (Bahnschrift) as Type3 fonts, and
-			// pdf.js gives "Block00" as "Block" and "00". The best run first, as before; else the runs over the word on the
-			// best run's line, joined left to right.
 			const mid = it => (it.y0 + it.y1) / 2;
 			const joined = best ? items.filter(it => overlap(it, gw) > 0 && Math.abs(mid(it) - mid(best)) < (best.y1 - best.y0) / 2)
 				.sort((a, b) => a.x0 - b.x0).map(it => it.str).join("") : "";
@@ -378,7 +294,6 @@ window.readPdf = async (url, tokens, zf) => {
 		}
 		for (const b of blobs) {
 			if (b.cls === "ink" && b.count >= 2 && !windows.some(w => overlap(w, b) > 0)) out.strays.push({ page: p - 1, x0: r2(b.x0), y0: r2(b.y0), x1: r2(b.x1), y1: r2(b.y1), count: b.count });
-			// Every ink blob on the page with its core centroid, in the window or not: the embed cells pair them by order.
 			if (b.cls === "ink" && b.count >= 40) out.inks.push({ page: p - 1, cx: r2(b.cx ?? (b.x0 + b.x1) / 2), cy: r2(b.cy ?? (b.y0 + b.y1) / 2), count: b.count });
 			if (b.cls === "hl" && b.count >= 4) out.hl++;
 			if (b.cls === "span" && b.count >= 4) out.spans.push({ page: p - 1, h: r2(b.y1 - b.y0), x: r2((b.x0 + b.x1) / 2) });
@@ -390,9 +305,7 @@ window.readPdf = async (url, tokens, zf) => {
 window.ready = true;
 `;
 
-/** The dialog's saved settings, as app.js writes them (@2680737). */
 interface Settings { includeName: boolean; pageSize: string; landscape: boolean; margin: string; downscalePercent: number }
-/** The default margin code "0": 0.4 in, the desktop table's (EmbedInkPrint.ts MARGIN_INCHES), as ExportMobilePdf.test.ts prints. */
 const MARGIN = "0.4in";
 const TABLET = { width: 800, height: 1280, column: 700 };
 const PHONE = { width: 360, height: 780, column: 312 };
@@ -412,7 +325,6 @@ const pdfs = new Map<string, Bytes>();
 let pdfSeq = 0;
 const errors: string[] = [];
 
-/** A device page with the app's head: the whole app.css of Obsidian 1.15.1, the plugin's styles.css, the instrument. */
 async function pageFor(dev: Device): Promise<Page> {
 	const have = pages.get(dev);
 	if (have) return have;
@@ -472,7 +384,6 @@ async function readPdf(pdf: Bytes, tokens: string[], zf: number, name: string): 
 	}
 }
 
-/** The string loaded as the native side loads it (scripts off), at the page's size, read in print media. */
 async function parseGeom(html: string, vp: { width: number; height: number }): Promise<Geom | null> {
 	const ctx = await browser.newContext({ javaScriptEnabled: false, viewport: vp });
 	try {
@@ -485,7 +396,6 @@ async function parseGeom(html: string, vp: { width: number; height: number }): P
 	}
 }
 
-/** The native side's print, scripts off: the dialog's page size, orientation and margin, scale 1 (app.js @2682963-@2683128). */
 async function printNative(html: string, s: Settings): Promise<Bytes> {
 	const ctx = await browser.newContext({ javaScriptEnabled: false });
 	try {
@@ -517,7 +427,6 @@ itA.each(RUNS)("%s: the host's ink after a PDF embed prints on its words", async
 		{ blocks: BLOCKS, source, marks: MARKS, pdfLine: PDF_LINE, column, settings: c.settings, landCap: c.binds });
 	const zf = held.zf;
 	const live = held.geom, parsed = await parseGeom(held.html, c.read);
-	// Each word against its own block's strip, the parse less the page; its block's move against the root; css px.
 	const moves = MARKS.map(m => {
 		const a = live?.words[m.id], b = parsed?.words[m.id];
 		const ok = !!a && !!b && a.x !== null && a.y !== null && b.x !== null && b.y !== null;

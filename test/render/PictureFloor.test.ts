@@ -1,28 +1,3 @@
-/**
- * ZOOMED OUT, THIN INK LANDS AT THE WEIGHT ITS PREVIEW SHOWED.
- *
- * What it looks like: below 100 percent zoom, committed ink is never drawn thinner than one device px (the width floor,
- * WidthFloor.ts). A lassoed line resized there shows a soft picture while the pen is down; at the lift it is redrawn crisp
- * from the store. A held shape shows a faint preview of the shape before the lift commits it. In both cases the weight on
- * screen must not change at the lift: the preview is drawn with the same floor the commit uses, at the scale it is shown.
- *
- * The page: a plain editor, 40 short lines, device scale 2, zoomed out to 12.5 percent through the zoom buttons' path, the
- * pen at size 1 so the line is under one device px before the floor. Ink drawn by real pen events through the router.
- *
- * The measure is ink mass: the summed alpha of the magenta pixels, in device px squared. The preview and the lift carry the
- * same line (the geometry is checked to the point by LassoTransformLift), so the mass ratio is the width ratio.
- *
- * Cells:
- *  - a lassoed line shrunk to half by the bottom-right corner: the soft picture's mass against the lift's;
- *  - the same line doubled: the same read;
- *  - the same line shrunk to half, held, then doubled: the picture follows the second scale step;
- *  - a straight line held until its shape shows: the shape preview's mass against the committed shape's.
- *
- * Cost cells: the picture's rasters after the first, counted per shown frame. Zoomed out, a corner pull rasters it at most
- * once a frame; a turn of the knob alone never does; at 100 percent a corner pull never does.
- *
- * Run: npm run test:render -- test/render/PictureFloor.test.ts.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -62,7 +37,6 @@ let rig = null;
 const ptr = (type, px, py, buttons) => document.elementFromPoint(px, py)?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true,
 	pointerType: "pen", pointerId: 901, isPrimary: true, clientX: px, clientY: py, buttons, button: 0, pressure: buttons ? 0.5 : 0 }));
 
-/** Summed alpha of a canvas's magenta pixels in device px squared (canvas px scaled by its shown size), and the pixel count. */
 function mass(cc) {
 	if (!cc || !cc.width || !cc.height) return null;
 	const w = cc.width, h = cc.height, d = cc.getContext("2d").getImageData(0, 0, w, h).data;
@@ -78,7 +52,6 @@ function mass(cc) {
 	return { raw: sum, n, perPx, device: sum * dev * dev };
 }
 
-/** A pen stroke through client points, one frame per sample, lifted unless hold is set. */
 async function penLine(pts, hold) {
 	ptr("pointermove", pts[0][0], pts[0][1], 0); await frame();
 	ptr("pointerdown", pts[0][0], pts[0][1], 1);
@@ -109,7 +82,6 @@ window.pictureFloor = {
 		rig = { pane, view, overlay, path };
 		return { viewport: before, canvasMode: overlay.canvasMode, steps, dpr: window.devicePixelRatio, pinch: overlay.pinchScaleNow, cssScale: overlay.cssScale, backing: overlay.committedBacking, overlayDpr: overlay.dpr };
 	},
-	/** A zigzag over two lines, then a lasso loop round it. */
 	async drawAndSelect() {
 		const { overlay, path } = rig;
 		const x0 = 400, y0 = 300, pts = Array.from({ length: 24 }, (_, i) => [x0 + i * 8, y0 + (i % 2 ? 26 : 0)]);
@@ -125,16 +97,8 @@ window.pictureFloor = {
 		await settle(6);
 		return { strokes: inlineInk.strokes(path).length, selected: overlay.selection.size, width: st.width };
 	},
-	/**
-	 * Grab a handle and move it one sample per shown frame. For the se handle each leg ends where the nw handle plus the leg's
-	 * scale times the nw-to-se span puts it, with two still frames between legs; for the knob, one leg of (dx, dy) client px.
-	 * The picture's rasters after the first are counted per frame (its canvas's getContext, called once per raster), and so are
-	 * the times the picture's canvas is a new object (a raster into a fresh canvas calls getContext before it can be counted).
-	 * The tail's mass is read just before the lift, the committed layer's after it.
-	 */
 	async transform(o) {
 		const { overlay, path } = rig, box = overlay.selectionBounds(), cam = overlay.camera.snapshot, k = overlay.cssScale;
-		// World to client: the camera's screen place scaled by the pinch, from the stroke's first sample.
 		const s0 = overlay.camera.worldToScreen(rig.p0.x, rig.p0.y);
 		const toClient = (p) => { const s = overlay.camera.worldToScreen(p.x, p.y); return { x: rig.c0.x + (s.x - s0.x) * k, y: rig.c0.y + (s.y - s0.y) * k }; };
 		const hp = handlePoints(box, cam.zoom, overlay.cssScale), handle = o.handle ?? "se";
@@ -174,12 +138,10 @@ window.pictureFloor = {
 		await settle(12);
 		const lifted = mass(overlay.committedCanvas);
 		const b = overlay.committedBacking, dpr = overlay.dpr, hw = width / 2;
-		// The floor at the lift: the landed half-width floored, against it unfloored, device px.
 		const s = accepted ? accepted.scale : 1;
 		const floorAtLift = { hw: hw * s, floored: flooredHalfWidth(hw * s, b, dpr), atScale1: flooredHalfWidth(hw, b, dpr) };
 		return { began, accepted, preview, lifted, floorAtLift, rasters, frames, maxPerFrame, swaps, spied: !!spied, strokes: inlineInk.strokes(path).length };
 	},
-	/** A straight pen line held still until its shape preview shows; the preview's mass, then the committed shape's after the lift. */
 	async snapHold() {
 		const { overlay, path } = rig;
 		const pts = Array.from({ length: 28 }, (_, i) => [300 + i * 8, 300 + i * 1.2]);
@@ -200,9 +162,7 @@ window.pictureFloor = {
 `;
 
 const DSF = 2;
-/** The soft picture is resampled through the step's matrix; its mass may differ from the crisp lift's by this fraction. */
 const PICTURE_BAR = 0.15;
-/** The shape preview and the commit draw the same shape with the same painter; this fraction covers anti-aliasing only. */
 const SNAP_BAR = 0.1;
 let browser: Browser | null = null;
 let script = "";

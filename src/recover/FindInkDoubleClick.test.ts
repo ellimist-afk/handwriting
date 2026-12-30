@@ -1,6 +1,6 @@
-// A double click on Restore or New note in the Recover ink list starts its work once while the first click's work runs.
 import { describe, expect, it, vi } from "vitest";
 vi.mock("obsidian", () => ({
+	FuzzySuggestModal: class {},
 	Modal: class {
 		constructor(_app: unknown) {}
 		setTitle(): this {
@@ -40,7 +40,6 @@ const NOTE: FoundRow = {
 
 const all = (el: FakeEl): FakeEl[] => [...el.children].flatMap((c) => [c, ...all(c)]);
 
-/** Opens the list on one note row; Restore and New note each wait until `finish` is called, as a slow disk would. */
 function open() {
 	const calls = { restore: 0, newNote: 0 };
 	const waiting: ((made: boolean) => void)[] = [];
@@ -55,7 +54,6 @@ function open() {
 	const content = new FakeEl("div", new FakeDoc());
 	(modal as unknown as { contentEl: FakeEl }).contentEl = content;
 	modal.onOpen();
-	/** A click the way the browser sends it: a disabled button gets none. */
 	const click = (text: string): void => {
 		const button = all(content).find((e) => e.tagName === "button" && e.textContent === text);
 		expect(button, text).toBeDefined();

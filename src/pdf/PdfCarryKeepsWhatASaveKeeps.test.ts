@@ -5,14 +5,6 @@ import { FakeAdapter } from "../persistence/FakeAdapter";
 import { PdfInkStore } from "./PdfInkStore";
 import type { InkStroke } from "../ink/Stroke";
 
-// After a carry on either road, the new ink file holds every field a plain save of the old record writes, with the
-// unknown entries of the objects they hold, except the per-file ones; placed strokes go by the ledger, pageless ones
-// once; the new file's own value wins. Each cell is named for the break it guards (K1 to K8), a pin (P1 to P3), or
-// the first finding (SWEEP).
-//
-// The want is never written out by hand: it is what the store itself writes for a plain save of the old file, read
-// from a copy of the vault (plainSave). Synthetic storage only. Production identity, PDF store and PageStore execute.
-
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -139,7 +131,6 @@ function mutate(v: Vault) {
 	v.pdfs.set("Paper.pdf", after);
 }
 
-/** What the old file is given before the change: each a thing a plain save of it keeps. */
 type Extra = "top" | "strokeKey" | "tool" | "pageless" | "twoPageless" | "onlyPageless" | "attachments" | "textBox" | "proto";
 const ALL: readonly Extra[] = ["top", "strokeKey", "tool", "pageless", "attachments", "textBox"];
 
@@ -147,7 +138,6 @@ function own(o: object, key: string, value: unknown): void {
 	Object.defineProperty(o, key, { value, enumerable: true, writable: true, configurable: true });
 }
 
-/** The old ink file as a later build could have written it: the session's own file with the named extras added. */
 function seedText(text: string, extras: readonly Extra[]): string {
 	const json = JSON.parse(text);
 	const first = json.strokes[0];
@@ -161,7 +151,6 @@ function seedText(text: string, extras: readonly Extra[]): string {
 	if (extras.includes("strokeKey")) first.zz = 1;
 	if (extras.includes("tool")) first.tool = "future-tool";
 	if (extras.includes("pageless")) json.strokes.push(pageless("pageless-1", "#222222"));
-	// Two strokes under one file id, not equal: two strokes (PageMigrate names the second).
 	if (extras.includes("twoPageless")) json.strokes.push(pageless("pageless-dup", "#333333"), pageless("pageless-dup", "#444444"));
 	if (extras.includes("onlyPageless")) for (const s of json.strokes) delete s.page;
 	if (extras.includes("attachments")) json.attachments = [{ v: 99, id: "att-1", future: [1, 2] }];
@@ -173,7 +162,6 @@ function seedText(text: string, extras: readonly Extra[]): string {
 	return JSON.stringify(json);
 }
 
-/** The bytes the store writes for a plain save of `id`'s file: read and saved unchanged, in a copy of the vault. */
 async function plainSaveText(v: Vault, id: string): Promise<string> {
 	const copy = vault();
 	for (const [p, text] of v.adapter.files) copy.adapter.externalWrite(p, text);
@@ -187,7 +175,6 @@ async function plainSaveText(v: Vault, id: string): Promise<string> {
 	return copy.adapter.files.get(s.store.path(id))!;
 }
 
-/** Every field but the ones each file holds for itself. */
 const PER_FILE = ["schemaVersion", "pageId", "surface", "coordSpace", "pdfPaths", "strokes"];
 function rest(o: Record<string, unknown>): Record<string, unknown> {
 	const out: Record<string, unknown> = Object.create(null);
@@ -195,11 +182,6 @@ function rest(o: Record<string, unknown>): Record<string, unknown> {
 	return out;
 }
 
-/**
- * The change on each road. open: a pane shows the PDF, idle. released: the same, with the old record forgotten
- * before the new id lands (K1). closed: no pane shows it, same session (road 2). restart: changed while Obsidian
- * was closed (road 2, new session).
- */
 type Road = "open" | "released" | "closed" | "restart";
 
 async function carried(road: Road, extras: readonly Extra[], placed: readonly string[] = ["before-change"],
@@ -252,7 +234,6 @@ async function carried(road: Road, extras: readonly Extra[], placed: readonly st
 	return { v, s: c, opened, oldId, oldPath, oldBytes, plain, now, newPath: c.store.path(now), generationBefore };
 }
 
-/** The new file holds every field the plain save of the old one writes, and the same strokes, in the same order. */
 function holdsThePlainSave(r: Awaited<ReturnType<typeof carried>>) {
 	const written = disk(r.v, r.newPath);
 	const plain = JSON.parse(r.plain);
@@ -343,8 +324,6 @@ it("K1-released: what is carried beside the strokes is read with them, before th
 });
 
 it("K8: the carry leaves the old record as it was, in memory too, so its release still lets it go", async () => {
-	// The release reads the old record's generation when it is called (PdfClaims releasePdfId) and forgets the record
-	// later only if it still has that one; by the end the record is gone, so the generation is read at that call.
 	const atRelease: (number | null)[] = [];
 	const r = await carried("open", ALL, ["before-change"], (s, oldId) => {
 		const release = s.plugin.releasePdfId as (id: string) => void;
@@ -361,7 +340,6 @@ it("K8: the carry leaves the old record as it was, in memory too, so its release
 	expect(r.v.adapter.files.get(r.oldPath)).toBe(r.oldBytes);
 });
 
-/** Two panes on the file, the second busy during the change; the first carries, the second carries again on its retry. */
 async function heldTwice(extras: readonly Extra[], between: (s: ReturnType<typeof session>, now: string, oldId: string) => void) {
 	const v = vault();
 	const s = session(v);
@@ -401,7 +379,6 @@ it("K6-held: a second carry from the same old file adds its new stroke and no se
 	const written = disk(r.v, r.newPath);
 	expect(ids(written.strokes)).toEqual(["pageless-1", "pageless-dup", "pageless-dup-2", "before-change", "during"]);
 	expect(written.zzTop).toEqual({ kept: "top" });
-	// The old file is written here, by the busy pane's own stroke on the old id (as before this rule), not by a carry.
 });
 
 it("K6-erase: a carried stroke erased in the new file stays gone, with its entry, when the busy pane catches up", async () => {
@@ -447,7 +424,6 @@ it("K6-two-idle: two idle panes carry in one pass and the new file holds one cop
 
 it("K6-own-values: a new ink file with its own unknown key and pageless stroke keeps them; the old file's are added once", async () => {
 	const v = vault();
-	// The new bytes' id, found on a scratch vault: identity is the bytes' digest.
 	const scratch = vault();
 	mutate(scratch);
 	const target = await session(scratch).open();
@@ -487,9 +463,6 @@ it("K7-read-in-flight: road 2 never writes the carried strokes without what is c
 	v.adapter.externalWrite(oldPath, seedText(v.adapter.files.get(oldPath)!, ["top", "pageless"]));
 	const oldBytes = v.adapter.files.get(oldPath)!;
 	mutate(v);
-	// While road 2 lists the ink folders, a read of the new id starts (a poll after another device wrote it) and is
-	// held until the open has finished. It then lands with the file that device wrote: no stroke and none of the old
-	// file's extras, so a read that lands after a carry replaces what was carried beside the strokes.
 	let release: () => void = () => {};
 	const gate = new Promise<void>((resolve) => { release = resolve; });
 	const load = s.store.load.bind(s.store);
@@ -538,14 +511,11 @@ it("K7-placed-only: road 2 with a read of the new id in flight still carries an 
 	const oldPath = s.store.path(opened.id);
 	s.close(opened.root);
 	await vi.advanceTimersByTimeAsync(5000);
-	// The old file as the session wrote it: placed strokes and the per-file fields, nothing else (every PDF ink file today).
 	const oldBytes = v.adapter.files.get(oldPath)!;
 	const oldFile = JSON.parse(oldBytes);
 	expect(Object.values(rest(oldFile)).every((x) => Array.isArray(x) && x.length === 0), "precondition: beside the per-file fields, only empty lists").toBe(true);
 	expect(oldFile.strokes.every((x: { page?: unknown }) => typeof x.page === "number"), "precondition: every stroke placed").toBe(true);
 	mutate(v);
-	// The K7-read-in-flight race: a read of the new id starts while road 2 lists the ink folders, and lands after the
-	// open with the file another device wrote, which holds no stroke.
 	let release: () => void = () => {};
 	const gate = new Promise<void>((resolve) => { release = resolve; });
 	const load = s.store.load.bind(s.store);

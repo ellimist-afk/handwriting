@@ -1,28 +1,13 @@
-/**
- * A click or a finger tap into the text lets go of the ink selection, as OneNote does; a finger pan keeps it; the pen
- * behaves as before.
- *
- * Mouse: the editor's mousedown, from a real mouse with mouse ink not armed, empties the ink selection and is not
- * consumed, so the caret lands where it always did. A pen's compatibility mousedown (Chromium sends one after a pen
- * pointerdown) never does. Finger: the router reports a contact that lifted without panning, pinching or drawing
- * (onTapLift), and the mounted overlay empties its selection on that report. A finger pan reports nothing.
- *
- * The mouse cells drive the editor's own dom event handlers (inlineEditorHandlers, the object the editor extension is
- * built from), so dropping either entry there turns them red.
- *
- * The pen tip down outside the selection already dissolves it (InkOverlayPenPath.ts); its cells live in
- * InkOverlayAttachLasso.test.ts and InkOverlayPenPathTransform.test.ts and run beside this file.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
 import { SelectionModel } from "../objects/SelectionModel";
 import { setMouseInk } from "./MouseInk";
+import { setPenInk } from "./PenInk";
 import { mountOverlay } from "./mountRig.test.util";
 import { inlineEditorHandlers } from "./InkOverlay";
 import { fakeEl, installFakeWindow, penEvent, recorder } from "../../test/routerHarness";
 
-/** The editor's pointerdown then mousedown, through its own handlers, for a view whose overlay is `o`. */
 function click(o: unknown, p: { pointer: PointerEvent; mouse: MouseEvent }): boolean {
 	const view = { plugin: () => o } as never;
 	inlineEditorHandlers.pointerdown!(p.pointer, view);
@@ -45,7 +30,6 @@ function press(pointerType: "mouse" | "pen" | "touch", t: number) {
 	return { pointer, mouse, prevented: () => prevented };
 }
 
-// The router needs a window with animation frames; installed before any mount, which keeps an existing window.
 let restore: () => void;
 beforeAll(() => {
 	restore = installFakeWindow();
@@ -53,7 +37,7 @@ beforeAll(() => {
 afterAll(() => restore());
 
 describe("a mouse click into the text lets go of the ink selection", () => {
-	afterEach(() => setMouseInk(false));
+	afterEach(() => { setMouseInk(false); setPenInk(true); });
 
 	function selected(path: string) {
 		const m = mountOverlay(path);
@@ -98,6 +82,19 @@ describe("a mouse click into the text lets go of the ink selection", () => {
 			m.destroy();
 		}
 	});
+
+	it("in Keyboard mode the mouse does not draw, mouse ink armed or not, and its click lets go", () => {
+		setMouseInk(true);
+		setPenInk(false);
+		const { m, o } = selected("click-armed-keyboard.md");
+		try {
+			const p = press("mouse", 100);
+			expect(click(o, p), "not consumed: the caret lands").toBe(false);
+			expect([o.selection.isEmpty, p.prevented()]).toEqual([true, false]);
+		} finally {
+			m.destroy();
+		}
+	});
 });
 
 describe("a finger tap lets go of the ink selection; a finger pan keeps it", () => {
@@ -111,7 +108,6 @@ describe("a finger tap lets go of the ink selection; a finger pan keeps it", () 
 			fingerInk: () => false,
 			penOff: () => false,
 			onTapLift: () => void taps++,
-			// As the overlay does: its onViewportInput cancels the bounce, so the ease reads playing only until then.
 			easePlaying: () => easing,
 			onViewportInput: () => {
 				easing = false;
@@ -240,7 +236,6 @@ describe("a finger tap lets go of the ink selection; a finger pan keeps it", () 
 		r.router.dispose();
 	});
 
-	/** A mounted overlay with one selection whose box is world (100, 100) to (200, 150), and its router's tap callback. */
 	function tapRig(path: string) {
 		const m = mountOverlay(path);
 		const o = m.o as unknown as Overlay;

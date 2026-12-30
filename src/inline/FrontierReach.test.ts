@@ -1,9 +1,3 @@
-/**
- * The surface extent's frontier with attached groups: free ink's frontier, cached on the free
- * list, merged with each shown group's box at its correction. A follow walks no stroke list; the frontier keeps its object
- * while its value holds (so the extent's four layout reads are skipped) and is a new object when a group's move changes
- * it, growing and shrinking exactly. Each cell names the defect that must turn it red.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
@@ -29,7 +23,6 @@ const record = (strokeIds: string[]): AttachmentRecord => {
 };
 const view = (y: number) => ({ inView: () => true, refAt: () => ({ x: 0, y }), blockTop: () => y - 80 });
 
-/** A group of two members near the top, and free ink whose frontier is `freeBottom` low. */
 function setup(freeBottom: number) {
 	const f = new AttachFollow();
 	const r = record(["s1", "s2"]);
@@ -47,7 +40,6 @@ function setup(freeBottom: number) {
 
 describe("the extent's frontier with attached groups", () => {
 	it("the lowest group moving down one line grows the frontier by that line, as a new object", () => {
-		// Defect: the merge leaves the groups out, and ink moved down past the free frontier has no scroll room.
 		const { cache, members, move, reach } = setup(50);
 		const before = reach();
 		expect(before.frontier.y).toBeCloseTo(members[1]!.bbox.y + members[1]!.bbox.height, 9);
@@ -59,7 +51,6 @@ describe("the extent's frontier with attached groups", () => {
 	});
 
 	it("moving back up shrinks it exactly: no room left below the ink", () => {
-		// Defect: the frontier only grows (a stale extent after lines are deleted above), against the world edge at settle.
 		const { move, reach } = setup(50);
 		const start = reach().frontier.y;
 		move(120);
@@ -71,7 +62,6 @@ describe("the extent's frontier with attached groups", () => {
 	});
 
 	it("free ink lower than every group: a follow keeps the same frontier object and walks nothing", () => {
-		// Defect: each follow hands updateExtent a new frontier object, and the four layout reads run on every keystroke.
 		const { cache, move, reach } = setup(5000);
 		const first = reach();
 		for (const y of [120, 160, 100]) {
@@ -82,7 +72,6 @@ describe("the extent's frontier with attached groups", () => {
 	});
 
 	it("a membership change recomputes free ink once; the same value keeps the same object", () => {
-		// Defect: a membership change keeps a frontier of the old free list; or every recompute forces layout reads.
 		const { cache, move, reach } = setup(5000);
 		const first = reach();
 		cache.invalidate(PATH);
@@ -95,7 +84,6 @@ describe("the extent's frontier with attached groups", () => {
 
 describe("a follow move leaves the frontier to the merge", () => {
 	it("followMoved drops no frontier: the free part stays cached across the move", () => {
-		// Defect: followMoved invalidates the frontier cache, and the next extent update walks all 28k strokes (row 1 at 0d59bfd5).
 		const anchors = new LineAnchors(() => null);
 		const follow = anchors.follow;
 		const r = record(["s1", "s2"]);

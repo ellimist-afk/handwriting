@@ -27,7 +27,6 @@ describe("scribble to erase: the detector", () => {
 
 	it("a scribble over one word on a dense page takes that word only", () => {
 		const page = densePage();
-		// Row 2, word 3 sits at x 160 to 190, y 160 to 178.
 		const s = scribble("scribble", 157, 193, 161, 177, 10);
 		expect(scribbleEraseTargets(s, page)).toEqual(["page-2-3"]);
 	});
@@ -40,7 +39,6 @@ describe("scribble to erase: the detector", () => {
 	});
 
 	it("a fast scribble takes a thin stroke it crosses midway between two samples 9 apart", () => {
-		// Samples sit at x = 96 + 9k on every leg; the thin stroke stands at 96 + 49.5, midway between two of them.
 		const s = scribble("scribble", 96, 204, 101, 117, 8, 9);
 		const line = Array.from({ length: 8 }, (_, k) => ({ x: 145.5, y: 103 + 2 * k }));
 		const thin = { ...strokeFrom("thin", line), width: 0.5 };
@@ -62,8 +60,6 @@ describe("scribble to erase: the detector", () => {
 	});
 
 	it("a flat scribble takes a dash 4.5 below its legs, reached only by segments outside the dash's box", () => {
-		// Defect: the inside count asks only the scribble segments whose box meets the stroke's own box, so a stroke the band
-		// reaches from beside it (within half-width plus 4) is left.
 		const s = scribble("scribble", 96, 204, 109, 112, 8, 3);
 		const dash = strokeFrom("dash", Array.from({ length: 6 }, (_, k) => ({ x: 140 + 4 * k, y: 116.5 })));
 		expect(isScribbleShape(s)).toBe(true);
@@ -72,7 +68,6 @@ describe("scribble to erase: the detector", () => {
 	});
 
 	it("a phrase circled three times on a dense page erases nothing", () => {
-		// Row 2 is y 160 to 178; the ellipse rings its words 2 to 4 and crosses rows 1 and 3.
 		expect(scribbleEraseTargets(circled("circled", 175, 169, 60, 18, 3), densePage())).toBeNull();
 	});
 
@@ -99,7 +94,6 @@ describe("scribble to erase: the detector", () => {
 });
 
 describe("scribble to erase: ink drawn round the scribble stays", () => {
-	// The box is 60 by 30 at (300, 300), drawn in one stroke; the fill runs 15 legs, 2 apart, down from its top edge.
 	const box = () => outlinedBox("box", 300, 300, 60, 30);
 
 	it("a box drawn in one stroke and filled in edge to edge stays; the fill takes nothing", () => {
@@ -129,7 +123,6 @@ describe("scribble to erase: ink drawn round the scribble stays", () => {
 	});
 
 	it.each([1, 2])("a scribble %s inside the word's edges on every side still takes the word", (k) => {
-		// Row 2, word 3 sits at x 160 to 190, y 160 to 178.
 		expect(scribbleEraseTargets(scribble("scribble", 157 + k, 193 - k, 161 + k, 177 - k, 10), densePage())).toEqual(["page-2-3"]);
 	});
 
@@ -162,8 +155,6 @@ describe("scribble to erase: ink drawn round the scribble stays", () => {
 });
 
 describe("scribble to erase: long hatch lines are plain ink", () => {
-	// Hatching keeps paper between its lines; a scribble covers it. The sideways step per leg is the stroke's sideways
-	// spread shared out between its legs.
 	function fromXY(s: HatchStroke): InkStroke {
 		const points: InkPoint[] = [];
 		for (let k = 0; k < s.xy.length; k += 2) points.push({ x: s.xy[k]!, y: s.xy[k + 1]!, pressure: 0.5, t: (k / 2) * 8 });
@@ -181,13 +172,11 @@ describe("scribble to erase: long hatch lines are plain ink", () => {
 	);
 
 	it("hatch lines 2.6 pen widths apart over a word take nothing", () => {
-		// 8 legs over x 96 to 204, each 2.6 * 2.2 = 5.72 below the last.
 		const s = steppedScribble("hatch", 96, 204, 98, 98 + 8 * 5.72, 8, 3);
 		expect(scribbleEraseTargets(s, threeStrokeWord())).toBeNull();
 	});
 
 	it("a fine pen scribble, legs 1.8 pen widths apart, still takes the word under it", () => {
-		// Fine pen 1.32 wide: 8 legs, each 1.8 * 1.32 = 2.376 below the last, over the word at y 100 to 118.
 		const raw = steppedScribble("scribble", 96, 204, 100, 100 + 8 * 2.376, 8, 3);
 		const s = { ...raw, width: 1.32, bbox: computeBBox(raw.points, 1.32) };
 		expect(isScribbleShape(s), "the fine scribble reads as a scribble").toBe(true);
@@ -196,36 +185,30 @@ describe("scribble to erase: long hatch lines are plain ink", () => {
 });
 
 describe("scribble to erase: the step bar sits at two pen widths", () => {
-	// A scribble whose legs step more than two pen widths sideways lands as plain ink, even over writing; one undo
-	// clears it. Every scribble here runs x 96 to 204 with no jitter, so its sideways step is its height over its legs.
 	const FINE = 1.32;
 	function withWidth(s: InkStroke, width: number): InkStroke {
 		return { ...s, width, bbox: computeBBox(s.points, width) };
 	}
 
 	it("a fine pen scribble of 6 wide legs over one long word, 2.53 pen widths apart, stays as ink", () => {
-		// 6 legs from y 99 to 119: a step of 20 / 6 = 3.33, against a bar of 2 * 1.32 = 2.64.
 		const s = withWidth(steppedScribble("scribble", 96, 204, 99, 119, 6, 3), FINE);
 		expect(isScribbleShape(s), "the wide fine scribble reads as plain ink").toBe(false);
 		expect(scribbleEraseTargets(s, [word("long", 100, 100, 100, 18, 5)])).toBeNull();
 	});
 
 	it("a medium pen scribble of 8 legs over two lines, 5 apart, stays as ink", () => {
-		// 8 legs from y 99 to 139: a step of 5 = 2.27 pen widths, against a bar of 2 * 2.2 = 4.4.
 		const s = steppedScribble("scribble", 96, 204, 99, 139, 8, 3);
 		expect(isScribbleShape(s), "the two-line scribble reads as plain ink").toBe(false);
 		expect(scribbleEraseTargets(s, [word("line1", 100, 100, 100, 18, 5), word("line2", 100, 120, 100, 18, 4)])).toBeNull();
 	});
 
 	it("a fine pen scribble, legs 1.9 pen widths apart, takes the word under it", () => {
-		// 8 legs, each 1.9 * 1.32 = 2.508 below the last.
 		const s = withWidth(steppedScribble("scribble", 96, 204, 100, 100 + 8 * 2.508, 8, 3), FINE);
 		expect(isScribbleShape(s), "the 1.9 width scribble reads as a scribble").toBe(true);
 		expect(scribbleEraseTargets(s, threeStrokeWord())).toEqual(["w1", "w2", "w3"]);
 	});
 
 	it("a fine pen scribble, legs 2.1 pen widths apart, stays as ink", () => {
-		// 8 legs, each 2.1 * 1.32 = 2.772 below the last.
 		const s = withWidth(steppedScribble("scribble", 96, 204, 100, 100 + 8 * 2.772, 8, 3), FINE);
 		expect(isScribbleShape(s), "the 2.1 width scribble reads as plain ink").toBe(false);
 		expect(scribbleEraseTargets(s, threeStrokeWord())).toBeNull();

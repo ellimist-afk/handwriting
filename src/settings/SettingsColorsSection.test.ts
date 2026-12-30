@@ -1,12 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { HandwritingSettingTab } from "./HandwritingSettingTab";
 
-// The Colors group (1.5.0): the two palette rows move out of Pen into their
-// own group after it, and the palette control lays its pickers out as a grid
-// with each reset icon under its picker and Reset all outside the grid.
-// The DOM is a small fake tree: the obsidian components are swapped for
-// recorders so a test can see which control sits in which cell.
-
 const dom = vi.hoisted(() => {
 	class Control {
 		readonly calls: Record<string, unknown> = {};
@@ -111,14 +105,14 @@ function paletteControl(tool: "pen" | "highlighter"): { root: InstanceType<typeo
 }
 
 describe("the Colors group", () => {
-	it("sits after Toolbar and before Page and holds the two palette rows, then the two ink color rows for notes and flattened PDFs", () => {
+	it("sits after Zoom and before Page and holds the two palette rows, then the ink color row for notes and PDFs", () => {
 		const defs = tab().getSettingDefinitions() as Def[];
 		const headings = defs.filter((d) => d.type === "group").map((d) => d.heading);
 		const at = headings.indexOf("Colors");
-		expect(at).toBe(headings.indexOf("Toolbar") + 1);
+		expect(at).toBe(headings.indexOf("Zoom") + 1);
 		expect(headings[at + 1]).toBe("Page");
 		const colors = defs.find((d) => d.heading === "Colors");
-		expect(colors?.items?.map((i) => i.name)).toEqual(["Pen colors", "Highlighter colors", "Ink color in notes and PDFs", "Ink color in flattened PDFs"]);
+		expect(colors?.items?.map((i) => i.name)).toEqual(["Pen colors", "Highlighter colors", "Ink color in notes and PDFs"]);
 	});
 
 	it("Pen no longer holds the palette rows", () => {

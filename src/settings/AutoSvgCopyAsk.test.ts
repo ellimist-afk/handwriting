@@ -1,11 +1,8 @@
-// Turning "Auto-save ink as SVG" on at the settings page asks first; the plugin, tab and popup run for real, Obsidian's Modal and Setting are fakes.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installFakeWindow } from "../../test/routerHarness";
 
 const ui = vi.hoisted(() => {
-	/** The element focused last. */
 	const focused: { el: unknown } = { el: null };
-	/** A drawn element: its tag, words, class, children and click. */
 	class El {
 		text = "";
 		cls = "";
@@ -44,7 +41,7 @@ const ui = vi.hoisted(() => {
 		}
 	}
 	const opened: Modal[] = [];
-	/** Obsidian's Modal as far as a popup reaches it: open runs onOpen, close runs onClose once. */
+	const how = { open: (m: { onOpen(): void }): void => m.onOpen() };
 	class Modal {
 		titleEl = new El("div");
 		contentEl = new El("div");
@@ -53,7 +50,7 @@ const ui = vi.hoisted(() => {
 		open(): void {
 			this.shown = true;
 			opened.push(this);
-			this.onOpen();
+			how.open(this);
 		}
 		close(): void {
 			if (!this.shown) return;
@@ -70,7 +67,6 @@ const ui = vi.hoisted(() => {
 			apply: () => anything(),
 			construct: () => anything() as object,
 		});
-	/** The 1.12 painter's row: a toggle records the value it is drawn with; anything else is a no-op. */
 	class Setting {
 		name = "";
 		constructor(_el: unknown) {
@@ -91,13 +87,12 @@ const ui = vi.hoisted(() => {
 			return this;
 		}
 	}
-	/** The painter's buttons and color pickers: every call a no-op. */
 	class Part {
 		constructor(_el: unknown) {
 			return anything() as Part;
 		}
 	}
-	return { El, Modal, Setting, Part, anything, opened, toggles, focused };
+	return { El, Modal, Setting, Part, anything, opened, toggles, focused, how };
 });
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -132,7 +127,6 @@ const mainDoc = fakeDocument();
 	disconnect() {}
 	takeRecords() { return []; }
 };
-// Obsidian's DOM helper globals, as the 1.12 painter reaches them: a no-op element, its builder run on it.
 for (const name of ["createFragment", "createDiv", "createEl", "createSpan"]) {
 	(globalThis as Record<string, unknown>)[name] = (...args: unknown[]) => {
 		const el = ui.anything();
@@ -153,11 +147,11 @@ for (const name of ["createFragment", "createDiv", "createEl", "createSpan"]) {
 import HandwritingPlugin, { HandwritingSettingTab } from "../main";
 import { SVG_COPY_OWED_KEY } from "../export/AutoSvgCopy";
 import { AUTO_SVG_COPY_SHIPS } from "./HandwritingSettingTab";
+import { openAsObsidianDoes } from "../testUtils/obsidianModalOpen";
 
 const KEY = "autoSvgCopy";
 const ROW = "Auto-save ink as SVG (handwriting only)";
 const ID = "page-lecture";
-// The popup's title, body and two buttons, word for word.
 const WORDS = {
 	title: "Turn on auto-save ink as SVG?",
 	body: "Warning: this setting creates an SVG file next to any note you write ink on. Turning this off later does not remove files already created.",
@@ -172,9 +166,7 @@ type Popup = InstanceType<typeof ui.Modal>;
 type Plugin = Record<string, any> & { onload(): Promise<void>; onunload(): void; settings: Record<string, unknown> };
 type Rig = {
 	plugin: Plugin;
-	/** Every object saveData was handed, in order. */
 	saves: Record<string, unknown>[];
-	/** The settings file as another device would have synced it in. */
 	setDisk(raw: unknown): void;
 };
 
@@ -283,7 +275,6 @@ type Tab = {
 type Renderer = "1.13" | "1.12";
 const RENDERERS: Renderer[] = ["1.13", "1.12"];
 
-/** The settings tab on one renderer; drawn() is the row's toggle as last drawn since forget(), undefined when not drawn. */
 function tabFor(plugin: Plugin, renderer: Renderer = "1.13") {
 	const tab = Object.create(HandwritingSettingTab.prototype) as Tab;
 	tab.plugin = plugin;
@@ -300,10 +291,8 @@ function tabFor(plugin: Plugin, renderer: Renderer = "1.13") {
 	};
 }
 
-/** The toggle a redraw shows: the 1.12 painter draws no row while the copy does not ship, so it shows none. */
 const shown = (r: Renderer, value: boolean): boolean | undefined => (r === "1.12" && !AUTO_SVG_COPY_SHIPS ? undefined : value);
 
-/** Lets a settings write land in saveData: the save chain is promises only. */
 async function flushSaves(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
@@ -321,7 +310,6 @@ function button(m: Popup, words: string) {
 }
 const owedNow = (rig: Rig): boolean => rig.plugin.svgCopy.isOwed(ID);
 
-// Obsidian answers Escape, a click outside and the close button with Modal.close().
 const ROADS: [string, (m: Popup) => void][] = [
 	["its cancel button", (m) => button(m, WORDS.no).click()],
 	["Escape", (m) => m.close()],
@@ -468,5 +456,40 @@ describe("cell 8: the popup opens on Cancel", () => {
 		tabFor(rig.plugin).tab.setControlValue(KEY, true);
 		const m = only();
 		expect(ui.focused.el, "focused: Cancel").toBe(button(m, WORDS.no));
+	});
+});
+
+describe("cell 9: opened as Obsidian opens a box, the first button takes the keyboard when onOpen returns", () => {
+	const plainOpen = ui.how.open;
+	afterEach(() => {
+		ui.how.open = plainOpen;
+		vi.useRealTimers();
+	});
+
+	it("Cancel holds the keyboard once open() has returned, when its task ends and 300 ms on; Enter or Space there leaves it off", async () => {
+		const moved: unknown[] = [];
+		ui.how.open = (m) =>
+			openAsObsidianDoes(m, () => {
+				const first = (m as Popup).contentEl.all("button")[0];
+				moved.push(first);
+				return first;
+			});
+		const rig = await loadPlugin({ autoSvgCopy: false });
+		vi.useFakeTimers();
+		ui.focused.el = null;
+		tabFor(rig.plugin).tab.setControlValue(KEY, true);
+		const m = only();
+		expect(buttons(m).map((b) => b.text), "precondition: the two buttons, Turn on first").toEqual([WORDS.yes, WORDS.no]);
+		expect(moved, "precondition: Obsidian's open put the keyboard on Turn on").toEqual([button(m, WORDS.yes)]);
+		expect(ui.focused.el, "once open() has returned").toBe(button(m, WORDS.no));
+		vi.advanceTimersByTime(0);
+		expect(ui.focused.el, "when open()'s task has ended").toBe(button(m, WORDS.no));
+		vi.advanceTimersByTime(300);
+		expect(ui.focused.el, "300 ms on").toBe(button(m, WORDS.no));
+		vi.useRealTimers();
+		(ui.focused.el as InstanceType<typeof ui.El>).click();
+		await flushSaves();
+		expect(rig.plugin.settings.autoSvgCopy, "the setting after Enter or Space").toBe(false);
+		expect(open(), "the popup closed").toEqual([]);
 	});
 });

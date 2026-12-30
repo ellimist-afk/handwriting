@@ -1,4 +1,3 @@
-/** The first page's top line and first page end at rest: placed, painted, in place, no scroll room. */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -34,7 +33,6 @@ async function openAt(paper: (typeof PAPERS)[number], zoom: number): Promise<{ p
 	await page.addStyleTag({ content: css + readFileSync(fileURLToPath(new URL("./noteViewportCamera.css", import.meta.url)), "utf8") });
 	await page.addScriptTag({ content: viewportScript });
 	await page.evaluate(i => (window as any).viewportFixture.setup(i, "empty"), id);
-	// Obsidian's file margin on the scroller before the zoom and the rest, so the origin the band reads carries it.
 	await page.evaluate(a => { ((window as any).viewportFixture.overlay(a.id).view.scrollDOM as HTMLElement).style.paddingTop = `${a.pad}px`; }, { id, pad: PAD });
 	const committed = await page.evaluate(a => (window as any).edgeAudit.commit(a.id, a.z), { id, z: zoom }) as any;
 	await page.evaluate(i => (window as any).viewportFixture.rest(i), id);
@@ -71,7 +69,6 @@ async function openAt(paper: (typeof PAPERS)[number], zoom: number): Promise<{ p
 }
 
 async function boxShot(page: Page): Promise<Decoded> {
-	// Hide all but the box by an adopted sheet, never a write to html, body, the pane or head.
 	await page.evaluate(() => {
 		const s = new CSSStyleSheet();
 		s.replaceSync("body * { visibility: hidden !important; } .cm-scroller > .handwriting-page-guides { visibility: visible !important; }");
@@ -88,7 +85,6 @@ async function boxShot(page: Page): Promise<Decoded> {
 
 const lum = (d: Decoded, x: number, y: number) => { const i = (y * d.width + x) * d.channels; return (d.px[i]! + d.px[i + 1]! + d.px[i + 2]!) / 3; };
 
-/** Darkness per row over rows y0..y1 and columns x0..x1, and the ink-weighted centre of the run around the darkest. */
 function rowCentre(d: Decoded, x0: number, x1: number, y0: number, y1: number) {
 	const v: number[] = [];
 	for (let y = y0; y <= y1; y++) { let s = 0; for (let x = x0; x <= x1; x++) s += 255 - lum(d, x, y); v.push(s); }
@@ -114,7 +110,6 @@ for (const paper of PAPERS) for (const zoom of [1, 0.5, 0.15]) it(`the first pag
 		const d = await boxShot(page);
 		const T = r.box!.top * DPR, W = (Number.isFinite(r.rule) && r.rule > 0 ? r.rule : 1) * r.k * DPR;
 		expect(T >= 0 && T + W <= d.height - 2, `premise: the box's top is on the glass with the padding ${label}`).toBe(true);
-		// Columns between the side lines, clear of both: 3 device px in from the left line (or the glass's left), 80 on.
 		const x0 = Math.max(0, Math.round(Math.max(0, r.box!.left * DPR) + 3)), x1 = Math.min(d.width - 1, x0 + 80, Math.round(r.box!.right * DPR) - 3);
 		const y0 = Math.max(0, Math.floor(T) - 6), y1 = Math.min(d.height - 1, Math.ceil(T + W) + 6);
 		const f = rowCentre(d, x0, x1, y0, y1);
@@ -133,7 +128,6 @@ for (const paper of PAPERS) for (const zoom of [1, 0.3338, 0.15]) it(`the first 
 	try {
 		expect(committed.accepted, "premise: the zoom committed").toBe(true);
 		expect(r.box, `premise: the box is up ${JSON.stringify(r)}`).not.toBeNull();
-		// The first page end onto the glass by a native scroll (no pan): its screen row near 270, then the box read again.
 		const g = await page.evaluate(async k => {
 			const sc = document.querySelector(".cm-scroller") as HTMLElement, b = sc.querySelector(":scope > .handwriting-page-guides") as HTMLElement;
 			const two = () => new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));

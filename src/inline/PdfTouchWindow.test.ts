@@ -1,16 +1,3 @@
-/**
- * A FINGER PAN ON A PDF, LIFTED AND STARTED AGAIN AT ONCE, STILL PANS.
- *
- * THE SYMPTOM, on a Surface with a PDF open: the first one-finger pan moves the page; lift, pan
- * again straight away, and nothing moves, for a second or more and for as long as the touches keep
- * coming. The trace shows why: the first gesture is carried by the assist, its lift opens the native
- * window ("touch-action restored (touch-end)"), and every later down inside the window is "touch
- * passthrough (native window)" - handed to the browser, which on the PDF viewer does nothing with it.
- *
- * THE FIX. The PDF surface builds its router without the native window: the lift of a pan leaves the
- * guard armed, so every finger pan there is carried by the assist, as the first one already was. The
- * note surface keeps the window; the control below pins that.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
@@ -19,8 +6,6 @@ import { resetPenToolsForTest } from "./PenToolsMode";
 import { fakeEl, installFakeWindow, penEvent, recorder } from "../../test/routerHarness";
 import { surfaceCode } from "./surfaceFiles.testutil";
 
-// The pdf surface's code across every file the ink-surface ledger lists for it (surfaceCode), so a split that
-// moves the router construction into a part is still read. The glob literal stays here: Vite needs it per module.
 const ALL_TS = import.meta.glob("/src/**/*.ts", {
 	query: "?raw",
 	eager: true,
@@ -45,11 +30,6 @@ afterEach(() => {
 	clearInlinePenTrace();
 });
 
-/**
- * A scroller in the middle of a page that can scroll both ways, so no lift lands against an end.
- * `surface` "pdf" builds the router the way PdfInkController does: guard value "pinch-zoom" and no
- * native window. "note" builds it with the defaults, the way the note surface's window is kept.
- */
 function rig(surface: "pdf" | "note") {
 	resetPenToolsForTest();
 	const el: ReturnType<typeof fakeEl> & { scrollWidth: number; clientWidth: number; scrollHeight: number; clientHeight: number; scrollTo(o: { left?: number; top?: number }): void } =
@@ -75,7 +55,6 @@ function rig(surface: "pdf" | "note") {
 		handler(ev);
 	}
 
-	/** One finger down, dragged up the page in six 20 px steps, then lifted. */
 	function pan(): void {
 		pointer("pointerdown", 400, 300);
 		for (let i = 1; i <= 6; i++) pointer("pointermove", 400, 300 - i * 20);

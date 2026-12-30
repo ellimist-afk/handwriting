@@ -1,18 +1,3 @@
-/**
- * A capped text column (Infinite Canvas off, the pane has room for the width the note's ink was drawn at) whose
- * line-number gutter changes while it is capped: one more digit at line 100, or line numbers turned on.
- *
- * The layout is modelled on Obsidian 1.15.0's editor (obsidian-1.15.0.asar, read-only) and this plugin's styles.css:
- * .cm-scroller > .cm-sizer > .cm-contentContainer > [.cm-gutters, .cm-content], side by side. The gutter keeps its own
- * width and the content gets the container's width less the gutter's, up to its max-width. Readable line length on: the
- * sizer is held at --file-line-width, or at --handwriting-note-column-cap-sizer while capped, and the content at the
- * readable width, or at the held width while capped. Readable line length off: the sizer is the pane's full width and
- * only the content is held, so a wider gutter takes room from the slack beside it.
- *
- * Cells drive the real applyColumnHold and watchColumnFit on a bare overlay with a fake ResizeObserver that reports what
- * changed size, as the browser does, until nothing does. The render suite holds the same cases on the real CSS
- * (test/render/ColumnCapGutter.test.ts).
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
@@ -59,8 +44,6 @@ function rig(o: { readable: boolean; gutter: number; room?: number }) {
 		closest: (sel: string) => (sel === ".cm-sizer" ? sizer : null),
 	};
 	const scroller = { clientWidth: room };
-	// A browser observer reports a box once after observe() and then whenever it changes size; an unobserved box is not
-	// reported. `last` is the size last reported per box, -1 for one not reported since it was observed.
 	const last = new Map<unknown, number>();
 	let observer: { cb: (e: Entry[]) => void } | null = null;
 	let unobserves = 0;
@@ -143,7 +126,6 @@ describe("a capped column whose line-number gutter changes while it is capped", 
 
 	it("readable line length on: a gutter that widens past the pane's room gives the pane its own layout back", () => {
 		vi.spyOn(inlineInk, "columnRefPx").mockReturnValue(HELD);
-		// Room for the column beside a 30 px gutter (735 - 30 >= 700), not beside a 38 px one.
 		const r = rig({ readable: true, gutter: 30, room: 735 });
 		r.start();
 		expect(r.capped(), "capped at the start").toBe(true);

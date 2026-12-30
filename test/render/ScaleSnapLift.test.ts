@@ -1,24 +1,3 @@
-/**
- * The small live canvases on a pane that measures a hair off 1, and no shift
- * at the lift.
- *
- * The overlay measures its scale as rect width over offsetWidth. A device at
- * 100% measured 0.9999960866 and 0.9998392990: off in the fourth to sixth
- * decimal, a scale with no pixel grid, so the wet tile was 1 x 1 and the tail a
- * full-size layer and every pen event drew into full-size canvases. The owned
- * scale (1) now builds the backing and both grids. The rig reproduces each
- * measured scale exactly with a scale() on the page body (the band's own width
- * is a whole css px here, as on the device: 1596 there).
- *
- * Three reads, at device pixel ratio 2, on the real overlay in Chromium:
- * - PREMISE: the overlay measures the device's scale (to 6 decimals), so the
- *   rig holds the device's condition.
- * - TILES: the wet tile's backing is 512 x 512 and the tail has a grid.
- * - LIFT: one real pen stroke, screenshotted with the pen down (wet ink) and
- *   after the lift (committed ink): the stroke's start edge, top edge and
- *   bottom edge sit on the same device px in both. The far end is not read:
- *   the prediction tail runs ahead of the pen while it is down.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -39,7 +18,6 @@ beforeAll(async () => {
 }, 180_000);
 afterAll(async () => { await browser?.close(); });
 
-/** First and last ink column in the clip's start region, and first and last ink row, in device px of the clip. */
 function edges(d: Decoded, startCols: number) {
 	let left = Infinity, top = Infinity, bottom = -Infinity, n = 0;
 	for (let py = 0; py < d.height; py++) for (let px = 0; px < d.width; px++) {
@@ -51,7 +29,6 @@ function edges(d: Decoded, startCols: number) {
 	return { n, left, top, bottom };
 }
 
-/** The two scales a device measured at 100%. */
 const DEVICE_SCALES = [0.9999960866, 0.999839299] as const;
 const pane = { w: 945, h: 834 };
 

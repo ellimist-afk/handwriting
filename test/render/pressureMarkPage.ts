@@ -11,7 +11,6 @@ function canvas(w: number, h: number): CanvasRenderingContext2D {
 	return c.getContext("2d")!;
 }
 
-/** Play a recorded draw back onto a real context: calls are called, `=prop` entries are assigned. */
 function replay(ctx: CanvasRenderingContext2D, log: Call[]): void {
 	const target = ctx as unknown as Record<string, unknown>;
 	for (const [name, ...args] of log) {
@@ -20,10 +19,6 @@ function replay(ctx: CanvasRenderingContext2D, log: Call[]): void {
 	}
 }
 
-/**
- * The 1.4.22 fixture painted twice per setting: once by today's drawStroke,
- * once by replaying the draw 1.4.22 recorded. Returns the pixel difference.
- */
 function compare(stored: unknown[], cases: Array<{ id: string; pressureOn: boolean; drawLog: Call[] }>, pressureOn: boolean) {
 	document.body.replaceChildren();
 	const parsed = parsePage(JSON.stringify({ schemaVersion: 1, pageId: "pressure-mark-1422", strokes: stored }), "pressure-mark-1422");

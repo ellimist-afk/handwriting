@@ -1,30 +1,15 @@
-/**
- * The note snip's crop, through the note overlay's own snipSelection.
- *
- * A note has no page. Its ink can sit left of or above the note's origin (a stroke started near the left edge of the
- * text column reaches below x = 0), and the snip of a selection that holds such a stroke must keep all of it, with the
- * same air round it on every side. The crop is snipViewport's; the note caller passes no page, so nothing should hold
- * the crop's near edges at 0.
- *
- * What is real here: the installed snipSelection, snipViewport, the stroke renderer and the ink destination scope. What
- * is stood in: the overlay's host (no editor), the selection's box, and the canvas, which only records its size and the
- * transform the snip sets before it draws.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { InkOverlayPlugin } from "./InkOverlay";
 import { computeBBox, type InkPoint, type InkStroke } from "../ink/Stroke";
 
-/** The air the note snip leaves round the selection, in world units (InkOverlayClipboard.ts). */
 const PAD = 8;
 
-/** A pen stroke 2.76 wide through the given points, its box padded by half its width. */
 function penStroke(id: string, xy: Array<[number, number]>): InkStroke {
 	const points: InkPoint[] = xy.map(([x, y], i) => ({ x, y, pressure: 0.5, t: i * 8 }));
 	return { id, tool: "pen", color: "#202020", width: 2.76, points, bbox: computeBBox(points, 1.38), createdAt: 0 };
 }
 
-/** One pen stroke from x -8 to 48.62; its box runs from x -9.38 to 50, and all of it lies below the note's top (y 0). */
 function strokeLeftOfOrigin(): InkStroke {
 	return penStroke("s-left-of-origin", [
 		[-8, 20],
@@ -36,7 +21,6 @@ function strokeLeftOfOrigin(): InkStroke {
 
 type Recorded = { width: number; height: number; transforms: number[][] };
 
-/** A canvas that records its size and every transform set on it; enough of a 2d context for the stroke renderer. */
 function stubCanvas(): Recorded {
 	const rec: Recorded = { width: 0, height: 0, transforms: [] };
 	const ctx = {
@@ -67,7 +51,6 @@ function stubCanvas(): Recorded {
 			getContext: () => ctx,
 			toBlob: (cb: (b: Blob | null) => void) => cb(new Blob([new Uint8Array([0x89])])),
 		};
-		// The snip zeroes the canvas in its finally; the size it drew at is the first non-zero one.
 		Object.defineProperty(canvas, "width", {
 			get: () => rec.width,
 			set: (v: number) => {
@@ -85,7 +68,6 @@ function stubCanvas(): Recorded {
 	return rec;
 }
 
-/** The note overlay's prototype with no host: a selection, its box, its strokes and a window at the given pixel ratio. */
 function overlayWithSelection(stroke: InkStroke, dpr: number): InkOverlayPlugin {
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
 	const own = (name: string, value: unknown) =>
@@ -144,7 +126,6 @@ describe("the note snip keeps ink left of or above the note's origin", () => {
 	});
 
 	it("holds a crop grown past the origin to the note snip's area cap, and keeps all of it", async () => {
-		/** NOTE_SNIP_CAP_PX in InkOverlayClipboard.ts. */
 		const CAP = 4_000_000;
 		const stroke = penStroke("s-wide", [
 			[-1500, -700],

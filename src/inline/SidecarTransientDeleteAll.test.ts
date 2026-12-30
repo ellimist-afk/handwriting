@@ -1,12 +1,3 @@
-/**
- * Delete-all on a note whose ink file has not been read yet.
- *
- * A read that threw leaves the note locked but not damaged: the file may be
- * healthy. Delete-all used to take the damaged-file branch there, which clears
- * the session's strokes and reports a result. It now refuses, clears nothing,
- * writes nothing, and says the same plain sentence the note itself gives:
- * the ink file could not be read yet.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InkStroke } from "../ink/Stroke";
 import { emptyPage } from "../model/PageData";
@@ -24,7 +15,6 @@ vi.mock("obsidian", async (importOriginal) => {
 				notices.list.push(message);
 			}
 			hide(): void {
-				/* no-op */
 			}
 		},
 		Modal: class {
@@ -32,10 +22,8 @@ vi.mock("obsidian", async (importOriginal) => {
 				modals.list.push(this as { onConfirm?: () => void });
 			}
 			open(): void {
-				/* not painted */
 			}
 			close(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -78,7 +66,6 @@ beforeEach(() => {
 	const host: InlineInkHost = {
 		readPageId: (p) => (p === PATH ? PAGE_ID : null),
 		claimId: async (_p, pageId) => ({ pageId }),
-		// The read threw: what PageStore.load returns for a transient read.
 		loadSidecar: async (id) => ({
 			data: emptyPage(id),
 			recovered: true,

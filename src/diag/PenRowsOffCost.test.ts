@@ -7,11 +7,9 @@ import { mountOverlay, type MountedOverlay } from "../inline/mountRig.test.util"
 import { noteCameras } from "../inline/NoteCamera";
 import { resetTipModeForTest } from "../inline/TipMode";
 
-/** Issue 66 pen-trace rows with recording off: no row, no layout read, no listener and no timer, and none left behind. */
 const HAND_TYPES = ["pointerdown", "pointermove", "pointerup", "pointercancel", "touchstart", "touchmove", "touchend", "keydown"];
 const NEW_ROWS = /ms {2}(note-open|camera-restore|scroll-jump|page-id-write|ink-reload|ink-dropped) /;
 
-/** A window that counts the hand-input listeners on it, by type. */
 function countingWindow() {
 	const live = new Map<string, number>();
 	const target = new EventTarget();
@@ -32,7 +30,6 @@ function countingWindow() {
 		if (HAND_TYPES.includes(type)) live.set(type, (live.get(type) ?? 0) - 1);
 		remove(type, fn, opts);
 	}) as never;
-	// The pen mirror's own pointerdown and pointercancel listeners are there from the router's start, recording or not.
 	const baseline = () => new Map(live);
 	const added = (since: Map<string, number>) => HAND_TYPES.reduce((n, t) => n + (live.get(t) ?? 0) - (since.get(t) ?? 0), 0);
 	return { win, baseline, added };

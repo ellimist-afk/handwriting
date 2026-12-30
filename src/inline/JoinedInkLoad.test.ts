@@ -44,7 +44,6 @@ describe("joined inline sidecar reads", () => {
 			joinedSettled = true;
 			return changed;
 		});
-		// Only a promise checkpoint; the file read is still explicitly held.
 		await Promise.resolve();
 		expect(joinedSettled, "a joined load resolved before its file read").toBe(false);
 		read.resolve(result(ink));
@@ -68,7 +67,7 @@ describe("joined inline sidecar reads", () => {
 		expect(await Promise.all([owner, joined])).toEqual([true, true]);
 		expect(store.isDamagedLocked("note.md")).toBe(false);
 		expect(host.loadSidecar).toHaveBeenCalledTimes(2);
-		expect(host.notify).toHaveBeenCalledTimes(2); // initial damage and one recovery
+		expect(host.notify).toHaveBeenCalledTimes(2);
 		expect(host.scheduleSidecar).toHaveBeenCalledTimes(1);
 	});
 

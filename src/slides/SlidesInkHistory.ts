@@ -13,13 +13,6 @@ interface Entry {
 
 export const SLIDES_HISTORY_LIMIT = 100;
 
-/**
- * Chronological history for one live deck. Callers finish gestures before
- * replay and clear history when adopting authoritative external ink.
- * Arrays are copied on record and replay. Committed stroke objects, including
- * their points, must be treated as immutable; replacements use new objects.
- * Persistence and slide navigation remain the deck's responsibility.
- */
 export class SlidesInkHistory {
 	private done: Entry[] = [];
 	private undone: Entry[] = [];
@@ -33,7 +26,6 @@ export class SlidesInkHistory {
 	}
 
 	record(label: string, changes: readonly SlidesInkChange[]): boolean {
-		// Multiple changes to one bucket form a single before/after snapshot.
 		const buckets = new Map<number, SlidesInkChange>();
 		for (const change of changes) {
 			const previous = buckets.get(change.index);
@@ -74,13 +66,6 @@ export class SlidesInkHistory {
 		this.undone = [];
 	}
 
-	/**
-	 * Initial loading appends previously stored ink after local ink. Preserve
-	 * those additions when replaying gestures completed before the load settled.
-	 * This is only for newly adopted IDs at unchanged slide indices; a later
-	 * authoritative replacement or remap requires clear(), not rebasing.
-	 * The caller separately rebases any unfinished gesture's snapshot.
-	 */
 	rebaseInitial(
 		additions: ReadonlyMap<number, readonly InkStroke[]>,
 		resolveLocal: (stroke: InkStroke, index: number) => InkStroke = stroke => stroke,

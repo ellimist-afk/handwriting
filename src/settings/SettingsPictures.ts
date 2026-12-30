@@ -1,14 +1,11 @@
-/** The settings page's two pictures: Paper background as four tiles, Toolbar placement as nine spots. */
 import type { Setting } from "obsidian";
-import { toolbarAnchorColumn, toolbarAnchorRow, type ToolbarCorner } from "../inline/ToolbarCorner";
+import { toolbarAnchorColumn, toolbarAnchorRow, type ToolbarRowCorner } from "../inline/ToolbarCorner";
 
-/** One button in a picture: the stored value it saves and the option word that names it. */
 export interface PictureChoice {
 	readonly value: string;
 	readonly label: string;
 }
 
-/** A menu's options as picture choices, in the menu's order. */
 export function choicesOf(options: Readonly<Record<string, string>>): PictureChoice[] {
 	return Object.entries(options).map(([value, label]) => ({ value, label }));
 }
@@ -16,17 +13,15 @@ export function choicesOf(options: Readonly<Record<string, string>>): PictureCho
 const ROWS = ["top", "middle", "bottom"] as const;
 const COLUMNS = ["left", "center", "right"] as const;
 
-/** Placement choices read left to right, top to bottom. */
 export function inReadingOrder(choices: readonly PictureChoice[]): PictureChoice[] {
 	return [...choices].sort((a, b) => spot(a.value) - spot(b.value));
 }
 
 function spot(value: string): number {
-	const corner = value as ToolbarCorner;
+	const corner = value as ToolbarRowCorner;
 	return ROWS.indexOf(toolbarAnchorRow(corner)) * 3 + COLUMNS.indexOf(toolbarAnchorColumn(corner));
 }
 
-/** What a picture needs from its row: the choices, how many sit on a line, and the row's own read and save. */
 export interface PictureOptions {
 	readonly kind: "paper" | "placement";
 	readonly choices: readonly PictureChoice[];
@@ -35,7 +30,6 @@ export interface PictureOptions {
 	readonly save: (value: string) => void;
 }
 
-/** Draws the picture in the row's control spot, where its menu was: one radio button per choice, the stored one checked. */
 export function renderPicture(setting: Setting, opts: PictureOptions): HTMLElement {
 	const row = setting.settingEl;
 	row.addClass("handwriting-picture-row");
@@ -44,26 +38,32 @@ export function renderPicture(setting: Setting, opts: PictureOptions): HTMLEleme
 	group.addClass(`handwriting-picture-${opts.kind}`);
 	const name = row.querySelector(".setting-item-name");
 	if (name?.textContent) group.setAttribute("aria-label", name.textContent);
+	let returnRow = 1;
 	const buttons = opts.choices.map((choice) => {
+		const edge = choice.value.endsWith("-edge");
 		const button = group.createEl("button", {
 			cls: "handwriting-picture-choice",
-			attr: { type: "button", role: "radio", "aria-label": choice.label, title: choice.label, "data-value": choice.value },
+			attr: { type: "button", role: "radio", "data-value": choice.value, "aria-label": choice.label, title: choice.label },
 		});
 		if (opts.kind === "paper") {
 			button.createSpan({ cls: "handwriting-paper-swatch", attr: { "data-paper": choice.value, "aria-hidden": "true" } });
 			button.createSpan({ cls: "handwriting-picture-word", text: choice.label, attr: { "aria-hidden": "true" } });
 		} else {
-			const corner = choice.value as ToolbarCorner;
-			button.setAttribute("data-row", toolbarAnchorRow(corner));
-			button.setAttribute("data-column", toolbarAnchorColumn(corner));
+			if (!edge) {
+				const corner = choice.value as ToolbarRowCorner;
+				button.setAttribute("data-row", toolbarAnchorRow(corner));
+				button.setAttribute("data-column", toolbarAnchorColumn(corner));
+			}
 			button.createSpan({ cls: "handwriting-picture-bar", attr: { "aria-hidden": "true" } });
 		}
-		button.addEventListener("click", () => pick(choice.value));
+		button.addEventListener("click", () => {
+			returnRow = 1;
+			pick(choice.value);
+		});
 		return button;
 	});
 	const caption = opts.kind === "placement" ? group.createDiv({ cls: "handwriting-picture-caption", attr: { "aria-hidden": "true" } }) : null;
 
-	/** Shows the row's stored value: that button checked and the one in the tab order. */
 	const show = (): void => {
 		const stored = String(opts.read());
 		const at = opts.choices.findIndex((c) => c.value === stored);
@@ -79,13 +79,15 @@ export function renderPicture(setting: Setting, opts: PictureOptions): HTMLEleme
 		show();
 	};
 	group.addEventListener("keydown", (e: KeyboardEvent) => {
-		// A key held with Alt, Ctrl, Cmd or Shift belongs to the app or the system, never to the picture.
 		if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
 		const from = buttons.indexOf(e.target as HTMLButtonElement);
 		if (from < 0) return;
-		const to = moveTo(e.key, from, opts.choices.length, opts.columns);
+		const to = opts.kind === "placement"
+			? placementMove(e.key, from, returnRow)
+			: moveTo(e.key, from, opts.choices.length, opts.columns);
 		if (to === null) return;
 		e.preventDefault();
+		if (from < 9 && to >= 9) returnRow = Math.floor(from / 3);
 		pick(opts.choices[to]!.value);
 		buttons[to]!.focus();
 	});
@@ -93,7 +95,18 @@ export function renderPicture(setting: Setting, opts: PictureOptions): HTMLEleme
 	return group;
 }
 
-/** Where an arrow, Home or End key goes from one button, or null for any other key. Stops at the edges. */
+function placementMove(key: string, from: number, row: number): number | null {
+	if (key === "Home" || key === "End") return moveTo(key, from, 9, 3);
+	if (from >= 9) {
+		if (from === 9 && key === "ArrowRight") return row * 3;
+		if (from === 10 && key === "ArrowLeft") return row * 3 + 2;
+		return key.startsWith("Arrow") ? from : null;
+	}
+	if (key === "ArrowLeft" && from % 3 === 0) return 9;
+	if (key === "ArrowRight" && from % 3 === 2) return 10;
+	return moveTo(key, from, 9, 3);
+}
+
 export function moveTo(key: string, from: number, count: number, columns: number): number | null {
 	const line = columns < count ? columns : 1;
 	const step: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -line, ArrowDown: line };

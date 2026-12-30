@@ -1,28 +1,3 @@
-/**
- * A FORK CHOICE ON A PDF WHOSE INK IS HELD BACK FROM ITS FILE.
- *
- * A PDF's ink file can read as damaged (a sync tool mid-write), come from a newer version of the plugin, or be still
- * being read. While it is, the PDF store writes nothing to it: ink drawn then lives only in the store's memory, and
- * the file's bytes are left as they are. "Fix ink de-sync" on a clash for that PDF wrote anyway: it copied the file
- * aside, replaced the store's strokes with the chosen side and wrote that side over the file, so the ink drawn under
- * the lock was in no file and in no copy, and a damaged or newer file was overwritten. Made while a read had taken
- * the file and not landed, the read then merged the file under the chosen side, and the next save wrote back strokes
- * that side had erased.
- *
- * A choice that would write is now refused before anything is copied, written, renamed or removed, as the refusals
- * beside it are: the clash stays listed, the store keeps its strokes, the file keeps its bytes, and the ink drawn
- * under the lock is still saved by the next sound read. Once the file reads, the same choice applies. A choice that
- * writes nothing, a PDF with no ink held back, and a lock on another PDF are as before.
- *
- * Under the damaged lock alone it is narrowed: when the store holds no stroke the chosen page lacks and owes
- * nothing, the choice goes through, the damaged bytes set aside first, and the next read lifts the lock. That is the
- * way out of a file that stays damaged. Strokes held in memory that the page lacks, ink owed under the lock, the
- * newer-version lock and a read in flight are still refused.
- *
- * Every cell runs the fork host the plugin builds, sliced out of RegisterCommands.ts and run with stand-ins for the
- * plugin, over the real PageStore and PdfInkStore (wired as the plugin wires them) on an in-memory adapter with fake
- * timers. No Obsidian, no sync tool.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -43,16 +18,12 @@ const DEBOUNCE_MS = 700;
 const FOLDER = ".handwriting";
 const ID = "pdfdoc";
 const OTHER_ID = "otherpdf";
-/** The PDF's live ink file. */
 const PAGE = `${FOLDER}/${ID}.json`;
 const OTHER_PAGE = `${FOLDER}/${OTHER_ID}.json`;
-/** The page before the choice, and the side "keep mine" chooses. */
 const BEFORE = ["s1", "s2"];
 const CHOSEN = ["s1", "s3"];
-/** The bytes a read during a sync tool's write sees: cut off mid-stroke. */
 const DAMAGED = `{"schemaVersion":1,"pageId":"${ID}","surface":"pdf","strokes":[{"id":"s1","points":[{"x":1,`;
 
-/** A PDF stroke on page 1 whose geometry follows its id, so the same id is the same stroke in every file. */
 function stroke(id: string): InkStroke {
 	const x = 1 + (id.charCodeAt(id.length - 1) % 10) * 20;
 	return {
@@ -84,10 +55,9 @@ function put(path: string, text: string): void {
 	fake.mtimes.set(path, ++fake.clock);
 }
 
-/** The plugin's fork host: the forkHostFor call in RegisterCommands.ts, run with `this` and the ink store stood in. */
 function pluginHost(self: unknown, ink: InlineInkStore): ForkHost {
 	const from = "const host: ForkHost = forkHostFor({";
-	const to = "// Every folder a page can be served from";
+	const to = "runDetached(\n\t\t\t\t\t(async () => {\n\t\t\t\t\t\tfor (const folder of this.store.inkFolders()) await refreshForks(host, folder);";
 	const source = commandsSource.replace(/\r\n/g, "\n");
 	expect(source.split(from), "the fork host is built once in RegisterCommands.ts").toHaveLength(2);
 	const at = source.indexOf(from);
@@ -107,21 +77,13 @@ interface Device {
 	store: PageStore;
 	pdf: PdfInkStore;
 	host: ForkHost;
-	/** Page ids the store was asked to copy aside: a restore does that before it writes. */
 	preserved: string[];
-	/**
-	 * The PDF store's next read waits until release(). With `readNow`, it takes the file's bytes now and lands them at
-	 * release(), as a read that has read the file and not yet landed.
-	 */
 	hold(readNow?: boolean): void;
 	release(): void;
-	/** The stroke ids a `readNow` hold's read took from the file, null until it has. */
 	taken(): string[] | null;
-	/** Run once the store has copied the live page aside, before the restore goes on. */
 	afterCopy: (() => void) | null;
 }
 
-/** One device: its PageStore, its PdfInkStore wired to it as the plugin wires it, and the plugin's fork host. */
 function device(): Device {
 	const store = new PageStore({ vault: { adapter: fake } } as never, FOLDER, () => 5_000_000);
 	const pdf = new PdfInkStore();
@@ -197,7 +159,6 @@ async function drain(): Promise<void> {
 	for (let i = 0; i < 80; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** A preserved pair beside the PDF's ink file, as an adoption would have left it: "keep mine" chooses CHOSEN. */
 function pairOnDisk(id = ID): ForkRecord {
 	const o = `${FOLDER}/${id}.conflict-external-00000000000000a1-outgoing.json`;
 	const i = `${FOLDER}/${id}.conflict-external-00000000000000a1-incoming.json`;
@@ -206,7 +167,6 @@ function pairOnDisk(id = ID): ForkRecord {
 	return { pageId: id, path: `${id}.pdf`, outgoingPath: o, incomingPath: i, at: 1 };
 }
 
-/** A copy of the PDF's ink file the save guard kept beside it: "take the other" chooses the copy. */
 function keptCopyOnDisk(): ForkRecord {
 	const copy = `${FOLDER}/${ID}.conflict-1701.json`;
 	put(copy, bytes(CHOSEN));
@@ -220,7 +180,6 @@ function idsAt(path: string): string[] | null {
 
 const held = (d: Device): string[] => d.pdf.strokes(ID).map((s) => s.id);
 
-/** The decision on the fork, and everything a refusal must leave as it was: the files byte for byte, and the store. */
 async function refusedWithNothingTouched(
 	d: Device,
 	rec: ForkRecord,
@@ -241,12 +200,6 @@ async function refusedWithNothingTouched(
 	expect(held(d), "the PDF store keeps the strokes it held").toEqual(inStoreBefore);
 }
 
-/**
- * The decision on a fork of a PDF under the damaged lock alone, whose record holds no stroke the chosen page
- * lacks and owes nothing: it goes through. The damaged bytes are set aside first, the chosen page is the live file,
- * the fork is no longer listed, and the next read of the file (the live-reload poll) reads it soundly and lifts the
- * lock, so a stroke drawn then is saved. Every want is soft, so each is read even when the first is red.
- */
 async function appliedOverDamaged(d: Device, rec: ForkRecord, decision: "keep-mine" | "take-theirs"): Promise<void> {
 	const out = await applyForkDecision(d.host, rec, decision);
 	await drain();
@@ -508,8 +461,6 @@ describe("a fork choice on a PDF with no ink held back, or that writes nothing: 
 		await drain();
 		expect(d.pdf.inkReady(ID), "premise: the damaged read locked the PDF").toBe(false);
 
-		// Keep mine reads the live file first, and a file that does not parse is refused there, before the check
-		// for ink held back is reached: the kept copy is never retired over a live file that cannot be read.
 		const out = await applyForkDecision(d.host, rec, "keep-mine");
 		await drain();
 		expect(out, "refused as damaged, nothing written, still listed").toMatchObject({ kind: "refused", wrote: false, stillListed: true, why: "damaged" });
@@ -518,12 +469,6 @@ describe("a fork choice on a PDF with no ink held back, or that writes nothing: 
 	});
 });
 
-/**
- * Under the damaged lock alone, a choice that would write goes through when
- * the store's record holds no stroke the written page lacks and owes nothing to the file. Anything else is refused as
- * before: strokes in memory only that the chosen page lacks (a sound read, then a damaged poll), ink owed
- * under the lock, the newer-version lock, a read in flight.
- */
 describe("a fork choice that would write while the PDF's ink file is damaged", () => {
 	it("nothing drawn, keep mine on a pair: applied, the damaged bytes set aside, and the next read lifts the lock", async () => {
 		put(PAGE, DAMAGED);
@@ -636,12 +581,6 @@ describe("a fork choice that would write while the PDF's ink file is damaged", (
 	});
 });
 
-/**
- * The same choice where a stroke the store holds has the id of one in the chosen side but not its content, or where
- * an erase is still live on the page. A stroke moved, resized or recoloured keeps its id; the store's version of it
- * is in no file under the damaged lock, so the choice is refused. A stroke the file holds as the store does, to the
- * file's own grain (points to 0.01), is the same stroke.
- */
 describe("a fork choice under the damaged lock: the strokes held compared as the file stores them", () => {
 	it("refused: a stroke moved in place (same id) read soundly, then a damaged poll; the chosen side holds that id where it was", async () => {
 		const s1 = stroke("s1");
@@ -688,7 +627,6 @@ describe("a fork choice under the damaged lock: the strokes held compared as the
 		const filed = parsePage(saved, ID).data;
 		expect(filed.strokes.map((s) => s.id), "premise: the drawn stroke was saved").toEqual(["s1"]);
 		expect(filed.strokes[0]!.points[0]!.x, "premise: the file keeps the point to its grain, not as drawn").not.toBe(drawn.points[0]!.x);
-		// The chosen side: the file as it was saved, with s3 beside it.
 		filed.strokes.push(stroke("s3"));
 		put(rec.outgoingPath, serializePage(filed));
 		put(PAGE, DAMAGED);

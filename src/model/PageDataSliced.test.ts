@@ -1,22 +1,13 @@
-/**
- * THE SAVE'S SLICED SERIALIZER WRITES SERIALIZEPAGE'S BYTES. On a big page the save stringified the whole page in one
- * task, 40 to 80 ms at 3000 strokes, and the next pen-down landed inside it. The save path now builds the same text a
- * few strokes at a time and pauses between slices (PageStore waits there for a lifted pen). What reaches the disk must
- * not change by a byte: every case here compares the sliced text with serializePage's, with a slice of no time at all,
- * so it pauses before every stroke and every join between two slices is exercised.
- */
 import { describe, expect, it } from "vitest";
 import { READ_SCHEMA_VERSION, SCHEMA_VERSION, parsePage, serializePage, serializePageSliced, type PageData } from "./PageData";
 import { translateStroke } from "../objects/Selection";
 import fixture from "../../test/render/fixtures/alan-ink-75d1627a.json";
 
-/** A pause that only counts, and runs `then` at the pause numbered `at`. */
 function counter(at = -1, then: () => void = () => {}) {
 	const c = { n: 0, pause: async () => { if (c.n++ === at) then(); } };
 	return c;
 }
 
-/** Every field the writer emits, and fields it does not know at the top and on each kind of object. */
 function richPage(): PageData {
 	const text = JSON.stringify({
 		"0": "an integer-like key, which object key order puts first",

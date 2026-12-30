@@ -1,20 +1,3 @@
-/**
- * AUDIT PROBE L-errors-5 (read-only audit of tag 1a05f62c).
- *
- * Claim: a note rendered once while it had no handwriting-page-id is cached by
- * InlineInkStore as load="yes" with pageId=null. When sync later delivers the
- * id (frontmatter) and the sidecar another device wrote, nothing re-reads it:
- * ensureLoaded returns early at :531, the live-reload poll skips the note
- * because pageIdOf is null (main.ts:2312-2313), and inkPresence answers "none".
- *
- * Drive: a REAL InlineInkStore, a REAL PageStore over the in-memory FakeAdapter,
- * and the REAL live-reload poll block sliced out of main.ts. The host's
- * readPageId reads a mutable "frontmatter" flag, standing in for the metadata
- * cache before and after sync delivers the id.
- *
- * Asserts the CORRECT behaviour (the other device's ink shows once its id and
- * sidecar are on disk). Goes red only if the stale load="yes" record holds.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -111,20 +94,16 @@ describe("L-errors-5: note rendered before it had a page id, then synced ink arr
 		const frontmatter: { id: string | null } = { id: null };
 		const { ink, readPageIdCalls } = makeStores(frontmatter);
 
-		// Desktop renders the untouched note (open, reading view or an embed).
 		await ink.ensureLoaded(PATH);
 		await drain();
-		// PRECONDITION: the cached state the claim describes.
 		expect(ink.isLoaded(PATH), "precondition: record is load=yes").toBe(true);
 		expect(ink.pageIdOf(PATH), "precondition: pageId null").toBe(null);
 		expect(ink.strokes(PATH)).toEqual([]);
 		expect(readPageIdCalls.length).toBe(1);
 
-		// Tablet inks the note for the first time; sync delivers both files.
 		fake.externalWrite(LIVE, serializePage(page(["t1", "t2"])));
 		frontmatter.id = PAGE_ID;
 
-		// The user reopens the note: InkOverlay.loadInk -> ensureLoaded(path).
 		const changed = await ink.ensureLoaded(PATH);
 		await drain();
 		const callsAfterReopen = readPageIdCalls.length;
@@ -133,9 +112,7 @@ describe("L-errors-5: note rendered before it had a page id, then synced ink arr
 				`pageIdOf=${ink.pageIdOf(PATH)} strokes=${ink.strokes(PATH).length} ` +
 				`inkPresence=${ink.inkPresence(PATH)}`
 		);
-		// The mechanism: the reopen did not even ask metadata again.
 		expect(callsAfterReopen, "reopen re-read the id from metadata").toBeGreaterThan(1);
-		// CORRECT BEHAVIOUR.
 		expect(ink.strokes(PATH).map((s) => s.id), "other device's ink after reopen").toEqual([
 			"t1",
 			"t2",
@@ -150,7 +127,6 @@ describe("L-errors-5: note rendered before it had a page id, then synced ink arr
 		expect(ink.isLoaded(PATH)).toBe(true);
 		fake.externalWrite(LIVE, serializePage(page(["t1", "t2"])));
 		frontmatter.id = PAGE_ID;
-		// Eraser / Delete all ink ask this; "none" means "certainly empty".
 		expect(ink.inkPresence(PATH)).not.toBe("none");
 	});
 
@@ -212,7 +188,6 @@ describe("L-errors-5: note rendered before it had a page id, then synced ink arr
 		);
 		expect(host.pollStats.ticks, "precondition: poll ticked").toBeGreaterThan(0);
 		expect(errors).toEqual([]);
-		// CORRECT BEHAVIOUR.
 		expect(ink.strokes(PATH).map((s) => s.id), "other device's ink via live reload").toEqual([
 			"t1",
 			"t2",

@@ -1,11 +1,9 @@
-/** The ink layer's one hit-test writer on its own: its constants, its writes, and a pane that moves window mid-hover. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HOVER_HIT_END_MS, InkLayerHitTest } from "./InkLayerHitTest";
 import { HOVER_GHOST_MS } from "./PenCursor";
 
 (globalThis as { window?: unknown }).window = globalThis;
 
-/** A window whose timers run on the test clock until it is closed; a closed window's timers never fire. */
 function fakeWin(): { win: Window; close: () => void } {
 	let open = true;
 	const win = {

@@ -1,20 +1,3 @@
-/**
- * TRACE ROWS FOR ISSUES 30 AND 37, IN REAL CHROMIUM.
- *
- * Issue 30 (pen snaps the view back to the caret): with recording on, the
- * pen-down that brings focus back to a scrolled, unfocused note writes one
- * focusin row with scrollTop at the pen-down, at the focusin and a frame
- * later, and the stack below the focus.
- *
- * Issue 37 (painted line interrupted): with recording on, every stroke end
- * writes one row naming the event that ended it, the pen state on it, and the
- * strokes made of the contact. A silent lift mid-line reads as its move.
- *
- * Recording off: no focusin listener is added and neither row is written, by
- * count.
- *
- * TR_OUT=<dir> writes one JSON row per case there.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -75,7 +58,6 @@ async function line(c: Case) {
 		await pen(cdp, "mouseReleased", 600, y0 + 40, 0, 0);
 		await pen(cdp, "mouseMoved", 620, y0 + 46, 0, 0);
 		await page.evaluate(() => (window as any).__tr.frames(4));
-		// Recording on: wait for the focusin row, at most 1.5 s.
 		if (c === "on") await page.waitForFunction(() => (window as any).__tr.read().focusin.length > 0, undefined, { timeout: 1500 }).catch(() => {});
 		const r = await page.evaluate(() => (window as any).__tr.read());
 		const row = { case: c, setup, ...r };
@@ -112,8 +94,6 @@ describe("trace rows for issues 30 and 37", () => {
 		expect(r.strokeEnd[0]).toMatch(/ev=pointerup pointerType=pen pointerId=\d+ pressure=\S+ buttons=0 strokes this contact=1(?!\d)/);
 	}, 60_000);
 
-	// Measured at 42ed82ee: in Chromium a pen move with no buttons and no pressure ends the stroke through
-	// lostpointercapture, before the router's silent-lift check sees the move. The row names whichever event it was.
 	it("recording on, silent lift mid-line: the stroke-end row names the event that cut the line", async () => {
 		const r = await line("on-silent");
 		expect(r.strokeEnd.length, "stroke-end rows").toBeGreaterThanOrEqual(1);

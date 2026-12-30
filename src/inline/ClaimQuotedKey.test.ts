@@ -7,7 +7,6 @@ vi.mock("obsidian", async (importOriginal) => {
 		normalizePath: (p: string) => p.replace(/\\/g, "/").replace(/\/+/g, "/"),
 		Notice: class {
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -16,7 +15,6 @@ vi.mock("obsidian", async (importOriginal) => {
 import HandwritingPlugin from "../main";
 import { claimMarkdown, IdKeyNotWritableError } from "./InlineClaim";
 
-// The page id claim on a note whose id key is quoted or indented: the id already there wins, and a second id line is never added.
 const ID = "a1b2c3d4-0000-4000-8000-0000000000c1";
 const NEW = "a1b2c3d4-0000-4000-8000-0000000000d9";
 const EOLS: [label: string, eol: string][] = [
@@ -24,7 +22,6 @@ const EOLS: [label: string, eol: string][] = [
 	["CRLF", "\r\n"],
 ];
 const block = (eol: string, lines: string[]): string => ["---", ...lines, "---", "body text", ""].join(eol);
-// Obsidian's YAML reads each of these as the top-level page id key.
 const FORMS: [label: string, line: (value: string) => string[]][] = [
 	["double-quoted key", (v) => ["title: A", `"handwriting-page-id": ${v}`, "tags: [a, b]"]],
 	["single-quoted key", (v) => ["title: A", `'handwriting-page-id': ${v}`, "tags: [a, b]"]],
@@ -36,11 +33,9 @@ const UNSAFE: [label: string, value: string, swapped: string][] = [
 	["a quoted unusable id", `"my page"`, `"${NEW}"`],
 	["a plain unusable id", "my page", NEW],
 ];
-// Any line Obsidian could read as the top-level id key, in the forms above.
 const ID_LINE = /^[ \t]*(?:"handwriting-page-id"|'handwriting-page-id'|handwriting-page-id)[ \t]*:/gm;
 const idLines = (text: string): number => (text.match(ID_LINE) ?? []).length;
 
-/** claimNotePageId on one note, with Obsidian's read of its frontmatter given. */
 async function claimThroughPlugin(text: string, obsidianReads: Record<string, unknown>) {
 	const path = "c/note.md";
 	const notes = new Map([[path, text]]);

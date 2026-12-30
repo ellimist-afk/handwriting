@@ -1,16 +1,9 @@
-/**
- * An opaque group's tag reads its strokes through an id map kept per stroke list and generation. A list changed in place
- * (a stroke removed, a stroke swapped at the same index) at a new generation reads the live strokes, the held tags
- * re-work when the list changes in place, and an unchanged list at an unchanged generation reuses its map. Bare overlay
- * stand-ins: no DOM, no layout.
- */
 import { describe, expect, it, vi } from "vitest";
 import { attachChromeOf, heldTagsStale, refreshHeldTags, syncWithoutChrome, type ChromeOverlay } from "./AttachDecoration";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
 import type { AttachmentData, OpaqueAttachment } from "./InkAttachments";
 
 const PATH = "note.md";
-/** One opaque group naming two strokes: its tag is the union of the strokes it finds. */
 const OPAQUE: OpaqueAttachment = { opaque: true, id: "op", raw: { strokeIds: ["s1", "s2"] } };
 const LIST: AttachmentData[] = [OPAQUE];
 
@@ -34,7 +27,6 @@ function overlay(): ChromeOverlay {
 	} as unknown as ChromeOverlay;
 }
 
-/** The one tag box the chrome shows. */
 function tagBox(chrome: ReturnType<typeof attachChromeOf>): unknown {
 	expect(chrome.labels).toHaveLength(1);
 	return chrome.labels[0]!.box;

@@ -1,12 +1,3 @@
-/**
- * The split-ink detector, including the property that matters most: it can
- * tell "I looked and found nothing" apart from "I could not look".
- *
- * The fake adapter below carries `write`, `rename`, `mkdir` and `remove`
- * members that THROW, and is handed over as the read-only interface. If a
- * later edit ever reaches for one of them, the suite fails loudly instead of
- * a detector quietly growing a repair nobody asked for.
- */
 import { describe, expect, it } from "vitest";
 import { DEFAULT_INK_FOLDER, SYNCED_INK_FOLDER } from "./InkFolder";
 import {
@@ -17,7 +8,6 @@ import {
 	type SplitInkReport,
 } from "./SplitInk";
 
-/** A page sidecar's JSON, with as many objects of each kind as asked for. */
 function page(pageId: string, strokes: number, textBoxes = 0, images = 0): string {
 	const n = (count: number, make: (i: number) => unknown) =>
 		Array.from({ length: count }, (_, i) => make(i));
@@ -31,18 +21,11 @@ function page(pageId: string, strokes: number, textBoxes = 0, images = 0): strin
 }
 
 interface FakeOptions {
-	/** No `list` member at all - an adapter that cannot enumerate. */
 	noList?: boolean;
-	/** `list` rejects for this folder (or for every folder when true). */
 	listThrows?: string | true;
-	/** `read` rejects for these exact paths. */
 	readThrows?: string[];
 }
 
-/**
- * An in-memory vault. Files are keyed by full path; folders are implied by
- * the paths, plus anything in `emptyFolders`.
- */
 function fakeVault(
 	files: Record<string, string>,
 	emptyFolders: string[] = [],
@@ -65,7 +48,6 @@ function fakeVault(
 			if (text === undefined) throw new Error(`no such file: ${p}`);
 			return text;
 		},
-		// Present so a stray call is a loud failure, never a silent write.
 		write: forbidden("write"),
 		rename: forbidden("rename"),
 		mkdir: forbidden("mkdir"),
@@ -83,7 +65,6 @@ function fakeVault(
 			};
 		};
 	}
-	// Handed over as the narrow read-only interface, exactly as main.ts does.
 	return adapter as unknown as SplitInkAdapter;
 }
 
@@ -121,8 +102,6 @@ describe("findSplitInk", () => {
 		expect(report.split).toHaveLength(1);
 		const found = report.split[0]!;
 		expect(found.pageId).toBe("abc");
-		// The configured folder's copy is the one PageStore.findSidecar
-		// returns first, so it is the one the app shows.
 		expect(found.shownPath).toBe(".handwriting/abc.json");
 		expect(found.hiddenPaths).toEqual(["handwriting/abc.json"]);
 		expect(found.counts[".handwriting/abc.json"]).toEqual({
@@ -194,7 +173,6 @@ describe("findSplitInk", () => {
 
 		expect(report.split).toEqual([]);
 		expect(report.identicalOnly).toBe(0);
-		// Only the two real pages are sidecars; the three artefacts are not.
 		expect(report.scanned).toBe(2);
 	});
 
@@ -269,8 +247,6 @@ describe("findSplitInk", () => {
 
 			expect(report.enumerable).toBe(false);
 			expect(report.split).toEqual([]);
-			// The forked page above is REAL and went unseen. Nothing in the
-			// report may be read as evidence that it isn't there.
 			expect(report.scanned).toBe(0);
 			expect(report.identicalOnly).toBe(0);
 			expect(report.unreadable).toEqual([]);
@@ -293,9 +269,6 @@ describe("findSplitInk", () => {
 		});
 
 		it("a folder that simply is not there is NOT a failure to look", async () => {
-			// Only `.handwriting` exists. `handwriting/` never being created
-			// is the normal state of most vaults and must stay enumerable,
-			// or every clean vault would report "could not look".
 			const adapter = fakeVault({ ".handwriting/abc.json": page("abc", 4) });
 			const report = await findSplitInk(adapter, DEFAULT_INK_FOLDER);
 
@@ -312,7 +285,7 @@ describe("findSplitInk", () => {
 				DEFAULT_INK_FOLDER
 			);
 
-			expect(clean.split).toEqual(blind.split); // both empty, and that is the trap
+			expect(clean.split).toEqual(blind.split);
 			expect(clean).not.toEqual(blind);
 			expect(clean.enumerable).toBe(true);
 			expect(blind.enumerable).toBe(false);
@@ -328,8 +301,6 @@ describe("findSplitInk", () => {
 		await expect(findSplitInk(adapter, DEFAULT_INK_FOLDER)).resolves.toMatchObject({
 			enumerable: true,
 		});
-		// And they really would have thrown, so the assertion above means
-		// something rather than passing over absent members.
 		const raw = adapter as unknown as Record<string, () => void>;
 		expect(() => raw.write!()).toThrow(/read-only/);
 		expect(() => raw.rename!()).toThrow(/read-only/);
@@ -338,8 +309,6 @@ describe("findSplitInk", () => {
 	});
 
 	it("three folders at once: the shown copy follows findSidecar's order", async () => {
-		// The configured folder has NO copy, so the app reads `.handwriting`
-		// first and `handwriting` only after it - and so does this.
 		const adapter = fakeVault({
 			".handwriting/abc.json": page("abc", 4),
 			"handwriting/abc.json": page("abc", 9),
@@ -466,7 +435,6 @@ describe("splitInkReportText: the three reports a user can be given", () => {
 			"4 further pages have identical copies in two folders." +
 				" Those hold the same ink and are not split."
 		);
-		// The promise is the last thing on the page, always.
 		expect(text.endsWith("Nothing was changed. This command only looks.")).toBe(true);
 	});
 });

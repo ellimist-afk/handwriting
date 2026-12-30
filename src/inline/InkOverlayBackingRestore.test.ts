@@ -1,13 +1,3 @@
-/**
- * A canvas the browser gives back blank (`contextrestored`, after a GPU reset on desktop or Android): the ink on screen comes
- * back without a zoom or a note switch, at the scale it was painted at. The heal is the resize arm at the same size, the one
- * place the committed and highlight contexts get their scale; a bare repaint would draw every stroke at 1/backing of its size.
- *
- * The rig is the repaint rig with `sized`: every canvas a fake whose context loses its transform when the canvas is sized or
- * given back, wet and tail the real renderers, the backing 2. A reset blanks the detached canvases as well, so the pictures
- * kept on them (the stand-in, the extent raster and the overview with their builds, a drag's picture) are let go and the
- * whole paint draws by path. Each cell names the defect that turns it red.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { committedFloorFor, InkOverlayPlugin } from "./InkOverlay";
 import { canvasReallocs } from "./InkOverlayConstants";
@@ -24,7 +14,6 @@ const SCALE_2 = [2, 0, 0, 2, 0, 0];
 
 type Fields = Record<string, unknown>;
 
-/** Counts the overlay's repaints, as the arm and the queued frame both call `this.repaint()`. */
 function countRepaints(o: Fields): { n: number } {
 	const box = { n: 0 };
 	o.repaint = function (this: unknown, ...a: unknown[]) {
@@ -34,7 +23,6 @@ function countRepaints(o: Fields): { n: number } {
 	return box;
 }
 
-/** A sized rig at backing 2: three strokes, the middle one a highlighter stroke unless `penOnly`. */
 async function open(extra: { attached?: boolean; highlightDeferred?: boolean; penOnly?: boolean } = {}): Promise<{
 	rig: RepaintRig;
 	o: Fields;
@@ -46,7 +34,6 @@ async function open(extra: { attached?: boolean; highlightDeferred?: boolean; pe
 		(i) => !extra.penOnly && !extra.highlightDeferred && i === 1);
 	const o = rig.overlay;
 	const cs = rig.canvases!;
-	// The frames the open's own paint asked for (the overview build's first piece), so a cell counts only its own pass.
 	rig.deliverPaintCallbacks();
 	const paints = countRepaints(o);
 	const damage = o.damage as { addAll(): void };
@@ -56,10 +43,8 @@ async function open(extra: { attached?: boolean; highlightDeferred?: boolean; pe
 	return { rig, o, cs, paints, addAll };
 }
 
-/** What a canvas's context took after `from` (its transform count at the event). */
 const after = (c: FakeCanvas, from: number): number[][] => c.transforms.slice(from);
 
-/** The real unmount, with what it reaches past the listeners that this rig's editor lacks each made inert. */
 function unmountHere(o: Fields): void {
 	o.wheelZoomRun = { cancel: () => undefined };
 	o.paperKindWatch = [];
@@ -75,8 +60,6 @@ afterEach(() => {
 
 describe("a canvas the browser gives back blank", () => {
 	it("the committed canvas: its scale is set again, all damage is added, and one whole paint draws every stroke at that scale", async () => {
-		// Defect: no listener, so the ink stays blank until a zoom or a note switch. Or a handler that only asks a repaint:
-		// scheduleRepaint("other") draws every stroke at scale 1 (half size here); scheduleRepaint("scroll") adds no damage.
 		const { rig, cs, paints, addAll } = await open({ penOnly: true });
 		expect(cs.committed.drawScales.length, "precondition: the open painted the pen strokes").toBe(3);
 		const t0 = cs.committed.transforms.length;
@@ -95,7 +78,6 @@ describe("a canvas the browser gives back blank", () => {
 	});
 
 	it("the highlight canvas with a highlighter stroke: its scale is set again and the stroke drawn at it", async () => {
-		// Defect: the highlight layer is left out of the heal, or keeps the identity transform and paints its wash at half size.
 		const { rig, cs, paints } = await open();
 		expect(cs.highlight.drawScales.length, "precondition: the open painted the highlighter stroke").toBe(1);
 		const t0 = cs.highlight.transforms.length;
@@ -109,7 +91,6 @@ describe("a canvas the browser gives back blank", () => {
 
 	for (const name of ["wet", "wetTile", "tail", "highlightWet", "attachedPen", "attachedHl"] as const) {
 		it(`the ${name} canvas: the same single pass, the wet and tail scales written again`, async () => {
-			// Defect: only the committed pair listens, so a lost wet or tail canvas draws the next stroke at scale 1 until a resize.
 			const { rig, cs, paints } = await open({ attached: true });
 			const target = cs[name]!;
 			const t0 = { committed: cs.committed.transforms.length, wet: cs.wet.transforms.length, tail: cs.tail.transforms.length };
@@ -124,7 +105,6 @@ describe("a canvas the browser gives back blank", () => {
 	}
 
 	it("three canvases given back in one task make one pass and one paint", async () => {
-		// Defect: each event runs the arm, so a GPU reset reallocates and repaints every layer once per canvas.
 		const { rig, cs, paints } = await open();
 		const t0 = cs.committed.transforms.length;
 		cs.committed.restore();
@@ -135,7 +115,6 @@ describe("a canvas the browser gives back blank", () => {
 	});
 
 	it("given back with a stroke in flight: no paint in that pass, one whole paint scheduled, the router's rect left alone", async () => {
-		// Defect: the heal paints under a planted pen, or re-bases the router's rect while the camera stays frozen at pen-down.
 		const { rig, o, cs, paints, addAll } = await open();
 		const refreshRect = vi.fn();
 		o.router = { refreshRect, cameraTransformChanged: () => undefined };
@@ -153,18 +132,12 @@ describe("a canvas the browser gives back blank", () => {
 	});
 
 	it("given back, then the pen lands before the next frame: that frame still runs the arm, and the wet layer takes the backing scale", async () => {
-		// Defect: the pass rides the resize frame a new gesture drops (a pen-down moves the viewport generation), so nothing runs
-		// the arm, the restore waits on the next resize of any kind, the ink stays blank and the stroke draws at scale 1.
 		const { rig, o, cs } = await open({ penOnly: true });
 		o.router = { refreshRect: () => undefined, cameraTransformChanged: () => undefined };
-		// The editor already has focus, so the pen-down takes no keyboard hold on this rig's bare editor.
 		Object.defineProperty(o.view as object, "hasFocus", { value: true, configurable: true });
-		// What the pen-down reaches past the camera, the generation and the wet layer that this rig lacks, each inert here: no
-		// selection to drop, no pen tools strip, and the frame ticker (its frames would mix with the restore's).
 		(o.selection as Fields).clear = () => false;
 		o.ensurePenTools = () => undefined;
 		o.startFrameTicker = () => undefined;
-		// The pen styles a constructed overlay starts with.
 		o.penStyle = { ...DEFAULT_PEN };
 		o.highlighterStyle = { ...HIGHLIGHTER_PEN };
 		const t0 = { committed: cs.committed.transforms.length, wet: cs.wet.transforms.length };
@@ -183,8 +156,6 @@ describe("a canvas the browser gives back blank", () => {
 	});
 
 	it("given back, then the note switches before the next frame: that frame still runs the arm once", async () => {
-		// Defect: the restore's frame is kept only for the note it was asked on. The canvases are the overlay's, not the note's,
-		// so a note switch strands the flag and the next note shows on blank layers until a resize of any kind.
 		const { rig, o, cs } = await open({ penOnly: true });
 		const t0 = cs.committed.transforms.length;
 		cs.committed.restore();
@@ -195,7 +166,6 @@ describe("a canvas the browser gives back blank", () => {
 	});
 
 	it("a deferred highlight pair takes no context call when the committed canvas is given back", async () => {
-		// Defect: the heal sizes or scales the 0x0 highlight pair a note with no highlighter stroke keeps unallocated.
 		const { rig, cs } = await open({ highlightDeferred: true });
 		expect(cs.highlight.el.width, "precondition: the pair is 0x0").toBe(0);
 		const t0 = { committed: cs.committed.transforms.length, highlight: cs.highlight.transforms.length };
@@ -207,7 +177,6 @@ describe("a canvas the browser gives back blank", () => {
 	});
 
 	it("after unmount a canvas given back does nothing and throws nothing", async () => {
-		// Defect: the listeners outlive the overlay and drive a resize pass against a torn-down editor.
 		const { rig, o, cs } = await open({ attached: true });
 		unmountHere(o);
 		const all = [cs.committed, cs.highlight, cs.highlightWet, cs.wet, cs.wetTile, cs.tail, cs.attachedPen!, cs.attachedHl!];
@@ -221,7 +190,6 @@ describe("a canvas the browser gives back blank", () => {
 	});
 
 	it("a restore frame still owed at unmount is let go, and no pass runs after", async () => {
-		// Defect: unmount leaves the restore's own frame owed, so it fires against a torn-down overlay and holds it until then.
 		const { rig, o, cs } = await open({ attached: true });
 		cs.committed.restore();
 		expect(o.backingRestoreRaf, "precondition: the restore's own frame is owed").toBeTruthy();
@@ -234,8 +202,6 @@ describe("a canvas the browser gives back blank", () => {
 	});
 
 	it("with no canvas given back, a same-size resize tick still reallocates nothing", async () => {
-		// Defect: the heal's flag reads as set when nothing was lost, and every resize tick (the iOS keyboard streams them)
-		// blanks and repaints the canvases: a flicker per tick.
 		const { cs, o, paints } = await open();
 		const r0 = canvasReallocs;
 		const t0 = cs.committed.transforms.length;
@@ -245,20 +211,15 @@ describe("a canvas the browser gives back blank", () => {
 	});
 
 	it("each listener is on its canvas once the overlay is sized", async () => {
-		// Defect: a canvas the overlay owns is left out of the listeners (a lost tail or attached canvas never heals).
 		const { cs } = await open({ attached: true });
 		const all = [cs.committed, cs.highlight, cs.highlightWet, cs.wet, cs.wetTile, cs.tail, cs.attachedPen!, cs.attachedHl!];
 		expect(all.map((c) => c.listeners("contextrestored"))).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
-		// contextlost is not taken: cancelling it would stop the browser restoring the canvas.
 		expect(all.map((c) => c.listeners("contextlost"))).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
 	});
 
 	it("the pass after a restore tells the attached layer its canvases were given back, once", async () => {
-		// Defect: the arm only marks the layer dirty; its sprites, drawn on canvases of their own, are reused blank, and its
-		// backing size is kept, so no allocate sets its scale again.
 		const { rig, o, cs } = await open({ attached: true });
 		const layer = o.attachedLayer as AttachedLayer;
-		// Counted on the instance: the layer's own paint lets its sprites go too when it shows no group.
 		const told: number[] = [];
 		const own = layer as unknown as Record<string, unknown>;
 		const real = own.canvasesRestored as (() => void) | undefined;
@@ -279,7 +240,6 @@ describe("a canvas the browser gives back blank", () => {
 		}
 
 		it("within the quiet window after a pinch scroll the pass returns and the restore waits; past it, still in the preview, it waits again", async () => {
-			// Defect: the flag is cleared before the early returns, so the restore is dropped and the ink stays blank.
 			const { rig, o, cs } = await open();
 			const now = { t: 10_000 };
 			pinchAt(o, now);
@@ -290,7 +250,6 @@ describe("a canvas the browser gives back blank", () => {
 			now.t += PINCH_SCROLL_QUIET_MS + 80;
 			(proto.handleResize as () => void).call(o);
 			expect(after(cs.committed, t0.committed), "past the window, preview still on").toEqual([]);
-			// The preview ends: the next pass runs the arm once, both transforms set.
 			o.pinchPreview = false;
 			(proto.handleResize as () => void).call(o);
 			expect(after(cs.committed, t0.committed)).toEqual([SCALE_2]);
@@ -311,8 +270,6 @@ describe("a canvas the browser gives back blank", () => {
 		});
 
 		it("given back in a preview whose lift's commit is refused: the arm runs once after the preview ends", async () => {
-			// Defect: the refused commit returns before its resize pass and the preview's end runs none, so the restore waits on
-			// the next resize of any kind and the ink stays blank.
 			const { rig, o, cs } = await open();
 			const now = { t: 10_000 };
 			pinchAt(o, now);
@@ -323,8 +280,6 @@ describe("a canvas the browser gives back blank", () => {
 			cs.committed.restore();
 			rig.deliverPaintCallbacks();
 			expect(after(cs.committed, t0.committed), "inside the window").toEqual([]);
-			// The lift. Its settle commit is refused (the scale geometry is not valid, as when the pane had no box), so it returns
-			// before its own resize pass.
 			o.scaleGeometryValid = false;
 			const committed: unknown[] = [];
 			o.applyPinchScale = (next: number) => {
@@ -339,8 +294,6 @@ describe("a canvas the browser gives back blank", () => {
 		});
 
 		it("given back in a preview whose lift's commit lands: the arm runs once after the lift", async () => {
-			// Defect: the settle's own pass and the frame the preview's end asks each run the arm, blanking and painting the
-			// layers twice; or neither runs it, and the ink stays blank after the lift.
 			const { rig, o, cs } = await open();
 			const now = { t: 10_000 };
 			pinchAt(o, now);
@@ -351,8 +304,6 @@ describe("a canvas the browser gives back blank", () => {
 			cs.committed.restore();
 			rig.deliverPaintCallbacks();
 			expect(after(cs.committed, t0), "inside the window").toEqual([]);
-			// The lift's commit lands. This rig has no viewport layout for the real commit, so it is the commit's two steps that
-			// reach the restore: it ends the preview, then runs its own resize pass (commitCameraScale's handleResize).
 			const committed: unknown[] = [];
 			o.applyPinchScale = () => {
 				o.pinchPreview = false;
@@ -369,8 +320,6 @@ describe("a canvas the browser gives back blank", () => {
 		});
 
 		it("given back, then a pinch starts before the restore frame, then the preview ends with no commit: the arm runs once after", async () => {
-			// Defect: the preview's end asks no pass, so the restore frame that met the preview is the last one owed, and with a lift
-			// that commits no scale (no resize pass of its own) the ink stays blank until the next resize of any kind.
 			const { rig, o, cs } = await open();
 			const now = { t: 10_000 };
 			vi.spyOn(performance, "now").mockImplementation(() => now.t);
@@ -378,14 +327,11 @@ describe("a canvas the browser gives back blank", () => {
 			const t0 = { committed: cs.committed.transforms.length, highlight: cs.highlight.transforms.length };
 			cs.committed.restore();
 			expect(o.backingRestoreRaf, "precondition: the restore frame is owed when the pinch starts").not.toBe(0);
-			// The pinch starts before that frame. This rig has no editor view for the real start, so the start is what the
-			// restore reads of it, as in the cells above: the preview on and a pinch scroll just now.
 			pinchAt(o, now);
 			rig.deliverPaintCallbacks();
 			expect(o.backingRestoreRaf, "the restore frame ran, inside the preview").toBe(0);
 			expect(after(cs.committed, t0.committed), "the restore waits in the preview").toEqual([]);
 			expect(o.backingRestored, "still owed").toBe(true);
-			// The lift. Its commit is refused, so the settle runs no resize pass of its own.
 			o.canvasMode = true;
 			o.pinchRefScale = 1;
 			o.pinchAnchor = null;
@@ -406,7 +352,6 @@ describe("a canvas the browser gives back blank", () => {
 	});
 });
 
-/** What a constructed overlay starts with that the kept pictures' code reads and the rig leaves unset. */
 function picturesReady(o: Fields): void {
 	o.pinchRefScale = null;
 	o.lastScrollAskAt = Number.NEGATIVE_INFINITY;
@@ -414,20 +359,17 @@ function picturesReady(o: Fields): void {
 	o.standInRetryTimer ??= 0;
 }
 
-/** Every canvas the rig made, the detached ones included: a GPU reset gives them all back blank. */
 function restoreAll(cs: SizedCanvases): void {
 	const owned = [cs.committed, cs.highlight, cs.highlightWet, cs.wet, cs.wetTile, cs.tail, cs.attachedPen, cs.attachedHl];
 	for (const c of [...owned, ...cs.clones, ...cs.tiles]) c?.restore();
 }
 
-/** A clock that moves 10 ms at each read, so a piece of a build draws one stroke and stops. */
 function movingClock(): { mockRestore(): void } {
 	let t = 50_000;
 	return vi.spyOn(performance, "now").mockImplementation(() => (t += 10));
 }
 
 describe("the pictures kept on detached canvases, after the canvases are given back blank", () => {
-	/** The whole paint drew every pen stroke by path at the backing scale, and copied nothing onto the committed layer. */
 	function byPath(cs: SizedCanvases, d0: number, i0: number): void {
 		expect(cs.committed.images.slice(i0), "nothing copied onto the committed layer").toEqual([]);
 		expect(cs.committed.drawScales.slice(d0), "each stroke drawn by path at the backing scale").toEqual([2, 2, 2]);
@@ -435,8 +377,6 @@ describe("the pictures kept on detached canvases, after the canvases are given b
 	const marks = (cs: SizedCanvases) => ({ d0: cs.committed.drawScales.length, i0: cs.committed.images.length });
 
 	it("no stand-in is copied from the blank layers, and the whole paint draws by path", async () => {
-		// Defect: the arm takes its stand-in as a zoom's does, a copy of the layer the browser just blanked, and the frame shows
-		// that copy: the ink stays blank.
 		const { rig, o, cs } = await open({ penOnly: true });
 		picturesReady(o);
 		const s0 = o.standInSnapshots;
@@ -449,7 +389,6 @@ describe("the pictures kept on detached canvases, after the canvases are given b
 	});
 
 	it("a stand-in held when the canvases are given back is let go, and the whole paint draws by path", async () => {
-		// Defect: the stand-in a zoom left, a picture on a canvas of its own and blank after the reset too, is kept and copied in.
 		const { rig, o, cs } = await open({ penOnly: true });
 		picturesReady(o);
 		(proto.takeStandIn as (dpr: number, backing: number) => void).call(o, o.dpr as number, o.committedBacking as number);
@@ -464,7 +403,6 @@ describe("the pictures kept on detached canvases, after the canvases are given b
 	});
 
 	it("the extent raster is let go, a zoom preview showing it taken down first, and the whole paint draws by path", async () => {
-		// Defect: the raster's copy is the whole paint's picture at this zoom, so a blank raster is copied over the layer.
 		const { rig, o, cs } = await open({ penOnly: true });
 		picturesReady(o);
 		const path = (o.filePath as () => string)();
@@ -475,7 +413,6 @@ describe("the pictures kept on detached canvases, after the canvases are given b
 		const ext = o.extentRaster as { pen: HTMLCanvasElement } | null | undefined;
 		expect(ext, "precondition: the raster is whole").toBeTruthy();
 		expect((proto.extentHolds as (...a: unknown[]) => boolean).call(o, ext, cam, ink), "precondition: it holds for the next paint").toBe(true);
-		// A zoom preview shows it: taken down here, before its canvas goes.
 		let widthAtTakeDown = -1;
 		o.heldRaster = { src: { pen: ext!.pen } };
 		o.takeDownHeldRaster = () => {
@@ -493,7 +430,6 @@ describe("the pictures kept on detached canvases, after the canvases are given b
 	});
 
 	it("an extent build in flight is let go: its pieces were drawing on a canvas given back blank", async () => {
-		// Defect: the build goes on from where it was and hands over a raster missing every stroke drawn before the reset.
 		const { rig, o, cs } = await open({ penOnly: true });
 		picturesReady(o);
 		const path = (o.filePath as () => string)();
@@ -515,7 +451,6 @@ describe("the pictures kept on detached canvases, after the canvases are given b
 	});
 
 	it("the overview picture is let go, and the whole paint draws by path", async () => {
-		// Defect: the picture a zoom out holds up is blank after the reset and is kept, since it still holds the note's strokes.
 		const { rig, o, cs } = await open({ penOnly: true });
 		picturesReady(o);
 		const path = (o.filePath as () => string)();
@@ -534,7 +469,6 @@ describe("the pictures kept on detached canvases, after the canvases are given b
 	});
 
 	it("an overview build in flight is let go", async () => {
-		// Defect: the build goes on and makes a picture missing every stroke drawn before the reset.
 		const { rig, o, cs } = await open({ penOnly: true });
 		picturesReady(o);
 		const path = (o.filePath as () => string)();
@@ -557,9 +491,6 @@ describe("the pictures kept on detached canvases, after the canvases are given b
 
 	for (const kind of ["space", "lasso"] as const) {
 		it(`given back in ${kind === "space" ? "an insert space" : "a lasso"} drag: the next frame draws the moving ink again`, async () => {
-			// Defect: the drag's picture, on a canvas of its own, is blank after the reset and is made again only when the camera,
-			// the backing or the tail's size moves, so the moving ink is gone until the release.
-			// The insert space picture builds each stroke as a Path2D; the test runtime has none.
 			if (typeof (globalThis as { Path2D?: unknown }).Path2D === "undefined") vi.stubGlobal("Path2D", class { moveTo(): void {} lineTo(): void {} });
 			const { rig, o, cs } = await open({ penOnly: true });
 			const path = (o.filePath as () => string)();
@@ -580,7 +511,6 @@ describe("the pictures kept on detached canvases, after the canvases are given b
 			expect(begun, "precondition: the drag took its snapshot").toBe(true);
 			const snap = o.spaceSnapshot as { canvas: HTMLCanvasElement | null };
 			const cam = (o.camera as { snapshot: unknown }).snapshot;
-			// One drag frame's picture: the tail at its full surface, as the selection frame keeps it, then the picture drawn on it.
 			const frame = (): void => {
 				(o.tail as TailRenderer).restoreFullSurface();
 				(proto.drawSpacePicture as (s: unknown, c: unknown) => void).call(o, snap, cam);
@@ -611,9 +541,6 @@ describe("the attached layer after its canvases are given back blank", () => {
 	const group = (members: InkStroke[], dy = 0): AttachedGroup => ({ id: "att-1", members, offset: { dx: 0, dy }, shown: () => members });
 
 	it("every tile of a showing group is drawn again, and a rect paint after the whole one clears at the backing scale", async () => {
-		// Defect: the sprite is reused with its tiles blank (no clearSprites); or the layer keeps its backing size, so no
-		// allocate sets the standing scale and a rect paint clears and clips at scale 1 (the whole paint's own transform is
-		// undone by its restore).
 		const clones: FakeCanvas[] = [];
 		const tiles: FakeCanvas[] = [];
 		const pen = fakeCanvas(clones), hl = fakeCanvas(clones);
@@ -627,7 +554,6 @@ describe("the attached layer after its canvases are given back blank", () => {
 		const built = tiles.length;
 		expect(built, "precondition: the group has a sprite with tiles").toBeGreaterThan(0);
 		expect(tiles.every((t) => t.painted)).toBe(true);
-		// The browser gives every canvas back blank, the tiles included; the arm tells the layer.
 		for (const c of [pen, hl, ...tiles]) c.restore();
 		layer.invalidate("layout");
 		(layer as unknown as { canvasesRestored?: () => void }).canvasesRestored?.();

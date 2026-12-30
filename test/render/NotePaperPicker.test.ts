@@ -1,8 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launch, openPaperPicker, type Browser, type BrowserEngine } from "./harness";
 
-// Real NotePaper picker and menu binding, simulated host Modal shell.
-// The former SuggestModal search was replaced by five pattern buttons.
 describe.each(["chromium", "webkit"] satisfies BrowserEngine[])("paper picker header in %s", engine => {
 	let browser: Browser;
 	beforeAll(async () => { browser = await launch(engine); });

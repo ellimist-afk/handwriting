@@ -6,7 +6,6 @@ import { resolve } from "node:path";
 
 declare const process: { env: Record<string, string | undefined>; cwd(): string };
 
-// Opt in under the same execution guard as other browser/render checks.
 describe.skipIf(process.env.CX5_BROWSER !== "1")("PDF cursor browser overflow", () => {
 	let browser: Browser;
 	let page: Page;
@@ -57,10 +56,10 @@ window.cursorScene = (mode, pointer, horizontal) => {
 		await page.setContent("<html><body></body></html>");
 		await page.addStyleTag({ content: readFileSync(resolve("styles.css"), "utf8") + "body{margin:0;background:#777}" });
 		await page.addScriptTag({ content: bundled.outputFiles[0]!.text });
-		await page.screenshot(); // Warm screenshot/font setup before the pen watchdog starts.
+		await page.screenshot();
 		console.log(`Cursor browser: ${browser.version()}`);
 	}, 30000);
-	afterAll(async () => { await browser?.close(); });
+	afterAll(async () => { await browser?.close(); }, 30000);
 	for (const mode of ["nib", "eraser", "space"]) for (const pointer of ["pen", "mouse"]) for (const horizontal of [false, true]) {
 		it(`${mode}/${pointer}/${horizontal ? "horizontal scroll" : "fit width"}: stable extent, center, replacement and teardown`, async () => {
 			const result = await page.evaluate(({ mode, pointer, horizontal }) => {

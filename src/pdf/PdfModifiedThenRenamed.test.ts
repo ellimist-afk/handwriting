@@ -1,8 +1,3 @@
-// A PDF whose bytes change on disk while a pane shows it waits a settle, then its panes are identified again under
-// the new content. Renamed inside that settle, the panes are still on it at the new name. Want: no pane keeps the old
-// version's id past the settle, a pane held mid-gesture included, and a stroke drawn in that pane after pen-up is
-// shown when the file is reopened. Controls: the same with no rename. The harness is the one in
-// PdfRenameAfterFailedIdentify.test.ts: the plugin's own vault events, read from its source, on a fake clock.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -22,10 +17,8 @@ import { PdfInkStore } from "./PdfInkStore";
 import { isMarkdownPath } from "../util/MarkdownPath";
 import type { InkStroke } from "../ink/Stroke";
 
-// The plugin's settle for a changed PDF (PdfClaims.ts, 1 s).
 const SETTLE_MS = 1000;
 
-// The onload phases live in PluginOnload.ts, read here with main.ts.
 const source = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const eventsStart =
 	'\t\tthis.registerEvent(\n\t\t\tthis.app.vault.on("rename", (file, oldPath) => {\n\t\t\t\tif (file instanceof TFile && file.extension === "md") {\n\t\t\t\t\tinlineInk.handleRename(';
@@ -118,8 +111,6 @@ function session(v: ReturnType<typeof vault>) {
 		register: () => {},
 	});
 	installVaultEvents.call(plugin, TFile, {}, () => {}, {}, (work: Promise<unknown>) => detached.push(work), isMarkdownPath);
-	// Every identification pass the change timer starts, so a cell waits for the pass itself (it reads and hashes
-	// the file, real async work the fake clock does not drive).
 	const passes: Promise<void>[] = [];
 	const onPdfModified = plugin.onPdfModified as (...args: unknown[]) => Promise<void>;
 	plugin.onPdfModified = function (this: unknown, ...args: unknown[]) {
@@ -144,7 +135,6 @@ function session(v: ReturnType<typeof vault>) {
 		plugin.pdfIds.delete(root);
 		plugin.pdfFiles.delete(root);
 	}
-	/** One settle on the fake clock, then every pass it started, and anything detached, to its end. */
 	async function settle() {
 		await vi.advanceTimersByTimeAsync(SETTLE_MS);
 		await Promise.all(passes);
@@ -157,7 +147,6 @@ function session(v: ReturnType<typeof vault>) {
 	};
 }
 
-/** Session 1: Lecture.pdf annotated and saved under its first content's id. */
 async function annotated() {
 	const v = vault();
 	v.files.add(OLD);
@@ -170,13 +159,11 @@ async function annotated() {
 	return { v, id: a.id };
 }
 
-/** New bytes land in place (a sync, a re-export over the file): Obsidian sends "modify". */
 function change(v: ReturnType<typeof vault>, s: ReturnType<typeof session>, file: TFile) {
 	v.pdfBytes = pdf("y".repeat(5000));
 	s.send("modify", file);
 }
 
-/** Lecture.pdf -> Lecture annotated.pdf as Obsidian does: the TFile moved, then "rename". */
 function rename(v: ReturnType<typeof vault>, s: ReturnType<typeof session>, file: TFile) {
 	v.files.delete(OLD);
 	v.files.add(NEW);
@@ -184,7 +171,6 @@ function rename(v: ReturnType<typeof vault>, s: ReturnType<typeof session>, file
 	s.send("rename", file, OLD);
 }
 
-/** The id a fresh session gives the file's bytes as they are now, at `path`. */
 async function freshId(v: ReturnType<typeof vault>, path: string): Promise<string> {
 	const s = session(v);
 	const o = await s.open(vaultFile(path));

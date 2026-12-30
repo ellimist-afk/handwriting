@@ -1,26 +1,15 @@
-/**
- * Pen marks and composite sampling, shared by the highlighter pixel pages.
- *
- * Real PointerEvents at client points, the tool, colour and size set through
- * the production setters, and a screenshot decoder that reads what the
- * compositor produced. See `HighlighterPixels.test.ts` for what is measured.
- */
 import { setInlineTool } from "../../src/inline/InkOverlay";
 import { setInkColorHex } from "../../src/ink/InkColor";
 import { installObsidianDom } from "./obsidianDom";
 
-/** `obsidianDom.ts` plus the two Obsidian helpers the PDF controller also calls. */
 export function installHostDom(): void {
 	installObsidianDom();
-	// Obsidian's `Node.instanceOf`, which the PDF controller's mutation filter
-	// calls on every record's target: a realm-safe instanceof.
 	(Node.prototype as unknown as Record<string, unknown>).instanceOf = function (
 		this: Node,
 		type: new () => unknown
 	): boolean {
 		return this instanceof type;
 	};
-	// Obsidian's own helper: every key is a CSS property, custom or not.
 	(HTMLElement.prototype as unknown as Record<string, unknown>).setCssProps = function (
 		this: HTMLElement,
 		props: Record<string, string>
@@ -43,7 +32,6 @@ export interface Pt {
 	y: number;
 }
 
-/** One pen gesture of real PointerEvents at client points, a frame per sample. */
 export async function gesture(points: readonly Pt[], pointerId: number, pressure = 0.5): Promise<void> {
 	const first = points[0]!;
 	const target = document.elementFromPoint(first.x, first.y);
@@ -86,21 +74,11 @@ export function line(a: Pt, b: Pt, step = 10): Pt[] {
 
 export type Order = "pen-first" | "highlighter-first";
 
-/**
- * The marks, relative to a centre point: a pen word (a horizontal line), one
- * highlighter swipe along it and past its end, and a second swipe crossing
- * the first beyond the pen's end. Returned sample points are client px.
- */
 export interface Marks {
-	/** Inside the pen line, inside the horizontal swipe. */
 	penCore: Pt;
-	/** Inside the horizontal swipe only. */
 	wash: Pt;
-	/** Inside both swipes. */
 	overlap: Pt;
-	/** Inside the vertical swipe only. */
 	crossWash: Pt;
-	/** No ink. */
 	paper: Pt;
 }
 
@@ -133,7 +111,6 @@ export async function drawMarks(c: Pt, order: Order, penHex: string, pidBase: nu
 	};
 }
 
-/** Painted alpha of one canvas's BACKING at a client point (0 when off it). */
 export function backingAlpha(canvas: HTMLCanvasElement, p: Pt): number {
 	const r = canvas.getBoundingClientRect();
 	if (r.width === 0 || r.height === 0) return 0;
@@ -146,11 +123,6 @@ export function backingAlpha(canvas: HTMLCanvasElement, p: Pt): number {
 
 export type RGB = [number, number, number];
 
-/**
- * Decode a screenshot and read the median colour of a (2r+1)^2 block at each
- * named client point. `origin` is the clip's client corner; the screenshot
- * is taken at device scale 1, so one image pixel is one css px.
- */
 export async function sample(
 	b64: string,
 	origin: Pt,
@@ -177,11 +149,6 @@ export async function sample(
 	return out;
 }
 
-/**
- * The pixel along a short vertical run that is closest to `target`, for the
- * pen's core: a 6px line's rows are antialiased at the edges, and the
- * question is whether ANY row still shows the ink undimmed.
- */
 export async function closestInColumn(
 	b64: string,
 	origin: Pt,

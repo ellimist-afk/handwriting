@@ -1,16 +1,3 @@
-/**
- * Insert-space hover skips a frame that would draw what the last one drew.
- *
- * With Insert space picked, every hover frame re-planned the seam (layout
- * queries), rebuilt the preview, cleared the tail canvas and re-stroked every
- * previewed stroke, with no check that anything had changed.
- *
- * Rig: the REAL InkOverlayPlugin.prototype queueSpaceFeedback, planSpace,
- * spaceTextBoundary, previewSpace, redrawSelectionUI, strokesHere and the
- * REAL inlineInk store (memory mode). Only the browser is modelled: a
- * row-per-line layout stand-in for CodeMirror's geometry (24 px rows), a
- * captured requestAnimationFrame, and a counting tail canvas.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
@@ -19,7 +6,7 @@ import type { InkStroke } from "../ink/Stroke";
 import { resetTipModeForTest, setTipMode, tipMode } from "./TipMode";
 
 const BODY = 24;
-const N_BELOW = 300; // visible strokes below the seam
+const N_BELOW = 300;
 const N_ABOVE = 2;
 
 let serial = 0;
@@ -52,7 +39,6 @@ async function rig() {
 	const path = `space-hover-skip-${++serial}.md`;
 	paths.add(path);
 	await inlineInk.ensureLoaded(path);
-	// 40 one-line paragraphs separated by blank lines: 79 rows of 24 px.
 	const text = Array.from({ length: 40 }, (_, i) => `paragraph ${i + 1}`).join("\n\n") + "\n";
 	const state = EditorState.create({ doc: text });
 	const rowOf = (n: number) => {
@@ -107,16 +93,13 @@ async function rig() {
 		camera: { screenToWorld: (x: number, y: number) => ({ x, y }), snapshot: { x: 0, y: 0, zoom: 1 } },
 		selection: { bounds: () => null, isEmpty: true, strokeIds: [], revision: 0 },
 	});
-	// Ink: two strokes near the top, N_BELOW strokes spread down the visible page.
 	const strokes: InkStroke[] = [];
 	for (let i = 0; i < N_ABOVE; i++) strokes.push(stroke(`above-${i}`, 10 + i * 20));
 	for (let i = 0; i < N_BELOW; i++) strokes.push(stroke(`below-${i}`, 200 + (i % 60) * 25));
 	inlineInk.applyAddLive(path, strokes);
 	return {
 		overlay, count, path,
-		/** One hover sample: the real paintPenCursor -> queueSpaceFeedback call. */
 		hover(worldY: number) { overlay.queueSpaceFeedback(worldY); },
-		/** The browser runs the queued animation frame. */
 		frame() { const cbs = pending.splice(0); for (const cb of cbs) { count.frames++; cb(0); } },
 	};
 }
@@ -130,7 +113,6 @@ describe("insert-space hover skips an unchanged frame", () => {
 
 		r.hover(100); r.frame();
 		const first = r.overlay.spacePreview;
-		// Preconditions: frame 1 planned a text seam and previewed the ink below it.
 		expect(first, "frame 1 produced a seam preview").toBeTruthy();
 		expect(first.plan.y).toBe(96);
 		expect(first.moving.length).toBe(N_BELOW);
@@ -138,7 +120,6 @@ describe("insert-space hover skips an unchanged frame", () => {
 		expect(r.count.drawSpaceStroke).toBe(N_BELOW);
 		const after1 = { ...r.count };
 
-		// Frame 2: identical hover y (horizontal pen motion along the line).
 		r.hover(100); r.frame();
 		expect(r.count.frames, "precondition: a second hover frame ran").toBe(2);
 		const second = r.overlay.spacePreview;
@@ -151,7 +132,6 @@ describe("insert-space hover skips an unchanged frame", () => {
 			canvasClears: r.count.clearAll - after1.clearAll,
 			strokesRestroked: r.count.drawSpaceStroke - after1.drawSpaceStroke,
 		};
-		// CORRECT: an unchanged hover frame costs nothing.
 		expect(work, `unchanged frame redid: ${JSON.stringify(work)}`).toEqual({ layoutQueries: 0, canvasClears: 0, strokesRestroked: 0 });
 	});
 
@@ -166,8 +146,6 @@ describe("insert-space hover skips an unchanged frame", () => {
 		r.hover(103); r.frame();
 		expect(r.count.frames).toBe(2);
 		const second = r.overlay.spacePreview;
-		// Precondition: the snapped plan and both sets are identical, so the
-		// frame this paints is pixel-identical to the last one.
 		expect(second.plan).toEqual(first.plan);
 		expect(second.moving).toEqual(first.moving);
 		expect(second.staying).toEqual(first.staying);
@@ -176,7 +154,6 @@ describe("insert-space hover skips an unchanged frame", () => {
 			canvasClears: r.count.clearAll - after1.clearAll,
 			strokesRestroked: r.count.drawSpaceStroke - after1.drawSpaceStroke,
 		};
-		// CORRECT: the identical frame is not repainted.
 		expect(work, `identical frame repainted: ${JSON.stringify(work)}`).toEqual({ canvasClears: 0, strokesRestroked: 0 });
 	});
 

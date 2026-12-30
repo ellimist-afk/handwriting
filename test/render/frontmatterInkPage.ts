@@ -1,20 +1,3 @@
-/**
- * The page for FrontmatterInk.test.ts: the real CodeMirror editor with the real ink overlay, a note in the shape of the rig
- * vault's ATMS note (blank lines, then text), and the frontmatter shown the three ways the Properties in document setting
- * shows it.
- *
- * Visible (the setting's default): the frontmatter lines are hidden in the editor and the Properties block is drawn apart from
- * the text, above it in the sizer (readingDriftPage.ts hideFrontmatter: a block replace with no widget, so the hidden lines
- * take no height). Hidden: the same lines hidden, and no Properties block. Source: the same lines drawn as text, and no
- * Properties block. A switch is a decoration and block change only, never a document change, as in the app.
- *
- * The plugin's page-id write is the host's claim: on a note with no frontmatter it inserts `---`, the id line and `---` at
- * the top of the document, the change the editor receives when the file is written under it. Every ink-file write the store
- * asks for is counted and kept, so a cell can tell whether opening a note wrote its ink file.
- *
- * Every read reports, per stroke, where the surface shows it (its page top plus its line correction) against the top of the
- * body line it was drawn on, in editor px. It changes nothing.
- */
 import { EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import { Platform } from "obsidian";
@@ -47,7 +30,6 @@ inlineInk.attachHost({
 	readPageId: (p) => ids.get(p) ?? null,
 	claimId: async (p, id) => {
 		ids.set(p, id);
-		// The page id goes into the note's frontmatter: on a note without one, the block is written at the top.
 		if (EV && frontmatterEnd(EV.state.doc) === 0) {
 			EV.dispatch({ changes: { from: 0, insert: `---\nhandwriting-page-id: ${id}\n---\n` } });
 			claimWrites++;
@@ -63,14 +45,12 @@ inlineInk.attachHost({
 let EV: EditorView | null = null;
 let PROPS: HTMLElement | null = null;
 
-/** The frontmatter's last line, 1-based (its closing fence), or 0 when the note does not open with a closed block. */
 function frontmatterEnd(doc: { lines: number; line(n: number): { text: string } }): number {
 	if (doc.lines < 2 || doc.line(1).text !== "---") return 0;
 	for (let n = 2; n <= doc.lines; n++) if (doc.line(n).text === "---") return n;
 	return 0;
 }
 
-/** The Properties in document setting. */
 const setMode = StateEffect.define<Mode>();
 const modeField = StateField.define<Mode>({
 	create: () => (globalThis as { __fmStartMode?: Mode }).__fmStartMode ?? "visible",
@@ -79,7 +59,6 @@ const modeField = StateField.define<Mode>({
 		return v;
 	},
 });
-/** The frontmatter lines hidden unless in Source: a block replace with no widget, so they take no height. */
 const hideField = StateField.define<DecorationSet>({
 	create: (state) => hideOf(state),
 	update: (d, tr) => (tr.docChanged || tr.effects.some((e) => e.is(setMode)) ? hideOf(tr.state) : d),
@@ -91,7 +70,6 @@ function hideOf(state: EditorState): DecorationSet {
 	if (end > 0 && state.field(modeField, false) !== "source") b.add(0, state.doc.line(end).to, Decoration.replace({ block: true }));
 	return b.finish();
 }
-/** The Properties block above the text: drawn only in Visible, and only when the note has frontmatter. */
 function showProperties(state: EditorState): void {
 	if (PROPS) PROPS.style.display = state.field(modeField, false) === "visible" && frontmatterEnd(state.doc) > 0 ? "block" : "none";
 }
@@ -99,7 +77,6 @@ function showProperties(state: EditorState): void {
 const pen = (type: string, x: number, y: number, buttons: number) =>
 	document.elementFromPoint(x, y)?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "pen", pointerId: 902, isPrimary: true, clientX: x, clientY: y, buttons, pressure: buttons ? 0.5 : 0 }));
 
-/** The overlay's line geometry: px per world unit and line tops, editor px. */
 function geometry() {
 	const ov = overlayForPath(PATH) as any;
 	const layout = ov?.lineLayout?.();
@@ -107,7 +84,6 @@ function geometry() {
 	return { ov, layout };
 }
 
-/** What each stroke's row says: its body line, the line it is anchored to, and the shown offset to its body line. */
 function rows(bodyLines: number[]) {
 	const view = EV!, { ov, layout } = geometry(), px = layout.pxPerWorld, k = frontmatterEnd(view.state.doc);
 	const list = inlineInk.strokes(PATH);
@@ -120,7 +96,6 @@ function rows(bodyLines: number[]) {
 }
 
 w.fmMount = async (o: { text: string; sidecar?: string; paneW: number; paneH: number; mode?: Mode }) => {
-	// The mode the next editor opens in: Visible unless a cell opens it in another first.
 	(globalThis as { __fmStartMode?: Mode }).__fmStartMode = o.mode;
 	setPenInk(true);
 	setScrollExpansionEnabled(true);
@@ -141,7 +116,6 @@ w.fmMount = async (o: { text: string; sidecar?: string; paneW: number; paneH: nu
 		EditorView.theme({ "&": { width: `${o.paneW}px`, height: `${o.paneH}px` }, ".cm-scroller": { overflowY: "auto", overflowX: "hidden" },
 			".cm-content": { fontSize: `${FONT_PX}px`, lineHeight: `${LINE_PX}px`, fontFamily: "sans-serif", paddingTop: `${CONTENT_PAD}px` } }),
 	] }) });
-	// Obsidian's .cm-sizer wrapper (readingDriftPage.ts), with the Properties block drawn above the text in it.
 	const content = view.contentDOM, sizer = document.createElement("div"), container = document.createElement("div");
 	sizer.className = "cm-sizer";
 	container.className = "cm-contentContainer";
@@ -158,15 +132,9 @@ w.fmMount = async (o: { text: string; sidecar?: string; paneW: number; paneH: nu
 	return { mounted: true, lines: view.state.doc.lines, frontmatterEnd: frontmatterEnd(view.state.doc), strokes: inlineInk.strokes(PATH).length, sidecarWrites };
 };
 
-/**
- * One short stroke per body line, inside the line's own box, each a column apart. Body line n is 0-based under the
- * frontmatter. A line given as "above:n" is drawn from above body line n's top (in the text's top padding) down to its
- * middle, so its top is above the line.
- */
 w.fmDraw = async (bodyLines: Array<number | string>) => {
 	const view = EV!, cr = view.contentDOM.getBoundingClientRect();
 	for (let i = 0; i < bodyLines.length; i++) {
-		// Read per stroke: the first stroke's claim can write the frontmatter above the body.
 		const k = frontmatterEnd(view.state.doc);
 		const spec = bodyLines[i]!, above = typeof spec === "string" && spec.startsWith("above:"), n = above ? Number((spec as string).slice(6)) : (spec as number);
 		const line = view.state.doc.line(k + 1 + n), c = view.coordsAtPos(line.from);
@@ -196,11 +164,6 @@ w.fmRead = async (bodyLines: number[]) => {
 		sidecar: id ? sidecars.get(id) ?? null : null, text: EV!.state.doc.toString() };
 };
 
-/**
- * How far the fit at the lift may move a new pen stroke, in editor px, from the fit's own inputs: it fits within
- * 1 / (devicePixelRatio * scale) page units (InkOverlayPenPath), one device pixel, and a page unit shows as pxPerWorld
- * editor px. 0 with Ink smoothing off: no fit runs.
- */
 w.fmFitTolPx = async () => {
 	const { ov, layout } = geometry(), dpr = window.devicePixelRatio || 1;
 	return inkShapingEnabled() && dpr * ov.scale > 0 ? layout.pxPerWorld / (dpr * ov.scale) : 0;
@@ -212,19 +175,12 @@ w.fmMode = async (mode: Mode) => {
 	return { mode: EV!.state.field(modeField), properties: PROPS?.style.display ?? null };
 };
 
-/**
- * The saved page with every stroke anchored to the first body line rewritten as an older build wrote it under hidden
- * frontmatter: to line 1 (the opening fence), at the top it shared with the body, with the fence's text key and the empty
- * lines-above hash. A stroke whose top is just above the next line is anchored to the first body line too, so this can be
- * more than the first body line's stroke; that stroke is always among them.
- */
 w.fmSavedLegacy = async (firstBody: number) => {
 	const ov = overlayForPath(PATH) as any;
 	ov?.lineAnchors?.fold?.();
 	const raw = sidecars.get(ids.get(PATH)!);
 	if (!raw) return { error: "no saved page" };
 	const j = JSON.parse(raw), view = EV!, k = frontmatterEnd(view.state.doc), line = k + 1 + firstBody;
-	// The anchors as the store holds them now, in the file's form (PageData.ts lineAnchorRecord): the last write may predate them.
 	const live = new Map<string, any>();
 	for (const s of inlineInk.strokes(PATH) as any[]) if (s.lineAnchor) live.set(s.id, s.lineAnchor);
 	let rewritten = 0;

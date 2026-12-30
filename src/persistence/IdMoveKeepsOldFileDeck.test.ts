@@ -1,16 +1,3 @@
-/**
- * AN OPEN PRESENTATION ON A CLOSED NOTE WHOSE ID LINE CHANGES ON DISK.
- *
- * The note's inline ink is not loaded, so its id move copies the old id's files and leaves them under their names.
- * The deck open on the note must follow the new id: what it draws after the copy is saved under the new id's Slides
- * name, and the old id's Slides file stays byte-same.
- *
- * Harness copied from NoteIdMoveKeepsPdfInkDeck.test.ts, trimmed: the census and the id follow, inline ink, the
- * production Slides host built by startSlidesInk, SlidesDeck input and persistence, and PageStore are real; FakeAdapter,
- * note metadata from an in-memory text map, and a reduced presentation DOM are synthetic. Not device acceptance.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -54,8 +41,6 @@ function onDisk(adapter: FakeAdapter, id: string): string[] | null {
 async function drainMicrotasks(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
-
-// ---- a minimal presentation DOM (SlidesHeldInk.test.ts's) ----
 
 interface Rect { left: number; top: number; width: number; height: number }
 
@@ -229,8 +214,6 @@ function liveDeck(): SlidesDeck {
 	return deck;
 }
 
-// ---- a vault with one note and the real plugin methods ----
-
 type Plugin = {
 	startSlidesInk(): void;
 	finishPersistence(): Promise<void>;
@@ -302,7 +285,6 @@ function vault(ids: Record<string, string>) {
 	vi.spyOn(console, "info").mockImplementation(() => undefined);
 	return {
 		adapter, store, texts, plugin,
-		/** Seed a Slides ink file for `id` with one saved stroke on slide 0. */
 		seedSlides(id: string, strokeId: string): string {
 			const sid = slidesSidecarId(id);
 			const bytes = serializePage({
@@ -313,7 +295,6 @@ function vault(ids: Record<string, string>) {
 			adapter.externalWrite(sidecarPath(sid), bytes);
 			return bytes;
 		},
-		/** Present `note` through the production host and return the live deck. */
 		async present(note: string) {
 			const show = presentation(3);
 			vi.stubGlobal("document", show.doc);
@@ -335,7 +316,6 @@ function vault(ids: Record<string, string>) {
 
 type Vault = ReturnType<typeof vault>;
 
-/** The note's id value is changed to `id`, and the identity check and its grace have run. */
 async function editId(v: Vault, path: string, id: string): Promise<void> {
 	v.texts.set(path, `---\nhandwriting-page-id: ${id}\n---\n${DECK_SOURCE}\n`);
 	v.plugin.checkPageIdentity(path);

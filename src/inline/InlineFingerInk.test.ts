@@ -15,8 +15,6 @@ beforeAll(() => {
 });
 afterAll(() => uninstallWindow());
 
-// Every router is live to every other until disposed: a cell that ends with a finger still down would otherwise hold
-// its stroke open for the cells after it, and a pane with a stroke open stops pinches in every pane.
 const routers: InlinePenRouter[] = [];
 afterEach(() => {
 	for (const r of routers.splice(0)) r.dispose();
@@ -57,7 +55,6 @@ function rig(enabled = true) {
 	routers.push(router);
 	const fire = (ev: PointerEvent) => {
 		const handler = el.handlers.get(ev.type);
-		// No raw listener, no raw event: a browser sends none (the router binds raw per stroke).
 		if (!handler && ev.type === "pointerrawupdate") return;
 		if (!handler) throw new Error(`missing ${ev.type} handler`);
 		handler(ev);
@@ -173,8 +170,6 @@ describe("ordinary-note iPhone finger routing", () => {
 
 	it("keeps a finger move-fed after a real pen proved the raw channel", () => {
 		const h = rig();
-		// Session-level pen raw capability must not silence an iPhone's later
-		// direct-touch stream, which WebKit may deliver only through moves.
 		h.fire(penEvent("pointerrawupdate", 80, { pointerId: 9, buttons: 0, pressure: 0 }));
 		h.fire(touch("pointerdown", 100, 1, 30, 40));
 		h.fire(touch("pointermove", 108, 1, 40, 50));
@@ -212,7 +207,6 @@ describe("ordinary-note iPhone finger routing", () => {
 		const h = rig();
 		h.fire(touch("pointerdown", 100, 1, 30, 40));
 		h.fire(touch("pointermove", 108, 1, 40, 40));
-		// A second concurrent touch is never the primary pointer (Pointer Events).
 		h.fire(touch("pointerdown", 112, 2, 130, 40, 0, false));
 		expect(h.cancellations).toBe(1);
 		expect(h.rec.ups).toBe(0);
@@ -245,15 +239,12 @@ describe("ordinary-note iPhone finger routing", () => {
 		expect(h.rec.downs).toBe(1);
 		expect(h.rec.ups).toBe(0);
 
-		// A replacement contact joins the still-resting first finger; it may
-		// pinch again, but it must never resurrect the cancelled stroke.
 		h.fire(touch("pointerdown", 136, 4, 150, 40, 0, false));
 		h.fire(touch("pointermove", 144, 4, 190, 40));
 		expect(h.rec.downs).toBe(1);
 		h.fire(touch("pointerup", 152, 4, 190, 40));
 		h.fire(touch("pointerup", 160, 1, 40, 40));
 
-		// A wholly new gesture can draw again.
 		h.fire(touch("pointerdown", 200, 5, 50, 60));
 		h.fire(touch("pointerup", 208, 5, 50, 60));
 		expect(h.rec.downs).toBe(2);

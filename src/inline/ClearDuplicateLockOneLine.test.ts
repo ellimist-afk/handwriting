@@ -1,18 +1,3 @@
-/**
- * A note and its copy carry the same page id, and only the copy is duplicate-locked. Both are open on the shared page:
- * stroke A across the page, then stroke B drawn down across A. While the copy is locked both notes change A: the original
- * cuts it, or erases it, and saves; the copy cuts it, erases it, moves it, or changes a group A is in. The original is
- * deleted, and the delete's clear reads the shared file again and saves the copy's own changes over it.
- *
- * The copy's version of A wins. After the clear A's line is drawn once, as the copy left it: the original's pieces of A
- * are not taken, the copy's version stands where the first of those pieces stood (under B), and nothing the copy erased
- * shows. Undo and redo after the clear leave the line once. Ink the original drew or pasted along A stays, and so do its
- * pieces of a stroke the copy left alone, or of a change the copy had already saved. A change the copy handed to a save
- * that never landed, its page taken over in the queue by the original's, is still the copy's: the line once, as moved.
- *
- * Real InlineInkStore (the plugin's), real PageStore over FakeAdapter, the real delete handler on a plugin built without
- * its constructor, and the real eraser (eraseAt) on a bare overlay with the partial eraser on.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -31,8 +16,8 @@ const N = "Original.md";
 const C = "Original 1.md";
 const X = "shared-id";
 const FILE = `.handwriting/${X}.json`;
+const ofFile = (path: string): boolean => path.startsWith(FILE) || path.startsWith(`.handwriting/${X}+save-`);
 
-/** A stroke along the corners given, a point every 2 px on each leg. */
 function polyline(id: string, corners: ReadonlyArray<[number, number]>, opts: { color?: string; createdAt?: number } = {}): InkStroke {
 	const points: Array<{ x: number; y: number; pressure: number; t: number }> = [];
 	for (let c = 0; c + 1 < corners.length; c++) {
@@ -49,12 +34,10 @@ function polyline(id: string, corners: ReadonlyArray<[number, number]>, opts: { 
 	};
 }
 
-/** A: across the page at y 100. B: down the page at x 150, across A. D: far below both. */
 const A = (): InkStroke => polyline("A", [[0, 100], [200, 100]]);
 const B = (): InkStroke => polyline("B", [[150, 40], [150, 160]], { color: "#ff0000" });
 const D = (): InkStroke => polyline("D", [[0, 400], [100, 400]], { color: "#0000ff" });
 
-/** A stroke by its id; a piece (a generated id) by where it starts and ends, rounded: "0,100>45,100". */
 function name(s: InkStroke): string {
 	if (s.id.length <= 2) return s.id;
 	const a = s.points[0]!, b = s.points[s.points.length - 1]!;
@@ -62,7 +45,6 @@ function name(s: InkStroke): string {
 }
 const names = (list: readonly InkStroke[]): string[] => list.map(name);
 
-/** A's pieces after a cut at x 60 (the copy's) and at x 110 (the original's): the ring takes 15 px each side (14 + half A's width). */
 const C60 = ["0,100>45,100", "75,100>200,100"];
 const N110 = ["0,100>95,100", "125,100>200,100"];
 
@@ -80,11 +62,6 @@ const members = (list: readonly AttachmentData[], id: string): string[] | undefi
 	return g?.strokeIds.map((m) => (m.length <= 2 ? m : "piece"));
 };
 
-/**
- * Two notes on one id, the shared file holding `strokes` (A then B unless given) and `groups`. Saves and file reads are
- * counted as the store is asked for them. `throwNext` makes the next read of the shared file throw in the adapter, as a
- * busy disk or a sync client mid-write does, so the store answers that the file is not readable yet.
- */
 function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentData[] } = {}) {
 	const fake = new FakeAdapter();
 	let throwing = false;
@@ -143,7 +120,6 @@ function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentData[] } = {}) {
 			saves.push(pageId);
 			return store.saveNow(pageId, page);
 		},
-		// As the plugin's host answers: whether this page's own write landed.
 		sidecarLanded: (page) => store.hasLanded(page),
 		notify: () => undefined,
 	};
@@ -154,7 +130,6 @@ function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentData[] } = {}) {
 	};
 	const onDisk = (): string[] => names(filePage()?.strokes ?? []);
 	const groupsOnDisk = (): readonly AttachmentData[] => filePage()?.attachments ?? [];
-	/** The original is deleted: the plugin's delete handler, then the inline store's, as Obsidian calls them. */
 	const deleteOriginal = async (): Promise<void> => {
 		listed.delete(N);
 		const handled = plugin.onFileDeleted(files.get(N));
@@ -172,10 +147,6 @@ function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentData[] } = {}) {
 	return { store, saves, reads, filePage, onDisk, groupsOnDisk, deleteOriginal, throwNext, drain };
 }
 
-/**
- * One eraser gesture on a note through the real eraseAt (ring 14 px at scale 1), on a bare overlay: partial unless
- * `whole`. Returns what history keeps of it: the strokes taken, with their indices. No save: the caller's pen-up does it.
- */
 function erase(path: string, at: { x: number; y: number }, whole = false): Array<{ stroke: InkStroke; index: number }> {
 	const view = Object.create(InkOverlayPlugin.prototype) as Record<string, unknown>;
 	view.mode = "erase";
@@ -195,17 +166,12 @@ function erase(path: string, at: { x: number; y: number }, whole = false): Array
 	return view.erased as Array<{ stroke: InkStroke; index: number }>;
 }
 
-/** A cut on the original, with its pen-up save, landed in the file. */
 async function originalCuts(r: ReturnType<typeof rig>, at: { x: number; y: number }, whole = false): Promise<void> {
 	erase(N, at, whole);
 	inlineInk.save(N);
 	await r.drain();
 }
 
-/**
- * The original's cut of A at x 110, made in its store as eraseAt makes it (the same ring, 14 px at scale 1), with its
- * pen-up save, landed in the file. On a note with attached groups the bare overlay's eraser cuts nothing.
- */
 async function originalCutsAInStore(r: ReturnType<typeof rig>): Promise<void> {
 	const taken = inlineInk.takeLive(N, ["A"]);
 	expect(taken.length, "precondition: the original held A").toBe(1);
@@ -215,10 +181,6 @@ async function originalCutsAInStore(r: ReturnType<typeof rig>): Promise<void> {
 	await r.drain();
 }
 
-/**
- * A cut on the copy, as history keeps it: the strokes it took with their places, and the pieces it left with theirs.
- * `undo` and `redo` run its replace step as the editor's history does (whole or not at all, then the save).
- */
 function copyCuts(at: { x: number; y: number }, whole = false) {
 	const before = new Set(inlineInk.strokes(C).map((s) => s.id));
 	const taken = erase(C, at, whole);
@@ -238,7 +200,27 @@ function copyCuts(at: { x: number; y: number }, whole = false) {
 	};
 }
 
-/** The copy locked alone, as a failed repair leaves it; both notes open on the shared page. */
+async function beforeDuplicate() {
+	await inlineInk.ensureLoaded(C);
+	await inlineInk.ensureLoaded(N);
+	expect(inlineInk.isDuplicateLocked(C)).toBe(false);
+}
+
+function refuseNextChange(r: ReturnType<typeof rig>) {
+	const rec = inlineInk.byPath.get(C)!;
+	const state = () => structuredClone({ strokes: rec.strokes, groups: rec.attachments,
+		edits: rec.mutationGeneration, queued: r.store.latestUnlanded(X), saves: r.saves, file: r.onDisk() });
+	const history = rec.historyIdentity, before = state();
+	inlineInk.markDuplicateLocked(C, N);
+	expect(inlineInk.isDuplicateLocked(C)).toBe(true);
+	const member = rec.strokes[0]!.id;
+	expect(inlineInk.takeLive(C, [member])).toEqual([]);
+	inlineInk.moveStrokes(C, [member], 10, 20);
+	inlineInk.commit(C, { ...rec.strokes[0]!, id: "refused" });
+	expect(state()).toEqual(before);
+	expect(rec.historyIdentity).toBe(history);
+}
+
 async function lockedCopyOpen(): Promise<void> {
 	inlineInk.markDuplicateLocked(C, N);
 	await inlineInk.ensureLoaded(C);
@@ -246,7 +228,6 @@ async function lockedCopyOpen(): Promise<void> {
 	expect(inlineInk.isDuplicateLocked(C), "precondition: the copy is locked").toBe(true);
 }
 
-/** The lock clears on the original's delete; then everything queued is flushed. */
 async function clear(r: ReturnType<typeof rig>): Promise<void> {
 	await r.deleteOriginal();
 	await r.drain();
@@ -272,11 +253,12 @@ afterEach(() => {
 describe("a line both notes changed while the copy was locked is drawn once after the clear, as the copy left it", () => {
 	it("both cut A at different places: the copy's pieces stand where the original's first piece stood, under B, and the original's are gone", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		expect(r.onDisk(), "precondition: the original's cut reached the file").toEqual([...N110, "B"]);
 		copyCuts({ x: 60, y: 100 });
 		expect(names(inlineInk.strokes(C)), "precondition: the copy's cut left its pieces under B").toEqual([...C60, "B"]);
+		refuseNextChange(r);
 
 		await clear(r);
 
@@ -286,10 +268,13 @@ describe("a line both notes changed while the copy was locked is drawn once afte
 
 	it("the copy moved A, the original cut it: A stands moved, once, where the original's first piece stood", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		inlineInk.moveStrokes(C, ["A"], 0, 30);
 		inlineInk.save(C);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 
 		await clear(r);
 
@@ -300,10 +285,13 @@ describe("a line both notes changed while the copy was locked is drawn once afte
 
 	it("the copy erased A whole, the original cut it: nothing of A shows", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		erase(C, { x: 60, y: 100 }, true);
 		inlineInk.save(C);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 
 		await clear(r);
 
@@ -313,11 +301,14 @@ describe("a line both notes changed while the copy was locked is drawn once afte
 
 	it("the copy cut A and undid the cut, the original cut it: A stands whole, once, and the copy's redo of its cut still applies", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		const cut = copyCuts({ x: 60, y: 100 });
 		expect(cut.undo(), "precondition: the copy's undo ran").toBe(true);
 		expect(names(inlineInk.strokes(C)), "precondition: the undo put A back").toEqual(["A", "B"]);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 
 		await clear(r);
 
@@ -331,9 +322,10 @@ describe("a line both notes changed while the copy was locked is drawn once afte
 
 	it("the clear's read throws and a later read heals: the copy's pieces once, none of the original's, in the copy and in the file", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		copyCuts({ x: 60, y: 100 });
+		refuseNextChange(r);
 		r.throwNext();
 		await clear(r);
 		expect(inlineInk.isDamagedLocked(C), "precondition: the clear's read threw and holds the copy").toBe(true);
@@ -349,9 +341,10 @@ describe("a line both notes changed while the copy was locked is drawn once afte
 
 	it("undo and redo of the copy's cut after the clear leave A's line once, and the file holds each page shown", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		const cut = copyCuts({ x: 60, y: 100 });
+		refuseNextChange(r);
 		await clear(r);
 		expect(names(inlineInk.strokes(C)), "precondition: the clear left the copy's pieces").toEqual([...C60, "B"]);
 
@@ -368,10 +361,13 @@ describe("a line both notes changed while the copy was locked is drawn once afte
 
 	it("undo of the copy's move after the clear puts A back where it was, once", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		inlineInk.moveStrokes(C, ["A"], 0, 30);
 		inlineInk.save(C);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 		await clear(r);
 		expect(yOf("A"), "precondition: the clear kept the copy's move").toBe(130);
 
@@ -387,10 +383,13 @@ describe("a line both notes changed while the copy was locked is drawn once afte
 
 	it("a member of a group the copy changed, cut by the original: it stands whole, once, in the copy's group", async () => {
 		const r = rig({ strokes: [A(), B(), D()], groups: [group("g0", ["A", "D"])] });
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCutsAInStore(r);
 		expect(r.onDisk(), "precondition: the original's cut reached the file").toEqual([...N110, "B", "D"]);
 		inlineInk.setAttachments(C, [group("g0", ["A"])], true);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 
 		await clear(r);
 
@@ -401,10 +400,13 @@ describe("a line both notes changed while the copy was locked is drawn once afte
 
 	it("a group the copy removed, its member cut by the original: the member stands whole, once, in no group", async () => {
 		const r = rig({ strokes: [A(), B(), D()], groups: [group("g0", ["A", "D"])] });
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCutsAInStore(r);
 		expect(r.onDisk(), "precondition: the original's cut reached the file").toEqual([...N110, "B", "D"]);
 		inlineInk.setAttachments(C, [], true);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 
 		await clear(r);
 
@@ -415,33 +417,57 @@ describe("a line both notes changed while the copy was locked is drawn once afte
 });
 
 describe("what the original drew, pasted or cut on a line the copy left alone stays after the clear", () => {
-	it("a paste equal to A on the original, which then erased A: the paste stays beside the copy's pieces", async () => {
+	it("the copy’s pieces stay below the crossing and the original’s separate paste", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		inlineInk.commit(N, { ...A(), id: "P" });
 		inlineInk.applyRemove(N, ["A"]);
 		await r.drain();
 		expect(r.onDisk(), "precondition: the original holds the paste and not A").toEqual(["B", "P"]);
+		const sent = r.saves.length;
+		expect(r.store.latestUnlanded(X)).toBeNull();
 		copyCuts({ x: 60, y: 100 });
+		const expected = structuredClone([...inlineInk.strokes(C), inlineInk.strokes(N).find(s => s.id === "P")!]);
+		const samples = (strokes: readonly InkStroke[]) => strokes.map(s => [s.id, s.tool, s.color, s.width, s.createdAt, s.points]);
+		const saved = parsePage(serializePage({ ...emptyPage(X), surface: "inline", strokes: expected }), X).data;
+		expect(names(inlineInk.strokes(C))).toEqual([...C60, "B"]);
+		const rec = inlineInk.byPath.get(C)!;
+		const before = structuredClone(rec.strokes), generation = rec.mutationGeneration, history = rec.historyIdentity;
+		refuseNextChange(r);
+		expect(erase(C, { x: 150, y: 60 }, true)).toEqual([]);
+		expect(rec.strokes).toEqual(before);
+		expect(rec.historyIdentity).toBe(history);
+		expect(rec.mutationGeneration).toBe(generation);
+		expect(r.saves).toHaveLength(sent);
+		expect(r.store.latestUnlanded(X)).toBeNull();
+		expect(r.onDisk()).toEqual(["B", "P"]);
 
 		await clear(r);
 
-		expect(names(inlineInk.strokes(C)), "the original's paste was taken for a piece of A").toEqual(["B", "P", ...C60]);
-		expect(r.onDisk(), "the file lost the original's paste").toEqual(["B", "P", ...C60]);
+		expect(names(inlineInk.strokes(C))).toEqual([...C60, "B", "P"]);
+		expect(r.onDisk()).toEqual([...C60, "B", "P"]);
+		expect(samples(inlineInk.strokes(C))).toEqual(samples(expected));
+		expect(r.store.hasQueuedWrite(X)).toBe(false);
+		expect(samples((await r.store.load(X))!.data.strokes)).toEqual(samples(saved.strokes));
+		const { InlineInkStore } = await import("./InlineInkStore");
+		const fresh = new InlineInkStore();
+		fresh.attachHost(inlineInk.host!);
+		await fresh.ensureLoaded(C);
+		expect(samples(fresh.strokes(C))).toEqual(samples(saved.strokes));
 	});
 
 	it("pieces of a sibling that shares A's time, on a hooked line: the original's stay, the copy's cut of the other piece stands once", async () => {
-		// E1 and E2: the two pieces of one hooked stroke cut earlier, with its time; E1's box holds all of E2.
 		const E1 = polyline("E1", [[0, 0], [200, 0], [200, 200], [50, 200], [50, 140]], { createdAt: 5 });
 		const E2 = polyline("E2", [[50, 110], [50, 50], [150, 50]], { createdAt: 5 });
 		const r = rig({ strokes: [E1, E2] });
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 200, y: 100 });
 		await originalCuts(r, { x: 100, y: 50 });
 		const kept = r.onDisk().filter((n) => n.startsWith("50,110") || n.startsWith("115,50"));
 		expect(kept, "precondition: the original cut E2 in two").toEqual(["50,110>85,50", "115,50>150,50"]);
 		copyCuts({ x: 100, y: 0 });
 		const mine = names(inlineInk.strokes(C)).filter((n) => n !== "E2");
+		refuseNextChange(r);
 
 		await clear(r);
 
@@ -451,10 +477,13 @@ describe("what the original drew, pasted or cut on a line the copy left alone st
 
 	it("the original cut A and the copy left A alone: the original's pieces stay, and A does not come back", async () => {
 		const r = rig({ strokes: [A(), B(), D()] });
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		erase(C, { x: 50, y: 400 });
 		inlineInk.save(C);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 
 		await clear(r);
 
@@ -465,7 +494,6 @@ describe("what the original drew, pasted or cut on a line the copy left alone st
 	it("ink the original drew along A, on A's own points, stays when both cut A", async () => {
 		const r = rig();
 		await lockedCopyOpen();
-		// Y lies on A's samples from x 130 to its end, clear of the original's cut at 110.
 		const along = A();
 		inlineInk.commit(N, { ...along, id: "Y", points: along.points.slice(65).map((p) => ({ ...p })), createdAt: 7 });
 		await originalCuts(r, { x: 110, y: 100 });
@@ -480,11 +508,14 @@ describe("what the original drew, pasted or cut on a line the copy left alone st
 
 	it("a stroke the original added to a group the copy changed stays, loose", async () => {
 		const r = rig({ strokes: [A(), B(), D()], groups: [group("g0", ["A", "D"])] });
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		inlineInk.commit(N, { ...D(), id: "Y", createdAt: 9 });
 		inlineInk.setAttachments(N, [group("g0", ["A", "D", "Y"])], true);
 		await r.drain();
 		inlineInk.setAttachments(C, [group("g0", ["A"])], true);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 
 		await clear(r);
 
@@ -586,7 +617,6 @@ describe("a change the copy saved before its lock, then cut again by the origina
 		await inlineInk.ensureLoaded(N);
 		inlineInk.markDuplicateLocked(C, N);
 		expect(inlineInk.isDuplicateLocked(C), "precondition: the copy is locked").toBe(true);
-		// The original's cut of the moved A at x 110, as eraseAt makes it: a note with attached groups is cut in its store.
 		const taken = inlineInk.takeLive(N, ["A"]);
 		expect(taken.length, "precondition: the original held A").toBe(1);
 		inlineInk.reinsertLive(N, [{ index: taken[0]!.index, pieces: splitStrokeByCircle(taken[0]!.stroke, 110, 130, 14, newStrokeId), parent: "A" }]);
@@ -627,10 +657,12 @@ describe("a change the copy saved before its lock, then cut again by the origina
 		inlineInk.save(C);
 		await r.drain();
 		await inlineInk.ensureLoaded(N);
-		inlineInk.markDuplicateLocked(C, N);
-		expect(inlineInk.isDuplicateLocked(C), "precondition: the copy is locked").toBe(true);
+		expect(inlineInk.isDuplicateLocked(C)).toBe(false);
+
 		inlineInk.moveStrokes(C, ["A"], 0, 30);
 		inlineInk.save(C);
+		refuseNextChange(r);
+		expect(inlineInk.isDuplicateLocked(C), "precondition: the copy is locked").toBe(true);
 		await originalCuts(r, { x: 110, y: 130 });
 
 		await clear(r);
@@ -647,9 +679,11 @@ describe("a change the copy saved before its lock, then cut again by the origina
 		inlineInk.moveStrokes(C, ["A"], 0, 30);
 		inlineInk.save(C);
 		await r.drain();
-		inlineInk.markDuplicateLocked(C, N);
-		expect(inlineInk.isDuplicateLocked(C), "precondition: the copy is locked").toBe(true);
+		expect(inlineInk.isDuplicateLocked(C)).toBe(false);
+
 		inlineInk.moveStrokes(C, ["A"], 0, 30);
+		refuseNextChange(r);
+		expect(inlineInk.isDuplicateLocked(C), "precondition: the copy is locked").toBe(true);
 		await originalCuts(r, { x: 110, y: 100 });
 		expect(r.onDisk(), "precondition: the original's cut of A as it held it replaced the file").toEqual([...N110, "B"]);
 
@@ -753,10 +787,13 @@ describe("a change the copy saved before its lock, then cut again by the origina
 
 	it("control: A moved by the copy while locked, not saved, cut by the original, stands once as moved", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		inlineInk.moveStrokes(C, ["A"], 0, 30);
 		inlineInk.save(C);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 
 		await clear(r);
 
@@ -787,8 +824,6 @@ describe("a change the copy saved before its lock, then cut again by the origina
 		expect({ copy: names(inlineInk.strokes(C)), file: r.onDisk() }, "A drawn beside the original's moved pieces of it").toEqual({ copy: file, file });
 	});
 
-	// A saved stroke is dropped only where the file shows the other side's act on it. These hold strokes shaped like a moved
-	// piece that no cut made: the saved stroke stays.
 	it("c drawn and saved by the copy, landed; the original, open since before that save, drew o, of another time, along a run of c's samples moved by one offset: c stays, once, beside o", async () => {
 		const r = rig();
 		await inlineInk.ensureLoaded(C);
@@ -868,7 +903,6 @@ describe("a change the copy saved before its lock, then cut again by the origina
 		expect({ copy: names(inlineInk.strokes(C)), file: r.onDisk() }, "a stroke whose ends leave c's run, its inner points c's samples under one offset, dropped c").toEqual({ copy: ["A", "B", "o", "c"], file: ["A", "B", "o", "c"] });
 	});
 
-	// E, straight and evenly drawn as c is, with c's time: the original's pieces of E are c's samples under one offset too.
 	it.each([
 		["the copy left E alone", false],
 		["the copy moved E 30 px down and saved that with c", true],
@@ -894,12 +928,6 @@ describe("a change the copy saved before its lock, then cut again by the origina
 	});
 });
 
-/**
- * The copy moved A, saved, and the save landed; the original, open since before that save, cut A as it held it and then
- * changed both pieces another way than a move, or cut A down to one piece with no sample of A inside it and moved that
- * piece. Not in this fix: a cell that fails says the line is drawn twice, A beside the original's pieces, and stays marked
- * so (it.fails) until a cut's lineage reaches the file.
- */
 describe("a change the copy saved before its lock, then cut by the original, whose pieces it then changed", () => {
 	async function originalCutsThen(r: ReturnType<typeof rig>, change: (pieces: InkStroke[]) => void): Promise<string[]> {
 		await inlineInk.ensureLoaded(C);
@@ -927,7 +955,6 @@ describe("a change the copy saved before its lock, then cut by the original, who
 		return { points, width, bbox: { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y } };
 	};
 
-	// Fails at this fix: the pieces' points are not A's samples under one offset.
 	it.fails("both pieces resized by the lasso to one and a half times: the original's pieces only, once", async () => {
 		const r = rig();
 		const file = await originalCutsThen(r, (pieces) => {
@@ -939,7 +966,6 @@ describe("a change the copy saved before its lock, then cut by the original, who
 		expect({ copy: names(inlineInk.strokes(C)), file: r.onDisk() }, "A drawn beside the original's resized pieces of it").toEqual({ copy: file, file });
 	});
 
-	// Fails at this fix: the pieces' points are not A's samples under one offset.
 	it.fails("both pieces turned by the lasso a quarter turn about the middle of A: the original's pieces only, once", async () => {
 		const r = rig();
 		const file = await originalCutsThen(r, (pieces) => {
@@ -951,8 +977,6 @@ describe("a change the copy saved before its lock, then cut by the original, who
 		expect({ copy: names(inlineInk.strokes(C)), file: r.onDisk() }, "A drawn beside the original's turned pieces of it").toEqual({ copy: file, file });
 	});
 
-	// Fails at this fix: a piece keeps its source's colour. No inline step recolours a stroke in place (moveStrokes and
-	// rewriteStrokes are the only in-place changes); a restyle from another build reaches the file so: same ids, new colour.
 	it.fails("both pieces restyled to another colour: the original's pieces only, once", async () => {
 		const r = rig();
 		const file = await originalCutsThen(r, (pieces) => {
@@ -965,7 +989,6 @@ describe("a change the copy saved before its lock, then cut by the original, who
 		expect({ copy: names(inlineInk.strokes(C)), file: r.onDisk() }, "A drawn beside the original's restyled pieces of it").toEqual({ copy: file, file });
 	});
 
-	// Fails at this fix: a piece with no sample of A inside it is not taken for a moved piece, since no sample fixes its offset.
 	it.fails("A cut down to one piece between two of its samples, which the original then moved 50 px down: the original's piece only, once", async () => {
 		const r = rig();
 		await inlineInk.ensureLoaded(C);
@@ -975,8 +998,6 @@ describe("a change the copy saved before its lock, then cut by the original, who
 		await r.drain();
 		inlineInk.markDuplicateLocked(C, N);
 		expect(inlineInk.isDuplicateLocked(C), "precondition: the copy is locked").toBe(true);
-		// The original's eraser along A, cut in its store as eraseAt cuts it (ring 14 px, 15 with A's half width), each ring
-		// overlapping the next, leaving only the span between A's samples at x 100 and 102: one piece, its two ring ends.
 		const taken = inlineInk.takeLive(N, ["A"]);
 		expect(taken.length, "precondition: the original held A").toBe(1);
 		const { stroke, index } = taken[0]!;
@@ -999,17 +1020,9 @@ describe("a change the copy saved before its lock, then cut by the original, who
 	});
 });
 
-/**
- * The copy, locked, changed A and did not save; the original cut A and then pasted one of its pieces 50 px lower, or
- * moved its pieces. A carries a time, which a piece and a paste of it keep. A paste of a piece is A's samples under one
- * offset, as a moved piece is: in the file the two differ by nothing but an id neither note knew. The paste is ink
- * nobody erased and stays; the moved pieces, in this fix, stay too, beside the copy's A (it.fails: the line is drawn
- * twice until a cut's lineage reaches the file).
- */
 describe("a change the copy made under its lock to a stroke the original cut, then pasted a piece of or moved", () => {
 	const A5 = (): InkStroke => polyline("A", [[0, 100], [200, 100]], { createdAt: 5 });
 
-	/** The original pastes its piece `at` 50 px lower: a new id, the same time, tool, colour and width. */
 	async function originalPastesPiece(r: ReturnType<typeof rig>, at: string): Promise<void> {
 		const piece = inlineInk.strokes(N).find((s) => name(s) === at);
 		expect(piece, "precondition: the original holds that piece").toBeDefined();
@@ -1020,12 +1033,15 @@ describe("a change the copy made under its lock to a stroke the original cut, th
 
 	it("the copy moved A; the original cut A and pasted its left piece 50 px lower: the paste stays, beside the copy's A", async () => {
 		const r = rig({ strokes: [A5(), B()] });
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		await originalPastesPiece(r, "0,100>95,100");
 		expect(r.onDisk(), "precondition: the original's cut and paste reached the file").toEqual([...N110, "B", "S"]);
 		inlineInk.moveStrokes(C, ["A"], 0, 30);
 		inlineInk.save(C);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 
 		await clear(r);
 
@@ -1034,38 +1050,42 @@ describe("a change the copy made under its lock to a stroke the original cut, th
 
 	it("the copy cut A; the original cut A and pasted its left piece 50 px lower: the paste stays, beside the copy's pieces", async () => {
 		const r = rig({ strokes: [A5(), B()] });
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		await originalPastesPiece(r, "0,100>95,100");
 		expect(r.onDisk(), "precondition: the original's cut and paste reached the file").toEqual([...N110, "B", "S"]);
 		copyCuts({ x: 60, y: 100 });
 		inlineInk.save(C);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 
 		await clear(r);
 
 		expect({ copy: names(inlineInk.strokes(C)), file: r.onDisk() }, "the original's paste of a piece was taken for a moved piece of A and lost").toEqual({ copy: [...C60, "B", "S"], file: [...C60, "B", "S"] });
 	});
 
-	// The file here holds what it holds after the original cut A and moved its left piece 50 px down, but for one id.
 	it("the copy moved A; the original cut A, pasted its left piece 50 px lower and erased that piece whole: the paste stays, beside the copy's A", async () => {
 		const r = rig({ strokes: [A5(), B()] });
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		await originalPastesPiece(r, "0,100>95,100");
 		await originalCuts(r, { x: 50, y: 100 }, true);
 		expect(r.onDisk(), "precondition: the original's right piece, B and the paste are the file").toEqual(["125,100>200,100", "B", "S"]);
 		inlineInk.moveStrokes(C, ["A"], 0, 30);
 		inlineInk.save(C);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 
 		await clear(r);
 
 		expect({ copy: names(inlineInk.strokes(C)), file: r.onDisk(), y: yOf("A") }, "the original's paste of a piece was taken for a moved piece of A and lost").toEqual({ copy: ["A", "B", "S"], file: ["A", "B", "S"], y: 130 });
 	});
 
-	/** The copy moved A 30 px down under its lock, unsaved; the original cut A and moved both pieces 50 px down; the clear. */
 	async function copyMovedOriginalMovedBothPieces(): Promise<{ copy: string[]; file: string[]; y: number | undefined }> {
 		const r = rig({ strokes: [A5(), B()] });
-		await lockedCopyOpen();
+		await beforeDuplicate();
 		await originalCuts(r, { x: 110, y: 100 });
 		const pieces = inlineInk.strokes(N).filter((s) => s.id !== "B").map((s) => s.id);
 		expect(pieces.length, "precondition: the original's cut left two pieces").toBe(2);
@@ -1075,22 +1095,21 @@ describe("a change the copy made under its lock to a stroke the original cut, th
 		expect(r.onDisk(), "precondition: the original's moved pieces replaced the file").toEqual(["0,150>95,150", "125,150>200,150", "B"]);
 		inlineInk.moveStrokes(C, ["A"], 0, 30);
 		inlineInk.save(C);
+		refuseNextChange(r);
+		inlineInk.save(N);
+		await r.drain();
 
 		await clear(r);
 
 		return { copy: names(inlineInk.strokes(C)), file: r.onDisk(), y: yOf("A") };
 	}
 
-	// Its setup holds, and the copy's A stays where the copy moved it, in the copy and the file: the cell below can fail
-	// for nothing but A drawn beside the original's moved pieces.
 	it("the copy moved A; the original cut A and moved both pieces 50 px down: the copy's A stays where the copy moved it, in the copy and the file", async () => {
 		const after = await copyMovedOriginalMovedBothPieces();
 
 		expect(after, "the copy's A lost or not where the copy moved it").toEqual({ copy: expect.arrayContaining(["A", "B"]), file: expect.arrayContaining(["A", "B"]), y: 130 });
 	});
 
-	// Fails at this fix: on this road a stroke of the file shaped as a moved piece of A is not taken for A's, as a paste of
-	// a piece is shaped so too; the original's moved pieces stay beside the copy's A.
 	it.fails("the copy moved A; the original cut A and moved both pieces 50 px down: A once, where the copy moved it", async () => {
 		expect(await copyMovedOriginalMovedBothPieces(), "A drawn beside the original's moved pieces of it").toEqual({ copy: ["A", "B"], file: ["A", "B"], y: 130 });
 	});
@@ -1105,9 +1124,10 @@ describe("a removal the copy saved before its lock and then undid is the copy's 
 		inlineInk.save(C);
 		await r.drain();
 		expect(r.onDisk(), "precondition: the copy's cut landed").toEqual([...C60, "B"]);
-		inlineInk.markDuplicateLocked(C, N);
+		expect(inlineInk.isDuplicateLocked(C)).toBe(false);
 		expect(cut.undo(), "precondition: the copy's undo ran").toBe(true);
 		expect(names(inlineInk.strokes(C)), "precondition: the undo put A back").toEqual(["A", "B"]);
+		refuseNextChange(r);
 		await originalCuts(r, { x: 110, y: 100 });
 		expect(r.onDisk(), "precondition: the original's cut of A whole replaced the file").toEqual([...N110, "B"]);
 
@@ -1125,9 +1145,10 @@ describe("a removal the copy saved before its lock and then undid is the copy's 
 		inlineInk.save(C);
 		await r.drain();
 		expect(r.onDisk(), "precondition: the copy's whole erase landed").toEqual(["B"]);
-		inlineInk.markDuplicateLocked(C, N);
+		expect(inlineInk.isDuplicateLocked(C)).toBe(false);
 		expect(erased.undo(), "precondition: the copy's undo ran").toBe(true);
 		expect(names(inlineInk.strokes(C)), "precondition: the undo put A back").toEqual(["A", "B"]);
+		refuseNextChange(r);
 		await originalCuts(r, { x: 110, y: 100 });
 		expect(r.onDisk(), "precondition: the original's cut of A whole replaced the file").toEqual([...N110, "B"]);
 
@@ -1138,18 +1159,14 @@ describe("a removal the copy saved before its lock and then undid is the copy's 
 	});
 });
 
-/**
- * Every page written toward the shared file (its scratch file included), parsed, in order; while `fail(true)` each such
- * write throws instead, as a full disk does, and is not kept.
- */
 function writesToTheFile() {
 	const write = FakeAdapter.prototype.write;
 	const written: string[] = [];
 	let failing = false;
 	vi.spyOn(FakeAdapter.prototype, "write").mockImplementation(async function (this: FakeAdapter, path: string, data: string) {
-		if (failing && path.startsWith(FILE)) throw new Error("ENOSPC: no space left on the disk");
+		if (failing && ofFile(path)) throw new Error("ENOSPC: no space left on the disk");
 		await write.call(this, path, data);
-		if (path.startsWith(FILE)) written.push(data);
+		if (ofFile(path)) written.push(data);
 	});
 	return {
 		pages: () => written.map((t) => parsePage(t, X).data),
@@ -1159,7 +1176,6 @@ function writesToTheFile() {
 	};
 }
 
-/** The two queue orders in which the original's save takes the place of the copy's last save before that one lands. */
 const orders = [
 	{ order: "inside the copy's 700 ms wait", failFirst: false },
 	{ order: "after the copy's write failed, before its retry", failFirst: true },
@@ -1196,14 +1212,11 @@ describe.each(orders)("a line the copy moved and saved, the original's save taki
 		expect({ strokes: r.onDisk(), y: fileA }, "the file draws A's line twice, or A is not where the copy moved it").toEqual({ strokes: ["A", "B"], y: 130 });
 	});
 
-	// The clear keeps A as the copy's, over the original's pieces of it, and the group both notes hold names those pieces in
-	// the file. After the clear the group names A alone: no id the page does not hold.
 	it("A in a group both notes hold, the original cut A where it stood for it: that group holds A alone, in the copy and the file", async () => {
 		const w = writesToTheFile();
 		const r = rig({ groups: [group("g0", ["A"])] });
 		await inlineInk.ensureLoaded(C);
 		await inlineInk.ensureLoaded(N);
-		// As an open note's resolve does: the file's list becomes the session's.
 		for (const p of [C, N]) inlineInk.setAttachments(p, inlineInk.attachments(p), false);
 		if (failFirst) w.fail(true);
 		inlineInk.moveStrokes(C, ["A"], 0, 30);
@@ -1214,7 +1227,6 @@ describe.each(orders)("a line the copy moved and saved, the original's save taki
 		}
 		inlineInk.markDuplicateLocked(C, N);
 		expect(inlineInk.isDuplicateLocked(C), "precondition: the copy is locked").toBe(true);
-		// The original's cut as eraseAt makes it in its store: the bare overlay's eraser cuts nothing on a note with groups.
 		const taken = inlineInk.takeLive(N, ["A"]);
 		expect(taken.length, "precondition: the original held A").toBe(1);
 		inlineInk.reinsertLive(N, [{ index: taken[0]!.index, pieces: splitStrokeByCircle(taken[0]!.stroke, 110, 100, 14, newStrokeId), parent: "A" }]);

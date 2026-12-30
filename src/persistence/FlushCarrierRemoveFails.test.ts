@@ -3,8 +3,6 @@ import { FakeAdapter } from "./FakeAdapter";
 import { PageStore, contentStamp } from "./PageStore";
 import { PageData, emptyPage, parsePage, serializePage } from "../model/PageData";
 
-// Flush recovery whose carrier remove fails on every try: the loads in a row, then the load where it works.
-
 (globalThis as { window?: unknown }).window = globalThis;
 
 const LIVE = ".handwriting/p1.json";
@@ -37,9 +35,7 @@ function put(d: FakeAdapter, path: string, text: string): void {
 }
 
 class Disk extends FakeAdapter {
-	/** The carrier's remove throws, as for a file another process holds open. */
 	removeFails = false;
-	/** A page that lands at the live name just before the .tmp is moved there, once. */
 	landOnce: string | null = null;
 	override async rename(from: string, to: string): Promise<void> {
 		if (from === TMP && to === LIVE && this.landOnce !== null) {
@@ -61,12 +57,10 @@ const carrier = (base: string, page: PageData): string => `{"flushBase":${JSON.s
 type Arm = {
 	name: string;
 	lay: (d: Disk) => void;
-	/** Which notice names the kept copy, and a stroke that copy holds and the live file lacks. */
 	notice: "promoted" | "keptAside";
 	lacked: string;
 };
 
-// One arm per remove of the carrier: after a promote, after a copy kept aside, after a file landed at the live name.
 const arms: Arm[] = [
 	{
 		name: "the carrier's page is promoted (it erased a0)",
@@ -187,7 +181,6 @@ describe("flush recovery: the carrier's remove fails three times, then works", (
 describe("flush recovery: a carrier whose page is already the live file's bytes", () => {
 	it("on a first load the carrier goes, no file is added, nothing is named, and the page is served", async () => {
 		const page = pageWith("a0", "b1");
-		// The live file as the load writes a promoted page: the carrier's page read back and written out.
 		put(disk, LIVE, serializePage(parsePage(serializePage(page), "p1").data));
 		put(disk, CARRIER, carrier(A, page));
 		const before = names();

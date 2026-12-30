@@ -1,21 +1,3 @@
-/**
- * The camera pin - the sync that holds the camera on the note surface for one
- * frame, from the scroll, the zoom and the document top - lives in
- * InkOverlayCamera.ts and is installed on InkOverlayPlugin.prototype when
- * InkOverlay.ts loads. Two things a type check cannot see are held here, as
- * the install tests of the other split files hold them for theirs.
- *
- * LOAD ORDER. InkOverlay.ts imports the install function, and the camera file
- * imports values back, so the two modules form a cycle. Every other test
- * imports InkOverlay.ts first. This file imports the camera file first, so a
- * cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. The moved name must be an own property of the prototype with
- * the descriptor a class method has, and it may not be declared in the class
- * body as well. A name left out of the install still type-checks, because the
- * interface declares it; every scroll, zoom and repaint would then throw
- * instead of pinning the camera.
- */
 import { describe, expect, it } from "vitest";
 
 import { installInkOverlayCamera } from "./InkOverlayCamera";
@@ -25,7 +7,6 @@ import cameraRaw from "./InkOverlayCamera.ts?raw";
 
 const MOVED = ["syncCamera"] as const;
 
-/** What the camera file takes back from InkOverlay.ts: three camera constants and helpers, and the class as a type. */
 const BACK = ["CAMERA_STILL_BACKING_PX", "SCALE_EPSILON", "cameraWithin", "InkOverlayPlugin"] as const;
 
 function bareOverlay(): { overlay: InkOverlayPlugin; containerReads: () => number } {
@@ -47,7 +28,6 @@ describe("camera pin method on the overlay prototype", () => {
 		const { overlay, containerReads } = bareOverlay();
 		overlay.deferPinchRaster = () => false;
 		expect(overlay.syncCamera()).toBeUndefined();
-		// No container: the sync reads it once and stops there.
 		expect(containerReads()).toBe(1);
 	});
 

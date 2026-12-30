@@ -2,14 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
 import { clearScrollProbe, formatScrollProbe, scrollProbeRepaint, scrollProbeSchedule } from "./ScrollProbe";
 
-/**
- * The scroll probe's repaint line names what the frame painted and where its time went.
- *
- * On the device a scroll repaint with ink in view read 4 to 8 ms, and the line could not say why: its "+ms" is
- * stamped after the camera sync and the committed paint, so it holds both, and the work kind and the band move
- * were written to the trace mark only. The line now carries the work kind ("all" or the rect count), whether the
- * band moved and whether that move carried its pixels, and the two spans: syncCamera and paintCommittedWork.
- */
 const base = {
 	camX: -178.94736842105263, camY: -178.94736842105263, documentTop: 77.5, contentLeft: 300, rectLeft: 120, rectTop: -100,
 	scale: 1.1176426850344592, scrollLeft: 113, scrollTop: 0, strokesDrawn: 1527, locked: false, driftX: 0, driftY: 0,
@@ -33,7 +25,6 @@ describe("scroll probe repaint line", () => {
 		scrollProbeRepaint({ ...base, scrollLeft: 225, work: "1 rect", bandMoved: true, carried: true, syncCameraMs: 0.1, paintMs: 0.6 });
 		const lines = repaintLines();
 		expect(lines.length, formatScrollProbe()).toBe(3);
-		// The existing head of the line is unchanged, so readers of older pastes still parse it.
 		for (const l of lines) expect(l).toMatch(/ repaint {2}\+\d+\.\dms {2}cam=\(-178\.95,-178\.95\) docTop=77\.50 contentLeft=300\.00 rect=\(120\.00,-100\.00\) scale=1\.1176426850344592 scroll=\(\d+,0\) strokes=1527/);
 		expect(lines[0]).toContain(" work=all band=moved carry=no sync=0.25ms paint=4.50ms");
 		expect(lines[1]).toContain(" work=0 rect band=still carry=no sync=0.04ms paint=0.01ms");

@@ -1,11 +1,3 @@
-/**
- * J1C-75: with one PDF open in two panes, a live gesture in pane A must reach
- * pane B when the gesture ends. Real code: HandwritingPlugin.syncPdfControllers
- * (the op sink and persist callback it hands each controller) and a real
- * PdfInkStore. Stubbed: PdfInkController class (records ctor args, idle=true,
- * refresh spy - exactly what main.ts's fan-out uses), workspace, resolvePdfId,
- * store host.
- */
 import { describe, expect, it, vi } from "vitest";
 
 const made = vi.hoisted(() => [] as Array<{ args: unknown[]; idle: boolean; refresh: ReturnType<typeof vi.fn> }>);
@@ -111,7 +103,6 @@ describe("one pane open: the end of a gesture costs the save and nothing else", 
 		(plugin as unknown as { syncPdfControllers(): void }).syncPdfControllers();
 		expect(made.length, "precondition: one controller").toBe(1);
 		(plugin.pdfIds as Map<HTMLElement, string>).set(root, "doc");
-		// A pane list that cannot be walked: any loop over it throws.
 		class Unwalkable<K, V> extends Map<K, V> {
 			override [Symbol.iterator](): IterableIterator<[K, V]> {
 				throw new Error("walked the pane list with one pane open");

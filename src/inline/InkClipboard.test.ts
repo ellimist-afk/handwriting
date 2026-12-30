@@ -35,7 +35,6 @@ describe("ink clipboard", () => {
 		const out = pasteInk("two.md");
 		expect(out.length).toBe(1);
 		expect(out[0]!.id).not.toBe("a");
-		// Deep: mutating the paste never reaches the held copy.
 		out[0]!.points[0]!.x = 999;
 		expect(pasteInk("three.md")[0]!.points[0]!.x).toBe(100);
 	});
@@ -137,15 +136,15 @@ ${marker}
 		copyInk([stroke("s1", 0)], "a.md");
 		const stale = inkClipboardMarker()!;
 		copyInk([stroke("s2", 40)], "b.md");
-		expect(markerToken(stale)).not.toBeNull(); // still recognized as ours
-		expect(markerIsCurrent(stale)).toBe(false); // but not what we hold
+		expect(markerToken(stale)).not.toBeNull();
+		expect(markerIsCurrent(stale)).toBe(false);
 		expect(markerIsCurrent(inkClipboardMarker()!)).toBe(true);
 	});
 
 	it("a marker outliving its ink is recognized and refused", () => {
 		copyInk([stroke("s1", 0)], "a.md");
 		const marker = inkClipboardMarker()!;
-		clearInkClipboard(); // app restart: module state gone, marker still in a clipboard manager
+		clearInkClipboard();
 		expect(markerToken(marker)).not.toBeNull();
 		expect(markerIsCurrent(marker)).toBe(false);
 	});

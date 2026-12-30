@@ -1,59 +1,14 @@
-/**
- * Scribble to erase: a dense back-and-forth stroke drawn over existing ink,
- * then lifted, erases the ink under it. Pure geometry, no DOM; the overlay asks
- * this module on lift and does the erase itself.
- *
- * The risk is a false erase of ink the user meant to keep, so every test here
- * leans towards "plain ink". A stroke counts as a scribble only when all of
- * these hold:
- *
- * 1. It runs back and forth along ONE line. Reversals are counted along the
- *    stroke's main direction, and only a turn that comes back a large part of
- *    the way counts, so the small hooks and loops of handwriting never do.
- * 2. It has many legs. An m, a w, a double strike-through or a short zigzag
- *    has too few.
- * 3. The legs lie on top of one another. The sideways spread of the whole
- *    stroke, shared out between its legs, is small next to a leg's length,
- *    and small in pen widths. Writing and zigzag hatching move on by a real
- *    gap every leg; long hatch lines leave paper between them, however long
- *    they are next to that gap; a scribble hardly moves.
- * 4. Existing ink sits under it. A stroke is taken when it touches the band
- *    the scribble drew AND most of its points lie inside that band. The band
- *    is measured from the scribble's segments, not its samples, so it covers
- *    the path the same at any pen speed. A circle round a phrase or an underline
- *    grazing a word touches the ink at a few points and leaves it; a scribble
- *    over empty page is plain ink.
- *
- * A stroke drawn round the scribble stays, though the band takes it: a box
- * drawn in one stroke and filled in, or a circle round a phrase that is then
- * scribbled out. It stays when few of its points lie inside the scribble's
- * interior (the scribble's own point extent, shrunk by the band's reach on
- * each side) and its path turns at least three quarters of a full turn round
- * the centre of that extent. A word, a dash or an underline under the scribble
- * turns far less, and goes. A box drawn in several strokes turns under a
- * quarter turn per side, so filling it in erases it.
- */
-
 import { pointSegmentDistSq } from "./Eraser";
 import type { BBox, InkPoint, InkStroke } from "./Stroke";
 
-/** Turns along the main direction needed, so at least this many plus one legs. */
 export const SCRIBBLE_MIN_REVERSALS = 5;
-/** A turn counts once the stroke has come back this share of its length along the main direction. */
 export const SCRIBBLE_TURN_SHARE = 0.4;
-/** Largest sideways spread per leg, as a share of the mean leg length. */
 export const SCRIBBLE_MAX_SPACING = 0.07;
-/** Largest sideways spread per leg, in pen widths: legs further apart leave paper between them, as hatching does. */
 export const SCRIBBLE_MAX_STEP_WIDTHS = 2;
-/** Share of a touched stroke's points that must lie inside the scribble's band for it to be taken. */
 export const SCRIBBLE_MIN_INSIDE = 0.6;
-/** How far the band reaches beyond the scribble's half-width, from its nearest segment, in world units. */
 export const SCRIBBLE_BAND_REACH = 4;
-/** Mean leg length, in pen widths, below which the stroke is a dot or a jiggle, not a scribble. */
 export const SCRIBBLE_MIN_LEG_WIDTHS = 4;
-/** Largest share of a stroke's points inside the scribble's interior for the stroke to stay as drawn round it. */
 export const SCRIBBLE_ROUND_MAX_INSIDE = 0.1;
-/** Turn round the scribble's centre, in radians, a stroke's path makes at least to stay as drawn round it. */
 export const SCRIBBLE_ROUND_MIN_TURN = 1.5 * Math.PI;
 
 export interface ScribbleShape {
@@ -61,11 +16,9 @@ export interface ScribbleShape {
 	legs: number;
 	meanLeg: number;
 	spacing: number;
-	/** Sideways spread of the whole stroke shared out between its legs, in world units. */
 	sideStep: number;
 }
 
-/** Reversal count, leg length and spacing of a stroke along its main direction. */
 export function scribbleShape(points: readonly InkPoint[]): ScribbleShape | null {
 	const n = points.length;
 	if (n < 3) return null;
@@ -87,7 +40,6 @@ export function scribbleShape(points: readonly InkPoint[]): ScribbleShape | null
 		syy += dy * dy;
 		sxy += dx * dy;
 	}
-	// Main direction: the larger eigenvector of the point spread.
 	const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
 	const ux = Math.cos(angle);
 	const uy = Math.sin(angle);
@@ -101,8 +53,6 @@ export function scribbleShape(points: readonly InkPoint[]): ScribbleShape | null
 	const sideExtent = Math.max(...side) - Math.min(...side);
 	if (!(extent > 0)) return null;
 	const turn = extent * SCRIBBLE_TURN_SHARE;
-	// Walk the stroke, holding the furthest point reached in the current
-	// direction; a turn is counted once the stroke has come back `turn` from it.
 	const extremes: number[] = [along[0]!];
 	let dir = 0;
 	let peak = along[0]!;
@@ -130,7 +80,6 @@ export function scribbleShape(points: readonly InkPoint[]): ScribbleShape | null
 	return { reversals: legs - 1, legs, meanLeg, spacing: sideStep / meanLeg, sideStep };
 }
 
-/** True when the stroke's own shape is a scribble, whatever is under it. */
 export function isScribbleShape(stroke: InkStroke): boolean {
 	const shape = scribbleShape(stroke.points);
 	if (!shape) return false;
@@ -143,15 +92,10 @@ export function isScribbleShape(stroke: InkStroke): boolean {
 	);
 }
 
-/** How far the scribble's band reaches from its nearest segment: its ink's half-width plus SCRIBBLE_BAND_REACH. */
 export function scribbleBandReach(scribble: InkStroke): number {
 	return scribble.width / 2 + SCRIBBLE_BAND_REACH;
 }
 
-/**
- * Squared distance from a point to the nearest of the polyline's segments listed in `near` (segment i joins points i - 1 and
- * i), or to its only point when it has one.
- */
 function pathDistSq(px: number, py: number, pts: readonly InkPoint[], near: readonly number[]): number {
 	if (pts.length === 1) return (pts[0]!.x - px) ** 2 + (pts[0]!.y - py) ** 2;
 	let best = Infinity;
@@ -164,10 +108,6 @@ function pathDistSq(px: number, py: number, pts: readonly InkPoint[], near: read
 	return best;
 }
 
-/**
- * The polyline's segments whose bounding box meets `box` grown by `r`: every segment within `r` of a point inside `box`.
- * A stroke's points lie inside its bbox, so the inside count asks these alone and answers as it would over all of them.
- */
 function segmentsNear(pts: readonly InkPoint[], box: BBox, r: number): number[] {
 	const x0 = box.x - r, x1 = box.x + box.width + r, y0 = box.y - r, y1 = box.y + box.height + r;
 	const out: number[] = [];
@@ -179,7 +119,6 @@ function segmentsNear(pts: readonly InkPoint[], box: BBox, r: number): number[] 
 	return out;
 }
 
-/** The scribble's point extent shrunk by the band's reach on each side, and the extent's centre. */
 interface ScribbleInterior {
 	x0: number;
 	y0: number;
@@ -189,7 +128,6 @@ interface ScribbleInterior {
 	cy: number;
 }
 
-/** The scribble's interior: its point extent shrunk by `r` on each side, or `null` when nothing is left. */
 function scribbleInterior(pts: readonly InkPoint[], r: number): ScribbleInterior | null {
 	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
 	for (const p of pts) {
@@ -202,11 +140,6 @@ function scribbleInterior(pts: readonly InkPoint[], r: number): ScribbleInterior
 	return { x0: x0 + r, y0: y0 + r, x1: x1 - r, y1: y1 - r, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
 }
 
-/**
- * True when the stroke is drawn round the scribble: at most SCRIBBLE_ROUND_MAX_INSIDE of its points lie inside the
- * interior, and its path turns at least SCRIBBLE_ROUND_MIN_TURN round the extent's centre (the signed angle steps between
- * consecutive points, each wrapped to a half turn, summed). The turn is counted only once the inside share passes.
- */
 function drawnRound(pts: readonly InkPoint[], inner: ScribbleInterior): boolean {
 	const n = pts.length;
 	let inside = 0;
@@ -229,18 +162,6 @@ function boxesWithin(a: BBox, b: BBox, r: number): boolean {
 	return a.x - r <= b.x + b.width && b.x <= a.x + a.width + r && a.y - r <= b.y + b.height && b.y <= a.y + a.height + r;
 }
 
-/**
- * Ids of the strokes a finished stroke erases as a scribble, in `existing`
- * order, or `null` when the stroke is plain ink (not a scribble, or nothing
- * under it). The band is everything within `scribbleBandReach` of a segment
- * of the scribble. A stroke is taken when at least SCRIBBLE_MIN_INSIDE of its
- * points are within the band plus its half-width; a stroke with a point that
- * near touches the band, so no separate touch test is made. A bounding-box
- * test skips strokes nowhere near, the count asks only the scribble segments
- * near the stroke's box, and it stops once the share can no longer be reached.
- * A stroke the share takes still stays when it is drawn round the scribble.
- * Runs once, at the lift.
- */
 export function scribbleEraseTargets(scribble: InkStroke, existing: readonly InkStroke[]): string[] | null {
 	if (!isScribbleShape(scribble)) return null;
 	const band = scribbleBandReach(scribble);

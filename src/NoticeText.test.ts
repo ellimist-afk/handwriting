@@ -1,16 +1,5 @@
-/**
- * Three notice texts that said something the plugin does not do. Each is driven from the real code, run against
- * stand-ins for what it reads. The write-failure callback and the fork wiring are inline in main.ts's onload, so they
- * are sliced out of main.ts and compiled; the delete-all pieces live in ink/DeleteAllInk.ts as functions, so they are
- * imported and called with a stand-in as `this`.
- *
- *  - the write-failure notice must say how many tries the store really makes, counted from the real write path;
- *  - the Delete all ink dialog must name the trash folder the copy will go to, from the store's own rule;
- *  - a PDF's or a slides deck's write-failure notice must name the file, not "an unnamed page".
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** The dialog's stand-in elements and the Modal it extends: open() runs onOpen and records the dialog. */
 const dialogs = vi.hoisted(() => {
 	class FakeEl {
 		text = "";
@@ -65,8 +54,6 @@ import { FakeAdapter } from "./persistence/FakeAdapter";
 import { emptyPage, serializePage } from "./model/PageData";
 import { tl } from "./i18n/tl";
 
-// The command registrations live in commands/RegisterCommands.ts, read here with main.ts.
-// The onload phases live in PluginOnload.ts, read here too.
 const main = [mainSource, commandsSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const NL = "\n";
 
@@ -108,12 +95,10 @@ describe("write-failure notice (tries)", () => {
 		for (let i = 0; i < 12; i++) await vi.advanceTimersByTimeAsync(2000);
 		expect(raised).toHaveLength(1);
 		expect(attemptsAtReport).toBe(1 + WRITE_MAX_RETRIES);
-		// "Your next change starts another try": the next edit writes again.
 		store.schedule("p1", emptyPage("p1"));
 		for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(2000);
 		expect(fake.writeAttempts).toBeGreaterThan(attemptsAtReport);
 
-		// The notice, as main.ts builds it, with the store's own constant.
 		const callback = slice("this.store.onWriteError = (pageId, problem, preservedAs) => {", `${NL}\t\t};`);
 		const shown: string[] = [];
 		const ctx = { store: {} as Record<string, unknown>, noteNameFor: () => "n.md" };
@@ -150,7 +135,6 @@ describe("write-failure notice (tries)", () => {
 });
 
 describe("Delete all ink dialog", () => {
-	/** Runs the real confirm step and modal class for one note, against a real store. */
 	async function dialogText(noun: "note" | "PDF", where: "configured" | "other"): Promise<string> {
 		const fake = new FakeAdapter();
 		const store = new PageStore({ vault: { adapter: fake } } as never, ".handwriting", () => 5_000_000);
@@ -167,7 +151,6 @@ describe("Delete all ink dialog", () => {
 			if (noun === "note") {
 				confirmDeleteAllInk.call(ctx as unknown as HandwritingPlugin, { path: "n.md" } as never);
 			} else {
-				// The PDF command builds its dialog inline; the modal is fed the store's answer the same way.
 				new ConfirmDeleteInkModal({} as never, 2, "PDF", () => {}, () => store.trashFolderFor("p1")).open();
 			}
 			await Promise.all(dialogs.pending);
@@ -233,11 +216,22 @@ describe("noteNameFor names the file", () => {
 		expect(ctor().notePathFor("11112222")).toBe("Talks/deck.md");
 		expect(ctor().notePathFor("11112222.slides")).toBe("Talks/deck.md");
 	});
+	it("a board's ink id gives the board's .canvas file, so a board notice names the board", () => {
+		const t: Record<string, unknown> = { notePathFor };
+		t.settings = { boardOwners: { "aaaa1111bbbb.board": "Boards/Plan.canvas" } };
+		t.pageIds = { owner: () => null };
+		t.app = { vault: { getMarkdownFiles: () => [] } };
+		t.recentPageIdFor = () => null;
+		t.pdfIds = new Map();
+		t.pdfFiles = new Map();
+		expect(noteNameFor.call(t as unknown as HandwritingPlugin, "aaaa1111bbbb.board")).toBe("Boards/Plan.canvas");
+		expect(notePathFor.call(t as unknown as HandwritingPlugin, "ccccdddd.board"), "a board id the settings do not name").toBeNull();
+	});
 });
 
 describe("resolve-ink-fork wiring names a scanned pair (#194)", () => {
-	// The two lookups main.ts hands forkHostFor, sliced out and run against stand-ins for `this`.
-	const wiring = () => slice("pathForNote: (pageId) =>", "// A restored page goes through");
+	const restoreGuard = "pdfRestoreGuard: this.pdfRestoreGuard";
+	const wiring = () => slice("pathForNote: (pageId) =>", restoreGuard).slice(0, -restoreGuard.length);
 	function host(existing: string[] = ["Docs/a.pdf"], claims: Record<string, string[]> = { bbbb2222: ["Docs/a.pdf", "Docs/old.pdf"] }) {
 		const calls = { notePathFor: [] as string[], readPdfPaths: [] as string[], pathForPageId: 0 };
 		const self = {

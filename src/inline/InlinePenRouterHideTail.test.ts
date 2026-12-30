@@ -1,5 +1,3 @@
-// A hide only finishes a live stroke. Inside the tail after a lift, or on a second hide, it must leave the standing
-// touch-action guard armed: a hide is not a loss of continuity.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { finishLiveStrokesOnHide } from "./InlinePenRouter";
 import { harness, installFakeWindow, penEvent } from "../../test/routerHarness";

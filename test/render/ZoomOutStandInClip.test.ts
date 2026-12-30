@@ -1,26 +1,3 @@
-/**
- * INK CUT BY ONE RECTANGLE AFTER A ZOOM OUT BELOW 100 PERCENT.
- *
- * Seen on a device at a Fit zoom of 73.1 percent: everything right of one x and below one y was missing from the ink layer while
- * the paper drew past it. Zooming in and out a few times brought it back. When the zoom drops below 100 percent the overlay keeps
- * the old picture of the ink (the stand-in), scaled to the new zoom, until a sharp raster of the whole ink replaces it. A picture
- * of one band taken at 100 percent and shown at 0.731 ends at 0.731 of the band's width and height; past that edge it holds no ink.
- * If nothing replaces it, that edge is what the screen shows.
- *
- * The whole repaints of a zoom commit decide what follows the stand-in: they start the raster's build, or let the stand-in go when
- * no build will run. While a bounce plays or a stroke is being built they may do neither, and when that ends nothing asks again, so
- * the stand-in stays on screen until the next zoom. A pan into an edge leaves a bounce playing, and a zoom right after it lands
- * inside the bounce.
- *
- * Each cell paints the note whole at its first zoom, zooms out to a Fit-like zoom with six digits, with a bounce or a stroke live
- * over the commit where named, lets the clock pass the scroll quiet time and the build's pieces run, and then asks: is the stand-in
- * gone, is no build left pending, and does the layer hold the ink a direct paint at the same camera holds, in the right-most and
- * bottom-most quarters of the layer as well as in the whole. Then it zooms to 100 percent and back and asks again: the device's
- * recovery, which must not be the only way back. The pan arms move the view right and down at 100 percent before the zoom out to
- * 0.302, the pan left unbaked when the zoom commits, or baked first as the control.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/ZoomOutStandInClip.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -48,7 +25,6 @@ function strokeJson(i: number, x: number, y: number, rnd: () => number) {
 	}
 	return { id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, tool: "pen", color: "#2f6de0", width: 2.6, createdAt: 1788552785194, pts };
 }
-/** `count` strokes spread over a world `w` by `h` css px from (40, 40): wider and taller than one band at every zoom here. */
 function ink(count: number, w: number, h: number): string {
 	const rnd = seeded(41);
 	const strokes = [];
@@ -56,14 +32,10 @@ function ink(count: number, w: number, h: number): string {
 	return JSON.stringify({ ...TEMPLATE, strokes, images: [], textBoxes: [] });
 }
 
-// The layer against a direct paint of the store at the layer's own camera, read in three parts: the right-most quarter of the
-// layer's width, the bottom-most quarter of its height, and the whole. Inked px of each (alpha above 0) on both, and the px where
-// the direct paint has ink and the layer has none.
 const ENTRY = `import "./panBakeRepaintPage.ts";
 import { inlineInk, overlayForPath } from "../../src/inline/InkOverlay";
 import { drawCommitted } from "../../src/ink/StrokeRenderer";
 (window as any).clip = {
-	/** The resting pan moved with no repaint asked, so the move is not baked into the raster, then a zoom commit in the same task. */
 	panThenZoom(path: string, x: number, y: number, zoom: number) {
 		const o: any = overlayForPath(path);
 		o.viewportPan.x = x; o.viewportPan.y = y; o.writeViewportPan();
@@ -127,7 +99,6 @@ async function withNote(fixture: string, count: number, zoom: number, body: (pag
 	} finally { await context.close(); }
 }
 
-/** After the settle: the clock past the scroll quiet time, pieces run, the frames after them painted. */
 async function afterSettle(page: Page) {
 	await sleep(400);
 	await page.evaluate(() => (window as any).panBake.awaitSharp(20_000));
@@ -136,7 +107,6 @@ async function afterSettle(page: Page) {
 	return page.evaluate((p) => (window as any).clip.read(p), PATH) as Promise<any>;
 }
 
-/** Which of the four ways the stand-in can outlive its use this state shows. */
 function why(r: any): string {
 	if (!r.standIn) return "no stand-in held";
 	if (r.building && (r.pinchRef !== null || r.queued)) return "(a) a build is armed but no piece is ever allowed (pinch scale held or a repaint queued)";
@@ -145,8 +115,6 @@ function why(r: any): string {
 	return "(d) no build was armed after the settle and the stand-in was kept";
 }
 
-// A copy from the raster or the layer's own repaints after a pan differ from a one-pass direct paint by a few hundred px at stroke
-// edges (recorded as not covered elsewhere); a cut leaves most of a quarter blank.
 const LOST_BAR = 0.1;
 
 function expectWhole(r: any, label: string) {
@@ -160,23 +128,17 @@ function expectWhole(r: any, label: string) {
 	expect(r.whole.lost, `whole layer: px the direct paint inks and the layer leaves blank (${s})`).toBeLessThan(r.whole.direct * LOST_BAR);
 }
 
-// Ink whose whole raster at 0.731 is beyond the raster cap (no build), and ink whose raster fits (a build runs).
 const BIG = { count: 4000, w: 11000, h: 13000 };
 const SMALL = { count: 1500, w: 2400, h: 2600 };
 const FIT = 0.731284;
 const PINCHED = 0.302417;
 
-/** A zoom commit while `member` holds (a bounce still playing, a stroke being built), then the hold ends with nothing else asked. */
 async function commitUnder(page: Page, member: "bounce" | "stroke", zoom: number) {
 	await page.evaluate((m) => (window as any).panBake.gate(m, true), member);
 	await page.evaluate((z) => (window as any).panBake.rezoom(z), zoom);
 	await page.evaluate((m) => (window as any).panBake.gate(m, false), member);
 }
 
-/**
- * The first settle read, then the recovery seen on the device: a zoom to 100 percent and back to `zoom`, read again. Both are read
- * before anything is asserted, so a red first settle shows whether the re-zoom clears it.
- */
 async function settleThenRecover(page: Page, zoom: number, label: string) {
 	const first = await afterSettle(page);
 	await page.evaluate(() => (window as any).panBake.rezoom(1.0));
@@ -187,7 +149,6 @@ async function settleThenRecover(page: Page, zoom: number, label: string) {
 	expectWhole(again, `${label}, after a zoom to 100 percent and back`);
 }
 
-/** A pan right and down at 100 percent, baked by its own repaint or left unbaked, then a zoom out to `zoom` with no scroll target. */
 async function panThenZoom(page: Page, baked: boolean, zoom: number) {
 	if (baked) await page.evaluate(() => (window as any).panBake.settlePan(-600, -500));
 	const r = await page.evaluate(([p, b, z]) => (window as any).clip.panThenZoom(p, -600, -500, z), [PATH, baked, zoom] as const) as any;
@@ -197,7 +158,6 @@ async function panThenZoom(page: Page, baked: boolean, zoom: number) {
 	await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
 }
 
-// The pan arms use the large ink only: at 0.302 the small ink no longer reaches the right-most quarter of the view.
 const BIG_FIXTURE = ink(BIG.count, BIG.w, BIG.h);
 
 it(`ink too large for a raster: a pan right and down at 100 percent left unbaked, then a zoom out to ${PINCHED}, leaves no stand-in and no ink cut at an edge`, async () => {

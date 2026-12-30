@@ -1,42 +1,13 @@
-/**
- * A PDF zoom repaints the ink on time after the PC clock is set back.
- *
- * The repaint after a zoom goes through the sync throttle: a sync stamps when
- * it ran, and the next viewer change inside the floor (SYNC_MIN_GAP_MS) waits
- * for one trailing sync at the floor. The probe cache has a backstop age
- * (PROBE_MAX_AGE_MS) on the same kind of stamp. When those stamps are wall
- * clock, a clock set back by a time sync or by hand makes the gap negative:
- * the trailing sync waits the floor plus the whole set-back, and the probe
- * backstop is off for as long. The ink then stays stretched at the old zoom's
- * sharpness until some other path repaints it.
- *
- * Two clocks are driven here on their own: the wall clock (Date.now) and the
- * steady clock (performance.now, on the global and on the pane's window, so
- * either read is driven). Real time passing moves both; a set-back moves only
- * the wall clock. Timers and frames run on the steady clock in a small
- * scheduler of our own, so no cell waits on real time.
- *
- * The controller is built without its constructor (the prototype and the
- * fields these methods read): the real sync stamps, the real throttle reads
- * the stamp, the real probe reads and serves its cache. The viewer root has
- * no scroller, so a sync stops right after its probe.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PdfInkController, PROBE_MAX_AGE_MS, SYNC_MIN_GAP_MS } from "./PdfInkController";
 
-/** One pane on two clocks, with its timers and frames run by hand. */
 interface Rig {
 	ctl: PdfInkController;
-	/** Steady-clock times at which a sync ran. */
 	syncs: number[];
-	/** Steady-clock "now". */
 	steady(): number;
-	/** Real time passes: both clocks move, and every timer due by then runs, each followed by its frames. */
 	advance(ms: number): void;
-	/** The PC clock is set back (negative moves it forward); the steady clock does not move. */
 	setBack(ms: number): void;
-	/** Run the frames asked for so far. */
 	frames(): void;
 }
 
@@ -124,7 +95,6 @@ function rig(): Rig {
 	};
 }
 
-/** A zoom step: the root observer sends the viewer's restyle through the throttle. */
 function zoomStep(r: Rig): void {
 	r.ctl.scheduleThrottled();
 	r.frames();
@@ -160,11 +130,9 @@ describe("pdf zoom repaint after the PC clock is set back", () => {
 		r.setBack(60_000);
 		r.advance(30);
 		zoomStep(r);
-		// A repaint from another road in the middle of the burst: a pen lift, a tool pick.
 		r.advance(20);
 		r.ctl.sync();
 		expect(r.syncs).toEqual([t0, t0 + 50]);
-		// The last step of the burst, inside the floor of that repaint.
 		r.advance(30);
 		zoomStep(r);
 		expect(r.syncs, "the last zoom step repainted at once, inside the floor").toEqual([t0, t0 + 50]);
@@ -206,11 +174,9 @@ describe("pdf zoom repaint on a clock that is not set back", () => {
 		expect(r.syncs, "the zoom was repainted before the floor").toEqual([t0]);
 		r.advance(1);
 		expect(r.syncs, "the zoom was not repainted at the floor").toEqual([t0, t0 + SYNC_MIN_GAP_MS]);
-		// Past the floor, a zoom repaints at once.
 		r.advance(SYNC_MIN_GAP_MS);
 		zoomStep(r);
 		expect(r.syncs, "a zoom past the floor waited").toEqual([t0, t0 + SYNC_MIN_GAP_MS, t0 + 2 * SYNC_MIN_GAP_MS]);
-		// Only one trailing sync for a whole burst inside the floor.
 		r.advance(10);
 		zoomStep(r);
 		r.advance(10);

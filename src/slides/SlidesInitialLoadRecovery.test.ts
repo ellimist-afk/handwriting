@@ -42,7 +42,6 @@ class RecordingEl extends FakeEl {
 	readonly trace: Call[] = [];
 	private context?: CanvasRenderingContext2D;
 	createEl(tag: string, opts: Parameters<FakeEl["createEl"]>[1] = {}): FakeEl {
-		// Slides mounts through Obsidian's element helper, not document.createElement.
 		const element = new RecordingEl(tag, this.ownerDocument, opts);
 		(this.ownerDocument as RecordingDoc).created.push(element);
 		this.appendChild(element);

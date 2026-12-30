@@ -11,10 +11,6 @@ import {
 
 export type CameraListener = (cam: Readonly<CameraState>) => void;
 
-/**
- * Mutable camera wrapper around the pure math in coordinates.ts.
- * Emits change events; the view schedules renders off those.
- */
 export class Camera {
 	private state: CameraState = { x: 0, y: 0, zoom: 1 };
 	private listeners = new Set<CameraListener>();

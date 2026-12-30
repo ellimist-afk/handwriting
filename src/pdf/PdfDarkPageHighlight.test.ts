@@ -1,18 +1,3 @@
-/**
- * PDF highlights on pages the app has made dark.
- *
- * With the PDF view's "Adapt to theme" on under a dark theme, Obsidian renders
- * the pages dark and marks it two ways: `mod-themed` on the viewer's
- * `.pdf-container`, and `theme-dark` on that window's body. A multiply wash
- * over a dark page leaves no colour band, so on those pages a highlight keeps
- * the plain wash on the saved pen canvas, the same path "Lighten for dark
- * pages" takes. Light pages keep the highlight layer.
- *
- * Driven through the controller's own sync, paint, pen, snip and root
- * observer callbacks over a small element fake that keeps a child list and
- * writes the records a browser would. Only the viewer probe (and the mobile
- * strip, which mount builds) is stubbed.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOp } from "../inline/InkHistory";
 import { computeBBox, InkStroke } from "../ink/Stroke";
@@ -48,8 +33,6 @@ import { HIGHLIGHTER_ALPHA } from "../ink/PenStyle";
 const PAGE_W = 600;
 const PAGE_H = 800;
 
-// ---- records, delivered as a browser delivers them ----
-
 interface Rec {
 	type: "childList" | "attributes";
 	target: El;
@@ -64,7 +47,6 @@ interface Watch {
 }
 let watches: Watch[] = [];
 
-/** The browser's MutationObserver as far as the root observer uses it: options honoured, one batch per microtask. */
 class FakeObserver {
 	private pending: Rec[] | null = null;
 	constructor(private readonly cb: (records: MutationRecord[]) => void) {}
@@ -111,14 +93,10 @@ function emit(rec: Rec): void {
 		w.mo.deliver(rec);
 	}
 }
-/** Let every queued microtask run, as the browser does between two tasks. */
 async function settle(): Promise<void> {
 	for (let i = 0; i < 6; i++) await Promise.resolve();
 }
 
-// ---- one canvas's 2d context, logged ----
-
-/** One fill or stroke a canvas took, with the state it was taken in. */
 interface Paint {
 	op: string;
 	alpha: number;
@@ -129,11 +107,9 @@ interface Paint {
 
 class Ctx {
 	paints: Paint[] = [];
-	/** Every call, with its numeric arguments, and every paint's state: what the pixels are made of. */
 	log: string[] = [];
 	private m: [number, number, number, number, number, number] = [1, 0, 0, 1, 0, 0];
 	private stack: Array<[number, number, number, number, number, number]> = [];
-	/** What `save` keeps beside the transform, as a browser's does: alpha, composite, styles. */
 	private states: Array<Record<string, unknown>> = [];
 	readonly state: Record<string, unknown> = {
 		globalAlpha: 1,
@@ -198,8 +174,6 @@ class Ctx {
 	}
 }
 
-// ---- an element fake with a real child list and the records a browser writes ----
-
 interface Doc {
 	body: El;
 }
@@ -220,7 +194,6 @@ class El {
 	scrollWidth = 0;
 	scrollHeight = 0;
 	ctx: Ctx | null = null;
-	/** For the scroller: the page div the viewer would hand back. */
 	page: El | null = null;
 	constructor(readonly tag: string, cls?: string | string[]) {
 		for (const c of cls === undefined ? [] : Array.isArray(cls) ? cls : cls.split(" ")) if (c) this.classes.add(c);
@@ -253,7 +226,6 @@ class El {
 	instanceOf(): boolean {
 		return true;
 	}
-	/** Class selectors only (".a" or ".a, .b"), which is all the controller asks. */
 	closest(selector: string): El | null {
 		const want = selector.split(",").map((s) => s.trim());
 		if (!want.every((s) => /^\.[\w-]+$/.test(s))) throw new Error(`the fake's closest takes class selectors, got ${selector}`);
@@ -334,13 +306,10 @@ class El {
 	get style() {
 		return this.css;
 	}
-	/** Every element under this one, depth first. */
 	all(): El[] {
 		return this.children.flatMap((c) => [c, ...c.all()]);
 	}
 }
-
-// ---- strokes ----
 
 function stroke(id: string, tool: "pen" | "highlighter", cx: number, cy: number, color: string): InkStroke {
 	const points = [-20, 0, 20].map((d, i) => ({ x: cx + d, y: cy, pressure: 0.5, t: i * 8 }));
@@ -353,8 +322,6 @@ const saved = () => [penAt("a", 300, 200), highlightAt("h", 300, 200)];
 function sample(x: number, y: number, t: number): PenSample {
 	return { x, y, pressure: 0.5, timestamp: t, tiltX: 0, tiltY: 0 };
 }
-
-// ---- the rig ----
 
 interface Priv {
 	mounted: boolean;
@@ -375,12 +342,9 @@ interface Priv {
 }
 
 interface Look {
-	/** Obsidian's mark on the viewer's container: "Adapt to theme" is on. */
 	themed: boolean;
-	/** The body class of the window the PDF is in. */
 	dark: boolean;
 	assumption?: PdfPageAssumption;
-	/** A popout window: the main window's body, which must not be the one read. */
 	mainDark?: boolean;
 }
 
@@ -393,7 +357,6 @@ interface Rig {
 	body: El;
 	strokes(): InkStroke[];
 	sync(): void;
-	/** Run every timer and animation frame the controller asked for, until none is left; how many ran. */
 	drain(): number;
 }
 
@@ -403,7 +366,6 @@ function rig(look: Look, ink: InkStroke[] = saved()): Rig {
 	resetTipModeForTest();
 	const queued: Array<() => void> = [];
 	let strokes = ink;
-	// The leaf, the viewer's container under it, the scroller under that, one page.
 	const root = new El("div", "workspace-leaf-content");
 	const container = root.createDiv({ cls: look.themed ? "pdf-container mod-themed" : "pdf-container" });
 	const scroller = container.createDiv({ cls: "pdf-viewer-container" });
@@ -414,7 +376,6 @@ function rig(look: Look, ink: InkStroke[] = saved()): Rig {
 	const body = new El("body", look.dark ? "theme-dark" : "theme-light");
 	const doc: Doc = { body };
 	container.ownerDocument = doc;
-	// The main window's document: this window's own, unless the PDF is in a popout.
 	const main: Doc = look.mainDark === undefined ? doc : { body: new El("body", look.mainDark ? "theme-dark" : "theme-light") };
 	vi.stubGlobal("document", main);
 	const size = () => {
@@ -501,25 +462,18 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The page's highlight layer: a div of ours directly under the page, holding a canvas. */
 function layerOf(page: El): { group: El; canvas: El } | null {
 	const group = page.children.find((c) => c.tag === "div" && c.classes.has(OVERLAY_CLASS));
 	const canvas = group?.children.find((c) => c.tag === "canvas" && c.classes.has(OVERLAY_CLASS));
 	return group && canvas ? { group, canvas } : null;
 }
-/** The saved pen canvas: the page's own overlay. */
 function penCanvasOf(r: Rig): El {
 	const a = r.priv.overlays.get(1);
 	if (!a) throw new Error("no saved-ink canvas on page 1");
 	return a.canvas;
 }
 const fillsOf = (el: El) => (el.ctx?.paints ?? []).filter((p) => p.op === "fill");
-/** The group's inline blend as last written to it: "" leaves the stylesheet's multiply. */
 const blendOf = (group: El) => group.css["mixBlendMode"] ?? "";
-/**
- * A page read as dark since F1: a group on the page blending exactly normal, the highlight opaque inside it,
- * nothing at the wash on the pen canvas, and the pen ink painted there at full strength.
- */
 function normalLayer(r: Rig, what: string): void {
 	const layer = layerOf(r.page);
 	expect(layer, `${what}: no highlight group on the page`).not.toBeNull();
@@ -529,7 +483,6 @@ function normalLayer(r: Rig, what: string): void {
 	expect(fills.some((p) => p.alpha === HIGHLIGHTER_ALPHA), `${what}: a highlight is at the wash on the pen canvas`).toBe(false);
 	expect(fills.some((p) => p.alpha === 1), `${what}: the pen ink was not painted`).toBe(true);
 }
-/** The highlight layer: a group on the page, the highlight opaque inside it, nothing translucent on the pen canvas. */
 function layered(r: Rig, what: string): void {
 	const layer = layerOf(r.page);
 	expect(layer, `${what}: no highlight group on the page`).not.toBeNull();
@@ -565,7 +518,6 @@ describe("K2, K3: the group stays unless both marks are there", () => {
 });
 
 describe("K4: an open PDF follows the change with no reopen", () => {
-	/** The viewer draws its page again, as `setBackground` makes it: its own canvas replaced. */
 	function rerender(r: Rig): void {
 		const own = r.page.children.find((c) => c.tag === "canvas" && !c.classes.has(OVERLAY_CLASS));
 		own?.remove();
@@ -580,14 +532,11 @@ describe("K4: an open PDF follows the change with no reopen", () => {
 		layered(r, "precondition");
 		const pen = penCanvasOf(r);
 		pen.ctx!.paints = [];
-		// What onCSSChange does when the option goes on: the class, then the pages.
 		r.container.classList.add("mod-themed");
 		rerender(r);
 		await settle();
 		expect(r.drain(), "K4 nothing repainted after the container turned themed").toBeGreaterThan(0);
 		expect(penCanvasOf(r), "K4 the pen canvas was rebuilt").toBe(pen);
-		// Only the blend changes: the highlight canvas holds the same pixels either way, so the
-		// paint may skip; the pen canvas takes no wash.
 		expect(layerOf(r.page), "K4 the group went after the container turned themed").not.toBeNull();
 		expect(blendOf(layerOf(r.page)!.group), "K4 the group does not blend normal after the container turned themed").toBe("normal");
 		expect(fillsOf(pen).some((p) => p.alpha === HIGHLIGHTER_ALPHA), "K4 a highlight went onto the pen canvas at the wash").toBe(false);
@@ -622,7 +571,6 @@ describe("K4: an open PDF follows the change with no reopen", () => {
 });
 
 describe("K5: a highlighter on a page the app made dark", () => {
-	/** A highlighter stroke on page 1: down, moved; the caller lifts it. */
 	function down(r: Rig): void {
 		setInlineTool("highlighter");
 		r.priv.penDown(sample(150, 400, 0), { pointerType: "pen" } as PointerEvent);
@@ -642,9 +590,7 @@ describe("K5: a highlighter on a page the app made dark", () => {
 		r.priv.penUp();
 		r.drain();
 		expect(r.strokes().filter((s) => s.tool === "highlighter").length, "precondition: the highlight was committed").toBe(2);
-		// The committed highlight goes onto the layer the live one was drawn in.
 		normalLayer(r, "K5 after the lift");
-		// And the same as "Lighten for dark pages" after the same stroke.
 		const lighten = rig({ themed: true, dark: true, assumption: "lighten" });
 		lighten.sync();
 		down(lighten);
@@ -687,7 +633,6 @@ describe("K6: the snip of a page the app made dark", () => {
 		expect(lmade.length).toBe(2);
 		expect(noStyle(made[0]!.ctx!.log), "K6 the snip is not drawn as the lighten snip is").toEqual(noStyle(lmade[0]!.ctx!.log));
 		expect(noStyle(made[1]!.ctx!.log), "K6 the snip's layer is not drawn as the lighten snip's is").toEqual(noStyle(lmade[1]!.ctx!.log));
-		// The pen ink keeps the colours the setting gives it: the same as a light page's snip.
 		const light = rig({ themed: false, dark: false });
 		light.sync();
 		const pmade = await snip(light);

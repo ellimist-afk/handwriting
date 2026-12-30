@@ -1,4 +1,3 @@
-// Opening a PDF never reads its OneDrive copy `<id>-<computer name>.json` as another document's old ink.
 import { expect, it, vi } from "vitest";
 vi.mock("obsidian", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),

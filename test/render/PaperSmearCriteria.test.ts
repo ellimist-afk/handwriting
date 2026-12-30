@@ -1,41 +1,3 @@
-/**
- * SMEAR, READ ON CRITERIA THAT CAN FAIL, at DSF 2. The paper's pinch pan moves lined and grid rules inside their gradient
- * stops and dots through their tile position, so on most frames a mark sits a fraction of a device px off the device
- * grid. This cell reads whether that fraction degrades the marks, and shows its own criteria turn red on real
- * degradations.
- *
- * RULES (lined and grid, 100 / 50 / 30 / 10 percent). Bands are runs of device rows (columns for grid's vertical rules)
- * above a tenth of the rule's contrast, kept only on the pitch lattice (another band one pitch away, within 2 device px),
- * and counted only inside a window the no-pan geometry sets: from the first to the last whole rule inside the strip,
- * each edge half a pitch past it. A pan of up to half a device px cannot move a band across an edge, so a rule at the
- * strip's crop edge never changes the count, whatever phase the note's origin gives the paper.
- * Against the no-pan reading, a pan PASSES when:
- *   - the lattice band count is equal;
- *   - every band's peak is at least .75 (a two-row split at half contrast is a degradation);
- *   - the median band mass (summed contrast) is within 15 percent.
- * NOT COVERED: grid's horizontal layer at 10 percent. In this headless engine it already draws soft with no pan (two
- * background layers on one element; about 9-10 of 81 rules lost, median peak near .75, a band count that moves with
- * placement), while the device draws every one of those rules, so a headless read of that layer does not predict the
- * device. And a real smear there cannot be told from its baseline: lined paper moved half a device px through
- * background-position at 10 percent reads exactly like that layer at rest (72 bands, minimum peak .551, median .779,
- * mass 1.103). That axis is read and printed, never asserted. Grid's vertical rules at 10 percent, and its horizontal
- * rules at 100, 50 and 30 percent, are asserted.
- * The pan is a quarter of a device px, which keeps every stop more than .02 device px from a pixel centre. At exactly
- * half a device px a rule whose two stops both land on pixel centres can paint no row at all (a rasterisation boundary
- * that also exists with no pan at such a placement). That reading is bounded separately: every lost rule must be a
- * boundary rule, and no more rules may be lost than sit on the boundary.
- *
- * DOTS (50 / 30 / 10 percent, 20 px text so the pitch, the text's 30 px row, makes a tile a whole number of device px,
- * the tile placed on the device grid first). Half a device px of pan must move the dots by 0.4-0.75 device px on both axes (the pan reached
- * them). It PASSES when the median dot mass is within 15 percent and the median peak at least .75 of the no-pan reading.
- *
- * POSITIVE CONTROLS, each of which must read RED on the same criteria:
- *   - rules: the same half device px carried by background-position on lined paper, which rasterises the rules through
- *     a resampled image;
- *   - dots: a CSS blur of one device px on the scroller. A blur of half a device px was expected to read red too, but in
- *     this engine it changed no pixel at any zoom (the same dots, peak and mass as no blur), so it is not a degradation
- *     and is not used.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -68,8 +30,6 @@ const readGeo = (p: Page): Promise<Geo> => p.evaluate(() => {
 	const r = sc.getBoundingClientRect(), cs = getComputedStyle(host);
 	const num = (name: string) => Number.parseFloat(cs.getPropertyValue(name)) || 0;
 	const zoom = Number.parseFloat(cs.zoom);
-	// One plain body row in layout px, read the way the overlay plans the pitch: the content's px line height, else a
-	// plain line box's height, to 1/64 px.
 	const content = document.querySelector(".cm-content") as HTMLElement, lh = getComputedStyle(content).lineHeight;
 	const line = content.querySelector(".cm-line") as HTMLElement | null;
 	const row = /px$/.test(lh.trim()) ? Number.parseFloat(lh) : line ? line.offsetHeight : Number.NaN;
@@ -123,11 +83,6 @@ async function profile(p: Page, clip: Clip, axis: "x" | "y"): Promise<number[]> 
 	return out;
 }
 
-/**
- * Where bands are counted: from the first to the last whole rule the no-pan geometry puts inside the strip, with each
- * edge half a pitch past that rule, so it sits midway between two rules. A pan of up to half a device px moves a band
- * by that much, never across an edge; a band at the strip's own crop edge is never counted, whatever the note's phase.
- */
 type CountWindow = { lo: number; hi: number; rules: number };
 function countWindow(g: Geo, clip: Clip, axis: "x" | "y"): CountWindow {
 	const t = g.rule * g.k * DSF, pitchDev = g.pitch * g.k * DSF, screen = axis === "y" ? g.top : g.left, client = axis === "y" ? g.clientTop : g.clientLeft;
@@ -147,7 +102,6 @@ function countWindow(g: Geo, clip: Clip, axis: "x" | "y"): CountWindow {
 }
 const inWindow = (w: CountWindow, v: number) => v >= w.lo && v < w.hi;
 
-/** Every band above a tenth of the contrast, not cut by the strip's ends, with its centroid in device px. */
 function bandsOf(prof: number[]) {
 	const bands: { centre: number; peak: number; mass: number }[] = [];
 	for (let i = 0; i < prof.length; i++) {
@@ -160,7 +114,6 @@ function bandsOf(prof: number[]) {
 	return bands;
 }
 
-/** Bands on the pitch lattice (another band one pitch away anywhere in the strip), counted inside the window. */
 function latticeBands(prof: number[], pitchDev: number, w: CountWindow) {
 	const bands = bandsOf(prof);
 	return bands.filter(b => inWindow(w, b.centre) && bands.some(o => o !== b && Math.abs(Math.abs(o.centre - b.centre) - pitchDev) <= 2));
@@ -170,7 +123,6 @@ type RuleRead = { count: number; minPeak: number; medianPeak: number; medianMass
 const summarise = (bands: { peak: number; mass: number }[]): RuleRead => ({ count: bands.length, minPeak: bands.length ? Math.min(...bands.map(b => b.peak)) : Number.NaN,
 	medianPeak: median(bands.map(b => b.peak)), medianMass: median(bands.map(b => b.mass)) });
 
-/** The rules' criteria against the no-pan reading. */
 function ruleVerdict(none: RuleRead, other: RuleRead) {
 	const countEqual = other.count === none.count;
 	const peakOk = other.minPeak >= 0.75;
@@ -178,10 +130,8 @@ function ruleVerdict(none: RuleRead, other: RuleRead) {
 	return { pass: countEqual && peakOk && massOk, countEqual, peakOk, massOk };
 }
 
-/** Every band in the window, with no lattice filter: a lost rule must not also cost its neighbour's place. */
 const allBandCount = (prof: number[], w: CountWindow) => bandsOf(prof).filter(b => inWindow(w, b.centre)).length;
 
-/** The rules in the window (by their no-pan centre) and how many of them sit on the boundary after a pan of `panDev` device px. */
 function boundaryRules(g: Geo, clip: Clip, axis: "x" | "y", panDev: number, w: CountWindow) {
 	const t = g.rule * g.k * DSF, screen = axis === "y" ? g.top : g.left, client = axis === "y" ? g.clientTop : g.clientLeft;
 	const phase = axis === "y" ? g.phase : g.phaseX, scroll = axis === "y" ? g.scrollTop : g.scrollLeft, origin = (axis === "y" ? clip.y : clip.x) * DSF, span = axis === "y" ? clip.height : clip.width;
@@ -210,7 +160,6 @@ it.each([["lines", 1], ["lines", 0.5], ["lines", 0.3], ["lines", 0.1], ["grid", 
 		for (const axis of (kind === "grid" ? ["y", "x"] : ["y"]) as ("x" | "y")[]) {
 			const clip = axis === "y" ? STRIP_Y(g) : STRIP_X(g), pitchDev = g.pitch * g.k * DSF, w = countWindow(g, clip, axis);
 			const read = async () => { const prof = await profile(p, clip, axis); return { ...summarise(latticeBands(prof, pitchDev, w)), all: allBandCount(prof, w) }; };
-			// Not covered (see the header): grid's horizontal layer at 10 percent is read and printed, never asserted.
 			const notCovered = kind === "grid" && axis === "y" && z === 0.1;
 			await setPan(p, 0, 0);
 			const none = await read();
@@ -232,7 +181,6 @@ it.each([["lines", 1], ["lines", 0.5], ["lines", 0.3], ["lines", 0.1], ["grid", 
 			expect(r.noneBoundary.boundary + r.quarterBoundary.boundary, `premise: ${kind} ${r.axis} no stop within ${BOUNDARY} of a pixel centre with no pan or a quarter px`).toBe(0);
 			expect(r.none.minPeak, `premise: ${kind} ${r.axis} rules draw hard with no pan`).toBeGreaterThanOrEqual(0.75);
 			expect.soft(r.verdictQuarter.pass, `${kind} z ${z} ${r.axis}: a quarter device px of pan against none ${JSON.stringify({ none: r.none, quarter: r.quarter, verdict: r.verdictQuarter })}`).toBe(true);
-			// The half-px bound: rules lost there are the rasterisation boundary, never more than sit on it.
 			expect.soft(r.lostAtHalf, `${kind} z ${z} ${r.axis}: rules lost at half a device px (bands ${r.none.all} -> ${r.half.all}) against the ${r.halfBoundary.boundary} rules on the boundary`).toBeLessThanOrEqual(r.halfBoundary.boundary);
 			expect.soft(r.lostAtHalf, `${kind} z ${z} ${r.axis}: no rule is gained at half a device px`).toBeGreaterThanOrEqual(0);
 		}
@@ -307,14 +255,8 @@ const dotVerdict = (none: DotRead, other: DotRead) => {
 	return { pass: massOk && peakOk, massOk, peakOk };
 };
 
-/**
- * The text size for the dots arms. The pitch is the text's row, and fontPx sets the row to 1.5 x the text, so 20 px text
- * is a 30 px row: a whole number of device px at every dots zoom here (30, 18 and 6 at DSF 2), as 120/7 px text gave
- * under the old 28 x font / 16 pitch.
- */
 const DOTS_TEXT_PX = 20;
 
-/** Dots at a whole-number device pitch with the tile on the device grid; returns the pan that placed it. */
 async function dotsOnGrid(p: Page, z: number) {
 	const g = await mount(p, "dots", z, DOTS_TEXT_PX), dev = 1 / (g.k * DSF);
 	const corner = (screen: number, client: number, phase: number, scroll: number) => DSF * (screen + (client + phase - scroll) * g.k);

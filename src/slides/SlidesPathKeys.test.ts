@@ -1,16 +1,3 @@
-/**
- * A presentation's note renamed, moved or deleted while the presentation is open. Every question the deck asks by its note's path (the duplicate lock, the first stroke's claim, the
- * id route) is asked for the note where it is now; a note that was duplicate-locked when it left its path with no
- * rename (deleted, deleted and made again by a sync, renamed away from Markdown) keeps its presentation held, and only
- * the id route's word for the deck's own note lifts that.
- *
- * Real pieces: the plugin's vault event handlers (onloadVaultEvents: rename and delete), the delete handler's
- * duplicate repair (onFileDeleted), the page id claim (claimNotePageId), the inline duplicate lock and its records,
- * the production Slides host built by startSlidesInk, SlidesDeck input and persistence, and PageStore. Synthetic:
- * FakeAdapter, the vault listing and note metadata from an in-memory text map, the vault events fired by the cell
- * (Obsidian's own order: the file has moved, then "rename"; "delete" while the metadata cache still holds the note),
- * and a reduced presentation DOM. Harness copied from SlidesClearLockKeepsNewerInk.test.ts. Not device acceptance.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -26,7 +13,6 @@ import { setPenToolsMode, resetPenToolsForTest } from "../inline/PenToolsMode";
 import { type InkPoint, type InkStroke, computeBBox } from "../ink/Stroke";
 import { emptyPage, parsePage, serializePage, type PageData } from "../model/PageData";
 
-// Every notice the production Slides host gives (it calls blockNotice).
 const noticeLog = vi.hoisted(() => [] as string[]);
 vi.mock("../view/Notices", async (original) => ({
 	...(await original<typeof import("../view/Notices")>()),
@@ -62,8 +48,6 @@ function onDisk(adapter: FakeAdapter, id: string): string[] | null {
 async function drainMicrotasks(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
-
-// ---- a minimal presentation DOM (copied from SlidesHeldInk.test.ts) ----
 
 interface Rect { left: number; top: number; width: number; height: number }
 
@@ -231,8 +215,6 @@ function liveDeck(): SlidesDeck {
 	return found;
 }
 
-// ---- a vault whose notes are renamed, deleted and made again, through the plugin's own vault handlers ----
-
 type Plugin = {
 	startSlidesInk(): void;
 	onloadVaultEvents(): void;
@@ -259,13 +241,10 @@ function vault(ids: Record<string, string | null>) {
 		const id = idOf(p);
 		return { frontmatter: id ? { "handwriting-page-id": id } : {}, sections: [{ type: "yaml" }, { type: "paragraph" }] };
 	};
-	// Obsidian's delete event fires while the metadata cache still holds the deleted note's frontmatter; the vault
-	// listing no longer has the file. A path in `unlisted` is that note: gone from the vault, still in the cache.
 	const unlisted = new Set<string>();
 	const file = (p: string) => (texts.has(p) && !unlisted.has(p) ? tfile(p) : null);
 	const listed = () => [...texts.keys()].filter((p) => !unlisted.has(p)).map((p) => file(p)!);
 	let activeFile: string | null = null;
-	// A read of a note's text the cell holds open: the deck's first read of its note waits on it.
 	let readGate: Promise<void> | null = null;
 	noticeLog.length = 0;
 	const handlers = new Map<string, Handler[]>();
@@ -337,7 +316,6 @@ function vault(ids: Record<string, string | null>) {
 	vi.spyOn(console, "info").mockImplementation(() => undefined);
 	return {
 		adapter, store, texts, idOf,
-		/** A Slides ink file for `id` holding one saved stroke per name, on slide 0. Returns its bytes. */
 		seed(id: string, strokeIds: string[]): string {
 			const sid = slidesSidecarId(id);
 			const bytes = serializePage({
@@ -348,7 +326,6 @@ function vault(ids: Record<string, string | null>) {
 			adapter.externalWrite(sidecarPath(sid), bytes);
 			return bytes;
 		},
-		/** Hold every read of a note's text until the returned function runs. */
 		holdReads(): () => void {
 			let release = (): void => undefined;
 			readGate = new Promise<void>((r) => (release = r));
@@ -357,7 +334,6 @@ function vault(ids: Record<string, string | null>) {
 				release();
 			};
 		},
-		/** Present `note` through the production host and return the live deck. */
 		async present(note: string) {
 			const show = presentation(3);
 			vi.stubGlobal("document", show.doc);
@@ -367,7 +343,6 @@ function vault(ids: Record<string, string | null>) {
 			await drainMicrotasks();
 			return { deck, show };
 		},
-		/** The vault renames or moves a note: the file is at its new path, then the rename event fires. */
 		async rename(from: string, to: string): Promise<void> {
 			texts.set(to, texts.get(from)!);
 			texts.delete(from);
@@ -375,7 +350,6 @@ function vault(ids: Record<string, string | null>) {
 			fire("rename", tfile(to), from);
 			await drainMicrotasks();
 		},
-		/** The vault deletes a note: the delete event fires while the cache still holds it, then the cache drops it. */
 		async remove(p: string): Promise<void> {
 			unlisted.add(p);
 			fire("delete", tfile(p));
@@ -383,11 +357,9 @@ function vault(ids: Record<string, string | null>) {
 			texts.delete(p);
 			unlisted.delete(p);
 		},
-		/** A note made at `p` (a sync's create, or a new note), carrying `id` or no id. */
 		make(p: string, id: string | null): void {
 			texts.set(p, noteText(id));
 		},
-		/** Let saves run, close the presentation, and let the close's write and the store's queue finish. */
 		async close(): Promise<void> {
 			for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(2_000);
 			setSlidesInk(false);
@@ -420,13 +392,11 @@ afterEach(async () => {
 	vi.useRealTimers();
 });
 
-/** Both notes carry the shared id and both are duplicate-locked, as the census leaves an unresolved pair. */
 function lockPair(a: string, b: string): void {
 	inlineInk.markDuplicateLocked(a, b);
 	inlineInk.markDuplicateLocked(b, a);
 }
 
-/** From here on, the stroke ids of every page handed to the store for Slides ink file `sid`, in order. */
 function slidesSaves(v: Vault, sid: string): () => string[][] {
 	const asked: string[][] = [];
 	const note = (id: string, page: PageData): void => {
@@ -445,7 +415,6 @@ function slidesSaves(v: Vault, sid: string): () => string[][] {
 	return () => asked;
 }
 
-/** Draw one stroke and return its id: the stroke the deck holds that it did not hold before. */
 function drawOne(deck: SlidesDeck, show: ReturnType<typeof presentation>, x = 300): string {
 	const before = new Set(deckModel(deck).map((s) => s.id));
 	show.draw(x, 300);
@@ -481,7 +450,6 @@ describe("a locked copy renamed or moved while its presentation is open stays lo
 		const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 		const sid = slidesSidecarId(SHARED);
 		v.seed(SHARED, ["orig-saved"]);
-		// The copy alone is locked, as a repair that failed leaves it.
 		inlineInk.markDuplicateLocked(COPY, ORIG);
 		const { deck, show } = await v.present(COPY);
 		const saves = slidesSaves(v, sid);
@@ -489,7 +457,6 @@ describe("a locked copy renamed or moved while its presentation is open stays lo
 		const held = drawOne(deck, show);
 		for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(2_000);
 		expect(saves(), "a stroke on the renamed locked copy was saved before the lock lifted").toEqual([]);
-		// The original is deleted: the delete handler clears the renamed copy's lock and tells the deck by its path.
 		await v.remove(ORIG);
 		expect(inlineInk.isDuplicateLocked(MOVED), "precondition: the lock lifted").toBe(false);
 		for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(2_000);
@@ -601,7 +568,6 @@ describe("note 1: a locked note that leaves its path with no rename keeps its pr
 		drawOne(deck, show, 400);
 		for (let i = 0; i < 2; i++) await vi.advanceTimersByTimeAsync(2_000);
 		expect(saves(), "a stroke drawn after the locked copy was deleted was handed to a save").toEqual([]);
-		// The sync's create half: the copy back at another path, still carrying the shared id, locked again by the census.
 		v.make("Elsewhere/Deck 1.md", SHARED);
 		lockPair("Elsewhere/Deck 1.md", ORIG);
 		drawOne(deck, show, 500);
@@ -694,7 +660,6 @@ describe("pins: what a rename or delete leaves as it is today", () => {
 		await v.remove(COPY);
 		v.make(COPY, SHARED);
 		lockPair(COPY, ORIG);
-		// Resolved: the copy is given a fresh id; its lock lifts and the id route tells the deck by the copy's path.
 		v.texts.set(COPY, noteText("fresh-id"));
 		inlineInk.clearDuplicateLock(COPY);
 		slidesNoteIdChanged(COPY, true, "fresh-id");

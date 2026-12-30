@@ -1,9 +1,3 @@
-// Pins beside the cells PdfRenameAfterFailedIdentify and PdfModifiedThenRenamed. A PDF renamed while a pane
-// shows it: a pane still being identified moves its own claim, so no claim walk starts for it, and that holds while
-// a newer identification of the pane is still running after an older one ended. A change still settling follows the
-// file for the panes it was waiting on only: a pane already on the new version is not identified again, which would
-// forget its undo. The harness is the one in PdfModifiedThenRenamed.test.ts: the plugin's own vault events, read
-// from its source.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -23,10 +17,8 @@ import { PdfInkStore } from "./PdfInkStore";
 import { isMarkdownPath } from "../util/MarkdownPath";
 import type { InkStroke } from "../ink/Stroke";
 
-// The plugin's settle for a changed PDF (PdfClaims.ts, 1 s).
 const SETTLE_MS = 1000;
 
-// The onload phases live in PluginOnload.ts, read here with main.ts.
 const source = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const eventsStart =
 	'\t\tthis.registerEvent(\n\t\t\tthis.app.vault.on("rename", (file, oldPath) => {\n\t\t\t\tif (file instanceof TFile && file.extension === "md") {\n\t\t\t\t\tinlineInk.handleRename(';
@@ -101,7 +93,6 @@ function session(v: ReturnType<typeof vault>) {
 	const leaves: Pane["leaf"][] = [];
 	const events = new Map<string, (...args: unknown[]) => void>();
 	const detached: Promise<unknown>[] = [];
-	// One entry per read of the PDF, in call order: a promise that read waits on, or null for none.
 	const readGates: (Promise<void> | null)[] = [];
 	const app = {
 		workspace: { getLeavesOfType: (type: string) => (type === "pdf" ? leaves : []) },
@@ -128,7 +119,6 @@ function session(v: ReturnType<typeof vault>) {
 		register: () => {},
 	});
 	installVaultEvents.call(plugin, TFile, {}, () => {}, {}, (work: Promise<unknown>) => detached.push(work), isMarkdownPath);
-	// Every identification pass the change timer starts, so a cell waits for the pass itself.
 	const passes: Promise<void>[] = [];
 	const onPdfModified = plugin.onPdfModified as (...args: unknown[]) => Promise<void>;
 	plugin.onPdfModified = function (this: unknown, ...args: unknown[]) {
@@ -148,7 +138,6 @@ function session(v: ReturnType<typeof vault>) {
 		plugin.pdfInk.set(root, controller);
 		return { root, leaf, controller, done: plugin.resolvePdfId(leaf, root, controller) as Promise<void> };
 	}
-	/** The pane identified again over the identification it has (a sync of its leaf, a change on disk). */
 	function again(pane: Pane): Promise<void> {
 		return plugin.resolvePdfId(pane.leaf, pane.root, pane.controller) as Promise<void>;
 	}
@@ -159,7 +148,6 @@ function session(v: ReturnType<typeof vault>) {
 		plugin.pdfIds.delete(root);
 		plugin.pdfFiles.delete(root);
 	}
-	/** One settle on the fake clock, then every pass it started, and anything detached, to its end. */
 	async function settle() {
 		await vi.advanceTimersByTimeAsync(SETTLE_MS);
 		await Promise.all(passes);
@@ -172,7 +160,6 @@ function session(v: ReturnType<typeof vault>) {
 	};
 }
 
-/** Session 1: Lecture.pdf annotated and saved under its first content's id. */
 async function annotated() {
 	const v = vault();
 	v.files.add(OLD);
@@ -186,7 +173,6 @@ async function annotated() {
 	return { v, id };
 }
 
-/** Lecture.pdf -> Lecture annotated.pdf as Obsidian does: the TFile moved, then "rename". */
 function rename(v: ReturnType<typeof vault>, s: ReturnType<typeof session>, file: TFile) {
 	v.files.delete(OLD);
 	v.files.add(NEW);
@@ -218,12 +204,10 @@ it("an older identification of the pane ends while a newer one reads: a rename t
 	const s2 = session(v);
 	const walk = vi.spyOn(s2.plugin, "movePdfClaimOnRename");
 	let release!: () => void;
-	// The first identification reads at once; the second, started over it in the same pane, waits on its read.
 	s2.readGates.push(null, new Promise<void>((r) => (release = r)));
 	const file = vaultFile(OLD);
 	const pane = s2.start(file);
 	const second = s2.again(pane);
-	// The first is overtaken and stops at its next guard.
 	await pane.done;
 	expect(s2.plugin.pdfIds.get(pane.root), "precondition: no id while the second reads").toBeUndefined();
 	rename(v, s2, file);

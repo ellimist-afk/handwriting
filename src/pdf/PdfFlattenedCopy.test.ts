@@ -1,9 +1,3 @@
-// isOwnFlattenOf on the writer's own output: true for every shape appendInkToPdf writes (a classic or streamed table,
-// a file not ending in a newline or ending in a bare CR, pen only, highlights only, a contents list or none, resources
-// inherited or behind a reference, the alpha placed on the page or in a shared object), on the whole read and on the
-// ranged one. False for each check broken alone: the new family, the old family, our framing (a trailer key order),
-// our objects (a page that gains /Annots in our exact framing), a compressed section, a truncated file, and a file
-// that changed between the ranged reads and the whole read. If the writer changes shape, the true cases here red.
 import { expect, it } from "vitest";
 import { appendInkToPdf } from "../ink/InkPdfAppend";
 import type { InkStroke } from "../ink/Stroke";
@@ -27,7 +21,6 @@ const both = [pen, highlight];
 const TEXT = streamObject("BT /F1 12 Tf (hello) Tj ET");
 const PAD = streamObject("%" + "h".repeat(70_000));
 
-/** The fixture's one-page document with the text on its page; over 64 KiB unless `small`. */
 const base = (small = false) => bytesOf(document(1, () => "/Contents 4 0 R ", "", small ? [TEXT] : [TEXT, PAD]));
 
 function copyOf(original: Uint8Array, strokes: readonly InkStroke[]): Uint8Array {
@@ -37,10 +30,8 @@ function copyOf(original: Uint8Array, strokes: readonly InkStroke[]): Uint8Array
 	return r.bytes;
 }
 
-/** Mobile: no ranged route, the whole read only. */
 const wholeOnly = (bytes: Uint8Array): HeadSource => ({ whole: async () => bytes.slice() });
 
-/** Desktop: a handle over `bytes`; a read of the whole file gets `wholeRead` instead when given. Counts reads. */
 function handleOver(bytes: Uint8Array, wholeRead?: Uint8Array, size = bytes.length) {
 	const h = {
 		closed: false,
@@ -64,8 +55,6 @@ const rangedOver = (h: RangedHandle, bytes: Uint8Array): HeadSource => ({ openRa
 async function proves(original: Uint8Array, copy: Uint8Array, src: HeadSource = wholeOnly(copy)): Promise<boolean> {
 	return isOwnFlattenOf(src, await pdfInkId(original), await pdfInkId(copy));
 }
-
-// ---- true on the writer's own output
 
 it("true: classic table, pen and highlight on one page, the whole read", async () => {
 	const a = base();
@@ -138,7 +127,6 @@ it("true: resources behind a reference, with states and forms of their own", asy
 });
 
 it("true: the highlight wash, its alpha placed on the page, in a shared states object, and in a shared resources object", async () => {
-	// A /XObject this writer cannot read (no object 9) keeps the wash, which places our alpha where the page reaches it.
 	const onPage = bytesOf(document(1, () => "/Contents 4 0 R /Resources << /XObject 9 0 R >> ", "", [TEXT, PAD]));
 	expect(await proves(onPage, copyOf(onPage, both))).toBe(true);
 	const states = bytesOf(document(1, () => "/Contents 4 0 R /Resources << /XObject 9 0 R /ExtGState 5 0 R >> ", "",
@@ -156,9 +144,6 @@ it("true: a flattened copy of a flattened copy, asked against the copy it was ma
 	expect(await proves(a, twice)).toBe(false);
 });
 
-// ---- false for each check broken alone
-
-/** Our framing around `objects` over `original`, classic table: the writer's tail, restated (InkPdfAppend.ts:526-589). */
 function framed(original: Uint8Array, objects: ReadonlyMap<number, string>): Uint8Array {
 	const read = readPdf(original);
 	if (!read.ok) throw new Error(read.reason);
@@ -193,7 +178,6 @@ function framed(original: Uint8Array, objects: ReadonlyMap<number, string>): Uin
 	return out;
 }
 
-/** The update's objects as the writer wrote them. */
 function updateObjects(original: Uint8Array, copy: Uint8Array): Map<number, string> {
 	const out = new Map<number, string>();
 	for (const m of latin1(copy.subarray(original.length)).matchAll(/(\d+) 0 obj\n([\s\S]*?)\nendobj\n/g)) out.set(Number(m[1]), m[2]!);
@@ -216,7 +200,6 @@ it("false: P1, a flattened copy of another PDF", async () => {
 it("false: P2, our update with two trailer keys swapped", async () => {
 	const a = base();
 	const copy = latin1(copyOf(a, both));
-	// The update's trailer, the last one; the first is the old version's own.
 	const at = copy.lastIndexOf("trailer\n<< ");
 	expect(at, "precondition: the update's trailer is past the old version").toBeGreaterThan(a.length);
 	const swapped = copy.slice(0, at) + copy.slice(at).replace(/^trailer\n<< (\/Size \d+) (\/Root 1 0 R) /, "trailer\n<< $2 $1 ");

@@ -1,11 +1,3 @@
-/**
- * The note surface's pen reticle is shown and hidden by opacity on its own
- * layer, never by display, so neither edge invalidates the document. These
- * cells pin the two writes a style-record rig
- * cannot reach: the reticle is created hidden, and an ink pen-down puts a
- * showing reticle away. The overlay is the real one, mounted for real up to
- * the router (the scaffold is HighlighterTipWash.test.ts's).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -71,7 +63,6 @@ class RecCtx {
 						return undefined;
 				}
 				if (prop in self.state) return self.state[prop];
-				// Every other member is a drawing method (beginPath, arc, moveTo, clearRect, ...).
 				return () => undefined;
 			},
 			set(_t, prop, value) {
@@ -181,7 +172,6 @@ class El {
 	}
 }
 
-/** Alpha carried by the colour string itself (rgba()/hsla()/#rrggbbaa); 1 for an opaque colour. */
 function colorAlpha(c: string): number {
 	const s = c.trim().toLowerCase();
 	if (/^#[0-9a-f]{8}$/.test(s)) return parseInt(s.slice(7, 9), 16) / 255;
@@ -219,11 +209,9 @@ function build(): { o: O; layer: El } {
 	} catch (e) {
 		thrown = e;
 	}
-	// mount() ran for real up to the router: the only permitted stop is our sentinel.
 	expect((thrown as Error | null)?.message).toBe(SENTINEL);
 	const o = overlayForPath(PATH) as unknown as O;
 	expect(o).not.toBeNull();
-	// No layout here: these two read DOM geometry / build chrome, neither paints ink.
 	o.syncCamera = () => {};
 	o.ensurePenTools = () => {};
 	const container = scrollDOM.children.find((c) => c.classes.has("handwriting-ink-overlay"))!;
@@ -257,7 +245,6 @@ describe("the note surface's reticle is created hidden and put away by an ink pe
 
 	it("a freshly mounted note shows no reticle", () => {
 		const { o } = build();
-		// Read as a browser would: the inline style over an opacity that defaults to 1.
 		const style = reticleOf(o).style;
 		expect(reticleVisible({ display: style.display ?? "", opacity: style.opacity ?? "1" }), "the reticle was created visible").toBe(false);
 	});

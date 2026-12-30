@@ -1,24 +1,3 @@
-/**
- * The strip's pops (the more row, the slider pops and their timers, the hover tips, the collapse, the fold order
- * and the stale check) live in MobileToolsPops.ts and are installed on MobileTools.prototype when MobileTools.ts
- * loads. Five things a type check cannot see are held here, as the install tests of the other split files hold
- * them for theirs.
- *
- * LOAD ORDER. This file imports the pops file first, and one cell loads the two in each order from a clean
- * module graph. The pops file takes only a type from the strip, so there is no cycle; a value import added back
- * fails here, at load, in whichever order it breaks.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the descriptor a class method has.
- * A name left out of the install still type-checks, because the interface declares it, and would only fail when
- * a pen contact or a hover reached it on a device. The install is once, after the class and after the build
- * rest's install.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the pops file declares each once.
- *
- * ONE DOOR. The pops file takes only the strip's type from MobileTools.ts, so the collapsed flag it keeps is
- * read by the build through the re-export, and that re-export is a live binding: the test below sets the flag
- * through the moved method and reads it through MobileTools.ts.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { installMobileToolsPops } from "./MobileToolsPops";
@@ -46,7 +25,6 @@ const MOVED = [
 const stripSrc = stripRaw.replace(/\r\n/g, "\n");
 const popsSrc = popsRaw.replace(/\r\n/g, "\n");
 
-/** A strip with no host, as the other install tests build theirs: the prototype and the fields a call reads. */
 function bareStrip(fields: Record<string, unknown>): MobileTools {
 	const strip = Object.create(MobileTools.prototype) as MobileTools;
 	for (const [key, value] of Object.entries(fields)) {

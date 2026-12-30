@@ -1,23 +1,3 @@
-/**
- * Duplicate resolution can take the real note for the copy and drop its last strokes.
- *
- * The path as the sweep read it: a sync tool brings `X 2.md`, a conflict copy carrying X's page id P, then deletes and
- * recreates `X.md`. On the delete, `X 2.md` takes P (RecycleOnDelete onFileDeleted, claimOwnership) and X's live record is
- * dropped (the vault delete handler, inlineInk.handleDelete). On the create, `X.md` is taken for the copy and resolveDuplicate
- * runs on it: it clones P's ink file from disk under a new id, rewrites X.md to the new id, and, with no live record for
- * `X 2.md`, reassignPage answers "old-queue-orphaned" and discardPending(P) drops P's queued save. A stroke drawn on X inside
- * the store's 700 ms save delay is in that queue only: not in P's file, not in the clone.
- *
- * Covered here (unit, real code): the live record, the store's queue, the delete handler's record drop, and resolveDuplicate
- * with real PageStore over FakeAdapter. Taken as read, not run: that the delete hands P to `X 2.md` and that the create takes
- * X.md for the copy (pageIds, the metadata events); the cell starts resolveDuplicate where that leaves it.
- *
- * The failure: the stroke drawn on X before the delete is in no ink file once every timer has run.
- * Control: the same steps with the save delay run out before the delete; the stroke is on disk, and the cell reads it.
- *
- * Rig: the LateAsync-DuplicateRename rig (real resolveDuplicate on a minimal `this`, real PageStore over FakeAdapter, real
- * inlineInk store).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -27,7 +7,6 @@ vi.mock("obsidian", async (importOriginal) => {
 		normalizePath: (p: string) => p.replace(/\\/g, "/").replace(/\/+/g, "/"),
 		Notice: class {
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -117,14 +96,12 @@ function rig() {
 		notes.set(path, note(id));
 		indexed.set(path, id);
 	};
-	/** The sync's delete: the file goes, and the vault delete handler drops its live record (PluginOnload). */
 	const remove = (path: string) => {
 		files.delete(path);
 		notes.delete(path);
 		indexed.delete(path);
 		inlineInk.handleDelete(path);
 	};
-	/** Every stroke id in every ink file on disk, by file. */
 	const onDisk = () => {
 		const out: Record<string, string[]> = {};
 		for (const [p, text] of fake.files) {
@@ -147,10 +124,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/**
- * X is open with ink on disk, a stroke is drawn on it, `X 2.md` arrives with P, the sync deletes and recreates X.md after
- * `gapMs`, and resolveDuplicate takes X.md for the copy with `X 2.md` the owner. Then every timer runs.
- */
 async function scenario(tag: string, gapMs: number) {
 	const r = rig();
 	const P = `c2-shared-${tag}`, X = `c2-x-${tag}.md`, X2 = `c2-x-${tag} 2.md`, LIVE = `.handwriting/${P}.json`;

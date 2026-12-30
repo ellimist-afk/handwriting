@@ -4,14 +4,11 @@ import { describe, expect, it } from "vitest";
 import type { InkPoint } from "./Stroke";
 import { StrokeBuilder } from "./StrokeBuilder";
 
-// Record 1's pen strokes through the builder at the commit: a light start is cut, a light line is kept whole.
-
 type Sample = [t: number, x: number, y: number, p: number];
 const record = JSON.parse(
 	readFileSync(fileURLToPath(new URL("./StrokeBuilderLightStart.fixture.json", import.meta.url)), "utf8")
 ) as { strokes: { partial: boolean; samples: Sample[] }[] };
 
-/** One stroke fed at zoom 1 (client px = world units); `from[i]` is the record sample each accepted point came from. */
 function commit(samples: Sample[]): { accepted: InkPoint[]; from: number[]; committed: InkPoint[][] } {
 	const b = new StrokeBuilder("pen", "#000000", 2.2);
 	b.start(samples[0]![0]);
@@ -62,7 +59,6 @@ describe("a stroke's light start at the commit (record 1)", () => {
 	});
 });
 
-/** Synthetic stroke: light samples (0.05) at `lead` ms, then 20 firm samples (0.4) 5 ms apart, 2 px steps. */
 function syntheticLightStart(lead: number[]): Sample[] {
 	const last = lead[lead.length - 1]!;
 	const light = lead.map((t, i): Sample => [t, 100 + 2 * i, 200, 0.05]);

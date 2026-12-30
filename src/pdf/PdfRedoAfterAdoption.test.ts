@@ -9,18 +9,6 @@ vi.mock("./PdfViewerProbe", () => ({ probeViewer: () => probe.current, viewerCan
 import { PdfInkController } from "./PdfInkController";
 import { applyOp } from "./PdfInkHistory";
 
-/**
- * Undo and redo on a PDF after the sync poll adopted another device's ink.
- *
- * The other device erased a stroke this one drew, whole or into pieces with
- * new ids, and the poll replaced this document's strokes with that file. The
- * undo of the draw then removes nothing. The redo must put back only what
- * that undo took, as the note surface does (RedoAfterSyncAdoption.test.ts),
- * or the erased stroke returns, is written to disk and syncs back.
- *
- * The op sink is main.ts's committed path: applyOp over the document's
- * strokes, then the whole list replaces the store's.
- */
 function stroke(id: string, x = 100): InkStroke {
 	const points = [{ x, y: 100, pressure: 0.5, t: 0 }, { x: x + 10, y: 110, pressure: 0.5, t: 8 }];
 	return { id, points, bbox: computeBBox(points, 2), tool: "pen", color: "#000000", width: 2, createdAt: 0, page: 1 };
@@ -43,9 +31,7 @@ function rig() {
 	return {
 		ops,
 		ids: () => ink.map((s) => s.id),
-		/** A committed gesture: applied through the op sink and recorded for undo. */
 		draw: (...strokes: InkStroke[]) => expect(pen.emit({ type: "add", path: "pdf-id", strokes })).toBe(true),
-		/** The poll's completed adoption: the store holds the other file, the pane refreshes. */
 		otherDeviceWrote(strokes: InkStroke[]) { ink = strokes; controller.refresh(); },
 		undo: () => pen.historyStep(false),
 		redo: () => pen.historyStep(true),
@@ -58,9 +44,10 @@ it("redo after an adoption does not lay a stroke back over the pieces another de
 	const r = rig();
 	r.draw(stroke("S"));
 	r.otherDeviceWrote([stroke("piece-a", 100), stroke("piece-b", 106)]);
-	expect(r.undo()).toBe(true); // S is not on the page; nothing changes
+	expect(r.undo()).toBe(true);
 	expect(r.ids()).toEqual(["piece-a", "piece-b"]);
-	expect(r.redo()).toBe(true);
+	expect(r.redo()).toBe(false);
+	expect(r.ops).toHaveLength(1);
 	expect(r.ids()).toEqual(["piece-a", "piece-b"]);
 });
 
@@ -69,17 +56,19 @@ it("redo after an adoption does not bring back a stroke another device erased wh
 	r.draw(stroke("S"));
 	r.otherDeviceWrote([]);
 	expect(r.undo()).toBe(true);
-	expect(r.redo()).toBe(true);
+	expect(r.redo()).toBe(false);
+	expect(r.ops).toHaveLength(1);
 	expect(r.ids()).toEqual([]);
 });
 
-it("redo after an adoption puts back the strokes its undo took and not the one another device erased", () => {
+it("a refused undo after adoption leaves the surviving stroke in place and no redo", () => {
 	const r = rig();
 	r.draw(stroke("S", 100), stroke("T", 200));
 	r.otherDeviceWrote([stroke("T", 200)]);
 	expect(r.undo()).toBe(true);
-	expect(r.ids()).toEqual([]);
-	expect(r.redo()).toBe(true);
+	expect(r.ids()).toEqual(["T"]);
+	expect(r.redo()).toBe(false);
+	expect(r.ops).toHaveLength(1);
 	expect(r.ids()).toEqual(["T"]);
 });
 

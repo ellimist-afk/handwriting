@@ -1,4 +1,3 @@
-// Delete all ink when only line anchors changed in memory, a file holding other ink, and a read that throws.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChangeSet, EditorState, Text, Transaction, type TransactionSpec } from "@codemirror/state";
 import { history, undo } from "@codemirror/commands";
@@ -21,15 +20,12 @@ vi.mock("obsidian", async (importOriginal) => {
 				notices.list.push(message);
 			}
 			hide(): void {
-				/* no-op */
 			}
 		},
 		Modal: class {
 			open(): void {
-				/* not painted */
 			}
 			close(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -50,7 +46,6 @@ function layoutOf(d: Text): LineLayout {
 	return { lines: d.lines, lineText: (n) => d.line(n).text, lineTop: (n) => (n - 1) * ROW, pxPerWorld: 1 };
 }
 
-/** A measured surface on `d`; `relayout` puts it on the text after an edit. */
 function surfaceOn(d: Text): { a: LineAnchors; relayout(t: Text): void } {
 	let layout = layoutOf(d);
 	const a = new LineAnchors(() => layout);
@@ -66,7 +61,6 @@ function strokeAt(id: string, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** One stroke on line 6, anchored there by a surface, as this build writes it. */
 function anchoredStroke(id: string): InkStroke {
 	const s = strokeAt(id, ROW * 5 + 3);
 	const { a } = surfaceOn(DOC);
@@ -75,7 +69,6 @@ function anchoredStroke(id: string): InkStroke {
 	return s;
 }
 
-/** A surface showing the note's ink, after the editor's quiet pass over it: no save is asked. */
 function shown(path: string, live: readonly InkStroke[]): { a: LineAnchors; relayout: (t: Text) => void } {
 	const s = surfaceOn(DOC);
 	s.a.tracks(path, live);
@@ -85,7 +78,6 @@ function shown(path: string, live: readonly InkStroke[]): { a: LineAnchors; rela
 	return s;
 }
 
-/** The page's JSON with each line anchor cut to the keys an older build writes (no lines-above hash). */
 function olderBuild(text: string): string {
 	const o = JSON.parse(text) as { strokes: { lineAnchor?: Record<string, unknown> }[] };
 	for (const s of o.strokes) {
@@ -102,7 +94,6 @@ function pageText(pageId: string, strokes: InkStroke[]): string {
 	return serializePage(page);
 }
 
-/** Strokes as an ordinary save would write them and a read would bring them back. */
 function asSaved(pageId: string, strokes: readonly InkStroke[]): string {
 	const copy = JSON.parse(JSON.stringify(strokes)) as InkStroke[];
 	return JSON.stringify(parsePage(pageText(pageId, copy), pageId).data.strokes);
@@ -142,7 +133,6 @@ interface Rig {
 	trash: () => Array<[string, string]>;
 }
 
-/** A note loaded from `text` through a real store, shown in a real overlay, with the command bound to a plugin on it. */
 async function rig(make: (pageId: string) => string): Promise<Rig> {
 	const n = ++serial;
 	const path = `anchor-delete-${n}.md`;
@@ -213,14 +203,12 @@ async function rig(make: (pageId: string) => string): Promise<Rig> {
 	};
 }
 
-/** The copy the success notice names. */
 function namedCopy(): string {
 	const m = /a copy is kept in (.+)\.$/.exec(notices.list[notices.list.length - 1] ?? "");
 	if (!m) throw new Error(`no copy named in: ${notices.list.join(" | ")}`);
 	return m[1]!;
 }
 
-/** Index in the adapter's log of the first entry that writes the note's own ink file (not a trash copy). */
 function firstLiveWrite(r: Rig): number {
 	return r.adapter.log.findIndex((e) => e.includes(r.live) && !e.includes("/trash/"));
 }
@@ -326,7 +314,6 @@ describe("a second copy that does not hold the screen", () => {
 		shown(r.path, live);
 		expect(live[0]!.lineAnchor?.above, "the screen's anchor changed with no save").toBeDefined();
 		const before = r.adapter.files.get(r.live);
-		// The save is dropped, so a second copy holds the file's old anchors, not the screen's.
 		vi.spyOn(r.store, "schedule").mockImplementation(() => {});
 		notices.list.length = 0;
 
@@ -380,7 +367,6 @@ describe("a read that throws before the dialog", () => {
 		});
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 		const loads = vi.spyOn(inlineInk, "ensureLoaded");
-		// The press's own failure report runs on this same rejection, before the await returns.
 		const pressRead = (n: number): Promise<unknown> => expect(loads.mock.results[n]?.value, "the press's read threw").rejects.toThrow("EIO injected read");
 
 		command.deleteAllInkOrSaySo.call(plugin, path);

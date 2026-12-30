@@ -1,28 +1,3 @@
-/**
- * INK IN READING VIEW AND IN AN EXPORT IS DRAWN ON ITS WORDS.
- *
- * Reading view and Export to PDF lay a note's text out by their own rules: an inline title and a Properties block
- * above the text, blank lines folded into paragraph margins. A stroke held at its page position came off the words it
- * was written on, more the further down the note. A stroke that carries a line anchor is now drawn at its page
- * position plus how far its line sits lower in the view than it did in the editor (src/inline/EmbedInkLines.ts).
- *
- * The note (readingViewInkPage.ts): a frontmatter, three one-line paragraphs with two blank lines between each, a
- * three-item list whose second item wraps, a fenced code block of four rows (the second empty) and a paragraph of three
- * lines joined by hard breaks (the first wraps), a paragraph of three lines with strict line breaks on (no br, the
- * source line feeds kept in its text, the lines flowing together) and one whose text kept no line feed; the editor is modelled as 24 px lines with the frontmatter hidden. One
- * stroke per case, anchored where the editor would anchor it, painted in the view, and its painted centre compared
- * with where it belongs: its block's top plus its offset under its line (a paragraph's first line, exact), one rendered
- * line above the block or at its bottom (a blank line, riding the nearest paragraph), or its row's own top inside a
- * block of several lines (a list item, a code row, a line after a hard break; exact, where the line's share of the
- * block's height would not be; with strict line breaks on, the rendered row its line's first character sits on). A
- * paragraph whose rows cannot be told from its text keeps the line's share of the block's height.
- * Reading view is post-processed per section with section info; the export once with none, from cached sections.
- * Three reading view cells follow the sections the virtualised renderer attaches and detaches in the sizer on
- * scroll: a section attached after the paint is placed again, a batch of such changes reads no layout and queues one
- * replace, and the teardown leaves no observer on the sizer.
- *
- * Run: npm run test:render -- ReadingViewInk.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
@@ -30,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 import type { InkCase } from "./readingViewInkPage";
 
-/** Reading view and print geometry: the parts the cases read. Not Obsidian's stylesheet; the rules a view applies. */
 const VIEW_CSS = `
 body { margin: 0; font-family: sans-serif; }
 .markdown-preview-view { font-size: 16px; line-height: 1.5; padding: 32px; position: relative; overflow-y: auto; box-sizing: border-box; width: 100%; }

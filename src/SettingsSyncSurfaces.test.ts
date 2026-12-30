@@ -1,20 +1,3 @@
-/**
- * A SETTING THAT SYNCS IN FROM ANOTHER DEVICE REFRESHES THE SCREENS IT DRIVES.
- *
- * Flipping Infinite Canvas, the pen tools mode, the status bar row or the
- * colour and size commands row in the settings tab applies the value and then
- * refreshes what shows it: the header icon and the zoom controls, the pen
- * tools, the status bar, the command palette. When the same change arrives
- * from another device (data.json syncs in and onExternalSettingsChange takes
- * it) the value is applied and none of that is refreshed, so the menu says
- * one thing and the header icon, the toolbar or the status bar another until
- * a note is opened or the layout changes. A save that reads the other
- * device's file first takes the same values and has the same gap.
- *
- * Drives the real onExternalSettingsChange and persistSettings off
- * HandwritingPlugin.prototype over a fake data.json, with the five refreshes
- * spied.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("./inline/InkOverlay", async (importOriginal) => {
@@ -84,7 +67,6 @@ function counts(h: Record<string, unknown>): Counts {
 	};
 }
 
-/** Load with `key` at `from`, clear the spies, sync `to` in from disk through the change report. */
 async function sync(key: string, from: unknown, to: unknown): Promise<{ h: Record<string, unknown>; after: Counts }> {
 	const h = plugin({ [key]: from, toolbarCorner: "top-right" });
 	await proto.loadSettings.call(h);
@@ -137,7 +119,6 @@ it("a save that reads another device's Infinite Canvas change first refreshes th
 	expect(counts(h).header, "the save took the synced Infinite Canvas value and left the header icon as it was").toBeGreaterThan(0);
 });
 
-/** A refresh that throws, with the error report kept out of the test output. */
 function refreshThrows(h: Record<string, unknown>): void {
 	vi.spyOn(console, "error").mockImplementation(() => {});
 	(h.refreshHeaderActions as ReturnType<typeof vi.fn>).mockImplementation(() => {
@@ -149,7 +130,6 @@ it("a refresh that throws on a save still writes the merged values and moves the
 	const h = plugin({ extendCanvasWhileScrolling: false, toolbarCorner: "top-right" });
 	await proto.loadSettings.call(h);
 	refreshThrows(h);
-	// This device moves the toolbar and the other device turns Infinite Canvas on: the save has to carry both.
 	(h.settings as Record<string, unknown>).toolbarCorner = "bottom-left";
 	h.disk = { ...(h.disk as Record<string, unknown>), extendCanvasWhileScrolling: true };
 	await proto.persistSettings.call(h).catch(() => {});

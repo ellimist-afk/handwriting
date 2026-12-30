@@ -1,13 +1,3 @@
-/**
- * A moved group's members whose lines no measure has read (past the measured lines, or a rebase window open) keep a line
- * anchor (LineAnchor.ts retakeMembers): the anchor is carried, its line and lines-above hash moved with the text by the
- * shift log, its top as it was taken, since a line typed above moves the member's line and its group by the same height.
- * A read-only view (Reading view, an embed, Export to PDF) and the next save draw and write the member by it. The old-ink
- * pass of whichever pane measures that far takes the member again from a measure. Free ink keeps its own rule.
- *
- * Bare surfaces over one store list and one layout, called as updateLineAnchors, followDocChanged and the measure loop's
- * followMoved call them; no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -19,7 +9,6 @@ const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const LH = 40;
 const ID = "carry-group";
 
-/** Every line LH tall, plus `extra` px on every line from `from` down. */
 const topOf = (from: number, extra: number) => (n: number) => (n - 1) * LH + (n >= from ? extra : 0);
 
 const layoutOf = (doc: Text, top = topOf(1, 0)): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: top, pxPerWorld: 1 });
@@ -37,7 +26,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 
 const lines = (n: number) => Text.of(Array.from({ length: n }, (_, i) => `line ${i + 1} words`));
 
-/** A read-only view of `doc`: one block per line at `top`, as Reading view lays the note out. */
 function spansOf(doc: Text, top = topOf(1, 0)): LineSpans {
 	const text = Array.from({ length: doc.lines }, (_, i) => doc.line(i + 1).text);
 	const blocks = text.map((_, i) => ({ lineStart: i, lineEnd: i, box: () => ({ top: top(i + 1), height: LH }), lineHeight: () => LH }));
@@ -46,10 +34,6 @@ function spansOf(doc: Text, top = topOf(1, 0)): LineSpans {
 
 type Pane = { doc: Text; st: { layout: LineLayout }; a: LineAnchors; src: InkStroke[]; list: readonly AttachmentData[] };
 
-/**
- * One pane on an `n`-line note, its lines measured from the top through `measuredTo` (and `drawnAlso` drawn, not
- * measured). The strokes are anchored as committed; a group on line `groupLine`'s paragraph lists `members`.
- */
 function onePane(path: string, n: number, measuredTo: number, strokes: InkStroke[], members: string[], groupLine: number, drawnAlso?: [number, number]): Pane {
 	const doc = lines(n);
 	const st = { layout: layoutOf(doc) };
@@ -75,7 +59,6 @@ function onePane(path: string, n: number, measuredTo: number, strokes: InkStroke
 	return { doc, st, a, src, list: [rec] };
 }
 
-/** `insert` typed at line `at` (its end, or its start with `atStart`), then followDocChanged's retakeMembers with the snapshot. */
 function type(path: string, p: Pane, at: number, insert = "\n", top = topOf(1, 0), atStart = false) {
 	const { doc, st, a, src } = p;
 	const pos = atStart ? doc.line(at).from : doc.line(at).to;
@@ -99,7 +82,6 @@ const anchorsOf = (p: Pane, ids: string[]): AnchorRead[] => ids.map((id): Anchor
 	return a ? { id, line: a.line, top: a.top } : { id, absent: true };
 });
 
-/** Why a member draws where it does in a read-only view: no anchor, a guard failing, or the dy it draws at. */
 const readOnly = (p: Pane, ids: string[], top = topOf(1, 0)) => {
 	const spans = spansOf(p.doc, top);
 	return ids.map((id) => {
@@ -139,7 +121,6 @@ describe("a moved group's members keep a line anchor where no measure reads thei
 		const p = onePane(path, 40, 4, [strokeAt("m1", 10, 29 * LH + 5), strokeAt("m2", 40, 29 * LH + 9)], ["m1", "m2"], 30, [28, 32]);
 		const ids = ["m1", "m2"], was = anchorsOf(p, ids), measured0 = p.a.measuredThrough;
 		const e = type(path, p, 2);
-		// The editor draws and measures the typed line: it is DELTA taller than the guess, so every line from 4 down sits DELTA lower.
 		const real = topOf(4, DELTA);
 		p.st.layout = layoutOf(p.doc, real);
 		p.a.drawn(1, 5);
@@ -149,7 +130,6 @@ describe("a moved group's members keep a line anchor where no measure reads thei
 		const snap = p.a.follow.snapshot();
 		p.a.follow.measure(view(p.doc, real));
 		const counted2 = p.a.retakeMembers(path, p.src, snap);
-		// At rest: the old-ink pass, then the log folded.
 		const took = p.a.anchorMeasured(path, p.src);
 		p.a.fold();
 		const now = anchorsOf(p, ids);
@@ -176,7 +156,6 @@ describe("a moved group's members keep a line anchor where no measure reads thei
 		const was = anchorsOf(p, ids);
 		const e = type(path, p, 5);
 		const carried = ids.map((id) => p.src.find((s) => s.id === id)!.lineAnchor ?? null);
-		// The other pane opens on the note as it is now, every line drawn and measured, the group read where the text puts it.
 		const b = new LineAnchors(() => p.st.layout, () => false);
 		b.setSignature(SIG);
 		b.tracks(path, p.src);

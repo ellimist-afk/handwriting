@@ -1,9 +1,3 @@
-/**
- * A pen leaving hover range changes nothing on a PDF pane: the PDF router's palm gate still holds, so a radius 20 contact
- * that lands 251 ms after a lift, with a hover at +36 and a leave at +45, is still swallowed on a device that learned the
- * wide line, where with the pen away it is let through. The real controller binds the real router and shield; the lift and
- * the hover are set on the router's own gate, the leave goes through the router's own listener.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { installFakeWindow, penEvent } from "../../test/routerHarness";
 
@@ -42,13 +36,11 @@ const WIN_NAV = {
 interface Rig {
 	controller: PdfInkController;
 	router: InlinePenRouter;
-	/** Returns the event: `defaultPrevented` is true when the router at the window or the shield swallowed it. */
 	touchStart: (t: Touch) => { defaultPrevented: boolean };
 	pointer: (ev: PointerEvent) => void;
 	shield: { rejected: number };
 }
 
-// The PDF scroller rig of src/input/PalmShieldPdfPinch.test.ts, with a pointer path to the router's own listeners.
 function buildRig(): Rig {
 	const winListeners = new Map<string, Listener[]>();
 	const elListeners = new Map<string, Listener[]>();
@@ -186,13 +178,11 @@ function buildRig(): Rig {
 
 type LineStore = { load(key: string): unknown; save(key: string, value: string): void };
 const lineApi = ShieldModule as unknown as { setPalmLineStore: (s: LineStore | null) => void };
-/** A device that learned the wide line. */
 const wideStore = (): LineStore => {
 	const backing = new Map<string, unknown>([["handwriting-device-palm-line", "40"]]);
 	return { load: (k) => (backing.has(k) ? backing.get(k) : null), save: (k, v) => void backing.set(k, v) };
 };
 
-/** A contact of radius 20: over line 16, under the wide line. */
 const twenty = (id: number): Touch => ({ identifier: id, clientX: 400, clientY: 300, radiusX: 20, radiusY: 20 });
 
 describe("a pen leaving hover range on a PDF pane", () => {

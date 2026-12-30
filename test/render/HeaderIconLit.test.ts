@@ -2,14 +2,6 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launch, openLeaf, type Browser } from "./harness";
 
-/**
- * The lit Infinite canvas header icon reads as lit against its plain neighbours.
- * Under Minimal (dark) the accent colour on the lit icon was dimmer than the plain
- * icons (colour ratio 1.15) on a box nearly the page colour, so the icon looked unlit
- * although is-active was set. The lit icon is now an accent-filled box with the
- * theme's on-accent colour, the same look as the plugin toolbar's lit buttons, and
- * it follows the theme's accent.
- */
 const here = (rel: string): string => new URL(rel, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const MINIMAL = readFileSync(here("./fixtures/minimal-9.0.2-theme.css"), "utf8");
 const OBSIDIAN_HEADER_ICON = readFileSync(here("./fixtures/obsidian-1.13.7-header-icon-rules.css"), "utf8");

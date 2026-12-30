@@ -1,22 +1,3 @@
-/**
- * A NEW NOTE'S FIRST STROKE MUST NOT MAKE THE TEXT OR THE INK JUMP WHILE THE PAGE ID IS WRITTEN.
- *
- * The first stroke on a note with no page id writes the id frontmatter. With Properties in document set to Visible,
- * Obsidian then draws a Properties block above the text, and only the plugin's id-only class hides it. In real Obsidian
- * 1.13.7 the block arrives with its id row from inside an animation frame, after the editor text already holds the id.
- * If the class lands a frame late, that frame paints the block: the text drops by the block's height, the ink drops with
- * it on the next camera sync, and both come back a frame later. In real Obsidian the drawn O jumped 119 px for one frame
- * in 2 of 2 runs with Properties visible, and 0 of 2 with them hidden.
- *
- * The page (oFlickerProbePage.ts) is the real CodeMirror editor with the real ink overlay, Obsidian's host rule that shows
- * the block, and the shipped styles.css that hides it. It samples every frame after paint.
- *  - blockInFrame: the block with its id row inserted from inside the next animation callback, as in Obsidian. No frame
- *    after the claim may show the block, and the text and the O must stay within 1 px of where they settle.
- *  - userRow (plant): a block that also holds a user row must stay shown with its height in the layout: the scroll top
- *    change plus the text's move is the block's height. A read that sees no shown block here cannot see one above either.
- *
- * Run: npx vitest run --config vitest.render.mts PropertiesFirstWrite
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
@@ -51,7 +32,6 @@ async function runOrder(order: Order, o: { text?: string; topLine?: number; onBo
 	const page: Page = await browser.newPage({ viewport: { width: PANE.w, height: PANE.h }, deviceScaleFactor: 1 });
 	page.on("pageerror", (e) => errors.push(e.message));
 	await page.setContent("<!doctype html><html><body></body></html>");
-	// Host rules first, then the shipped sheet, as Obsidian loads a plugin's styles after its own.
 	await page.addStyleTag({ content: hostCss });
 	await page.addStyleTag({ content: css });
 	await page.addScriptTag({ content: bundle });
@@ -93,7 +73,6 @@ it("plant: a block holding a user row stays shown, its height in the layout (scr
 		`scroll top change plus text move is ${PROPERTIES_PX} px (scroll ${rest.scrollTop} -> ${settled.scrollTop}, text ${rest.contentTop} -> ${settled.contentTop})`).toBeLessThanOrEqual(1);
 }, 120_000);
 
-/** A long note scrolled so a blank line sits at the view's top edge: there the editor's own read of the line is not its plain box. */
 const TEXT_LINE = "All the materials we use are made of atoms, held together in ways that decide how they behave.";
 const BLANK_TOP_LINE = 31;
 const BLANK_TOP_BODY = `${Array.from({ length: BLANK_TOP_LINE - 1 }, (_, i) => `${i + 1}. ${TEXT_LINE}`).join("\n")}\n\n${Array.from({ length: 30 }, (_, i) => `${i + BLANK_TOP_LINE + 1}. ${TEXT_LINE}`).join("\n")}\n`;

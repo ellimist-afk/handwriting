@@ -1,10 +1,3 @@
-/**
- * A save writes `<id>.json.tmp` and then replaces `<id>.json`. If replacing
- * the live file fails (a sync client or antivirus holding it, or the app is
- * killed in between), the newest ink exists only in the .tmp. The next
- * session reads the older live file, ignores the .tmp, and its first save
- * writes the same .tmp name - the stranded ink is gone from disk.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
@@ -49,10 +42,6 @@ describe("an interrupted save beside a readable live file", () => {
 		const first = new PageStore({ vault: { adapter: a } }, ".handwriting");
 		await first.saveNow("p", page("p", "A"));
 
-		// Session 1: stroke B is saved, but the live file cannot be replaced.
-		// The lock blocks moving the live file as well as deleting it, as a sync
-		// client's or antivirus lock does (re-staged for L1, ORDER-L1.md: the
-		// save now moves the live file aside before it judges it, R5).
 		const realRemove = a.remove.bind(a);
 		const realRename = a.rename.bind(a);
 		a.remove = async (path: string) => {
@@ -65,17 +54,15 @@ describe("an interrupted save beside a readable live file", () => {
 		};
 		first.schedule("p", page("p", "A", "B"));
 		await vi.runAllTimersAsync();
-		expect(a.files.has(".handwriting/p.json.tmp")).toBe(true);
-		expect(holdsStroke(a, "B")).toBe(true); // B is on disk, only in the .tmp
+		expect(a.files.has(".handwriting/p+save-local.json.tmp")).toBe(true);
+		expect(holdsStroke(a, "B")).toBe(true);
 		a.remove = realRemove;
 		a.rename = realRename;
 
-		// Session 2 (app restarted): open the note, draw C.
 		const second = new PageStore({ vault: { adapter: a } }, ".handwriting");
 		await second.load("p");
 		await second.saveNow("p", page("p", "A", "C"));
 
-		// B must still exist somewhere on disk (live file or a recovery copy).
 		expect(holdsStroke(a, "B")).toBe(true);
 	});
 });

@@ -1,12 +1,3 @@
-/**
- * New ink drawn on a line with no box read yet, once this surface has read boxes off the height map, keeps its drawn place
- * when an editor update comes between the draw and its line's first box read. Box reads follow a document change or a
- * layout update, each a new layout, so that first read is in a later layout than the one the stroke was drawn in, and it
- * may be a frame the text has not settled in. Until two reads of the line agree, the stroke is read against the height map,
- * where it was drawn; once they agree it is taken again under the box, with no shown move, and then follows its box.
- * The updates are run in the order the overlay runs them (InkOverlayLineAnchors.ts: a document change goes to docChanged,
- * a geometry update with no document change to layoutChanged; the line box measure reads after either).
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -26,12 +17,10 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** Box tops for `lines`, each `gapPx` screen px below its height-map top, in world units. */
 function boxTops(layout: LineLayout, lines: number[], gapPx: number): Map<number, number> {
 	return new Map(lines.map((n) => [n, (layout.lineTop(n) + gapPx) / PX_PER_WORLD]));
 }
 
-/** Line 3 carries ink and was read 3 px off the map; then a stroke is drawn on line 9, whose box was never read. */
 function rig() {
 	const state = { doc: Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`)), layout: null as unknown as LineLayout };
 	state.layout = layoutOf(state.doc);
@@ -54,12 +43,10 @@ function rig() {
 	return { state, a, all, s3, s9 };
 }
 
-/** s9's shown correction, editor px. */
 function shown(r: ReturnType<typeof rig>): number {
 	return r.a.dyOf(r.s9) * PX_PER_WORLD;
 }
 
-/** Line 9 read for the first time with the same 3 px gap line 3 shows: the new stroke, drawn where line 9 is painted, stays. */
 function firstRead(r: ReturnType<typeof rig>): void {
 	expect(shown(r), "premise: s9 still where drawn before its line's first box read").toBeCloseTo(0, 6);
 	r.a.boxesRead(PATH, r.all, boxTops(r.state.layout, [3, 9], 3), 2);
@@ -80,7 +67,6 @@ describe("new ink keeps its drawn place when an editor update comes before its l
 		r.a.drawn(r.a.changedLines.from, r.a.changedLines.to, false, true);
 		if (r.a.windowOpen) r.a.windowViewed(PATH, r.all);
 		firstRead(r);
-		// The next read agrees with the first: the stroke is taken under its box and still does not move.
 		r.a.boxesRead(PATH, r.all, boxTops(r.state.layout, [3, 9], 3), 2);
 		expect(shown(r), "s9 moved when its line's box read agreed").toBeCloseTo(0, 6);
 		r.a.detached();
@@ -94,9 +80,6 @@ describe("new ink keeps its drawn place when an editor update comes before its l
 	});
 
 	it("a first read one line low, then two agreeing reads 3 px off the map: the stroke stays, then follows a 10 px box move", () => {
-		// A first read in a later layout can catch a frame where everything above the line sits one line lower. Taken under
-		// that read, the stroke would stay a line off; read under the map until the line's reads agree, it stays where drawn,
-		// and once taken under the settled box it moves with the box.
 		const r = rig();
 		r.a.layoutChanged(PATH, r.all, "transaction");
 		r.a.boxesRead(PATH, r.all, boxTops(r.state.layout, [9], PITCH), 1);
@@ -111,8 +94,6 @@ describe("new ink keeps its drawn place when an editor update comes before its l
 	});
 
 	it("a held stroke erased while its line's reads agree, the line then read one line low, the stroke undone: it stays", () => {
-		// The agreement is the line's as last read: a read that replaces the top undoes it, though no held stroke was read
-		// when the line agreed. Kept, the undone stroke would be taken under the one-line-low read and stay a line off.
 		const state = { doc: Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`)), layout: null as unknown as LineLayout };
 		state.layout = layoutOf(state.doc);
 		const a = new LineAnchors(() => state.layout);
@@ -134,13 +115,10 @@ describe("new ink keeps its drawn place when an editor update comes before its l
 		a.boxesRead(PATH, all, boxTops(state.layout, [3, 9], 3), 2);
 		expect(s9Shown(), "premise: s9 held at its line's first box read in a later layout").toBeCloseTo(0, 6);
 		expect(a.dyOf(old9) * PX_PER_WORLD, "control: older ink on line 9 follows its box").toBeCloseTo(3, 6);
-		// s9 erased: the list the box reads see no longer holds it, and line 9 (old9's) reads the same top again.
 		const erased = [s3, old9];
 		a.tracks(PATH, erased);
 		a.boxesRead(PATH, erased, boxTops(state.layout, [3, 9], 3), 2);
-		// A frame with everything a line lower replaces line 9's top.
 		a.boxesRead(PATH, erased, boxTops(state.layout, [3, 9], 3 + PITCH), 2);
-		// s9 undone, read in that frame, then the frame passes.
 		const undone = [s3, old9, s9];
 		a.tracks(PATH, undone);
 		expect(s9Shown(), "s9 moved when undone in the one-line-low frame").toBeCloseTo(0, 6);

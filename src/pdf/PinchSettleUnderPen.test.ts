@@ -1,13 +1,7 @@
-/**
- * A pdf pinch that ended just before the pen landed: nothing it still owed scrolls or eases the page under the pen, and
- * after the lift the page ends where the pinch would have put it with no pen at all.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PdfViewerStub, type StubTimers } from "../testUtils/PdfViewerStub";
 import { PinchBridge } from "./PinchBridge";
 
-// Node has neither WheelEvent nor HTMLElement; the bridge builds wheels and the stub's elements need a prototype.
 const g = globalThis as unknown as Record<string, unknown>;
 g["WheelEvent"] ??= class {
 	constructor(type: string, init: Record<string, unknown>) {
@@ -20,19 +14,15 @@ const timers: StubTimers = {
 	clearTimeout: (id) => clearTimeout(id),
 };
 
-/** The viewer takes this long to apply a wheel's zoom, as pdf.js does after its own frame. */
 const ZOOM_LAG_MS = 40;
 
-/** Long enough for every settle the pinch owes and the whole ease after it. */
 const AT_REST_MS = 1500;
 
 describe("a pdf pinch that ended just before the pen landed", () => {
 	let bridges: PinchBridge[] = [];
 
-	/** A pane at zoom 1 scrolled to (300, 300), whose viewer applies a wheel's zoom lagMs late, under its own bridge. */
 	function pane(lagMs = ZOOM_LAG_MS): { v: PdfViewerStub; bridge: PinchBridge } {
 		const v = new PdfViewerStub(timers);
-		// The zoom a wheel asks for lands lagMs later, not inside the wheel.
 		const dispatch = v.el.dispatchEvent.bind(v.el);
 		(v.el as unknown as { dispatchEvent: (e: Event) => boolean }).dispatchEvent = (e: Event) => {
 			const before = v.scale;
@@ -61,7 +51,6 @@ describe("a pdf pinch that ended just before the pen landed", () => {
 	});
 
 	it("the pen landing 20 ms after the fingers lift: no scroll and no ease while the pen is down; after the lift the page ends where the pinch puts it with no pen", () => {
-		// The same pinch with no pen: where the page comes to rest.
 		const free = pane();
 		free.v.pinch(1.6, 500, 400);
 		vi.advanceTimersByTime(AT_REST_MS);
@@ -80,7 +69,6 @@ describe("a pdf pinch that ended just before the pen landed", () => {
 		expect(v.scale, "premise: the zoom landed while the pen was down").toBe(free.v.scale);
 		expect({ x: v.sx, y: v.sy }, "nothing scrolled the page under the pen").toEqual(at);
 		expect(v.transform, "nothing eased the page under the pen").toBe("");
-		// The pen path tells the bridge at the lift; a bridge with no such call is told nothing.
 		(bridge as unknown as { penLifted?: () => void }).penLifted?.();
 		vi.advanceTimersByTime(AT_REST_MS);
 		expect(Math.abs(v.sx - rest.x), `after the lift: x ${v.sx}, with no pen ${rest.x}`).toBeLessThanOrEqual(0.5);
@@ -88,13 +76,11 @@ describe("a pdf pinch that ended just before the pen landed", () => {
 		expect(v.transform, "the page comes to rest after the lift").toBe("");
 	});
 
-	/** A pen stroke as the pen path tells the bridge: it lands (cancel), then it lifts. */
 	function penStroke(bridge: PinchBridge): void {
 		bridge.cancel();
 		(bridge as unknown as { penLifted?: () => void }).penLifted?.();
 	}
 
-	/** A zoom by another road (toolbar, keys, fit on resize) and a scroll to elsewhere; then the page at rest. */
 	function zoomElsewhere(v: PdfViewerStub): { x: number; y: number } {
 		v.scale = 1.5;
 		v.el.scrollLeft = 120;
@@ -134,7 +120,6 @@ describe("a pdf pinch that ended just before the pen landed", () => {
 		const { v, bridge } = pane();
 		v.fingersDown(500, 400);
 		v.fingersApart(1.6, 500, 400);
-		// One finger lifts and the other is gone from the event: the pinch ends there with no zoom.
 		v.fire("touchend", [], [1]);
 		vi.advanceTimersByTime(AT_REST_MS);
 		expect(v.wheels.length, "premise: the pinch that lost a finger sent no wheel").toBe(0);

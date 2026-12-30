@@ -25,15 +25,6 @@ import { PdfInkController } from "./PdfInkController";
 import { applyOp } from "./PdfInkHistory";
 import { PdfInkStore } from "./PdfInkStore";
 
-/**
- * A PDF opened while its ink file was mid-sync is locked; ink drawn then is saved once the file reads again (the
- * heal). That save is this session's ink on its way to the file, so the file is not another device's fork of it.
- * An adoption prepared while the save is on its way finds the record holding a stroke the file lacks and writes a
- * recovery pair, which "fix ink de-sync" then lists, on every synced device, as a fork needing a decision. These
- * cells hold the store to: no adoption prepared while a save of the page is asked for and not yet written, whether
- * that save is parked behind the heal's read or already queued.
- */
-
 const ID = "pdf-a";
 
 type Answer = "damaged" | "sound";
@@ -45,16 +36,10 @@ function stroke(id: string, page = 1): InkStroke {
 
 const ids = (page: PageData): string[] => page.strokes.map((s) => s.id);
 
-/** Let queued promise callbacks run: twenty microtask turns, no timer. */
 const drain = async (): Promise<void> => {
 	for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
-/**
- * A store over one ink file. Each read takes the next answer (sound once they run out). A save is queued, not
- * written: `queued` stays true, as the page store's 700 ms wait would leave it. `prepare` counts the adoption
- * preparations and answers with the file as it stands, with a pair only when the record holds a stroke the file lacks.
- */
 function rig(fileStrokes: InkStroke[], ...answers: Answer[]) {
 	let disk: PageData = { ...emptyPage(ID), surface: "pdf", strokes: fileStrokes };
 	const saved: PageData[] = [];
@@ -70,7 +55,6 @@ function rig(fileStrokes: InkStroke[], ...answers: Answer[]) {
 		load: (id) => {
 			const answer = answers.shift() ?? "sound";
 			if (heldRead) {
-				// The very promise the store awaits, so a callback chained on it later runs after the store's read.
 				heldRead.answer = answer;
 				return heldRead.promise;
 			}
@@ -106,15 +90,9 @@ function rig(fileStrokes: InkStroke[], ...answers: Answer[]) {
 		notices,
 		queued: (): boolean => queued,
 		prepared: (): number => prepared,
-		/** Another device's revision lands in the file. */
 		external(strokes: InkStroke[]): void {
 			disk = { ...disk, strokes };
 		},
-		/**
-		 * The next read waits on a promise the cell settles. `settled` is the read's own promise: a callback chained on
-		 * it after the store awaited it runs once the store's read has finished, before anything the store parked on
-		 * that read.
-		 */
 		holdNextRead(): { settled: Promise<ParseResult>; answer(): void } {
 			let resolve!: (result: ParseResult) => void;
 			const promise = new Promise<ParseResult>((r) => {

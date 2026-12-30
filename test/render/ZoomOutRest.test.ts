@@ -1,23 +1,3 @@
-/**
- * MINUS AT 100 PERCENT PUTS THE NOTE BACK WHERE IT OPENS. A zoom in to 200 percent and back out to 100 percent as the zoom bar's minus lands there,
- * on the device rig's pane (1174 x 710) and window (1402 x 788 at device pixel ratio 1.37), with Obsidian's file margins:
- * the scroller is padded 32 px, so with Readable line length off the lines start 32 px in.
- *
- * Measured before this fix (Readable line length off): the sizer stood 64 px in after the round trip, not 32, the scroll
- * width was 32 px wider, the 32 px was booked as column margin debt and paid as scroll, and the minus landed at scrollLeft
- * 33 for a zoom in at the centre and 173 for one at the device's pen point. The 32 was the scroller's padding counted again
- * as the column's margin; and the minus held the centre, so a zoom in anywhere else left the view slid sideways.
- *
- *   1. Readable line length off, zoom in at the centre: the minus lands at scrollLeft 0 and scrollTop 0, the sizer at 32,
- *      the scroll width as at the start, no margin written and no debt, the content within 1/64 px of where it started.
- *   2. Readable line length off, zoom in at the pen point: the minus lands at scrollLeft 0.
- *   3. Readable line length on, no file margins, zoom in at the pen point: unchanged, scrollLeft 0, the content where it
- *      started, no debt.
- *   4. Readable line length off, file margins on, from 23.5 percent scrolled down: the 100 percent button (resetNoteZoom)
- *      lands at scrollLeft 0 with the content where it opened, and scrollTop where the centre's hold puts it.
- *
- * The wheel total is scaled so the zoom in lands at 200 percent (calibrated on this profile: 2.584704 at scale 1).
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -25,7 +5,6 @@ import { chromium, type Browser } from "playwright";
 import css from "../../styles.css?raw";
 import REAL_OBSIDIAN_CSS from "./obsidianReadableWidth";
 
-// Obsidian's file margins (its app.css): the scroller is padded by --file-margins, 32 px each side.
 const FILE_MARGINS_CSS = ":root{--size-4-8:32px;--file-margins-x:var(--size-4-8);--file-margins-y:var(--size-4-8);--file-margins:var(--file-margins-y) var(--file-margins-x);}" +
 	".markdown-source-view.mod-cm6 > .cm-editor > .cm-scroller{padding:var(--file-margins);}";
 const SCALE = 0.7299275013417234;
@@ -35,7 +14,7 @@ beforeAll(async () => {
 	const b = await build({
 		entryPoints: [fileURLToPath(new URL("./zoomOutRestPage.ts", import.meta.url))],
 		bundle: true, write: false, format: "iife", platform: "browser",
-		alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) },
+		alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) },
 	});
 	bundle = b.outputFiles[0]!.text;
 	browser = await chromium.launch({ headless: true });

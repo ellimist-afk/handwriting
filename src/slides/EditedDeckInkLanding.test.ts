@@ -1,14 +1,3 @@
-/**
- * Which slide a stored stroke lands on when the deck was edited since the
- * ink was saved.
- *
- * Three edited decks, each loaded through the real SlidesDeck with a stored
- * sidecar made against the old deck. Every cell RECORDS where each stroke
- * shows (the slide the reader sees it on) and the page number the next
- * saved file gives it; the only things asserted are the premises: every
- * stored stroke is still held somewhere, and none is held twice. The
- * landing table is printed so a reader can see it.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyPage, type ParseResult, type PageData } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
@@ -41,23 +30,14 @@ function stroke(id: string, slide: number): InkStroke {
 }
 
 interface Landing {
-	/** The slide (0-based) each stroke shows on. */
 	shownOn: Record<string, number | null>;
-	/** The 1-based page number each stroke carries in the file the deck saves next, if it saves. */
 	savedPage: Record<string, number | null>;
-	/** What remapSlides alone says moved: old index to new index. */
 	remap: Record<number, number>;
 	log: string;
 }
 
-/**
- * Load a deck whose slides read `current` (in order) over a sidecar saved
- * against `stored`, with one stroke per stored slide.
- */
 interface StoredSlideInk {
-	/** The stroke's id. */
 	id: string;
-	/** The slide's text when the ink was saved. */
 	text: string;
 }
 

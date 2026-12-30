@@ -1,6 +1,3 @@
-/* Display rules extracted from installed Obsidian app.css.
- * SHA256 f612f1e8f36486fa57f3b8bd45f0c848409d5b168002e757a13c6d286a7b4c41. Read-only archive extraction, not live computed style.
- */
 :root { --metadata-display-editing: block; --metadata-display-reading: block; }
 .print .markdown-preview-view .metadata-container {
 display: none;

@@ -1,10 +1,3 @@
-/**
- * Group attach: a lasso over two or more attached groups, loose ink in it or not, and the Attach button attaches them
- * as one group on the text under the whole selection box (today's Attach rule). Nothing shown moves; the editor
- * history grows by one step, one undo puts every group back and every stored point where it was, one redo merges
- * again. A second tap detaches the merged group. Every selected group that follows its text shows the mark on it.
- * A bare overlay with the real selection model, a fake view: no DOM, no layout read.
- */
 import { describe, expect, it, vi } from "vitest";
 import { EditorState, Text, type TransactionSpec } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -29,7 +22,6 @@ const LINES = 60;
 const LH = 40;
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
-/** Each group is read 6 right and 12 down of its record (a lag adds to the 12); the members' own anchors read 80 down. */
 const READ = { x: 6, y: 12 };
 const OWN_SHIFT = 80;
 const FREE_LINE = 50;
@@ -42,10 +34,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/**
- * Group n (from 1): two strokes on line 4n - 1, attached to that line's words. `lag` is text typed above the group after
- * it was attached: its record's reference point sits that much higher, so the group shows that much further down.
- */
 function group(n: number, lag = 0): { record: AttachmentRecord; strokes: InkStroke[] } {
 	const line = 4 * n - 1, top = topOf(line), l = doc.line(line), id = `g${n}`;
 	const strokes = [strokeAt(`${id}a`, 10, top + 5), strokeAt(`${id}b`, 40, top + 10)];
@@ -58,11 +46,8 @@ function group(n: number, lag = 0): { record: AttachmentRecord; strokes: InkStro
 
 interface RigOptions {
 	held?: readonly string[];
-	/** Text typed above a group after it was attached, by group id. */
 	lag?: Readonly<Record<string, number>>;
-	/** The store's list holds the groups last first. */
 	reversed?: boolean;
-	/** The measure is kept for the cell to run, not run at the request. */
 	holdMeasure?: boolean;
 }
 
@@ -72,7 +57,6 @@ const measureOf = (extra: number) => ({
 	blockTop: (pos: number) => topOf(lineOf(pos)) + extra,
 });
 
-/** A pane on `path`: its own anchors and follow, measured, and an overlay over them. */
 function pane(path: string, opts: RigOptions) {
 	const state = { shift: 0, box: null as null | { x: number; y: number; width: number; height: number }, refNull: false };
 	const layout = (): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => topOf(n) + state.shift, pxPerWorld: 1 });
@@ -140,7 +124,6 @@ function pane(path: string, opts: RigOptions) {
 	return { overlay, anchors, sent, measures, selection, view, state, shown };
 }
 
-/** `n` groups stored and read, a loose stroke on line 50. */
 function rig(path: string, n: number, opts: RigOptions = {}) {
 	const groups = Array.from({ length: n }, (_, i) => group(i + 1, opts.lag?.[`g${i + 1}`] ?? 0));
 	const records = groups.map((g) => g.record);
@@ -167,20 +150,14 @@ const close = (got: { id: string; x: number; y: number }[], want: { id: string; 
 	});
 };
 const byId = (list: readonly AttachmentData[]) => [...list].sort((p, q) => (p.id < q.id ? -1 : p.id > q.id ? 1 : 0));
-/** One queued task: the measure's write queues the attach the same way (queueMicrotask), so it has run by then. */
 const flush = () => new Promise<void>((res) => queueMicrotask(res));
 
-/** The Attach button's tap, its measure and the step made just after it. */
 async function tap(r: Rig): Promise<"attached" | "detached" | null> {
 	const did = toggleAttach(r.overlay, inlineInk.attachments(r.path));
 	await flush();
 	return did;
 }
 
-/**
- * One history step replayed as the editor does it (InkOverlayReload): a step of several ops is read whole against the
- * store first, and when one op is spent none applies. True when it applied.
- */
 function replay(r: Rig, step: readonly InkOp[]): boolean {
 	if (step.length > 1 && !step.every((op) => r.overlay.inkOpStands(op, false))) return false;
 	for (const op of step) r.overlay.applyInkOp(op, false);
@@ -189,22 +166,12 @@ function replay(r: Rig, step: readonly InkOp[]): boolean {
 
 type Stored = { id: string; points: number[][] }[];
 
-/**
- * The strokes of the lasso `ids` that one undo stores where they were shown, so nothing shown moves: a loose stroke in
- * the lasso, as one group plus loose ink does today, and every member of a lassoed group needing reattachment, as today's
- * Detach and undo of one does. Read before the tap.
- */
 function storedWhereShown(r: Rig, ids: readonly string[]): Set<string> {
 	const list = inlineInk.attachments(r.path) as AttachmentRecord[], inGroup = new Set(list.flatMap((a) => a.strokeIds));
 	const held = list.filter((a) => a.strokeIds.some((s) => ids.includes(s)) && !r.anchors.follow.followsText(a.id));
 	return new Set([...ids.filter((s) => !inGroup.has(s)), ...held.flatMap((a) => a.strokeIds)]);
 }
 
-/**
- * One undo's store: every stroke of `where` stored where it was shown before the tap (all its points by the one move
- * from its stored first point to its shown one), every other stroke, a group that follows its text included, exactly as
- * before the tap.
- */
 function storedBack(r: Rig, points: Stored, before: { id: string; x: number; y: number }[], where: ReadonlySet<string>) {
 	const what = "one undo puts every stored point back";
 	const want = points.map((s) => {
@@ -223,10 +190,6 @@ function storedBack(r: Rig, points: Stored, before: { id: string; x: number; y: 
 	});
 }
 
-/**
- * Typing above, as a layout read: the line moves LH down, a new layout is signalled and the follow measures (a measure
- * skips a group already read in this layout, AttachFollow.measure). Each of `ids`' shown move, x and y.
- */
 function typedAbove(r: Rig, ids: readonly string[]): number[][] {
 	const at = r.shown();
 	r.anchors.follow.layoutChanged();
@@ -239,7 +202,6 @@ function typedAbove(r: Rig, ids: readonly string[]): number[][] {
 	});
 }
 
-/** Tap on every group's ink, then the one step undone and redone: the merge, the groups back, the merge again. */
 async function mergeUndoRedo(r: Rig, ids: readonly string[]) {
 	r.select(ids);
 	const before = r.shown(), points = r.stored(), list = byId(inlineInk.attachments(r.path)), where = storedWhereShown(r, ids);
@@ -266,31 +228,23 @@ async function mergeUndoRedo(r: Rig, ids: readonly string[]) {
 
 describe("group attach: the Attach button on two groups or more", () => {
 	it("two groups on two paragraphs: one record, the union; nothing moves; one step; undo and redo", async () => {
-		// Defect: the tap detaches both groups (today's rule), or merges in two history steps, or one undo puts back one group.
 		const r = rig("group-attach-two.md", 2);
 		await mergeUndoRedo(r, r.all);
 	});
 
 	it("the merged group hooks to the text under the whole selection box, today's Attach rule", async () => {
-		// Defect: the merge keeps the first group's text, or the text of the group with the most ink.
 		const r = rig("group-attach-text.md", 2);
 		r.select(r.all);
 		expect(await tap(r)).toBe("attached");
 		const a = inlineInk.attachments(r.path)[0] as AttachmentRecord;
-		// The box runs from line 3 to line 7; its centre is on line 5.
 		const l5 = doc.line(5);
 		expect([a.target.from, a.target.to], "line 5's words").toEqual([l5.from, l5.to]);
 	});
 
 	for (const reversed of [false, true]) {
 		it(`two groups shown by different corrections${reversed ? ", the store listing them last first" : ""}: nothing moves at the tap, the undo or the redo; then typing above moves every member by one amount`, async () => {
-			// Defect: the undo stores the absorbed group's ink where its own correction showed it, so after the undo it
-			// draws off by that correction again (the step built "detach the others, then attach"); or every member
-			// settles by the first group's correction.
 			const r = rig(`group-attach-lag${reversed ? "-rev" : ""}.md`, 2, { lag: { g2: 30 }, reversed });
 			const { before, merged, step } = await mergeUndoRedo(r, r.all);
-			// The step records each member where it was shown before the tap: its stored first point then (`from`) plus
-			// its move is that shown point, the absorbed group's members as the first group's.
 			type Settle = { strokeIds: string[]; from: { x: number; y: number }[]; dx: number[]; dy: number[] };
 			const attach = step.find((o) => "settle" in o && "after" in o && o.after) as { settle: Settle } | undefined;
 			expect(attach, "the step's attach op has its settle").toBeDefined();
@@ -304,15 +258,11 @@ describe("group attach: the Attach button on two groups or more", () => {
 	}
 
 	it("control, no tap: a group shown by a lag; typing above moves every member by the line's move, the loose stroke not", () => {
-		// Control for the two cells above, on today's path: the same read with no merge. Defect: the read moves nothing
-		// (a measure in the layout already read), so the cells above could not tell a merge that broke the follow.
 		const r = rig("group-attach-lag-control.md", 1, { lag: { g1: 30 } });
 		expect(typedAbove(r, ["g1a", "g1b", "free"])).toEqual([[0, LH], [0, LH], [0, 0]]);
 	});
 
 	it("the undo's first op alone, the absorbed group back while the merged record stands: no shown point moves", async () => {
-		// Pin: between the undo's two ops the absorbed group's strokes are in two records, its own and the merged one,
-		// and every point still shows where it showed before the tap.
 		const r = rig("group-attach-undo-first.md", 2, { lag: { g2: 30 } });
 		r.select(r.all);
 		const before = r.shown();
@@ -332,28 +282,22 @@ describe("group attach: the Attach button on two groups or more", () => {
 	});
 
 	it("two groups and loose ink: one group with the loose stroke in it", async () => {
-		// Defect: loose ink in the lasso turns Attach off, or stays loose beside the merged group.
 		const r = rig("group-attach-loose.md", 2);
 		await mergeUndoRedo(r, ["g1a", "g2b", "free"]);
 	});
 
 	it("three groups, one needing reattachment: one group of all three", async () => {
-		// Defect: the held group is skipped, so its record stays beside the merged one.
 		const r = rig("group-attach-held.md", 3, { held: ["g2"] });
 		expect(r.anchors.follow.followsText("g2"), "premise: g2 needs reattachment").toBe(false);
 		await mergeUndoRedo(r, r.all);
 	});
 
 	it("control, today's path: one group and loose ink; one undo puts the group back, the loose stroke stored where shown", async () => {
-		// Control for the loose-ink cell above: today's Attach of one group plus loose ink, the same store rule. Defect:
-		// the old path stores the loose stroke elsewhere, so the merge cell's rule is not today's.
 		const r = rig("group-attach-loose-one.md", 1);
 		await mergeUndoRedo(r, ["g1a", "g1b", "free"]);
 	});
 
 	it("control, today's path: one group needing reattachment alone; the tap detaches it, one undo puts it back stored where shown", async () => {
-		// Control for the held cell above: today's Detach and undo of one held group, the same store rule. Defect: the old
-		// path puts the held group's points back as stored, so the merge cell's rule is not today's.
 		const r = rig("group-attach-held-one.md", 3, { held: ["g2"] });
 		expect(r.anchors.follow.followsText("g2"), "premise: g2 needs reattachment").toBe(false);
 		const ids = ["g2a", "g2b"];
@@ -374,7 +318,6 @@ describe("group attach: the Attach button on two groups or more", () => {
 	});
 
 	it("the second tap detaches the merged group; nothing moves", async () => {
-		// Defect: the second tap attaches again, or detaches one group's part only.
 		const r = rig("group-attach-twice.md", 2);
 		r.select(r.all);
 		const before = r.shown();
@@ -385,7 +328,6 @@ describe("group attach: the Attach button on two groups or more", () => {
 	});
 
 	it("no text under the selection box: the notice; the list, the points and the history as before", async () => {
-		// Defect: the tap detaches the groups, or fails in silence.
 		const r = rig("group-attach-no-text.md", 2);
 		r.select(r.all);
 		r.state.box = { x: 10, y: topOf(LINES) + 400, width: 40, height: 20 };
@@ -399,7 +341,6 @@ describe("group attach: the Attach button on two groups or more", () => {
 	});
 
 	it("the merged record is a v1 record: its keys and no other", async () => {
-		// Defect: the merge writes a key a 1.5.1 build does not read.
 		const r = rig("group-attach-keys.md", 2);
 		r.select(r.all);
 		expect(await tap(r)).toBe("attached");
@@ -410,7 +351,6 @@ describe("group attach: the Attach button on two groups or more", () => {
 	});
 
 	it("a second pane on the note shows the merge, and nothing moves there", async () => {
-		// Defect: the other pane draws the absorbed group's ink off by its old correction.
 		const r = rig("group-attach-two-panes.md", 2, { lag: { g2: 30 } });
 		const b = pane(r.path, {});
 		const there = b.shown();
@@ -424,8 +364,6 @@ describe("group attach: the Attach button on two groups or more", () => {
 
 describe("group attach: a merge lands whole or not at all", () => {
 	it("the text changed between the tap and the measure: every record, point and the history as before", async () => {
-		// Defect: the other groups are detached at the tap; the step that would hold them never comes, so they are lost
-		// with no undo.
 		const r = rig("group-attach-doc-moved.md", 2, { holdMeasure: true });
 		r.select(r.all);
 		const list = inlineInk.attachments(r.path).slice(), points = r.stored();
@@ -439,7 +377,6 @@ describe("group attach: a merge lands whole or not at all", () => {
 	});
 
 	it("the text's place cannot be read at the measure: every record, point and the history as before", async () => {
-		// Defect: as above, the read coming back empty.
 		const r = rig("group-attach-no-ref.md", 2, { holdMeasure: true });
 		r.select(r.all);
 		const list = inlineInk.attachments(r.path).slice(), points = r.stored();
@@ -455,7 +392,6 @@ describe("group attach: a merge lands whole or not at all", () => {
 
 describe("group attach: the chips, the palette and the button", () => {
 	it("two groups: Attach and Detach both on, loose ink in the lasso or not; the table and the follow's map agree", () => {
-		// Defect: two groups keep Attach off, or the two answers drift apart.
 		const { records } = rig("group-attach-chips.md", 2);
 		const map = attachmentMembership(records);
 		for (const ids of [["g1a", "g1b", "g2a", "g2b"], ["g1a", "g2a", "free"]]) {
@@ -465,7 +401,6 @@ describe("group attach: the chips, the palette and the button", () => {
 	});
 
 	it("the palette lists Attach for two groups, and its Detach still detaches each in one step", () => {
-		// Defect: the palette's Attach stays hidden, or its Detach left with the button's.
 		const r = rig("group-attach-palette.md", 2);
 		r.select(r.all);
 		const chips = selectionChips(r.overlay, inlineInk.attachments(r.path));
@@ -477,7 +412,6 @@ describe("group attach: the chips, the palette and the button", () => {
 	});
 
 	it("the button wears the loose fill for two groups or more, the attached fill for one whole group", () => {
-		// Defect: two groups show the attached fill, so the button reads as Detach.
 		const { records } = rig("group-attach-fill.md", 2);
 		const map = attachmentMembership(records);
 		expect(decoration.attachButtonAttached(chipState(map, ["g1a", "g1b"])), "one whole group").toBe(true);
@@ -487,7 +421,6 @@ describe("group attach: the chips, the palette and the button", () => {
 	});
 });
 
-/** A chrome overlay for the mark: its follow answers from the list, its view keeps what it is sent. */
 function markRig(list: readonly AttachmentData[], held: readonly string[] = []) {
 	const sent: TransactionSpec[] = [];
 	const follow = { setList: () => {}, memberMap: attachmentMembership(list), followsText: (id: string) => !held.includes(id), groupOffset: () => ({ dx: 0, dy: 0 }), generation: 0 };
@@ -504,7 +437,6 @@ function markRig(list: readonly AttachmentData[], held: readonly string[] = []) 
 		damage: { addRect: () => {} },
 	};
 	let state = EditorState.create({ doc: DOC, extensions: [attachTargetField] });
-	/** A redraw with these strokes selected; what it dispatched lands on the editor state. */
 	const redraw = async (ids: readonly string[], now: readonly AttachmentData[] = list) => {
 		follow.memberMap = attachmentMembership(now);
 		selection.strokeIds = [...ids];
@@ -530,14 +462,12 @@ describe("group attach: every selected group's text is marked", () => {
 	const span = (r: AttachmentRecord): [number, number] => [r.target.from, r.target.to];
 
 	it("two groups, the lower selected first: two marks at their texts, in order", async () => {
-		// Defect: only the first group is marked, or the marks are handed over unsorted and the field throws.
 		const m = markRig([g1, g2]);
 		await m.redraw(["g2a", "g2b", "g1a", "g1b"]);
 		expect(m.marks()).toEqual([span(g1), span(g2)]);
 	});
 
 	it("a group whose text sits inside another's: both marked", async () => {
-		// Defect: a mark nested in another throws, or the inner one is dropped.
 		const l = doc.line(3), inner: AttachmentRecord = { ...g3, id: "inner", target: targetAt(DOC, l.from + 7, l.to, "range") };
 		const m = markRig([inner, g1]);
 		await m.redraw(["g3a", "g3b", "g1a", "g1b"]);
@@ -545,7 +475,6 @@ describe("group attach: every selected group's text is marked", () => {
 	});
 
 	it("two groups on one text: one mark", async () => {
-		// Defect: the shared text is marked twice.
 		const twin: AttachmentRecord = { ...g2, target: g1.target };
 		const m = markRig([g1, twin]);
 		await m.redraw(["g1a", "g2a"]);
@@ -553,7 +482,6 @@ describe("group attach: every selected group's text is marked", () => {
 	});
 
 	it("a group needing reattachment shows none; nothing selected, none", async () => {
-		// Defect: a held group's old text is marked, or the marks stay after the selection goes.
 		const m = markRig([g1, g2], ["g2"]);
 		await m.redraw(["g1a", "g2a"]);
 		expect(m.marks()).toEqual([span(g1)]);
@@ -562,7 +490,6 @@ describe("group attach: every selected group's text is marked", () => {
 	});
 
 	it("after the merge, one mark; the marks map through an edit before them", async () => {
-		// Defect: the old groups' marks stay after the merge, or an edit leaves a mark on the wrong words.
 		const m = markRig([g1, g2]);
 		await m.redraw(["g1a", "g2a"]);
 		expect(m.marks()).toHaveLength(2);
@@ -575,7 +502,6 @@ describe("group attach: every selected group's text is marked", () => {
 	});
 
 	it("a redraw whose texts did not change dispatches nothing", async () => {
-		// Defect: every redraw dispatches the marks again (an editor update per frame).
 		const m = markRig([g1, g2]);
 		expect(await m.redraw(["g1a", "g2a"]), "the first redraw sets them").toBe(1);
 		expect(await m.redraw(["g1a", "g2a"]), "the same texts: nothing").toBe(0);
@@ -584,7 +510,6 @@ describe("group attach: every selected group's text is marked", () => {
 	});
 
 	it("the effect still takes one range or none", () => {
-		// Defect: the one-group callers break when the effect takes a list.
 		let s = EditorState.create({ doc: DOC, extensions: [attachTargetField] });
 		s = s.update({ effects: setAttachTarget.of({ from: 5, to: 9 }) }).state;
 		const got: [number, number][] = [];
@@ -593,11 +518,9 @@ describe("group attach: every selected group's text is marked", () => {
 	});
 
 	it("the effect takes a list in any order, one span inside another: each marked once, in text order", () => {
-		// Defect: the field builds its set unsorted and throws on a span that starts before the last one, so no mark shows.
 		const l = doc.line(3), at = (r: AttachmentRecord) => ({ from: r.target.from, to: r.target.to });
 		let s = EditorState.create({ doc: DOC, extensions: [attachTargetField] });
 		s = s.update({ effects: setAttachTarget.of([at(g2), at(g1), { from: l.from + 7, to: l.to }]) }).state;
-		// Read in text order: a span inside another sits in the set's next layer, which between() walks after the first.
 		const got: [number, number][] = [];
 		for (const c = s.field(attachTargetField).iter(); c.value; c.next()) got.push([c.from, c.to]);
 		expect(got).toEqual([span(g1), [l.from + 7, l.to], span(g2)]);
@@ -606,8 +529,6 @@ describe("group attach: every selected group's text is marked", () => {
 
 describe("attach: a group needing reattachment plus loose ink", () => {
 	it("one held group plus loose ink: the tap attaches; no shown point moves at the tap, the undo or the redo", async () => {
-		// Defect: the settle stores the held group less its last read, then the Attach places it with no correction, so
-		// the group and the loose stroke show 6 left and 12 up at the tap, and the save writes them there.
 		const r = rig("attach-held-plus-loose.md", 3, { held: ["g2"] });
 		expect(r.anchors.follow.followsText("g2"), "premise: g2 needs reattachment").toBe(false);
 		r.select(["g2a", "g2b", "free"]);
@@ -627,9 +548,6 @@ describe("attach: a group needing reattachment plus loose ink", () => {
 describe("attach: a group needing reattachment, its pin dropped on a line", () => {
 	for (const [where, line] of [["its own line", 7], ["another line", 5]] as const) {
 		it(`the held group's pin dropped on ${where}: it attaches there; no shown point moves at the drop, the undo or the redo`, async () => {
-			// The pin drop is the other road into attachAt: it attaches one group alone, which the Attach tap cannot (one group
-			// under the lasso makes the button a Detach). Defect: the drop settles the held group less its last read and places
-			// it with no correction, so its ink shows away from where it was at the drop, and the save writes it there.
 			const r = rig(`attach-held-pin-line-${line}.md`, 3, { held: ["g2"] });
 			expect(r.anchors.follow.followsText("g2"), "premise: g2 needs reattachment").toBe(false);
 			const before = r.shown(), list = byId(inlineInk.attachments(r.path));

@@ -1,10 +1,3 @@
-/**
- * A note opened in two panes whose attached group lost its words, so it opens on hold in both. An Attach in one pane
- * ends the hold in the other as well: that pane's ink follows its text and shows no "Needs reattachment" tag. The undo
- * of the Attach puts the hold back in both. A synced copy adopted once the words are back is the fresh truth: the group
- * follows its words, whatever an earlier Attach and its undo left behind. Two bare overlays on one note, each with its
- * own fake view and editor history over the real ink load, Attach and undo; no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -29,7 +22,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** One pane over the note: its own editor state and history (the real inkHistorySupport), its own anchors, the store shared. */
 function pane(path: string, focused: () => boolean) {
 	let state = EditorState.create({ doc: DOC, extensions: [history(), inkHistorySupport()] });
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
@@ -40,7 +32,6 @@ function pane(path: string, focused: () => boolean) {
 		const startState = state;
 		state = tr.state;
 		for (const e of tr.effects) if (e.is(inkEffect) && !tr.annotation(inkApplied)) overlay.applyInkOp(e.value);
-		// A text change reaches the follow as the editor's update does (updateLineAnchors): moved by the change, then read.
 		if (tr.docChanged) {
 			overlay.followDocChanged(path, { changes: tr.changes, startState, state } as unknown as ViewUpdate);
 			overlay.requestFollowMeasure();
@@ -59,7 +50,6 @@ function pane(path: string, focused: () => boolean) {
 			const top = (state.doc.lineAt(pos).number - 1) * LH;
 			return { left: 0, right: 0, top, bottom: top + LH };
 		},
-		// The measure runs its read and write at once.
 		requestMeasure: (req: { read: () => unknown; write: (m: unknown) => void }) => req.write(req.read()),
 		get hasFocus() { return focused(); },
 		focus() {},
@@ -67,14 +57,12 @@ function pane(path: string, focused: () => boolean) {
 	};
 	Object.assign(overlay, {
 		view, fontZoom: 1, lineAnchorState: anchors, selection: new SelectionModel(),
-		// A resting pane: no pinch held, zoom 1, no pan. The follow read refuses a held pinch, so these must be set.
 		pinchRefScale: null, pinchPreview: false, pinchScaleNow: 1, cssScale: 1, scale: 1, inkInputPanX: () => 0, inkInputPanY: () => 0,
 		container: { getBoundingClientRect: () => ({ left: 0, top: 0, right: 600, bottom: 600, width: 600, height: 600 }) },
 		camera: { snapshot: { x: 0, y: 0, zoom: 1 }, screenToWorld: (x: number, y: number) => ({ x, y }) },
 		filePath: () => path, lineAnchorsMoved() {}, followMoved() {}, scheduleRepaint() {}, repaintPath() {}, redrawSelectionUI() {},
 		adoptStoredFontRef() {}, lineAnchorPassTimer: 0, lineDrawnAt: 0,
 	});
-	// The ink load's quiet-pass timer is never let fire here.
 	Object.assign(overlay.winRef, { setTimeout: () => 1, clearTimeout() {} });
 	anchors.tracks(path, inlineInk.strokes(path));
 	const store = () => inlineInk.strokes(path).find((s) => s.id === "s1")!;
@@ -83,15 +71,12 @@ function pane(path: string, focused: () => boolean) {
 		get doc() { return state.doc; },
 		dispatch,
 		run: (c: StateCommand) => c({ state, dispatch }),
-		/** This pane's redraw: its groups through attachedGroups, as its paint takes the list. */
 		redraw: () => overlay.attachedGroups(path),
-		/** Where this pane shows the stroke's first point, after a redraw. */
 		shown: () => {
 			overlay.attachedGroups(path);
 			const p = anchors.shownOf(store()).points[0]!;
 			return { x: p.x, y: p.y };
 		},
-		/** A paragraph's target, and its words' place read as Attach reads it. */
 		para: (n: number) => {
 			const line = state.doc.line(n);
 			return { target: targetAt(state.doc.toString(), line.from, line.to, "paragraph"), ref: overlay.followRefAt(line.from)! };
@@ -100,10 +85,6 @@ function pane(path: string, focused: () => boolean) {
 	};
 }
 
-/**
- * The note saved with the group on words since cut from it: the stored record's target is nowhere in the text, so the ink
- * load holds it in each pane. Pane B has focus unless told otherwise.
- */
 function rig(path: string) {
 	const rec = inlineInk.record(path);
 	rec.pageId = `page-${path}`;
@@ -122,7 +103,6 @@ function rig(path: string) {
 	return { a, b, focus, stale, path };
 }
 
-/** One text change typed in `from`'s pane and carried to the other pane's editor, as two panes on one note are kept. */
 function typeIn(from: ReturnType<typeof pane>, to: ReturnType<typeof pane>, spec: { from: number; to?: number; insert: string }): void {
 	from.dispatch({ changes: spec });
 	to.dispatch({ changes: spec, annotations: Transaction.addToHistory.of(false) });
@@ -135,8 +115,6 @@ const close = (got: { x: number; y: number }, want: { x: number; y: number }, wh
 
 describe("a group on hold in two panes on one note", () => {
 	it("Attach in pane A, type a line above in pane B: B follows its text and shows no tag", () => {
-		// Defect: B learns of A's Attach only through a list with no status, which keeps B's hold, so B shows the tag and
-		// its ink stays put while the text moves.
 		const r = rig("attach-hold-two-panes-follow.md");
 		expect(r.a.follows(), "premise: on hold in A at load").toBe(false);
 		expect(r.b.follows(), "premise: on hold in B at load").toBe(false);
@@ -173,8 +151,6 @@ describe("a group on hold in two panes on one note", () => {
 	});
 
 	it("words typed back after the Attach and its undo: a synced copy adopted then follows its words", () => {
-		// Defect: the Attach's record of the hold it ended outlives the undo, and puts the hold back over the adoption's
-		// fresh finding that the words are in the text.
 		const r = rig("attach-hold-adopted-after-undo.md");
 		const p = r.a.para(3);
 		r.focus.on = "a";
@@ -184,7 +160,6 @@ describe("a group on hold in two panes on one note", () => {
 		const line = r.a.doc.line(2);
 		expect(line.text, "premise: the stored words are not in the text").toBe(GONE);
 		typeIn(r.a, r.b, { from: line.from, to: line.to, insert: WORDS });
-		// A synced copy of the note's ink, the same record in it, is adopted: its list is found again in the text.
 		const copy = JSON.parse(JSON.stringify(inlineInk.attachments(r.path))) as AttachmentData[];
 		expect(copy, "premise: the copy holds the same record").toEqual(inlineInk.attachments(r.path));
 		inlineInk.setAttachments(r.path, copy, false);

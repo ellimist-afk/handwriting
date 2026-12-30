@@ -1,8 +1,3 @@
-/**
- * An export to PDF of a note whose ink sits on its text rows: the same pages as the same note with no ink, each line on the same
- * page; every stroke on its row; a stroke across a page end prints part on each page; a kept room that fits a page is not cut;
- * a stroke on a picture next to a page end prints on the picture.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -58,7 +53,6 @@ function stroke(id, pts, anchor) {
 }
 const seg = (x0, y0, x1, y1) => Array.from({ length: 9 }, (_, j) => [x0 + (x1 - x0) * j / 8, y0 + (y1 - y0) * j / 8]);
 const SVGNS = "http://www.w3.org/2000/svg";
-/** A solid green picture, as a data URL. */
 function greenUrl() {
 	const c = document.createElement("canvas");
 	c.width = 4; c.height = 4;
@@ -70,7 +64,6 @@ function greenUrl() {
 let cur = null;
 function printRead() {
 	const root = cur.root;
-	// How far the paged layout moved each block down from its top at the screen call, px.
 	const moves = cur.tops0 ? cur.els.map((el, i) => r2(el.offsetTop - cur.els[0].offsetTop - cur.tops0[i])) : [];
 	return { strips: root.querySelectorAll("svg.handwriting-embed-ink-strip").length, rooms: root.querySelectorAll(".handwriting-embed-ink-room").length,
 		held: [...root.children].filter(c => c.style && c.style.breakInside === "avoid").length, moves,
@@ -89,13 +82,11 @@ window.tbDesk = async (o) => {
 	let live = [];
 	const provide = () => live;
 	initEmbedInkRefresh(() => live);
-	// The app's print(): the container, the file name, then each top-level element in a div of its own.
 	const div = document.body.appendChild(document.createElement("div"));
 	div.className = "print";
 	const root = div.appendChild(document.createElement("div"));
 	root.className = "markdown-preview-view markdown-rendered show-properties";
 	root.appendChild(document.createElement("h1")).textContent = o.title;
-	// The frontmatter renders as a pre.frontmatter; the app's post-processor hides it and marks its div mod-frontmatter mod-ui.
 	let fm = null;
 	if (o.fmLines > 0) {
 		fm = root.appendChild(document.createElement("div"));
@@ -105,11 +96,7 @@ window.tbDesk = async (o) => {
 		pre.appendChild(document.createElement("code")).textContent = o.source.slice(1, o.fmLines - 1).join("\\n");
 		pre.style.display = "none";
 	}
-	// A host icon as setIcon draws it (svg.svg-icon) into an inline span, 12 px, inside its line's box; hidden at print by a rule as a
-	// theme's (app.css has none for a paragraph's icon): its row is read at the screen call and not at the print-media call.
 	if (o.iconAt >= 0) document.head.appendChild(document.createElement("style")).textContent = "@media print { .print .svg-icon { display: none; } }";
-	// Source lines o.pics are pictures (o.picH[q] px tall), as the app draws an image embed inside a paragraph: an img, or (o.picKind)
-	// an inline svg or a canvas.
 	const imgs = [];
 	const blocks = o.blocks.map(b => {
 		const el = root.appendChild(document.createElement("div"));
@@ -136,7 +123,6 @@ window.tbDesk = async (o) => {
 				const fill = img.appendChild(document.createElementNS(SVGNS, "rect"));
 				fill.setAttribute("width", "100%"); fill.setAttribute("height", "100%"); fill.setAttribute("fill", "rgb(0,192,0)");
 			} else if (o.picKind === "iframe") {
-				// A web embed as the app draws one, an iframe; app.css hides every iframe at print.
 				img = span.appendChild(document.createElement("iframe"));
 				img.setAttribute("width", "300"); img.setAttribute("height", String(o.picH[q]));
 				img.style.border = "0"; img.style.verticalAlign = "bottom";
@@ -153,7 +139,6 @@ window.tbDesk = async (o) => {
 			}
 			if (o.picFloat) img.style.float = o.picFloat;
 			imgs[q] = img;
-			// An inline picture sits before its line's text.
 			if (o.picInline) p.append(t);
 		});
 		return { el, p, start: b.start, end: b.end };
@@ -162,8 +147,6 @@ window.tbDesk = async (o) => {
 	await frame();
 	const p0 = blocks[0].p.getBoundingClientRect().top;
 	const lh = parseFloat(getComputedStyle(blocks[0].p).lineHeight);
-	// The top of source line i's row, px from the first block's top: a text row's from its text, the picture's from the picture,
-	// a blank row the row under the one above.
 	const rowTop = (i) => {
 		const q = o.picInline ? -1 : o.pics.indexOf(i);
 		if (q >= 0) return imgs[q].getBoundingClientRect().top - p0;
@@ -177,12 +160,9 @@ window.tbDesk = async (o) => {
 	};
 	const anchorOf = (i) => ({ line: i + 1, top: r2(rowTop(i)), key: lineKey(o.source[i]), width: o.column, fontPx: o.fontPx,
 		above: aboveOf(newAboveRun(), i + 1, j => lineKey(o.source[j - 1])) });
-	// Each stroke 36 px long, 56 px right of the one before: level on its row's middle (the picture's), or from its row's middle
-	// to the next row's.
 	const strokes = o.marks.map((m, k) => {
 		const q = o.picInline ? -1 : o.pics.indexOf(m.at), x0 = 10 + 56 * k, a = anchorOf(m.at), y0 = r2(a.top + (q >= 0 ? o.picH[q] / 2 : lh / 2));
 		const y1 = m.reach ? r2(rowTop(m.at + m.reach) + lh / 2) : y0;
-		// "stale": an anchor whose line text is not its line's, so a guard fails; "none": no anchor.
 		if (m.anchor === "stale") a.key = lineKey("not " + o.source[m.at]);
 		const s = stroke("s" + k, seg(x0, y0, x0 + 36, y1), a);
 		if (m.anchor === "none") delete s.lineAnchor;
@@ -194,7 +174,6 @@ window.tbDesk = async (o) => {
 	own.forEach(([el, s, e]) => attachEmbedInkOnceReady(el, root, o.path, provide, undefined, false, {
 		section: () => ({ text, lineStart: s, lineEnd: e }), cached: () => null }));
 	await frame(); await frame();
-	// Before the print: whether the note's first block is Line 1's, and that block's top margin, px.
 	const firstBlock = [...root.children].find(c => c === fm || blocks.some(b => b.el === c));
 	const opening = { first: firstBlock === blocks[0].el, marginTop: parseFloat(getComputedStyle(blocks[0].el).marginTop) };
 	cur = { root, print: null };
@@ -202,11 +181,9 @@ window.tbDesk = async (o) => {
 	await frame(); await frame();
 	cur.els = blocks.map(b => b.el);
 	cur.tops0 = cur.els.map(el => el.offsetTop - cur.els[0].offsetTop);
-	// At the screen call: each stroke's drawn box, px from the first block's top.
 	const top0 = blocks[0].el.getBoundingClientRect().top;
 	const drawn = [...root.querySelectorAll(":scope > svg.handwriting-embed-ink path")].map(p => { const r = p.getBoundingClientRect(); return { top: r2(r.top - top0), bottom: r2(r.bottom - top0) }; });
 	const pics = imgs.map(img => r2(img.getBoundingClientRect().top - top0));
-	// Made after the plugin's print listener: it reads inside the PDF print, after the plugin's print-media call.
 	matchMedia("print").addEventListener("change", e => { if (e.matches && cur && !cur.print) cur.print = printRead(); });
 	return { strokes: strokes.length, lh, drawn, pics, opening, screen: printRead() };
 };
@@ -234,7 +211,6 @@ function hue(r, g, b) {
 }
 const near = (h, at) => { if (h < 0) return false; let d = Math.abs(h - at); if (d > 180) d = 360 - d; return d <= 28; };
 const r2 = v => Math.round(v * 100) / 100;
-/** The 8-connected blobs of mask of at least min pixels, px from the page's top left. */
 function blobs(mask, cw, ch, R, p, min) {
 	const n = cw * ch, seen = new Uint8Array(n), stack = new Int32Array(n), out = [];
 	for (let i = 0; i < n; i++) {
@@ -264,7 +240,6 @@ window.readInk = async (url) => {
 	for (let p = 1; p <= doc.numPages; p++) {
 		const page = await doc.getPage(p);
 		const view = page.view;
-		// Each "Line n": its page, its baseline and its left, px from the page's top left.
 		const items = (await page.getTextContent()).items;
 		out.texts.push(items.filter(t => (t.str ?? "").trim() !== "").length);
 		for (const t of items) {
@@ -282,7 +257,6 @@ window.readInk = async (url) => {
 		g.fillStyle = "#ffffff"; g.fillRect(0, 0, cw, ch);
 		await page.render({ canvasContext: g, viewport: vp }).promise;
 		const d = g.getImageData(0, 0, cw, ch).data;
-		// Ink: magenta; a picture: green.
 		const n = cw * ch, ink = new Uint8Array(n), pic = new Uint8Array(n);
 		for (let i = 0; i < n; i++) {
 			const h = hue(d[4 * i], d[4 * i + 1], d[4 * i + 2]);
@@ -298,12 +272,9 @@ window.readInk = async (url) => {
 window.ready = true;
 `;
 
-// The app's dialog: Letter, portrait, margin code "2" (margins 0 in printToPdfDesktop's options), scale 1.
 const SETTINGS = { includeName: true, pageSize: "Letter", landscape: false, margin: "2", downscalePercent: 100 };
 const pdfOptions = { format: "Letter", landscape: false, margin: { top: "0", right: "0", bottom: "0", left: "0" }, printBackground: true, scale: 1 };
-/** Letter at 96 px an inch, margins 0, scale 1: one page's height in the PDF read's px. */
 const PAGE_PX = 1056;
-/** Half a point in the PDF read's px. */
 const HALF_PT = 0.5 / 0.75;
 
 interface Ink { page: number; x0: number; y0: number; x1: number; y1: number; cx: number; cy: number; count: number }
@@ -312,19 +283,7 @@ interface PdfRead { pages: number; lines: Record<number, Row>; twice: number[]; 
 type W = Window & { tbDesk(o: unknown): Promise<any>; tbEnd(): Promise<any>; readInk(u: string): Promise<PdfRead> };
 
 const FM = ["---", "handwriting-page-id: 6a670000-0000-4000-8000-0000000a0002", "---"];
-/**
- * A stroke: level on "Line n" (`reach`: from that row's middle to the middle of the row `reach` rows down), level on blank row
- * `room` of the kept run, level on blank row `open` of the run the note opens with, or level across picture `pic`'s middle.
- * `anchor` on a line mark: "stale", an anchor that fails a guard; "none", no anchor.
- */
 type Mark = { line: number; reach?: number; anchor?: "stale" | "none" } | { room: number } | { open: number } | { pic: number };
-/**
- * As the Rogue notes: "Line 1".."Line lead" as one paragraph, an empty line (`room` empty lines), then "Line lead+1".."Line lead+rows".
- * `open`: that many empty lines before "Line 1". `tail`: an empty line and a third paragraph of that many lines after the second.
- * `fm: false`: no frontmatter. `pic`: pictures `h[0]`, `h[1]`.. px tall, each a line of the second paragraph, after its first `at` lines.
- * `pic.float`: each picture floated that way. `pic.inline`: each picture 12 px wide, first on the second paragraph's lines from its `at`-th.
- * `pic.kind`: each picture an inline svg, a canvas or a web embed (an iframe), 300 px wide, in place of an img. `icon`: a host icon first on "Line icon".
- */
 interface Arm { name: string; rows: number; lead?: number; room?: number; open?: number; tail?: number; fm?: boolean; pic?: { at: number; h: number[]; float?: string; inline?: boolean; kind?: "svg" | "canvas" | "iframe" }; icon?: number; marks: Mark[] }
 
 function note(a: Arm) {
@@ -354,7 +313,6 @@ let seq = 0;
 const errors: string[] = [];
 let appCss = "", stylesCss = "", pageJs = "";
 
-/** A page at the paper's size with app.css, the plugin's styles and the page script; its errors kept under `name`. */
 async function openPage(name: string): Promise<Page> {
 	const p = await browser.newPage({ viewport: { width: 816, height: 1056 } });
 	p.on("pageerror", e => errors.push(`${name}: ${e.message}`));
@@ -406,7 +364,6 @@ async function readPdf(name: string, pdf: Bytes): Promise<PdfRead> {
 interface Run { arm: Arm; mounted: { strokes: number; lh: number; drawn: Array<{ top: number; bottom: number }>; pics: number[]; opening: { first: boolean; marginTop: number }; screen: { icons: number } }; print: { strips: number; rooms: number; held: number; moves: number[]; icons: number } | null; r: PdfRead }
 const runs = new Map<string, Run>();
 
-/** One export on a fresh page, as the app makes it: the screen call, then the PDF print with the print-media call inside it. Once per arm. */
 async function run(a: Arm): Promise<Run> {
 	const had = runs.get(a.name);
 	if (had) return had;
@@ -425,47 +382,36 @@ async function run(a: Arm): Promise<Run> {
 	}
 }
 
-/** The last "Line n" on each page. */
 function lastOnPage(r: PdfRead): number[] {
 	const out: number[] = [];
 	for (const [n, row] of Object.entries(r.lines)) out[row.page - 1] = Math.max(out[row.page - 1] ?? 0, Number(n));
 	return out;
 }
-/** Each line's page, "Line n" -> page. */
 const pageOf = (r: PdfRead) => Object.fromEntries(Object.entries(r.lines).map(([n, row]) => [n, row.page]));
 
 const T0: Arm = { name: "t0", rows: 40, marks: [] };
 const T1: Arm = { name: "t1", rows: 40, marks: [{ line: 5 }, { line: 32 }, { line: 50 }, { line: 70 }] };
 const P0: Arm = { name: "p0", rows: 80, marks: [] };
 const P1: Arm = { name: "p1", rows: 80, marks: [{ line: 5 }, { line: 32 }, { line: 70 }, { line: 110 }] };
-// A paragraph over three pages: two page ends inside it.
 const Q0: Arm = { name: "q0", rows: 140, marks: [] };
 const Q1: Arm = { name: "q1", rows: 140, marks: [{ line: 5 }, { line: 32 }, { line: 100 }, { line: 160 }] };
 
-/** t0's last line on page 1: the row the page cuts under. */
 async function cutRow(): Promise<number> {
 	const t0 = await run(T0);
 	return lastOnPage(t0.r)[0]!;
 }
-/**
- * On `rows`, cut under Line k: a stroke from Line k's middle to the next row's and one to the middle 3 rows down, each with its
- * twin on rows no page end meets (33 to 34, 36 to 39), and a second twin of the short one (40 to 41) for the reader's noise.
- */
 function cutArm(name: string, rows: number, k: number): Arm {
 	return { name, rows, marks: [{ line: 5 }, { line: 33, reach: 1 }, { line: k, reach: 1 }, { line: 40, reach: 1 }, { line: 36, reach: 3 }, { line: k, reach: 3 }] };
 }
-/** The lead runs to 4 lines above t0's cut row, then a kept run of 10 empty lines, ink on its 2nd and 9th, then a short paragraph. */
 async function roomArm(): Promise<Arm> {
 	const k = await cutRow();
 	return { name: "r1", lead: k - 4, room: 10, rows: 10, marks: [{ line: 5 }, { room: 1 }, { room: 8 }] };
 }
 
-/** The blobs of stroke k: the ink whose span sits inside the stroke's 36 px, `dx` the page's offset of the ink's x. */
 function blobsOf(r: PdfRead, k: number, dx: number): Ink[] {
 	const x0 = 10 + 56 * k + dx;
 	return r.inks.filter((b) => b.x0 >= x0 - 8 && b.x1 <= x0 + 36 + 8);
 }
-/** The ink's x offset on the page, read from the first stroke (level on Line 5): its blob's middle less the stroke's. */
 function dxOf(r: PdfRead): number {
 	const row = r.lines[5]!;
 	const near = r.inks.filter((b) => b.page === row.page && Math.abs(b.cy - row.base) < 20).sort((p, q) => p.cx - q.cx);
@@ -507,11 +453,6 @@ itA("every level stroke prints once, on its line's page, within half a point of 
 	}
 }, T);
 
-/**
- * Arm `u`, cut under Line k: each stroke across the cut prints one part on Line k's page and one on the next, the parts adding up
- * to its twin's ink within the reader's noise (twice the two short twins' difference, at least 2 %), the top part's top as far
- * from Line k's baseline as the twin's from its first row's, the foot part's foot as far from its last row's.
- */
 function holdsCut(u: Run, k: number, none: Run): void {
 	const dx = dxOf(u.r);
 	const [twin, cut, twin2, longTwin, longCut] = [1, 2, 3, 4, 5].map((s) => blobsOf(u.r, s, dx));
@@ -537,7 +478,6 @@ itA("a stroke across the cut row prints part on each page, the parts on their ro
 	const u = await run(cutArm("c1", 40, k));
 	premises(u, "c1");
 	holdsCut(u, k, t0);
-	// The second page end inside a paragraph over three pages: the rows below it moved by both page ends' room.
 	const q0 = await run(Q0), k2 = lastOnPage(q0.r)[1]!;
 	const v = await run(cutArm("c2", 140, k2));
 	premises(v, "c2");
@@ -563,13 +503,7 @@ itA("a kept room that does not fit the rest of a page but fits a page prints who
 }, T);
 
 const rr = (v: number) => Math.round(v * 100) / 100;
-/**
- * T1's paragraphs and a short third one. From the cut paragraph's last line (Line 70, page 2), one stroke to the middle of the
- * empty row under it and one to the third paragraph's first row; each has a twin drawn the same way from Line 30 (page 1, the
- * paragraph above).
- */
 const F1: Arm = { name: "f1", rows: 40, tail: 3, marks: [{ line: 5 }, { line: 30, reach: 1 }, { line: 70, reach: 1 }, { line: 30, reach: 2 }, { line: 70, reach: 2 }] };
-/** T1 opening with a kept run of 4 empty lines, ink on its 2nd; `f2n` the same note with no frontmatter, so Line 1's block is the first. */
 const F2: Arm = { name: "f2", rows: 40, open: 4, marks: [{ line: 5 }, { open: 2 }, { line: 32 }, { line: 50 }, { line: 70 }] };
 const F2N: Arm = { ...F2, name: "f2n", fm: false };
 
@@ -618,12 +552,7 @@ itA("a note that opens with a kept room prints its cut paragraph's ink on its ro
 	}
 }, T);
 
-/** The pictures read in the PDF, in reading order. */
 const picsOf = (r: PdfRead) => [...r.pics].sort((p, q) => p.page - q.page || p.y0 - q.y0);
-/**
- * A note with pictures: every stroke once, on its page; a text stroke on its row as the Line 5 stroke; a stroke on a picture as
- * far under that picture's top as on screen, within half a point.
- */
 function holdsOnPicture(u: Run, n: string): void {
 	const r = u.r, m = u.mounted, dx = dxOf(r), pics = picsOf(r), want = u.arm.pic!.h.length;
 	expect({ dx: Number.isFinite(dx), pics: pics.length, screen: m.pics.length }, `premise ${n}: the Line 5 stroke is read, each picture prints once: ${JSON.stringify(r.pics)}`)
@@ -644,7 +573,6 @@ function holdsOnPicture(u: Run, n: string): void {
 		.toEqual({ got: u.arm.marks.map((_, k) => ({ k, blobs: 1, page: true, on: true })), inks: u.arm.marks.length });
 }
 
-/** Under a 40-line paragraph, Line 41, Line 42 and a 300 px picture as one paragraph: the picture does not fit on page 1. */
 const PL1: Arm = { name: "pl1", lead: 40, rows: 2, tail: 3, pic: { at: 2, h: [300] }, marks: [{ line: 5 }, { pic: 0 }, { line: 42 }] };
 
 itA("a picture last in its paragraph, the page end above it: the stroke on the picture prints on the picture", async () => {
@@ -656,9 +584,7 @@ itA("a picture last in its paragraph, the page end above it: the stroke on the p
 	holdsOnPicture(u, "pl1");
 }, T);
 
-/** Two pictures first in a paragraph, the page end right under them. */
 itA("pictures first in their paragraph, the page end under them: each stroke on a picture prints on its picture", async () => {
-	// Where the second picture's top prints with no ink; in the inked note it ends 15 px over page 1's foot, Line 31 on page 2.
 	const cal = await run({ name: "pf0", lead: 30, rows: 3, tail: 3, pic: { at: 0, h: [40, 100] }, marks: [] });
 	const cp = picsOf(cal.r), top = cp[1]?.y0;
 	expect({ pages: cp.map((p) => p.page), room: top !== undefined && PAGE_PX - top - 15 >= 100 }, `premise pf0: both calibration pictures print on page 1, room under them: ${JSON.stringify(cp)}`)
@@ -671,7 +597,6 @@ itA("pictures first in their paragraph, the page end under them: each stroke on 
 	holdsOnPicture(u, "pf1");
 }, T);
 
-/** F2N's opening room; on Line 50, in the cut paragraph, a stroke whose anchor fails a guard and its twin with no anchor. */
 const F2S: Arm = { ...F2N, name: "f2s", marks: [{ line: 5 }, { open: 2 }, { line: 50, anchor: "stale" }, { line: 50, anchor: "none" }] };
 
 itA("a note that opens with a kept room: a stroke whose anchor fails a guard prints where its twin with no anchor does", async () => {
@@ -686,7 +611,6 @@ itA("a note that opens with a kept room: a stroke whose anchor fails a guard pri
 		.toEqual({ blobs: [1, 1], page: true, dy: true });
 }, T);
 
-/** A 200 px picture floated right after Line 45 of T0's second paragraph, its foot under page 1's end. */
 const FLOAT = { at: 15, h: [200], float: "right" };
 
 itA("a picture floated beside a paragraph a page end cuts: a stroke across the cut prints part on each page, on its rows", async () => {
@@ -705,7 +629,6 @@ itA("a small picture first on the first line a page end moves: a stroke across t
 	premises(u, "c1p");
 	expect({ k: u.r.lines[k]!.page, next: u.r.lines[k + 1]!.page, pics: picsOf(u.r).map((p) => p.page) }, `premise c1p: the page cuts under Line ${k}, the picture on page 2: ${JSON.stringify(u.r.pics)}`)
 		.toEqual({ k: 1, next: 2, pics: [2] });
-	// Each cut stroke's top part's foot from Line k's baseline, its foot part's top from Line k+1's.
 	const ends = (v: Run, s: number) => {
 		const b = blobsOf(v.r, s, dxOf(v.r));
 		return b.length === 2 ? { foot: rr(b[0]!.y1 - v.r.lines[k]!.base), top: rr(b[1]!.y0 - v.r.lines[k + 1]!.base) } : null;
@@ -718,7 +641,6 @@ itA("a small picture first on the first line a page end moves: a stroke across t
 	holdsCut(u, k, t0);
 }, T);
 
-/** PL1 with its picture drawn as `kind`: the page end above the picture, the stroke on it prints on it. */
 async function lastPicture(kind: "svg" | "canvas", n: string): Promise<void> {
 	const u = await run({ ...PL1, name: n, pic: { ...PL1.pic!, kind } });
 	premises(u, n);
@@ -750,11 +672,6 @@ itA("a host icon in a paragraph a page end cuts, shown on screen and hidden at p
 	holdsCut(u, k, t0);
 }, T);
 
-/**
- * A paragraph a page end cuts (Lines 1 to 8 past t0's cut row), a kept run of 6 empty lines under it with ink on its 3rd, then a
- * short paragraph. Strokes: Line 5; a twin from Line 30 to the row under it (page 1, no page end near); from the cut paragraph's
- * last line to the run's first row; level on that last line; level on the run's 3rd row; level on the short paragraph's first line.
- */
 itA("a kept room under a paragraph a page end cuts: the paragraph's last-line ink prints once, on its rows", async () => {
 	const k = await cutRow(), lead = k + 8;
 	const a: Arm = { name: "f3", lead, room: 6, rows: 3, marks: [{ line: 5 }, { line: 30, reach: 1 }, { line: lead, reach: 1 }, { line: lead }, { room: 3 }, { line: lead + 1 }] };
@@ -766,7 +683,6 @@ itA("a kept room under a paragraph a page end cuts: the paragraph's last-line in
 	const gap = rr(r.lines[lead + 1]!.base - r.lines[lead]!.base);
 	expect({ rooms: u.print?.rooms, next: r.lines[lead + 1]!.page, gap: gap > 3 * lh }, `premise f3: the kept run's room is held at the print call, under Line ${lead} on page 2: Line ${lead + 1} ${gap} px under it, row ${lh}`)
 		.toEqual({ rooms: 1, next: 2, gap: true });
-	// How far the page end moved the paragraph's rows below it: Line lead's baseline on page 2 against Line 1's, less the rows between.
 	const by = rr(PAGE_PX + r.lines[lead]!.base - r.lines[1]!.base - (lead - 1) * lh);
 	expect({ by: by >= 2, block: (u.print?.moves[1] ?? 0) >= 2 }, `premise f3: the page end moved Line ${lead} and the block under the room down at least 2 px: by ${by}, ${JSON.stringify(u.print)}`)
 		.toEqual({ by: true, block: true });
@@ -796,12 +712,6 @@ itA("a kept room under a paragraph a page end cuts: the paragraph's last-line in
 		.toEqual({ got: [{ s: 0, blobs: 1, page: 1, on: true }, { s: 1, blobs: 1, page: 1, on: true }, ...[2, 3, 4, 5].map((s) => ({ s, blobs: 1, page: 2, on: true }))], inks: a.marks.length });
 }, T);
 
-/**
- * T1's paragraphs, the page cutting the second under Line k (t0's). Strokes level on Line 5, on
- * Line k-3 and Line k+3 (anchored), on Line k+3 with an anchor that fails a guard, and on Line k+5 with no anchor. Arm "iframe":
- * a 120 px web embed (an iframe, which app.css hides at print) as the second paragraph's last row, after Line 70, so no row above
- * it moves when it hides. Control: the same note with no iframe.
- */
 for (const arm of ["control", "iframe"] as const) itA(`a paragraph a page end cuts, ${arm === "iframe" ? "a web embed its last row" : "no web embed"}: every stroke prints once, on its row`, async () => {
 	const t0 = await run(T0), k = await cutRow();
 	const marks: Mark[] = [{ line: 5 }, { line: k - 3 }, { line: k + 3 }, { line: k + 3, anchor: "stale" }, { line: k + 5, anchor: "none" }];
@@ -823,12 +733,6 @@ for (const arm of ["control", "iframe"] as const) itA(`a paragraph a page end cu
 		.toEqual({ got: lines.map((n, s) => ({ s, n, blobs: 1, page: r.lines[n]!.page, on: true })), inks: marks.length });
 }, T);
 
-/**
- * A 120 px web embed after the second paragraph's 5th line (Line 35), hidden at print, so the rows under it print higher in their
- * block than the screen call held them; the page cuts the paragraph under Line k (the same note's with no ink). Strokes level on
- * Line 5; on Line k-3 with an anchor that fails a guard and on Line k-2 with no anchor (under the embed, page 1); on Line k+3
- * anchored and with an anchor that fails a guard, and on Line k+5 with no anchor (page 2); across the embed's middle.
- */
 itA("a web embed inside a paragraph a page end cuts, hidden at print: every stroke under it prints once, on its row", async () => {
 	const pic = { at: 5, h: [120], kind: "iframe" as const };
 	const none = await run({ name: "wm0", rows: 40, pic, marks: [] });
@@ -845,10 +749,8 @@ itA("a web embed inside a paragraph a page end cuts, hidden at print: every stro
 		const b = blobsOf(r, s, dx), row = r.lines[n]!;
 		return { s, n, blobs: b.length, page: b[0]?.page, on: b.length === 1 && Math.abs(b[0]!.cy - row.base - c) <= HALF_PT ? true : b.map((x) => rr(x.cy - row.base - c)) };
 	});
-	// How far the hidden embed moved the rows under it up: the screen call's Line 5 to Line k-3, less the print's.
 	const mid = (s: number) => (d[s]!.top + d[s]!.bottom) / 2;
 	const up = rr(mid(1) - mid(0) - (r.lines[k - 3]!.base - r.lines[5]!.base));
-	// The stroke on the embed: once, as far under the Line 5 stroke as the screen call drew it.
 	const first = blobsOf(r, 0, dx)[0]!, on = blobsOf(r, 6, dx), drawn = rr(mid(6) - mid(0));
 	const embed = { blobs: on.length, page: on[0]?.page, on: on.length === 1 && Math.abs(on[0]!.cy - first.cy - drawn) <= HALF_PT ? true : { at: on.map((x) => rr(x.cy - first.cy)), drawn } };
 	console.log("TALL EMBED", a.name, JSON.stringify({ k, up, pages: r.pages, print: u.print, got, embed, drawn: d, inks: r.inks, rows: lines.map((n) => r.lines[n]) }));

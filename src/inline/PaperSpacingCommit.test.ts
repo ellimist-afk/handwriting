@@ -1,15 +1,3 @@
-/**
- * The paper through the real camera. The host's CSS zoom scales the paper with
- * the note, so a pinch's preview frames write no paper property and no commit
- * moves the pitch; the text size and the note origin are what re-plan pitch and
- * phase. The zoom reaches two things, at a commit: the thickness of rules and
- * dots, so they stay at least one device px, and the phase's device px grid,
- * which moves it at most half a device px. Drives the real `pinch` and `commitCameraScale` on the
- * prototype rig ZoomFloorLock.test.ts uses; only the DOM, frame clock and
- * layout sinks are stubbed, and the host's style records every write of the
- * three paper properties with the phase of the gesture it happened in. The
- * render suite reads the same on the real engine.
- */
 import { describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -17,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import { InkOverlayPlugin } from "./InkOverlay";
 import { MIN_PINCH_SCALE } from "./PinchScale";
 
-/** The phase PaperPlan plans for an origin at `d` device px per layout px, as the property string: on the device px grid, then to 1/64 px, mod 28. */
 const phaseAt = (origin: number, d: number): string => { const w = Math.round((Math.round(((origin % 28) + 28) % 28 * d) / d) * 64) / 64; return `${w >= 28 ? 0 : w}px`; };
 
 type Phase = "start" | "move" | "end";
@@ -47,7 +34,6 @@ function makeRig(external = 1, dpr = 1) {
 		cancelAnimationFrame: vi.fn((id: number): void => { frames.delete(id); }),
 		setTimeout: vi.fn((): number => 0),
 		clearTimeout: vi.fn(),
-		// The host's computed style is its inline style: no theme sets a paper value from a stylesheet here.
 		getComputedStyle: (): { getPropertyValue(name: string): string } => ({ getPropertyValue: (name: string): string => styles[name] ?? "" }),
 	};
 	const styles: Record<string, string> = {};
@@ -72,11 +58,6 @@ function makeRig(external = 1, dpr = 1) {
 	overlay.view = { dom: host, scrollDOM: scroller, contentDOM: { getBoundingClientRect: () => ({ left: 0, top: 0 }), children: [] as unknown[] }, posAtCoords: () => null, requestMeasure: vi.fn(), measure: vi.fn() };
 	overlay.container = { setCssStyles: vi.fn() };
 	overlay.frame = { locked: false };
-	// THIS RIG'S SUBJECT IS ZOOM MECHANICS, so its note is a CANVAS note. With the canvas off a
-	// two-finger gesture is not a zoom at all (`pinch` returns on its first line), and a fixture left in
-	// that mode would run none of the code these arms are about while still reporting a result - measured,
-	// the mode gate alone turned several of them green by doing nothing. `canvasMode` is a class field and
-	// `Object.create` runs no field initializers, so it is set here rather than assumed.
 	overlay.canvasMode = true;
 	overlay.cssScale = external; overlay.fontZoom = 1; overlay.scale = external;
 	overlay.pinchScaleNow = 1;
@@ -95,7 +76,6 @@ function makeRig(external = 1, dpr = 1) {
 	overlay.panAnchorHold = null;
 	overlay.scrollExpansion = null;
 	overlay.dpr = dpr;
-	// Object.create reaches methods, not class fields: production initialises these.
 	overlay.paperOriginLayout = null;
 	overlay.paperFontPx = 16;
 	overlay.paperWritten = new Map<string, string>();
@@ -121,7 +101,6 @@ function makeRig(external = 1, dpr = 1) {
 		entry[1](0);
 	};
 	const pinch = (phase: Phase, ratio: number): void => methods.pinch.call(overlay, phase, ratio, centroid);
-	/** One gesture through the listed scales, one painted frame per move, then lift. */
 	const moveThrough = (targets: number[]): number => {
 		const from = scale();
 		pinch("start", 1);
@@ -140,7 +119,6 @@ function makeRig(external = 1, dpr = 1) {
 		during = "after";
 		return ok;
 	};
-	/** The plan at rest, as the refresh path and updateExtent leave it before any gesture. */
 	const planAtRest = (origin: number): void => {
 		during = "rest";
 		methods.capturePaperOrigin.call(overlay, origin);
@@ -230,7 +208,6 @@ describe("paper through the camera", () => {
 		expect(rig.commit(0.1), "commit 0.1").toBe(true);
 		rig.overlay.cssScale = 0.1;
 		rig.writes.length = 0;
-		// At 10 percent a sixth of a layout px is 1/60 screen px: a rect's rounding, not a move.
 		for (const noise of [0.1, -0.15, 0.3, -0.3]) methods.capturePaperOrigin.call(rig.overlay, 10.3 + noise);
 		expect(rig.writes, "phase writes for sub-1/32-screen-px origin reads").toEqual([]);
 		methods.capturePaperOrigin.call(rig.overlay, 10.3 + 0.35);

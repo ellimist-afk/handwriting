@@ -1,4 +1,3 @@
-/** The Pen side button row in Settings, run the way Obsidian 1.15.1 runs a row: render, keep what it returns, call that when Settings closes. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Platform } from "obsidian";
 import HandwritingPlugin, { HandwritingSettingTab } from "./main";
@@ -21,7 +20,6 @@ function sideButtonRow(): Row {
 	return rows[0]!;
 }
 
-/** A Setting with both controls the row may add; each control answers every call it gets. */
 function fakeSetting(): unknown {
 	const control: Record<string, unknown> = {};
 	for (const name of ["setValue", "setTooltip", "onChange", "addOption"]) control[name] = () => control;
@@ -31,11 +29,6 @@ function fakeSetting(): unknown {
 	};
 }
 
-/**
- * Obsidian 1.15.1 app.js:549, building the row: `let c=s.render(n,t);c&&(o.cleanup=c)`.
- * Closing Settings: `if(o.type==="def"&&o.cleanup){let t=o.cleanup;o.cleanup=void 0;try{t()}catch(e){console.error(e)}}`.
- * Returns what Obsidian would print to the console on close.
- */
 async function openThenClose(row: Row): Promise<unknown[]> {
 	const logged: unknown[] = [];
 	const kept = row.render!(fakeSetting());

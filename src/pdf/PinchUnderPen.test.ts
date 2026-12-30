@@ -1,5 +1,3 @@
-// A pinch already running when the pen lands on a PDF must not keep zooming
-// the document under the pen.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { installFakeWindow, penEvent } from "../../test/routerHarness";
 import { resetTipModeForTest, setTipMode } from "../inline/TipMode";
@@ -167,8 +165,6 @@ describe("a pinch already running when the pen lands on a PDF", () => {
 		rig.touch("touchmove", [a1, b1], [a1, b1]);
 		expect(rig.styles["transform"] ?? "", "precondition: the pinch preview is showing").not.toBe("");
 		setTipMode("nib");
-		// The bridge measures its gain with one small zoom inside the first
-		// pinch, before the pen lands; only what comes after pen-down counts.
 		const wheelsAtPenDown = rig.wheels.filter((w) => w.ctrlKey).length;
 		const scaleAtPenDown = rig.scale();
 		rig.pointer(penEvent("pointerdown", 100, { x: 200, y: 100 }));

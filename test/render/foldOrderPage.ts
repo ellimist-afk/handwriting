@@ -1,43 +1,12 @@
-/**
- * The page half of the fold-order harness: the real `FoldOrderControl`, in a
- * page shaped like Obsidian with a settings modal open over a note.
- *
- * WHY A SECOND PAGE. The defect this exists for is a RESIZE defect - "i
- * narrowed the window and it didnt update the more line" (alan, 2026-09-05) -
- * and every layer it could live in needs a real engine: a `ResizeObserver`
- * that actually fires, a `window.resize` that actually arrives, a pane whose
- * `clientWidth` actually changes, and a strip whose `offsetWidth`s are real
- * numbers. The unit suite's fake DOM answers 0 to every dimension, so
- * `layoutOverflow` bails at `available <= 0` and no fold is ever computed
- * there at all. There is no fake that can see this.
- *
- * WHAT IS REAL HERE
- *   - `FoldOrderControl`, its `detectStripWidth`, its `measure`/`refold`, its
- *     `watchWidth` listeners, and the preview `MobileTools` it builds.
- *   - `styles.css`, injected verbatim by the caller, including the
- *     `--handwriting-fold-keep` arithmetic that positions the dashed line.
- *   - The browser's layout, its ResizeObserver and its resize event.
- *
- * WHAT IS STANDING IN
- *   - Obsidian's workspace markup, rebuilt from the class names
- *     `detectStripWidth` reads: `.workspace-split.mod-root`, a
- *     `.workspace-leaf.mod-active`, and a pane holding a `.cm-editor`. If
- *     Obsidian renames one of those this page keeps passing while the plugin
- *     stops working - the same honest limit `buildLeaf` carries.
- *   - The settings modal: a FIXED-WIDTH box, because Obsidian's settings
- *     modal does not shrink with the window until the window is narrower than
- *     the modal. That fixed width is the whole premise of the case: the
- *     control's own root does not change size, so the ResizeObserver on it
- *     has nothing to report and the window listener is the only live path.
- *   - `MobileToolsHost`, the same no-op fake the strip page uses.
- */
-
 import {
 	MobileTools,
 	normalizeFoldOrder,
+	onStripFoldOrderChange,
+	setToolbarBlocks,
 	setStripFoldOrder,
 	type MobileToolsHost,
 } from "../../src/inline/MobileTools";
+import { type ToolbarBlocks } from "../../src/inline/MobileToolsButtons";
 import { FoldOrderControl, detectStripWidth } from "../../src/inline/FoldOrderControl";
 import { installObsidianDom } from "./obsidianDom";
 import HandwritingPlugin, { HandwritingSettingTab } from "../../src/main";
@@ -77,86 +46,43 @@ const fakeHost = (): MobileToolsHost => ({
 	forgetPreset: () => {},
 	setEditorFocus: () => {},
 	penInksHere: () => true,
-	// The widest strip, so the fold this page measures is a desktop's rather
-	// than a phone's - and so the button set does not move under the test.
 	hasTouch: () => false,
 });
 
 export interface FoldOrderOptions {
 	realSettings?: boolean;
 	initialOrder?: string[];
+	initialBlocks?: ToolbarBlocks | null | "fresh";
 	fingerAvailable?: boolean;
 	corner?: Parameters<MobileTools["setCorner"]>[0];
-	/**
-	 * Whether a REAL strip is up in the editor pane. Alan's toolbar was, so
-	 * both branches of `detectStripWidth` that can win in practice - the
-	 * strip's own parent, and the active editor's pane - get a case.
-	 */
 	realStrip: boolean;
-	/** The settings modal's width. Fixed; it is what does not shrink. */
 	modalWidth: number;
-	/**
-	 * A left sidebar of this many pixels, which a real Obsidian window has and
-	 * which does NOT give width back when the window narrows - the note's pane
-	 * absorbs the whole change.
-	 */
 	sidebar?: number;
-	/**
-	 * Put a SECOND real strip in that sidebar - a note open in the side dock,
-	 * with its toolbar up. The sidebar is a fixed width and sits EARLIER in
-	 * document order than the root split, which is the shape Obsidian's
-	 * workspace has.
-	 */
 	sidebarStrip?: boolean;
-	/** Build the editor's strip collapsed to its pill, as a phone leaves it. */
 	collapsed?: boolean;
-	/** The modal shrinks with the window (Obsidian's does, past a point). */
 	modalFluid?: boolean;
-	/** No workspace at all, so the cascade falls through to `innerWidth`. */
 	noWorkspace?: boolean;
-	/** No `.mod-active` leaf, so the cascade takes its own fallback branch. */
 	noActiveLeaf?: boolean;
-	/** The device has seen a pen before the control is built, so the Keyboard row is there. */
 	penSeen?: boolean;
 }
 
-/** Everything one look at the control can see, in one round trip. */
 export interface FoldProbe {
-	/** `window.innerWidth`, the outermost input. */
 	winInnerWidth: number;
-	/** What `detectStripWidth` answers RIGHT NOW, called directly. */
 	detected: number;
-	/** Each branch of that cascade, separately, so a tie can be told apart. */
 	branchStripParent: number | null;
 	branchEditorPane: number | null;
 	branchWorkspaceRoot: number | null;
-	/** The label the control last WROTE - i.e. what its own `measure` saw. */
-	label: string;
-	/** The control's root width, which is what its ResizeObserver watches. */
 	controlRootWidth: number;
-	/** The preview pane: what was written on it, and what it measures. */
 	paneStyleWidth: string;
 	paneClientWidth: number;
-	/** The list's fold-line inputs: the custom property and the no-fold class. */
-	keep: string;
-	isNofold: boolean;
-	/** The dashed line's rendered offset from the top of the list, in px. */
-	lineTop: number;
-	/** The caption under the list. */
+	bar: string[];
+	arrows: string[];
+	spoken: string[];
 	caption: string;
-	/**
-	 * The buttons the PREVIEW STRIP has actually put on its second row, by the
-	 * `aria-label` their own spec gave them - the strip carries no id
-	 * attribute, and the label is what a user would name them by anyway.
-	 */
 	previewSecondRow: string[];
-	/** The buttons still on the preview strip's FIRST row, same naming. */
 	previewFirstRow: string[];
-	/** The preview strip's own box, and the budget `layoutOverflow` computes. */
 	stripOffsetWidth: number;
 	stripAvailable: number;
-	/** How many rows the list holds, so `keep` can be read against a total. */
-	rowCount: number;
 }
 
 let control: FoldOrderControl | null = null;
@@ -164,14 +90,8 @@ let editorStrip: MobileTools | null = null;
 let sideStrip: MobileTools | null = null;
 let root: HTMLElement | null = null;
 let saved: string[] = [];
+let savedBlocks: ToolbarBlocks | null = null;
 
-/**
- * A page shaped like Obsidian with the settings tab open over a note.
- *
- * The workspace is FLUID (100% of the viewport) and the modal is FIXED, which
- * is the arrangement the defect was reported in: narrowing the window narrows
- * the note's pane and leaves the settings modal exactly where it was.
- */
 function buildFoldOrder(opts: FoldOrderOptions): void {
 	installObsidianDom();
 	document.body.innerHTML = "";
@@ -179,19 +99,16 @@ function buildFoldOrder(opts: FoldOrderOptions): void {
 	fingerAvailable = opts.fingerAvailable === true;
 	if (opts.penSeen === true) restorePenHardwareEverSeen();
 	setStripFoldOrder(saved);
-	// No scrollbars: a horizontal scrollbar from the fixed modal would take
-	// width off the workspace and make the two measurements argue.
+	savedBlocks = opts.initialBlocks === "fresh" ? null : opts.initialBlocks ?? null;
+	setToolbarBlocks(savedBlocks);
 	document.documentElement.style.cssText = "overflow:hidden;";
 	document.body.style.cssText = "margin:0;overflow:hidden;display:flex;";
 
-	/** One note pane, shaped the way `chromeHost()` finds one. */
 	const notePane = (active: boolean): HTMLElement => {
 		const leaf = document.createElement("div");
 		leaf.className = active ? "workspace-leaf mod-active" : "workspace-leaf";
 		leaf.style.cssText = "width:100%;height:100%;";
 		const pane = document.createElement("div");
-		// The element `chromeHost()` hands the strip, and the element
-		// `layoutOverflow` measures: `view.dom.parentElement`.
 		pane.className = "markdown-source-view mod-cm6";
 		pane.style.cssText = "position:relative;width:100%;height:100%;";
 		const cm = document.createElement("div");
@@ -228,6 +145,18 @@ function buildFoldOrder(opts: FoldOrderOptions): void {
 		}
 	}
 
+	onStripFoldOrderChange(() => {
+		const rebuild = (strip: MobileTools | null) => {
+			if (!strip?.stale()) return strip;
+			const parent = strip.el.parentElement!;
+			strip.destroy();
+			return new MobileTools(parent, fakeHost());
+		};
+		editorStrip = rebuild(editorStrip);
+		if (opts.collapsed) editorStrip?.setCollapsed(true);
+		sideStrip = rebuild(sideStrip);
+	});
+
 	const modal = document.createElement("div");
 	modal.className = "modal";
 	modal.style.cssText =
@@ -242,8 +171,11 @@ function buildFoldOrder(opts: FoldOrderOptions): void {
 		const plugin = Object.create(HandwritingPlugin.prototype);
 		plugin.manifest = { version: "1.4.16" };
 		plugin.app = {};
-		plugin.settings = { stripFoldOrder: saved, toolbarCorner: opts.corner ?? "top-right" };
-		plugin.persistSettings = async () => { saved = [...plugin.settings.stripFoldOrder]; };
+		plugin.settings = { stripFoldOrder: saved, toolbarBlocks: savedBlocks, toolbarCorner: opts.corner ?? "top-right" };
+		plugin.persistSettings = async () => {
+			saved = [...plugin.settings.stripFoldOrder];
+			savedBlocks = structuredClone(plugin.settings.toolbarBlocks);
+		};
 		const tab = Object.create(HandwritingSettingTab.prototype);
 		tab.plugin = plugin;
 		const groups = tab.getSettingDefinitions();
@@ -251,15 +183,17 @@ function buildFoldOrder(opts: FoldOrderOptions): void {
 		const definitions = find(groups);
 		const definition = definitions.find((item: any) => item.name === "Toolbar buttons");
 		holder.createDiv({ cls: "setting-item-info", text: definition.desc });
-		holder.createDiv({ cls: "setting-item-control" });
-		definition.render({ settingEl: holder });
+		const controlEl = holder.createDiv({ cls: "setting-item-control" });
+		definition.render({ settingEl: holder, controlEl });
 		control = tab.foldOrder;
 		modal.dataset.separateRecognitionToggle = String(definitions.some((item: any) => item.control?.key === "recognitionStripButtons"));
 	} else control = new FoldOrderControl(holder, {
 		order: () => saved,
-		apply: (order) => {
-			saved = normalizeFoldOrder(order);
-			setStripFoldOrder(saved);
+		blocks: () => savedBlocks,
+		apply: (blocks, order) => {
+			if (order) setStripFoldOrder((saved = [...order]));
+			savedBlocks = structuredClone(blocks);
+			setToolbarBlocks(savedBlocks);
 		},
 		corner: () => opts.corner ?? "top-right",
 		previewHost: fakeHost(),
@@ -268,7 +202,6 @@ function buildFoldOrder(opts: FoldOrderOptions): void {
 	if (!root) throw new Error("the control built no root");
 }
 
-/** The parent width of the first strip that is not one of the control's own. */
 function stripParentWidth(): number | null {
 	for (const strip of Array.from(document.querySelectorAll(".handwriting-mobile-tools"))) {
 		if (strip.closest(".handwriting-fold-order")) continue;
@@ -280,12 +213,18 @@ function stripParentWidth(): number | null {
 
 function foldProbe(): FoldProbe {
 	if (!root) throw new Error("no control has been built");
-	const list = root.querySelector<HTMLElement>(".handwriting-fold-list");
-	const line = root.querySelector<HTMLElement>(".handwriting-fold-line");
-	const label = root.querySelector<HTMLElement>(".handwriting-fold-preview-width");
-	const cap = root.querySelector<HTMLElement>(".handwriting-fold-cap");
-	const pane = root.querySelector<HTMLElement>(".handwriting-fold-preview-pane");
-	if (!list || !line || !label || !cap || !pane) throw new Error("the control is missing a part");
+	const bar = root.querySelector(".handwriting-blocks-bar");
+	const cap = root.querySelector(".handwriting-blocks-caption");
+	const pane = root.querySelector<HTMLElement>(".handwriting-blocks-measure");
+	if (!bar || !cap || !pane) throw new Error("the control is missing a part");
+	const behind = root.querySelector(".handwriting-blocks-zone.is-behind");
+	const buttons = [
+		...Array.from(bar.querySelectorAll<HTMLElement>("button.handwriting-blocks-block")),
+		...Array.from(behind?.querySelectorAll<HTMLElement>("button.handwriting-blocks-block") ?? []),
+	];
+	if (!buttons.length) throw new Error("no movable toolbar buttons");
+	const name = (el: HTMLElement) => el.querySelector(".handwriting-blocks-name")!.textContent!;
+	const arrow = (el: HTMLElement) => behind !== null && el.parentElement === behind && el.offsetWidth > 0;
 	const editor =
 		document.querySelector(".workspace-leaf.mod-active .cm-editor") ??
 		document.querySelector(".cm-editor");
@@ -293,8 +232,6 @@ function foldProbe(): FoldProbe {
 	const wsRoot = document.querySelector(".workspace-split.mod-root");
 	const secondRow = pane.querySelector(".handwriting-mobile-tools-more");
 	const stripEl = pane.querySelector<HTMLElement>(".handwriting-mobile-tools");
-	// `ownName` moves each button's `aria-label` into `data-tip-label` and a
-	// screen-reader span, so the label a strip button answers to is there.
 	const names = (from: Element | null): string[] =>
 		from
 			? Array.from(from.querySelectorAll<HTMLElement>(":scope > button")).map(
@@ -307,136 +244,89 @@ function foldProbe(): FoldProbe {
 		branchStripParent: stripParentWidth(),
 		branchEditorPane: editorPane ? editorPane.clientWidth : null,
 		branchWorkspaceRoot: wsRoot ? wsRoot.clientWidth : null,
-		label: label.textContent ?? "",
+		bar: buttons.map(name),
+		arrows: buttons.filter(arrow).map(name),
+		spoken: buttons
+			.filter((el) => {
+				const by = el.getAttribute("aria-labelledby");
+				const said = (by ? document.getElementById(by)?.textContent : null) ?? el.getAttribute("aria-label");
+				return said?.includes("behind More") === true;
+			})
+			.map(name),
 		controlRootWidth: root.clientWidth,
 		paneStyleWidth: pane.style.width,
 		paneClientWidth: pane.clientWidth,
-		keep: list.style.getPropertyValue("--handwriting-fold-keep"),
-		isNofold: list.classList.contains("is-nofold"),
-		lineTop: line.getBoundingClientRect().top - list.getBoundingClientRect().top,
 		caption: cap.textContent ?? "",
 		previewSecondRow: names(secondRow),
-		previewFirstRow: names(stripEl),
+		previewFirstRow: names(stripEl?.querySelector(".handwriting-mobile-tools-face") ?? null),
 		stripOffsetWidth: stripEl ? stripEl.offsetWidth : 0,
-		// The very number `layoutOverflow` computes, re-read here so a report
-		// says what the fold was decided against rather than what it produced.
 		stripAvailable: stripEl
 			? pane.clientWidth - 16 - (stripEl.offsetWidth - stripEl.clientWidth)
 			: 0,
-		rowCount: list.querySelectorAll(".handwriting-fold-row").length,
 	};
 }
 
-/**
- * HOW WIDE A ROW IS, AND HOW MUCH OF THAT IS INK.
- *
- * "why is there so much space still on the right" (alan, 2026-09-06, on the
- * five reorder rows). A row's emptiness is the gap between where its label
- * stops and where its border stops, and neither number exists outside a real
- * engine: the rows are flex boxes whose name span stretches, so `offsetWidth`
- * of the span says nothing about where the TEXT ends. A Range over the span's
- * contents is what actually measures the ink.
- *
- * The card's inner width comes back with it because the claim being tested is
- * comparative - a row sized to its content rather than to the room it is
- * offered - and a width with nothing to compare it against cannot say that.
- */
-export interface RowWidthProbe {
-	/** The room a row is offered: the card's content box. */
-	cardInnerWidth: number;
-	/** The list box - which is also what the dashed line spans. */
-	listLeft: number;
-	listWidth: number;
-	/** The dashed line, so the line and the rows can be held against each other. */
-	lineLeft: number;
-	lineWidth: number;
-	rows: Array<{
-		label: string;
-		left: number;
-		right: number;
-		width: number;
-		/** Where the row's last piece of ink is: the label text's own right edge. */
-		textRight: number;
-	}>;
-}
-
-/** The right edge of the TEXT in an element, not of the box holding it. */
-function inkRight(el: HTMLElement): number {
-	const range = document.createRange();
-	range.selectNodeContents(el);
-	const box = range.getBoundingClientRect();
-	return box.width > 0 ? box.right : el.getBoundingClientRect().right;
-}
-
-function rowWidths(): RowWidthProbe {
+function blockBoxes() {
 	if (!root) throw new Error("no control has been built");
-	const card = root.querySelector<HTMLElement>(".handwriting-fold-card");
-	const list = root.querySelector<HTMLElement>(".handwriting-fold-list");
-	const line = root.querySelector<HTMLElement>(".handwriting-fold-line");
-	if (!card || !list || !line) throw new Error("the control is missing a part");
-	const cardBox = card.getBoundingClientRect();
-	const cardStyle = getComputedStyle(card);
-	const listBox = list.getBoundingClientRect();
-	const lineBox = line.getBoundingClientRect();
+	const row = root.closest(".handwriting-fold-order-row")!;
+	const card = root.querySelector(".handwriting-blocks-card")!;
+	const bar = card.querySelector(".handwriting-blocks-bar")!;
+	const tray = card.querySelector(".handwriting-blocks-zone.is-tray")!;
+	const more = card.querySelector(".handwriting-blocks-tray-head")!;
+	const behind = card.querySelector(".handwriting-blocks-zone.is-behind");
+	const box = (el: Element, content = false) => {
+		const r = el.getBoundingClientRect();
+		const s = getComputedStyle(el);
+		const inset = (side: "Left" | "Right" | "Top" | "Bottom") => content
+			? parseFloat(s[`border${side}Width`]) + parseFloat(s[`padding${side}`]) : 0;
+		return {
+			left: r.left + inset("Left"), right: r.right - inset("Right"),
+			top: r.top + inset("Top"), bottom: r.bottom - inset("Bottom"),
+			width: r.width - inset("Left") - inset("Right"), height: r.height - inset("Top") - inset("Bottom"),
+		};
+	};
 	return {
-		cardInnerWidth:
-			cardBox.width -
-			parseFloat(cardStyle.paddingLeft) -
-			parseFloat(cardStyle.paddingRight) -
-			parseFloat(cardStyle.borderLeftWidth) -
-			parseFloat(cardStyle.borderRightWidth),
-		listLeft: listBox.left,
-		listWidth: listBox.width,
-		lineLeft: lineBox.left,
-		lineWidth: lineBox.width,
-		rows: Array.from(list.querySelectorAll<HTMLElement>(".handwriting-fold-row")).map((row) => {
-			const name = row.querySelector<HTMLElement>(".handwriting-fold-name");
-			const box = row.getBoundingClientRect();
-			return {
-				label: name?.textContent ?? "",
-				left: box.left,
-				right: box.right,
-				width: box.width,
-				textRight: name ? inkRight(name) : box.left,
-			};
-		}),
+		row: box(row), rowIn: box(row, true), card: box(card), cardIn: box(card, true),
+		bar: box(bar), barIn: box(bar, true), tray: box(tray), more: box(more),
+		buttons: Array.from(bar.querySelectorAll(".handwriting-blocks-block"), (el) => box(el)),
+		behind: behind && behind.childElementCount > 0 ? box(behind) : null,
+		behindButtons: Array.from(behind?.children ?? [], (el) => box(el)),
+		trayButtons: Array.from(tray.querySelectorAll(".handwriting-blocks-block"), (el) => box(el)),
+		rowScroll: row.scrollWidth, rowClient: row.clientWidth,
+		pageScroll: document.documentElement.scrollWidth, pageClient: document.documentElement.clientWidth,
 	};
 }
 
-/**
- * The list's width with every row at rest, and with the first one picked up.
- *
- * Each row is picked up in turn; `dragging` is the width furthest from rest, equal when a picked-up row keeps its box.
- *
- * The class is toggled directly rather than through a pointer gesture: what is
- * being measured is the STYLE's effect on layout, and a synthetic drag would
- * add a translate that says nothing about it.
- */
+export type RowWidthProbe = ReturnType<typeof blockBoxes>;
+
 function pickUpWidth(): { idle: number; dragging: number } {
 	if (!root) throw new Error("no control has been built");
-	const list = root.querySelector<HTMLElement>(".handwriting-fold-list");
-	const rows = Array.from(root.querySelectorAll<HTMLElement>(".handwriting-fold-row"));
-	if (!list || rows.length === 0) throw new Error("the control is missing a part");
-	const idle = list.getBoundingClientRect().width;
-	let dragging = idle;
-	for (const row of rows) {
-		row.classList.add("is-dragging");
-		const width = list.getBoundingClientRect().width;
-		row.classList.remove("is-dragging");
-		if (Math.abs(width - idle) > Math.abs(dragging - idle)) dragging = width;
+	const buttons = Array.from(root.querySelectorAll<HTMLElement>("button.handwriting-blocks-block"));
+	if (!buttons.length) throw new Error("no movable buttons");
+	let worst = { idle: 0, dragging: 0 };
+	for (const button of buttons) {
+		const zone = button.parentElement!;
+		const boxes = [zone, zone.parentElement!];
+		const widths = () => boxes.map((el) => el.getBoundingClientRect().width);
+		const rest = widths();
+		if (rest.some((w) => w <= 0)) throw new Error("a drag target has no width");
+		const r = button.getBoundingClientRect();
+		const at = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+		const pointer = (type: string, dy: number) =>
+			new PointerEvent(type, { pointerId: 92, pointerType: "mouse", button: 0, bubbles: true, cancelable: true, clientX: at.clientX, clientY: at.clientY + dy });
+		button.dispatchEvent(pointer("pointerdown", 0));
+		document.dispatchEvent(pointer("pointermove", 5));
+		if (!button.classList.contains("is-dragging")) throw new Error("the press did not lift the block");
+		const lifted = widths();
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		for (const [i, idle] of rest.entries()) {
+			const dragging = lifted[i]!;
+			if (Math.abs(dragging - idle) >= Math.abs(worst.dragging - worst.idle)) worst = { idle, dragging };
+		}
 	}
-	return { idle, dragging };
+	return worst;
 }
 
-/**
- * What the two `display: none` boxes measure, as they are and forced visible.
- *
- * The whole diagnosis in four numbers: `layoutOverflow` reads
- * `this.moreBtn.offsetWidth` and every button's `offsetWidth`, and both the
- * chevron (`.handwriting-tools-more`, hidden until `is-more-needed`) and the
- * folded buttons (inside `.handwriting-mobile-tools-more`, hidden until
- * `is-more-open`) can be display:none at the moment it reads them.
- */
 export interface HiddenBoxProbe {
 	moreNeeded: boolean;
 	moreOpen: boolean;
@@ -449,13 +339,13 @@ export interface HiddenBoxProbe {
 function hiddenBoxes(): HiddenBoxProbe {
 	if (!root) throw new Error("no control has been built");
 	const strip = root.querySelector<HTMLElement>(
-		".handwriting-fold-preview-pane .handwriting-mobile-tools"
+		".handwriting-blocks-measure .handwriting-mobile-tools"
 	);
 	const chevron = root.querySelector<HTMLElement>(
-		".handwriting-fold-preview-pane .handwriting-tools-more"
+		".handwriting-blocks-measure .handwriting-tools-more"
 	);
 	const second = root.querySelector<HTMLElement>(
-		".handwriting-fold-preview-pane .handwriting-mobile-tools-more"
+		".handwriting-blocks-measure .handwriting-mobile-tools-more"
 	);
 	if (!strip || !chevron || !second) throw new Error("the preview strip is missing a part");
 	const kids = (): HTMLElement[] => Array.from(second.querySelectorAll<HTMLElement>(":scope > *"));
@@ -471,34 +361,6 @@ function hiddenBoxes(): HiddenBoxProbe {
 	return { moreNeeded, moreOpen, chevronAsIs, chevronForced, secondRowAsIs, secondRowForced };
 }
 
-/**
- * WHAT A RESIZE ACTUALLY COSTS, counted.
- *
- * "It kinda stutters, the animation is not smooth" (alan, 2026-09-05,
- * narrowing the window with the settings control open). A stutter is frames
- * missed, and frames are missed when one width change makes the page do more
- * layout work than fits in a frame - so what has to be counted is the work
- * per width change, not asserted about.
- *
- * Three numbers, and the third is the one that decides it:
- *
- *   - `callbacks`: ResizeObserver callbacks delivered. The page has several
- *     observers (the control's own on its root, and one per live strip on its
- *     pane), so more than one per width change is expected, not a defect.
- *   - `ms`: main-thread time inside them. This is what a frame budget is
- *     spent on.
- *   - `loops`: how many times the engine reported "ResizeObserver loop
- *     completed with undelivered notifications". Chrome raises that when a
- *     resize callback RESIZES SOMETHING IT IS WATCHING, so the observation
- *     cannot settle within the frame and the remainder is deferred to the
- *     next one. Each of those is a frame the user paid for and did not see a
- *     finished layout in. It is the difference between "expensive" and
- *     "stuttering", and it cannot be reasoned about from the source - only a
- *     real engine delivers it.
- *
- * INSTALLED BEFORE THE CONTROL IS BUILT, by patching the constructor the
- * control reaches for. Nothing in `src/` is touched or aware of it.
- */
 export interface ReflowProbe {
 	callbacks: number;
 	ms: number;
@@ -527,9 +389,6 @@ function armReflowCounter(): void {
 		}
 	}
 	window.ResizeObserver = Counting as unknown as typeof ResizeObserver;
-	// Chrome reports the undelivered-notification loop as a window error
-	// rather than a rejection or a console line, so this is where it can be
-	// caught. Matched on the text because the engine gives it no code.
 	window.addEventListener("error", (ev) => {
 		if (String(ev.message).includes("ResizeObserver loop")) counter.loops += 1;
 	});
@@ -543,8 +402,8 @@ function resetReflowCounter(): void {
 	counter = { callbacks: 0, ms: 0, loops: 0 };
 }
 
-/** Tear the control down, the way a closing settings tab does. */
 function destroyFoldOrder(): void {
+	onStripFoldOrderChange(null);
 	control?.destroy();
 	control = null;
 	editorStrip?.destroy();
@@ -559,7 +418,7 @@ declare global {
 		__fold: {
 			buildFoldOrder: typeof buildFoldOrder;
 			foldProbe: typeof foldProbe;
-			rowWidths: typeof rowWidths;
+			rowWidths: typeof blockBoxes;
 			pickUpWidth: typeof pickUpWidth;
 			hiddenBoxes: typeof hiddenBoxes;
 			destroyFoldOrder: typeof destroyFoldOrder;
@@ -567,15 +426,17 @@ declare global {
 			readReflowCounter: typeof readReflowCounter;
 			resetReflowCounter: typeof resetReflowCounter;
 			savedOrder: () => string[];
+			savedBlocks: () => ToolbarBlocks | null;
 		};
 	}
 }
 
 window.__fold = {
 	savedOrder: () => [...saved],
+	savedBlocks: () => structuredClone(savedBlocks),
 	buildFoldOrder,
 	foldProbe,
-	rowWidths,
+	rowWidths: blockBoxes,
 	pickUpWidth,
 	hiddenBoxes,
 	destroyFoldOrder,

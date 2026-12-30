@@ -6,11 +6,6 @@ type Tiled = WetInkRenderer & {
 	readonly tileOrigin?: { x: number; y: number } | null;
 	setWetTile?: (on: boolean) => boolean;
 };
-/**
- * cssScale and hostZoom default to 1 and false, as every caller had before they existed. A caller at note zoom
- * passes the zoom and true, as the overlay does, and runs the page in a browser launched with the device ratio,
- * so the tile finds the grid it finds in the app.
- */
 type Config = { width: number; height: number; backing: number; cssScale?: number; hostZoom?: boolean };
 type Point = { x: number; y: number; pressure: number };
 
@@ -20,13 +15,6 @@ function makeCanvas(w: number, h: number): HTMLCanvasElement {
 	return c;
 }
 
-/**
- * Draw one live stroke twice, tile off and tile on, and compare what the
- * user would see before the lift: the off arm's full wet canvas against the
- * on arm's full wet canvas with its tile laid over it at the tile origin.
- * The comparison is made on backing pixels, so it does not depend on how the
- * writer places the tile with CSS.
- */
 function compare(config: Config, points: Point[]) {
 	document.body.replaceChildren();
 	const W = Math.round(config.width * config.backing), H = Math.round(config.height * config.backing);
@@ -51,11 +39,6 @@ function compare(config: Config, points: Point[]) {
 	if (origin) sctx.drawImage(tileCanvas, origin.x, origin.y);
 	const a = offCanvas.getContext("2d")!.getImageData(0, 0, W, H).data;
 	const b = sctx.getImageData(0, 0, W, H).data;
-	// The contract measure is what the user sees over paper: the alpha difference and, per colour channel, the
-	// difference of round(colour x alpha / 255) taken in each arm, the whole number the canvas holds premultiplied.
-	// A canvas reports colour apart from alpha, so at a faint pixel one alpha step moves a reported colour channel
-	// many steps while the pixel on screen moves by about one; the raw reported-channel difference is kept and
-	// printed beside it, not asserted.
 	let maxDiff = 0, over = 0, rawMaxDiff = 0, rawOver = 0, offInk = 0, onFullInk = 0;
 	type Px = { x: number; y: number; off: number[]; on: number[]; alphaDiff: number; seenDiff: number[] };
 	const overPixels: Px[] = [], rawOverPixels: Px[] = [];

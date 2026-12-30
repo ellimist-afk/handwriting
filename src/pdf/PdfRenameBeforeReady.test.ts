@@ -1,14 +1,3 @@
-/**
- * A PDF renamed or moved on another device and synced in while Obsidian starts: its create is heard before the layout
- * is ready, where every file in the vault is reported as created. These cells run that order through the plugin's own
- * vault handlers, its real page and PDF ink stores, and this device's record of the PDF paths it saw, kept in the
- * device's local store from one session to the next as the app keeps it.
- *
- * A create before ready at a path the record never held is the new file: a same-bytes PDF deleted inside the grace
- * hands it its ink. Every other answer is "it existed", today's result: the ink goes to the trash. That holds for a
- * path the record holds, live or ended, whatever its stat now; for no record, an unreadable one, or one too large to
- * keep; and for one path in two Unicode forms.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -32,15 +21,12 @@ import type { InkStroke } from "../ink/Stroke";
 const OLD = "Old.pdf";
 const NEW = "New.pdf";
 const TEMPLATE = "Template.pdf";
-/** One name in its two Unicode forms: composed, and decomposed as macOS hands it over. */
 const COMPOSED = `Caf${String.fromCharCode(0xe9)}.pdf`;
 const DECOMPOSED = COMPOSED.normalize("NFD");
 expect(DECOMPOSED).not.toBe(COMPOSED);
-/** The device's local store keys for the record and for its events since the last whole write. */
 const SEEN_KEY = "handwriting-pdf-seen-paths";
 const SEEN_EVENTS_KEY = "handwriting-pdf-seen-paths-events";
 
-// The production host registration, as PdfIdentityRouting.test.ts runs it.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -74,7 +60,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** One vault (disk, PDF list and stats) and this device's local store, shared by every session. */
 function vault() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -83,26 +68,20 @@ function vault() {
 		[...adapter.files.keys()].filter((p) => p.startsWith(folder + "/") && !p.slice(folder.length + 1).includes("/"));
 	adapter.list = async (folder: string) => {
 		const files = inFolder(folder);
-		// The host reads the folder first: one that is not there rejects at the read.
 		if (files.length === 0 && !adapter.dirs.has(folder)) {
 			throw Object.assign(new Error(`ENOENT: no such file or directory, scandir '${folder}'`), { code: "ENOENT" });
 		}
 		return { files, folders: [] };
 	};
-	// A folder is there while it holds a file, as on disk.
 	const exists = adapter.exists.bind(adapter);
 	adapter.exists = async (p: string) => (await exists(p)) || inFolder(p).length > 0;
-	// Every PDF here holds the same bytes.
 	const pdfBytes = new TextEncoder().encode("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n" + "x".repeat(5000) + "\n%%EOF\n");
 	return {
 		adapter,
 		pdfBytes,
 		files: new Set<string>(),
-		/** A stat other than the default, per path. */
 		stats: new Map<string, { size: number; mtime: number }>(),
-		/** This device's local store, which outlives a session. */
 		local: new Map<string, unknown>(),
-		/** The local store refuses to load the record. */
 		seenLoadThrows: false,
 		sidecar(id: string) {
 			const bytes = adapter.files.get(`.handwriting/${id}.json`);
@@ -117,7 +96,6 @@ type Vault = ReturnType<typeof vault>;
 
 const statOf = (v: Vault, path: string) => ({ ctime: 0, ...(v.stats.get(path) ?? { size: v.pdfBytes.byteLength, mtime: 1 }) });
 
-/** A vault file as the vault's events hand it over, with its stat. */
 function pdfFile(v: Vault, path: string) {
 	return Object.assign(new TFile(), {
 		path,
@@ -130,12 +108,6 @@ function pdfFile(v: Vault, path: string) {
 
 type RetireSpy = { mock: { results: { value: unknown }[] } };
 
-/**
- * A plugin session (fresh memory) over the shared vault, as onload builds it: the PDF ink store waits for the layout,
- * the deletions in their grace and this device's record are attached, then the plugin's own vault handlers, then the
- * listing of the vault's PDFs into the record at ready (the load's own layout callback, pinned below). `ready` false
- * holds the layout until `setReady`, which then runs every callback waiting for it in the order it was handed.
- */
 function session(v: Vault, { ready = true }: { ready?: boolean } = {}) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const waiting: (() => void)[] = [];
@@ -184,7 +156,6 @@ function session(v: Vault, { ready = true }: { ready?: boolean } = {}) {
 	installPdfHost.call(plugin, Notice, (m: string) => new Notice(m));
 	plugin.attachPdfPendingDeletes();
 	plugin.onloadVaultEvents();
-	// As onloadFlushAndForeground: the vault's PDFs are listed into this device's record once the layout is ready.
 	workspace.onLayoutReady(() => plugin.notePdfPathsListed());
 	function setReady() {
 		workspace.layoutReady = true;
@@ -206,24 +177,20 @@ function session(v: Vault, { ready = true }: { ready?: boolean } = {}) {
 		plugin.pdfIds.delete(root);
 		plugin.pdfFiles.delete(root);
 	}
-	/** The vault removes the file, then every delete handler the plugin registered runs. */
 	async function deleteFile(path: string) {
 		v.files.delete(path);
 		for (const handler of vaultOn.get("delete") ?? []) await handler(pdfFile(v, path));
 	}
-	/** The vault adds the file, then every create handler the plugin registered runs. */
 	async function createFile(path: string) {
 		v.files.add(path);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(v, path));
 	}
-	/** The vault moves the file, then every rename handler the plugin registered runs. */
 	async function renameFile(from: string, to: string) {
 		v.files.delete(from);
 		v.files.add(to);
 		for (const handler of vaultOn.get("rename") ?? []) await handler(pdfFile(v, to), from);
 		await store.flush();
 	}
-	/** The clock runs `ms` on; every retirement it started is waited for to its end, and the store is flushed. */
 	async function clock(ms: number) {
 		const seen = retirements.mock.results.length;
 		await vi.advanceTimersByTimeAsync(ms);
@@ -239,7 +206,6 @@ function session(v: Vault, { ready = true }: { ready?: boolean } = {}) {
 }
 type Session = ReturnType<typeof session>;
 
-/** Session one: these PDFs in the vault and listed at ready; Old.pdf opened, inked, saved and closed. */
 async function sessionOne(v: Vault, paths: readonly string[]) {
 	for (const p of paths) v.files.add(p);
 	const s = session(v);
@@ -251,18 +217,12 @@ async function sessionOne(v: Vault, paths: readonly string[]) {
 	return { s, old: o.id };
 }
 
-/** Run every grace out and let each retirement finish. */
 async function settleGrace(s: Session) {
 	await s.clock(RECYCLE_GRACE_MS + 1);
 	await vi.waitFor(() => expect(s.pdfStore.pendingClaims().size).toBe(0));
 	await s.clock(60_000);
 }
 
-/**
- * Session two starts: every PDF in `flooded` is heard as created before the layout is ready. Then the layout is ready
- * (`readyAfterMs` later), and 1 s after that Old.pdf is deleted (or before ready, with `deleteBeforeReady`). Every
- * grace runs out.
- */
 async function startingSession(
 	v: Vault,
 	flooded: readonly string[],
@@ -294,7 +254,6 @@ async function startingSession(
 	return s;
 }
 
-/** A later session opens `path` and finds `id` with exactly this ink. */
 async function expectOpens(v: Vault, path: string, id: string, ink: string[]) {
 	const s = session(v);
 	const opened = await s.open(path);
@@ -302,14 +261,12 @@ async function expectOpens(v: Vault, path: string, id: string, ink: string[]) {
 	expect(s.pdfStore.strokes(opened.id).map((k) => k.id)).toEqual(ink);
 }
 
-/** The ink followed its PDF to New.pdf. */
 async function expectFollowed(v: Vault, old: string) {
 	expect(v.inTrash(old), "the renamed PDF's ink went to the trash").toBe(false);
 	expect(v.sidecar(old)?.pdfPaths).toEqual([NEW]);
 	await expectOpens(v, NEW, old, ["ink-0"]);
 }
 
-/** Today's result: the ink went to the trash, and `path` opens blank. */
 async function expectTrashed(v: Vault, old: string, path: string) {
 	expect(v.sidecar(old), "the ink file still claims a path").toBeUndefined();
 	expect(v.inTrash(old)).toBe(true);
@@ -409,7 +366,6 @@ describe("every other answer is that the file existed: the ink goes to the trash
 		const { s, old } = await sessionOne(v, [OLD]);
 		vi.useFakeTimers();
 		await s.createFile(NEW);
-		// The app stops here: no timer of this session ever runs.
 		vi.clearAllTimers();
 		vi.useRealTimers();
 		await startingSession(v, [OLD, NEW]);
@@ -423,7 +379,6 @@ describe("every other answer is that the file existed: the ink goes to the trash
 		s.plugin.app.workspace.layoutReady = false;
 		await s.createFile(NEW);
 		s.plugin.app.workspace.layoutReady = true;
-		// The app stops here: no timer of this session ever runs.
 		vi.clearAllTimers();
 		vi.useRealTimers();
 		await startingSession(v, [OLD, NEW]);

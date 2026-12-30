@@ -1,15 +1,3 @@
-/**
- * A NOTE'S OWN PAPER AND CANVAS CHOICES LIVE IN ITS INK FILE, NOT ITS PROPERTIES.
- *
- * The documents promise one Handwriting line in a note's properties, the page
- * id. Choosing a paper background or Infinite Canvas for one note wrote a
- * second and third line into the note. The choices now go into the note's ink
- * file as two optional fields; each device keeps a small local hint so the
- * first paint already knows them; a note that still carries the old lines keeps
- * its look, and the old line goes only when that choice is next changed.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile, type App } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -43,7 +31,6 @@ function stroke(id: string, x = 10): InkStroke {
 	} as InkStroke;
 }
 
-/** `key: value` lines between `---` fences, in order; undefined when there is no block. */
 function frontmatterOf(text: string): Record<string, string> | undefined {
 	const lines = text.replace(/\r\n/g, "\n").split("\n");
 	if (lines[0] !== "---") return undefined;
@@ -59,7 +46,6 @@ function frontmatterOf(text: string): Record<string, string> | undefined {
 	return out;
 }
 
-/** What processFrontMatter does to the file, for the keys these tests use. */
 function rewriteFrontmatter(text: string, change: (fm: Record<string, unknown>) => void): string {
 	const fm: Record<string, unknown> = { ...(frontmatterOf(text) ?? {}) };
 	const lines = text.split("\n");
@@ -137,8 +123,6 @@ function rig(noteText: string, inkFile?: Record<string, unknown>) {
 		loadSidecar: (pageId) => store.load(pageId),
 		scheduleSidecar: (pageId, page) => store.schedule(pageId, page),
 		scheduleSidecarNow: (pageId, page) => store.saveNow(pageId, page),
-		// The sync adoption route, wired as main.ts wires it: without these two the
-		// store holds every adoption as missing-capability.
 		prepareExternalAdoption: (pageId, outgoing) => store.prepareExternalAdoption(pageId, outgoing),
 		acceptExternalAdoption: (prepared) => store.acceptExternalAdoption(prepared),
 		notify: (m) => void notices.push(m),
@@ -146,13 +130,11 @@ function rig(noteText: string, inkFile?: Record<string, unknown>) {
 	inlineInk.attachHost(host);
 	const paper = new NotePaper(app, () => {});
 	const canvas = new CanvasNoteOverride(app);
-	/** The raw top-level object of the note's ink file, under whatever id the note names now. */
 	const inkTop = (): Record<string, unknown> | null => {
 		const id = frontmatterOf(texts.get(NOTE)!)?.["handwriting-page-id"];
 		const raw = id === undefined ? undefined : fake.files.get(`.handwriting/${id}.json`);
 		return raw === undefined ? null : (JSON.parse(raw) as Record<string, unknown>);
 	};
-	/** Opens the note in a pane and starts the paper, as the plugin does; returns the pane's container. */
 	const showNote = () => {
 		const attributes = new Map<string, string>();
 		const containerEl = {
@@ -237,7 +219,6 @@ describe("a note's paper and canvas choices", () => {
 		expect(pane.getAttribute(NOTE_PAPER_ATTRIBUTE), "the open note showed a paper before the adoption").toBeNull();
 
 		r.fake.externalWrite(`.handwriting/${ID}.json`, JSON.stringify({ ...inkFileWith(stroke("drawn")), notePaper: "dots" }));
-		// The live-reload poll asks with the panes quiet; nothing here is mid-gesture.
 		await inlineInk.adoptExternal(NOTE, () => true);
 		await pastEveryTimer();
 
@@ -255,7 +236,6 @@ describe("a note's paper and canvas choices", () => {
 		r.canvas.onChanged((path) => void heard.push(path));
 
 		r.fake.externalWrite(`.handwriting/${ID}.json`, JSON.stringify({ ...inkFileWith(stroke("drawn")), noteCanvas: true }));
-		// The live-reload poll asks with the panes quiet; nothing here is mid-gesture.
 		await inlineInk.adoptExternal(NOTE, () => true);
 		await pastEveryTimer();
 

@@ -1,11 +1,3 @@
-/**
- * The line box read waits while the content is painted at a scale the overlay has not adopted (a zoom's lift where CodeMirror
- * measured first), and asks the next frame to try again. That retry is bounded: a mismatch that never clears (an editor inside
- * a scaled container) reads the boxes at most 8 frames after the first read, then waits for the next layout update, which
- * re-arms it. A mismatch that clears inside the bound is read at the frame it clears. The real box read on a bare overlay; the
- * view's window runs frames on demand, each frame its animation callbacks first, then the measures they and the frame before
- * asked for, as CodeMirror's own measure frame does.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -27,10 +19,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 
 type Req = { key: object; read: () => unknown; write: (m: unknown) => void };
 
-/**
- * A bare overlay at a resting zoom of 1.5 with ink anchored on lines 2 and 5. `painted.scale` is the scale the content box is
- * painted at; the overlay holds 1.5. `frame()` runs one frame.
- */
 function rig(path: string) {
 	const layout = (): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => (n - 1) * PITCH, pxPerWorld: 1 });
 	const anchors = new LineAnchors(layout);
@@ -103,7 +91,6 @@ function rig(path: string) {
 	return { overlay, anchors, painted, frame };
 }
 
-/** A layout update from the measure loop with no document change: the update-driven request (a zoom's layout, a resize). */
 function layoutUpdate(): ViewUpdate {
 	return {
 		transactions: [], docChanged: false, geometryChanged: true, heightChanged: false, viewportChanged: false,
@@ -113,7 +100,6 @@ function layoutUpdate(): ViewUpdate {
 
 describe("the line box read's wait on the painted scale is bounded", () => {
 	it("a mismatch of 2 percent that never clears reads at most 9 times over 60 frames", () => {
-		// Defect: each waiting read asks the next frame for another, with no bound, so the boxes are measured every frame at rest.
 		const { overlay, anchors, painted, frame } = rig("box-wait-persist.md");
 		painted.scale = ZOOM * 1.02;
 		overlay.requestLineBoxes();
@@ -134,15 +120,12 @@ describe("the line box read's wait on the painted scale is bounded", () => {
 		painted.scale = ZOOM;
 		frame();
 		expect(anchors.boxCounts.measures, "frame 3 read").toBe(3);
-		// The rendered scale's rect, the document top's, and lines 2 and 5.
 		expect(anchors.boxCounts.reads - 2, "frame 3 read both anchored lines' boxes").toBe(4);
 		for (let i = 0; i < 20; i++) frame();
 		expect(anchors.boxCounts.measures, "nothing more read once the scale agrees").toBe(3);
 	});
 
 	it("a layout update after the bound re-arms the wait for another 8 frames", () => {
-		// Defect: a count that only a read with no wait resets leaves the surface without box reads after one bounded episode,
-		// so a later zoom's lift where CodeMirror measured first is never read again.
 		const { overlay, anchors, painted, frame } = rig("box-wait-rearm.md");
 		painted.scale = ZOOM * 1.02;
 		overlay.requestLineBoxes();

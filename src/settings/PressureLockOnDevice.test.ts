@@ -1,13 +1,3 @@
-/**
- * The legacy pressure lock lives on the device, not in data.json. Each device locks
- * from its own settings file at the first launch that reads one; sync carries nothing, so a fresh device or a file
- * without the key can never move another device's old ink. A fresh install or an empty file waits for the user's own
- * set, with no toast. A vault straight from 1.4.20 stays pending all session and locks at the next launch from the last
- * value set on this device. The pressure What's New line is in the 1.5.0 notes.
- *
- * Runs the real loadSettings, onExternalSettingsChange and settings-row path on a bare plugin, with an in-memory
- * device store standing in for Obsidian's loadLocalStorage / saveLocalStorage.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -36,7 +26,6 @@ const proto = HandwritingPlugin.prototype as unknown as { loadSettings(this: unk
 const device = new Map<string, string>();
 setLegacyPressureStore({ load: (k) => device.get(k) ?? null, save: (k, v) => void device.set(k, v) });
 
-/** Wait for the plugin's own settings write chain (persistSettings keeps it in settingsWriting) to finish, not a timer. */
 async function settingsWritten(plugin: Record<string, unknown>): Promise<void> {
 	while (plugin.settingsWriting) await (plugin.settingsWriting as Promise<void>);
 }
@@ -46,12 +35,9 @@ function ensureDocument(): void {
 	g.document ??= { body: { classList: { add: () => {}, toggle: () => {}, contains: () => false } } };
 }
 
-/** data.json is there but empty: loadData answers undefined, as Obsidian's does for text that does not parse. */
 const BLANK = Symbol("an empty settings file");
-/** data.json is there and holds text that does not parse. */
 const UNREADABLE = Symbol("a settings file that does not parse");
 
-/** One launch of this build on the device, reading `raw` as data.json (null: no file; BLANK: an empty one; UNREADABLE). */
 async function launched(raw: Record<string, unknown> | null | typeof BLANK | typeof UNREADABLE): Promise<Plugin> {
 	ensureDocument();
 	const blank = raw === BLANK;
@@ -77,7 +63,6 @@ async function launched(raw: Record<string, unknown> | null | typeof BLANK | typ
 	plugin.refreshSettingSurfaces = (): void => {};
 	plugin.saveSettingsNow = (): void => {};
 	plugin.manifest = { version: "1.5.0", dir: "plugin-dir" };
-	// An unparsed read is retried on window timers before the empty-file check; run them at once, for this launch only.
 	const g = globalThis as unknown as { window?: unknown };
 	const hadWindow = "window" in g;
 	const priorWindow = g.window;
@@ -165,7 +150,6 @@ describe("the lock is this device's, never data.json's", () => {
 		it(`${name}: the next launch reads the file this one saved and takes no lock; the switch still redraws old ink, and the set locks at the launch after`, async () => {
 			const p = await launched(first);
 			expect(p.legacyInkPressure ?? null, "premise: no lock at the first launch").toBe(null);
-			// The file the first launch saves (saveData(this.settings)): this device's defaults, nobody's choice.
 			const next = await launched({ ...p.settings });
 			expect(next.settings.pressureChoice, "premise: the saved file says on, the default").toBe(true);
 			expect(next.legacyInkPressure ?? null, "no lock from this device's own defaults").toBe(null);

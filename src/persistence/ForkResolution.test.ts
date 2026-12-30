@@ -1,14 +1,6 @@
-/**
- * The fork-resolution surface, executed against an in-memory vault.
- *
- * Every case drives the real `describeFork` / `applyForkDecision` over real
- * `parsePage`, and asserts what is ON DISK afterwards rather than what the
- * source says. The point of the slice is that a person can decide between two
- * preserved revisions without losing either, so "nothing was destroyed" is
- * asserted after every decision, not assumed.
- */
-
-import { beforeEach, describe, expect, it } from "vitest";
+import commands from "../commands/RegisterCommands.ts?raw";
+import { PdfInkStore } from "../pdf/PdfInkStore";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	ForkHost,
 	ForkRecord,
@@ -23,14 +15,13 @@ import {
 	forkHostFor,
 	scanForForks,
 } from "./ForkResolution";
-import { PageData, parsePage } from "../model/PageData";
+import { PageData, parsePage, serializePage } from "../model/PageData";
 
 const PAGE = "504fdb34-aed8-42a0-8df8-66f7db7a02de";
 const NOTE = "Demo/two devices.md";
 const MINE = ".handwriting/p.conflict-external-t-outgoing.json";
 const THEIRS = ".handwriting/p.conflict-external-t-incoming.json";
 
-/** A sidecar with the given stroke ids, in the shape the store writes. */
 function page(ids: string[]): string {
 	return JSON.stringify({
 		schemaVersion: 1,
@@ -54,10 +45,6 @@ interface Vault extends ForkHost {
 	saved: { pageId: string; data: PageData }[];
 }
 
-/**
- * An in-memory vault. `saveNow` records the call and writes the live sidecar
- * beside the pair, as the store does, so a decision can read it back.
- */
 function vault(seed: Record<string, string> = {}): Vault {
 	const files = new Map(Object.entries(seed));
 	const saved: { pageId: string; data: PageData }[] = [];
@@ -79,8 +66,6 @@ function rec(at = 5): ForkRecord {
 
 beforeEach(() => resetForks());
 
-// ---- the account -----------------------------------------------------------
-
 describe("a fork produces an account a person could choose from", () => {
 	it("reports what each side holds, and which strokes only one side has", async () => {
 		const v = vault({
@@ -97,20 +82,10 @@ describe("a fork produces an account a person could choose from", () => {
 		expect(a.theirs.strokes).toBe(3);
 		expect(a.mineOnly).toBe(1);
 		expect(a.theirsOnly).toBe(1);
-		// Something of this device's is not in what arrived, so there is a
-		// real question to put to the user.
 		expect(a.needsDecision).toBe(true);
-		// Last-modified is carried so the two can be told apart when the counts
-		// happen to match, as they do here.
 		expect(a.mine.mtime).toBeGreaterThan(0);
 	});
 
-	/**
-	 * THE NEGATIVE CONTROL THE BRIEF ASKS FOR, and it is the one that keeps
-	 * this surface from undoing the success-silence rule. Adoption preserves a
-	 * pair EVERY time, including when the other device merely drew more. There
-	 * is nothing to decide there and the user must not be asked.
-	 */
 	it("shows nothing when the arriving revision is a superset", async () => {
 		const v = vault({
 			[MINE]: page(["shared-1", "shared-2"]),
@@ -131,7 +106,6 @@ describe("a fork produces an account a person could choose from", () => {
 
 		expect(a.mine.readable).toBe(false);
 		expect(a.mine.strokes).toBe(0);
-		// And no question is raised off a count that could not be taken.
 		expect(a.needsDecision).toBe(false);
 	});
 
@@ -144,8 +118,6 @@ describe("a fork produces an account a person could choose from", () => {
 		expect(a.needsDecision).toBe(false);
 	});
 });
-
-// ---- the recording boundary -------------------------------------------------
 
 describe("only a real adoption registers a fork", () => {
 	it("registers when adoption preserved both artifacts", () => {
@@ -162,8 +134,6 @@ describe("only a real adoption registers a fork", () => {
 	});
 });
 
-// ---- the three decisions ----------------------------------------------------
-
 describe("each decision does the right thing on disk, and destroys nothing", () => {
 	it("KEEP THIS DEVICE'S writes the preserved revision back through the ordinary save", async () => {
 		const v = vault({ [MINE]: page(["a", "b", "mine"]), [THEIRS]: page(["a", "b"]) });
@@ -173,11 +143,9 @@ describe("each decision does the right thing on disk, and destroys nothing", () 
 
 		expect(out.kind).toBe("applied");
 		expect(out.wrote).toBe(true);
-		// Through saveNow - the same entry point every other save uses.
 		expect(v.saved).toHaveLength(1);
 		expect(v.saved[0]!.pageId).toBe(PAGE);
 		expect(v.saved[0]!.data.strokes.map((s) => s.id)).toEqual(["a", "b", "mine"]);
-		// AND THE OTHER SIDE SURVIVES.
 		expect(v.files.get(THEIRS)).toBeTypeOf("string");
 		expect(listForks()).toHaveLength(0);
 	});
@@ -193,11 +161,8 @@ describe("each decision does the right thing on disk, and destroys nothing", () 
 		const out = await applyForkDecision(v, rec(), "take-theirs");
 
 		expect(out.kind).toBe("applied");
-		// The live page is already the arriving revision; writing would be a
-		// change nobody asked for.
 		expect(out.wrote).toBe(false);
 		expect(v.saved).toHaveLength(0);
-		// The whole point: this device's revision is still on disk afterwards.
 		expect(v.files.get(MINE)).toBe(page(["a", "mine"]));
 		expect(listForks()).toHaveLength(0);
 	});
@@ -206,7 +171,6 @@ describe("each decision does the right thing on disk, and destroys nothing", () 
 		const v = vault({
 			[MINE]: page(["a", "mine"]),
 			[THEIRS]: page(["a", "theirs"]),
-			// Keep-mine earlier, or ink drawn since: the live page is not theirs.
 			[`.handwriting/${PAGE}.json`]: page(["a", "mine"]),
 		});
 		recordFork(rec());
@@ -228,14 +192,10 @@ describe("each decision does the right thing on disk, and destroys nothing", () 
 		expect(v.saved).toHaveLength(0);
 		expect(v.files.get(MINE)).toBeTypeOf("string");
 		expect(v.files.get(THEIRS)).toBeTypeOf("string");
-		// The difference from "take the other" is here and only here: the fork
-		// stays listed, so the person can come back to it.
 		expect(out.stillListed).toBe(true);
 		expect(listForks()).toHaveLength(1);
 	});
 });
-
-// ---- refusals ---------------------------------------------------------------
 
 describe("keep-mine refuses rather than writing something else", () => {
 	it("refuses when the preserved revision is gone, and keeps the fork listed", async () => {
@@ -247,7 +207,6 @@ describe("keep-mine refuses rather than writing something else", () => {
 		expect(out.kind).toBe("refused");
 		expect(out.wrote).toBe(false);
 		expect(v.saved).toHaveLength(0);
-		// Still listed: the other side is still a choice the user can make.
 		expect(listForks()).toHaveLength(1);
 	});
 
@@ -263,17 +222,8 @@ describe("keep-mine refuses rather than writing something else", () => {
 	});
 });
 
-// ---- the two artifacts are not the same kind of object ----------------------
-
 describe("restoring this device's revision unwraps the exact capture", () => {
-	/**
-	 * The outgoing leg nests a whole second copy of the page under
-	 * `EXACT_OUTGOING_KEY`, and unknown top-level keys ride through the parser
-	 * by design. Writing the parsed page straight back would put that nested
-	 * copy into the user's live sidecar permanently.
-	 */
 	it("writes the nested capture, not the wrapper that carries it", async () => {
-		// Nested the way the store writes it: the in-memory page, not the packed file form.
 		const inner = parsePage(page(["exact-a", "exact-b"]), PAGE).data;
 		const outer = { ...(JSON.parse(page(["rounded"])) as Record<string, unknown>) };
 		outer["handwriting:exactOutgoing"] = inner;
@@ -283,9 +233,7 @@ describe("restoring this device's revision unwraps the exact capture", () => {
 		const out = await applyForkDecision(v, rec(), "keep-mine");
 
 		expect(out.wrote).toBe(true);
-		// The capture, not the wrapper's own rounded strokes.
 		expect(v.saved[0]!.data.strokes.map((s) => s.id)).toEqual(["exact-a", "exact-b"]);
-		// And the nested copy does not travel into the live page.
 		const top = v.saved[0]!.data.unknownTop ?? {};
 		expect(Object.keys(top)).not.toContain("handwriting:exactOutgoing");
 	});
@@ -299,8 +247,6 @@ describe("restoring this device's revision unwraps the exact capture", () => {
 		expect(v.saved[0]!.data.strokes.map((s) => s.id)).toEqual(["plain-a"]);
 	});
 });
-
-// ---- finding forks the session did not see ----------------------------------
 
 describe("forks are findable after a restart, because nothing else can find them", () => {
 	const FOLDER = ".handwriting";
@@ -336,15 +282,11 @@ describe("forks are findable after a restart, because nothing else can find them
 
 	it("does not displace a live record, which is the one that knows the note", async () => {
 		const v = scanVault([O, I]);
-		// The same pair, recorded live this session. The register holds one
-		// entry per pair, so it is the same pair the scan finds.
 		recordFork({ ...rec(), outgoingPath: `${FOLDER}/${O}`, incomingPath: `${FOLDER}/${I}` });
 
 		await refreshForks(v, FOLDER);
 
 		expect(listForks()).toHaveLength(1);
-		// The in-session record knows the real note path; the scanned one only
-		// knows the page id.
 		expect(listForks()[0]!.path).toBe(NOTE);
 	});
 
@@ -357,8 +299,6 @@ describe("forks are findable after a restart, because nothing else can find them
 		expect(listForks()[0]!.path).toBe(PAGE);
 	});
 });
-
-// ---- the register -----------------------------------------------------------
 
 describe("the register", () => {
 	it("keeps one entry per page, newest first, and forgets on request", () => {
@@ -380,7 +320,6 @@ describe("a scanned fork is titled with the note or PDF, not a page id (#194)", 
 	const I = `${PAGE}.conflict-external-tok-incoming.json`;
 	const PDF = "Papers/intro.pdf";
 
-	/** The real forkHostFor over an in-memory adapter, with the two lookups a caller may give. */
 	function hostWith(lookups: { pathForNote?: (id: string) => string | null; pathForPdf?: (id: string) => Promise<string | null> }): ForkHost {
 		const files = new Map([
 			[`${FOLDER}/${O}`, page(["a"])],
@@ -420,8 +359,6 @@ describe("a scanned fork is titled with the note or PDF, not a page id (#194)", 
 	});
 
 	it("after a restart, a note nothing has loaded is named from the census (the audit's first trigger)", async () => {
-		// The register is empty, as it is at startup; the only source of the
-		// name is the ownership census the host was given, not an open note.
 		resetForks();
 		const census = new Map([[PAGE, NOTE]]);
 		const host = hostWith({ pathForNote: (id) => census.get(id) ?? null });
@@ -444,5 +381,130 @@ describe("a scanned fork is titled with the note or PDF, not a page id (#194)", 
 	it("a live-recorded pair keeps its own path, whatever the lookup says", async () => {
 		const host = hostWith({ pathForNote: () => "Other/note.md", pathForPdf: async () => PDF });
 		expect((await describeFork(host, rec())).path).toBe(NOTE);
+	});
+});
+
+describe("PDF recovery fork", () => {
+	const id = "pdf-0123456789abcdef", live = ".handwriting/" + id + ".json";
+	const a = { id: "a", page: 1, strokeIds: ["a"], target: { path: "A.md" } };
+	const b = { id: "b", page: 1, strokeIds: ["b"], target: { path: "B.md" } };
+	const changed = { ...a, target: { path: "Changed.md" } };
+	const future = { future: [4, 1] };
+	function pdf(field: unknown) {
+		const raw = JSON.parse(page(["a", "b"]));
+		for (const s of raw.strokes) s.page = 1;
+		return JSON.stringify({ ...raw, pageId: id, surface: "pdf", coordSpace: "page-css@1", pdfPaths: ["Paper.pdf"], pdfLinks: field });
+	}
+
+	const begin = commands.indexOf("askBeforeHandOver?.();");
+	const end = commands.indexOf("return false;", begin);
+	const hand = new Function("pageId", "data", "askBeforeHandOver", commands.slice(begin, end + "return false;".length));
+	async function choice(old: unknown, selected: unknown, kept = false) {
+		const r: ForkRecord = { ...rec(), pageId: id, path: "Paper.pdf",
+			...(kept ? { kept: true as const, outgoingPath: live, incomingPath: ".handwriting/" + id + ".conflict-123.json" } : {}) };
+		const v = vault({ [live]: pdf(old), [r.incomingPath]: pdf(selected) });
+		const exact = parsePage(pdf(selected), id).data;
+		if (!kept) v.files.set(MINE, JSON.stringify({ ...JSON.parse(pdf(old)), "handwriting:exactOutgoing": exact }));
+		const steps: string[] = [], backups: string[] = [];
+		const state = { fault: "", queued: false };
+		const ink = new PdfInkStore();
+		ink.attachHost({
+			load: async () => parsePage(v.files.get(live)!, id),
+			schedule: (_, data) => { v.files.set(live, serializePage(data)); },
+			notice: () => {},
+		});
+		await ink.ensureLoaded(id);
+		const panes = [0, 1, 2].map(() => ({ forgetHistory: vi.fn(), refresh: vi.fn() }));
+		const context = { pdfStore: ink, pdfIds: new Map([[0, id], [1, id], [2, "other"]]),
+			pdfInk: new Map(panes.map((p, i) => [i, p])) };
+		const h = forkHostFor({
+			adapter: {
+				read: async (p) => v.files.get(p)!,
+				stat: v.stat,
+				rename: async (p, q) => { steps.push("rename"); v.files.set(q, v.files.get(p)!); v.files.delete(p); },
+			},
+			store: {
+				scheduled: new Map(), fileMark: () => "stable", resolvePath: async () => live,
+				preserve: async () => {
+					steps.push("copy");
+					if (state.fault === "backup") throw Error("copy failed");
+					const p = live + ".copy-" + backups.length;
+					v.files.set(p, v.files.get(live)!);
+					backups.push(p);
+					return p;
+				},
+				saveNow: async (pageId, data) => {
+					steps.push("save");
+					v.saved.push({ pageId, data });
+					if (state.fault === "queue") { state.queued = true; return; }
+					v.files.set(live, serializePage(state.fault === "wrong" ? { ...data, pdfLinks: [changed] } : data));
+				},
+			},
+			restoreOpen: async (pageId, data, ask) => {
+				steps.push("hand");
+				return hand.call(context, pageId, data, ask) as boolean;
+			},
+		});
+		recordFork(r);
+		return { r, v, h, steps, backups, state, ink, panes };
+	}
+
+	const rows: [string, unknown, unknown, boolean][] = [
+		["path", [a], [changed], true], ["new decoded", future, [a], true],
+		["new opaque", [a], null, true], ["other opaque", null, future, true],
+		["empty", undefined, [], true], ["absent", [], undefined, true],
+		["order", [a, b], [b, a], true], ["same", [a], [a], false],
+	];
+	it.each(rows)("take %s", async (_name, old, pick, write) => {
+		const { r, v, h, steps, backups, ink, panes } = await choice(old, pick);
+		const result = await applyForkDecision(h, r, "take-theirs");
+		expect(result.wrote, "exact chosen revision").toBe(write);
+		expect(result.kind).toBe("applied");
+		if (write) {
+			expect(steps.slice(0, 3)).toEqual(["copy", "hand", "save"]);
+			expect(v.files.get(backups[0]!)).toBe(pdf(old));
+		}
+		for (const [i, pane] of panes.entries()) {
+			expect(pane.forgetHistory).toHaveBeenCalledTimes(write && i < 2 ? 1 : 0);
+			expect(pane.refresh).toHaveBeenCalledTimes(write && i < 2 ? 1 : 0);
+		}
+		expect(JSON.parse(v.files.get(live)!).pdfLinks).toEqual(pick);
+		ink.save(id);
+		expect(JSON.parse(v.files.get(live)!).pdfLinks).toEqual(pick);
+		expect(JSON.parse(v.files.get(live)!).pdfPaths).toEqual(["Paper.pdf"]);
+		expect(listForks()).toEqual([]);
+	});
+
+	it.each([[false, false], [true, true], [true, false], [false, true]] as const)("kept %s in copy %s", async (kept, copy) => {
+		const { h, r, v } = await choice(copy ? undefined : [a], copy ? [a] : undefined, kept);
+		expect(await describeFork(h, r)).toMatchObject({ mineOnly: 0, theirsOnly: 0, needsDecision: kept === copy });
+		if (kept) {
+			const result = await applyForkDecision(h, r, copy ? "take-theirs" : "keep-mine");
+			expect(result.wrote, "write only when taking the different copy").toBe(copy);
+			expect(JSON.parse(v.files.get(live)!).pdfLinks).toEqual([a]);
+			expect(v.files.has(r.incomingPath)).toBe(false);
+		}
+	});
+
+	it.each(["backup", "queue", "wrong"])("keep exact after %s", async (fault) => {
+		const { h, r, v, state, steps, backups, ink } = await choice([b], [a]);
+		const source = v.files.get(MINE);
+		state.fault = fault;
+		const result = await applyForkDecision(h, r, "keep-mine");
+		expect(result).toEqual({ kind: "refused", wrote: false, stillListed: true, why: "not saved" });
+		expect(steps).toEqual(fault === "backup" ? ["copy"] : ["copy", "hand", "save"]);
+		expect(listForks()).toEqual([r]);
+		expect(v.files.get(MINE)).toBe(source);
+		if (fault !== "backup") {
+			expect(v.files.get(backups[0]!)).toBe(pdf([b]));
+			expect(v.saved[0]!.data.pdfLinks).toEqual([a]);
+			expect(state.queued).toBe(fault === "queue");
+			expect(ink.links(id)).toEqual([a]);
+		}
+		state.fault = "";
+		expect((await applyForkDecision(h, r, "keep-mine")).wrote).toBe(true);
+		expect(JSON.parse(v.files.get(live)!).pdfLinks).toEqual([a]);
+		expect(v.files.get(backups[0]!)).toBe(pdf([b]));
+		expect(listForks()).toEqual([]);
 	});
 });

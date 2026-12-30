@@ -1,28 +1,3 @@
-/**
- * AUDIT PROBE main-2-2 (read-only audit of 1.4.21, tag 1a05f62c).
- *
- * Claim: the declaim grace (DECLAIM_GRACE_MS = 2000, main.ts:292) starts at
- * the first metadata "changed" that has no readable page id and is never
- * re-armed (main.ts:3843). Obsidian indexes frontmatter from the SAVED file and
- * the editor saves on a 2 s debounce (obsidian.d.ts:7055 "Debounced save in 2
- * seconds from now"), so once an invalid frontmatter block has been autosaved
- * the corrected block is indexed at the earliest ~2000 ms after the next
- * keystroke: after the grace timer. The timer then sees the stale invalid
- * cache, calls declaimNow -> inlineInk.handleDeclaimed, the session record is
- * dropped and nothing reloads it when the id is readable again.
- *
- * Production code driven: HandwritingPlugin.prototype.checkPageIdentity /
- * declaimLater / declaimNow / recentPageIdFor / persistOwners on an
- * Object.create instance (UnloadFlushColdReopen.test.ts idiom), the real
- * `inlineInk` singleton that main.ts declaims through, the real inline
- * attachHost block sliced out of main.ts (same slicing idiom), real PageStore
- * over FakeAdapter, real PageIdIndex.
- *
- * Faked: the Obsidian metadata cache (a mutable frontmatter), and
- * flushSettings (settings persistence, not under test).
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformSync } from "esbuild";
 import mainSource from "../main.ts?raw";
@@ -36,7 +11,6 @@ import { PageIdIndex } from "../model/PageIdIndex";
 import { emptyPage, serializePage } from "../model/PageData";
 import { InkStroke } from "../ink/Stroke";
 
-// The onload phases live in PluginOnload.ts, read here with main.ts.
 const main = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const identity = identitySource.replace(/\r\n/g, "\n");
 
@@ -83,7 +57,6 @@ let unique = 0;
 interface Rig {
 	path: string;
 	plugin: Record<string, unknown> & { checkPageIdentity(path: string): void };
-	/** What Obsidian's metadata cache reports for the note's frontmatter. */
 	setFrontmatter(fm: Record<string, unknown> | undefined): void;
 	pageIds: PageIdIndex;
 	declaimTimers: Map<string, number>;
@@ -120,7 +93,6 @@ async function rig(): Promise<Rig> {
 				getMarkdownFiles: () => [file],
 			},
 			metadataCache: {
-				// Obsidian: an unparseable YAML block reports NO frontmatter.
 				getCache: (p: string) => (p === path ? { frontmatter: fm } : null),
 				getFileCache: (f: { path: string }) => (f.path === path ? { frontmatter: fm } : null),
 			},
@@ -153,7 +125,6 @@ describe("the wiring driven here is main.ts's own", () => {
 		expect(main).toMatch(
 			/metadataCache\.on\("changed", \(file\) => \{\n\t+if \(this\.pageIdWatchReady && file\.extension === "md"\) \{\n\t+this\.checkPageIdentity\(file\.path\);/
 		);
-		// The fix lengthens the grace past the save-and-index delay (declaimLater lives in persistence/PageIdentity.ts).
 		expect(identity).toContain("const DECLAIM_GRACE_MS = 5_000;");
 		expect(identity).toContain("if (this.declaimTimers.has(path)) return;");
 		expect(INLINE_WIRING).toContain("readPageId: (path) => this.notePageId(path),");
@@ -165,10 +136,10 @@ describe("main-2-2: invalid frontmatter autosaved, fixed on the next save", () =
 		const r = await rig();
 		expect(await inlineInk.ensureLoaded(r.path)).toBe(true);
 		expect(inlineInk.strokes(r.path).map((s) => s.id)).toEqual(["a", "b", "c"]);
-		r.plugin.checkPageIdentity(r.path); // census-equivalent registration
+		r.plugin.checkPageIdentity(r.path);
 		expect(r.pageIds.owner(PAGE_ID)).toBe(r.path);
 
-		r.setFrontmatter(undefined); // invalid block indexed
+		r.setFrontmatter(undefined);
 		r.plugin.checkPageIdentity(r.path);
 		expect(r.declaimTimers.has(r.path)).toBe(true);
 		await vi.advanceTimersByTimeAsync(1500);
@@ -186,29 +157,21 @@ describe("main-2-2: invalid frontmatter autosaved, fixed on the next save", () =
 		r.plugin.checkPageIdentity(r.path);
 		expect(r.pageIds.owner(PAGE_ID)).toBe(r.path);
 
-		// T0: the 2 s autosave wrote "status" (no colon) inside the block;
-		// Obsidian indexes it and reports no frontmatter.
 		r.setFrontmatter(undefined);
 		r.plugin.checkPageIdentity(r.path);
-		expect(r.declaimTimers.has(r.path)).toBe(true); // precondition: grace armed
+		expect(r.declaimTimers.has(r.path)).toBe(true);
 
-		// T0+300: the user types ": done". requestSave is a 2 s debounce, so the
-		// fixed text is written at T0+2300 and indexed ~50 ms later. Until then
-		// the cache still holds the invalid block.
 		await vi.advanceTimersByTimeAsync(2350);
 		await drainMicrotasks();
 		const midway = inlineInk.strokes(r.path).length;
 
-		// T0+2350: the corrected block is indexed; "changed" fires.
 		r.setFrontmatter({ "handwriting-page-id": PAGE_ID, status: "done" });
 		r.plugin.checkPageIdentity(r.path);
-		expect(r.pageIds.owner(PAGE_ID)).toBe(r.path); // the id is readable and re-registered
+		expect(r.pageIds.owner(PAGE_ID)).toBe(r.path);
 
-		// Plenty of time for anything that would bring the ink back.
 		await vi.advanceTimersByTimeAsync(10_000);
 		await drainMicrotasks();
 
-		// Correct behaviour: the note's ink never left the session.
 		expect(
 			{ midway, after: inlineInk.strokes(r.path).map((s) => s.id) },
 			"ink dropped by the declaim grace timer while the fixed frontmatter was still waiting on the 2 s autosave"

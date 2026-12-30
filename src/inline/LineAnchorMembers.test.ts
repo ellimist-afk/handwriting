@@ -1,9 +1,3 @@
-/**
- * The editor's quiet pass (anchorMeasured) and attached ink: a member of a group shown away from its stored points whose
- * own anchor fails is anchored at the place its group shows it (line under its stored top plus the group's dy, that
- * line's top less the dy), so a read-only view draws it on its words; a member of a pending group is left for a later
- * pass; free ink is anchored at its stored top as before. The editor shows nothing new. Each cell names its defect.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, lineKey, type LineLayout } from "./LineAnchor";
@@ -29,7 +23,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** An anchor from a text no longer there (an edit above made on another device): its key fails on this text. */
 function staleAnchor(s: InkStroke): LineAnchor {
 	return { line: 3, top: 2 * ROW, y: s.bbox.y, key: lineKey("text that is gone"), width: 892, fontPx: 26 };
 }
@@ -40,15 +33,12 @@ const record = (strokeIds: string[]): AttachmentRecord => {
 	return { v: 1, id: "g1", strokeIds, target: targetAt(DOC, from, from + word.length, "range"), ref: { x: 0, y: 2 * ROW }, layout: { width: 892, font: 26 }, probe: { id: strokeIds[0]!, x: 10, y: 2 * ROW + 6 } };
 };
 
-/** The group read `dy` lower than it was attached: its correction is {0, dy}. */
 function readAt(a: LineAnchors, dy: number): void {
 	a.follow.measure({ inView: () => true, refAt: () => ({ x: 0, y: 2 * ROW + dy }), blockTop: () => 2 * ROW + dy });
 }
 
 describe("the quiet pass anchors a member of a shown group at its shown place", () => {
 	it("a member with a failing anchor, its group read at shown dy 40, is anchored at the shown line, top less the dy", () => {
-		// Defect: the quiet pass anchors the member at its stored top (its attach place), so reading view and print draw
-		// it where it was attached, not on its words.
 		const a = surface();
 		const m = strokeAt("m", 10, 2 * ROW + 1);
 		m.lineAnchor = staleAnchor(m);
@@ -70,7 +60,6 @@ describe("the quiet pass anchors a member of a shown group at its shown place", 
 	});
 
 	it("control: a free stroke beside it anchors at its stored top", () => {
-		// Defect: the member branch reaches ink in no group, which then rides a group's correction in reading view.
 		const a = surface();
 		const m = strokeAt("m", 10, 2 * ROW + 1), free = strokeAt("free", 200, 5 * ROW + 1);
 		m.lineAnchor = staleAnchor(m);
@@ -87,7 +76,6 @@ describe("the quiet pass anchors a member of a shown group at its shown place", 
 	});
 
 	it("control: a member of a pending group is not anchored", () => {
-		// Defect: a pending member is anchored at its stored top, the place its group is about to leave.
 		const a = surface();
 		const m = strokeAt("m", 10, 2 * ROW + 1);
 		const old = staleAnchor(m);
@@ -102,7 +90,6 @@ describe("the quiet pass anchors a member of a shown group at its shown place", 
 	});
 
 	it("control: a member of a group read at its stored place anchors at its stored top", () => {
-		// Defect: a group at dy 0 is pushed a line by the member branch's own rounding.
 		const a = surface();
 		const m = strokeAt("m", 10, 2 * ROW + 1);
 		m.lineAnchor = staleAnchor(m);
@@ -117,14 +104,7 @@ describe("the quiet pass anchors a member of a shown group at its shown place", 
 	});
 });
 
-/**
- * A member's anchor, taken at its group's shown place, is re-taken on a document change: on the eager path
- * (the changed lines' heights not on record) and on the logged path (the change on the member's own line). Both re-takes
- * read the member at its group's dy, as the editor shows it, so the anchor still says where the member is shown and a
- * read-only view draws it there.
- */
 describe("a document change re-takes a member's anchor at its group's dy", () => {
-	/** A member anchored at its group's shown dy ROW, over a layout the change can replace. */
 	function anchoredMember() {
 		const state = { layout: { lines: doc.lines, lineText: (n: number) => doc.line(n).text, lineTop: (n: number) => (n - 1) * ROW, pxPerWorld: 1 } as LineLayout };
 		const a = new LineAnchors(() => state.layout);
@@ -143,14 +123,10 @@ describe("a document change re-takes a member's anchor at its group's dy", () =>
 		return { state, a, m };
 	}
 
-	/** The correction the member's anchor says, as a read-only view reads it over the editor's layout. */
 	const anchorDy = (layout: LineLayout, m: InkStroke): number => layout.lineTop(m.lineAnchor!.line) / layout.pxPerWorld - m.lineAnchor!.top;
 
 	it("an Enter above, with the changed line's height not on record, keeps the member's anchor at its group's dy", () => {
-		// Defect: the eager re-take reads a member at no correction (it has no dy memo), so its anchor is re-taken at its
-		// stored place and reading view draws it there, moved sideways only.
 		const { state, a, m } = anchoredMember();
-		// Only lines 6 to 12 drawn whole since: line 1's height is not on record, so the change takes the eager path.
 		a.drawn(6, doc.lines);
 		const eager = a.changePaths.eager;
 		const changes = ChangeSet.of({ from: 0, insert: "\n" }, doc.length);
@@ -159,14 +135,12 @@ describe("a document change re-takes a member's anchor at its group's dy", () =>
 		a.docChanged(PATH, [m], doc, changes, after);
 		expect(a.changePaths.eager, "precondition: the change took the eager path").toBe(eager + 1);
 		expect(a.dyOf(m), "precondition: the editor shows the member at its group's dy").toBe(ROW);
-		// The group follows its text one line down, as followDocChanged moves it after the change, read as readAt reads it.
 		a.follow.docChanged(changes, (pos) => after.lineAt(pos).number * ROW, 1);
 		const groupDy = a.follow.groupOffset("g1")?.dy ?? null;
 		expect(anchorDy(state.layout, m), `the re-taken anchor lost its group's dy (the group's dy after the change: ${groupDy})`).toBe(groupDy);
 	});
 
 	it("a change on the member's own line keeps its anchor at its group's dy", () => {
-		// Defect: the logged re-take on the changed lines reads a member at no correction, as the eager one does.
 		const { state, a, m } = anchoredMember();
 		const lazy = a.changePaths.lazy;
 		const changes = ChangeSet.of({ from: doc.line(4).from + 4, insert: "xyz" }, doc.length);

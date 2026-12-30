@@ -1,27 +1,3 @@
-/**
- * A hex string written right before a nested dictionary's close.
- *
- * PDF needs no space between delimiters, so `/JS<00>>>` is a hex string and
- * then a `>>`. A reader that knows only `<<`, `>>` and `(` inside a nested
- * dictionary takes the hex string's `>` and the next `>` as that close, ends
- * the dictionary one byte early, and then meets a stray `>` where the next key
- * should be: every key written after it is lost. On a page that is the page's
- * own box and its content, and the flattened copy then carries a second
- * /Contents holding the ink alone, which a viewer takes as the page.
- *
- * Each case is built twice, compact and with a space before the close. The
- * spaced twin is what the reader always read, so it is the control that says
- * the fixture and the checks are sound. The pins at the end are dictionaries
- * the reader already read right and must go on reading right.
- *
- * A comment runs to the end of its line and can hold anything: a `<` and hex
- * digits that are no hex string, or a `(` that opens no literal string. Read
- * as either, it swallows the dictionary's close.
- *
- * A lone carriage return ends a comment as a line feed does: PDF allows CR, LF or CR LF as a line end. And a comment
- * inside an array can hold a `]` that closes nothing.
- */
-
 import { describe, expect, it } from "vitest";
 import { appendInkToPdf } from "../ink/InkPdfAppend";
 import { InkStroke, computeBBox } from "../ink/Stroke";
@@ -31,22 +7,18 @@ import { assemble } from "../../test/pdf-fixture";
 const OWN_BOX = { x: 0, y: 0, w: 300, h: 400 };
 const CONTENT = "BT /F1 12 Tf (hello) Tj ET";
 
-/** A page's open action whose last value is the given hex string, written with no space before either close. */
 function compactAction(hex: string): string {
 	return `<</O<</S/JavaScript/JS${hex}>>>>`;
 }
 
-/** The same action with a space before each close: the form the reader has always read. */
 function spacedAction(hex: string): string {
 	return `<</O<</S/JavaScript/JS${hex} >> >>`;
 }
 
-/** A page dictionary with the action first and the page's own content and box after it. */
 function pageDict(action: string): string {
 	return `<</Type/Page/Parent 2 0 R/AA${action}/Contents 4 0 R/MediaBox[0 0 300 400]>>`;
 }
 
-/** A one-page document whose page tree carries a different box, so a page that loses its own shows the parent's. */
 function pdf(action: string): string {
 	return assemble([
 		"<< /Type /Catalog /Pages 2 0 R >>",
@@ -74,7 +46,6 @@ function stroke(): InkStroke {
 	return { id: "s-1", tool: "pen", color: "#4b7bec", width: 3, points, bbox: computeBBox(points, 3), createdAt: 0, page: 1 };
 }
 
-/** The flattened copy of a document, read back. */
 function flattened(src: string): PdfDoc {
 	const r = appendInkToPdf(bytesOf(src), [stroke()]);
 	expect(r.ok, r.ok ? "" : r.reason).toBe(true);
@@ -82,7 +53,6 @@ function flattened(src: string): PdfDoc {
 	return read(latin1(r.bytes));
 }
 
-/** How many times the page dictionary's raw text names /Contents, counted without the reader under test. */
 function contentsKeys(body: string): number {
 	return (body.match(/\/Contents(?![A-Za-z0-9])/g) ?? []).length;
 }
@@ -207,7 +177,6 @@ describe("a comment holding `(` inside a page dictionary", () => {
 });
 
 describe("a comment ended by a lone carriage return, and a comment inside an array", () => {
-	/** A one-page document whose page dictionary is `page`, the page tree carrying a different box. */
 	function withPage(page: string): string {
 		return assemble([
 			"<< /Type /Catalog /Pages 2 0 R >>",

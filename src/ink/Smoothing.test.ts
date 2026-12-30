@@ -22,13 +22,11 @@ describe("smoothSegments", () => {
 	it("bends around each real sample and ends at the last one", () => {
 		const pts = [p(0, 0), p(10, 0), p(10, 10)];
 		const segs = smoothSegments(pts);
-		// Two joins plus the closing tail.
 		expect(segs).toHaveLength(3);
 		expect(segs[0]!.from).toEqual({ x: 0, y: 0 });
 		expect(segs[0]!.to).toEqual({ x: 5, y: 0 });
-		expect(segs[1]!.ctrl).toEqual({ x: 10, y: 0 }); // the corner sample
+		expect(segs[1]!.ctrl).toEqual({ x: 10, y: 0 });
 		expect(segs[1]!.to).toEqual({ x: 10, y: 5 });
-		// The stroke finishes exactly where the pen did.
 		expect(segs[2]!.to).toEqual({ x: 10, y: 10 });
 	});
 
@@ -52,8 +50,6 @@ describe("IncrementalSmoother", () => {
 	});
 
 	it("produces exactly the same curve as the batch version", () => {
-		// This is what stops ink from visibly changing shape when a stroke
-		// commits: the wet layer and the committed layer must agree.
 		const pts = [p(0, 0, 0.3), p(10, 2, 0.4), p(14, 9, 0.5), p(20, 20, 0.6)];
 		const batch = smoothSegments(pts);
 
@@ -97,12 +93,11 @@ describe("live head (zero-lag invariant)", () => {
 		s.reset(p(0, 0));
 		s.push(p(10, 0));
 		const h = s.head()!;
-		expect(h.from).toEqual({ x: 5, y: 0 }); // midpoint of the last pair
-		expect(h.to).toEqual({ x: 10, y: 0 }); // the pen
+		expect(h.from).toEqual({ x: 5, y: 0 });
+		expect(h.to).toEqual({ x: 10, y: 0 });
 	});
 
 	it("ALWAYS reaches the newest sample — this is the whole point", () => {
-		// If this ever fails, the visible tip is lagging the nib.
 		const s = new IncrementalSmoother();
 		const pts = [p(0, 0), p(4, 1), p(9, 5), p(12, 14), p(30, 22), p(31, 40)];
 		s.reset(pts[0]);
@@ -121,7 +116,7 @@ describe("live head (zero-lag invariant)", () => {
 		s.push(b);
 		const h = s.head()!;
 		const headLen = Math.hypot(h.to.x - h.from.x, h.to.y - h.from.y);
-		expect(headLen).toBeCloseTo(50); // half of the 100-unit interval
+		expect(headLen).toBeCloseTo(50);
 	});
 
 	it("before the first curve exists, the head degenerates to a point", () => {
@@ -133,7 +128,6 @@ describe("live head (zero-lag invariant)", () => {
 	});
 
 	it("settled curve plus head covers the stroke with no gap", () => {
-		// The head starts exactly where the last settled segment ended.
 		const s = new IncrementalSmoother();
 		const pts = [p(0, 0), p(10, 2), p(18, 9)];
 		s.reset(pts[0]);
@@ -145,9 +139,6 @@ describe("live head (zero-lag invariant)", () => {
 
 describe("computeCanvasSize (raster 1:1)", () => {
 	it("keeps backing store and CSS box exactly dpr apart", () => {
-		// A fractional leaf width is the normal case in Obsidian, and the
-		// naive version (round the backing, keep the CSS box fractional)
-		// leaves the compositor resampling the canvas every frame.
 		for (const [css, dpr] of [
 			[1523.5, 2],
 			[1013.33, 1.5],

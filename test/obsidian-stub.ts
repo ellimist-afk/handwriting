@@ -1,16 +1,3 @@
-/**
- * A runtime stand-in for the `obsidian` package, used only by the test run.
- *
- * The real package ships types and no runtime entry, so any module that
- * imports it cannot be loaded by vitest at all. That is not a small detail:
- * it is why the surfaces that actually hold the pen had no tests, and why a
- * lasso could ship unreachable without a single failure.
- *
- * Nothing here does any work. The exports exist so a module graph can be
- * loaded; a test that needs real behaviour should mock the specific thing it
- * needs rather than teach this file to pretend.
- */
-
 export class Component {}
 export function requestUrl(): never { throw new Error("network requests are unavailable in tests"); }
 export class Plugin {}
@@ -24,11 +11,8 @@ export class MarkdownRenderChild {}
 export class MarkdownRenderer {}
 export class MarkdownView {}
 export class SuggestModal {}
+export class FuzzySuggestModal {}
 export class Notice {}
-/**
- * The one stand-in that records: a menu keeps the items added to it and where it was shown, so a test can read what a tap
- * offered and click an item. Nothing is drawn.
- */
 export class MenuItem {
 	title = "";
 	icon = "";
@@ -51,16 +35,10 @@ export class TFile {}
 export class TAbstractFile {}
 export class WorkspaceLeaf {}
 
-// The settings tab imports these; empty classes let its module graph load.
 export class ButtonComponent {}
 export class ColorComponent {}
 export class ExtraButtonComponent {}
 
-// Flags shipped code reads (audit-fixes-design.md s3 A3, 2026-09-02): grep
-// for Platform.is\w+ under src/ gives isAndroidApp isDesktopApp isIosApp
-// isLinux isMacOS isMobileApp isPhone isTablet isWin, plus isMobile/isDesktop
-// which predate that grep and something still reads. Set to match the
-// machine tests actually run on - desktop Windows - not a real device.
 export const Platform = {
 	isMobile: false,
 	isDesktop: true,
@@ -75,8 +53,14 @@ export const Platform = {
 	isWin: true,
 };
 
+export const Keymap = {
+	isModEvent: (e?: { button?: number; ctrlKey?: boolean; metaKey?: boolean } | null): "tab" | false => (e && (e.button === 1 || e.ctrlKey || e.metaKey) ? "tab" : false),
+};
+
 export const apiVersion = "0.0.0-test";
+export const editorEditorField = {};
 export const editorInfoField = {};
+export const editorLivePreviewField = {};
 export function normalizePath(path: string): string {
 	return path;
 }
@@ -84,3 +68,24 @@ export function setIcon(): void {}
 export function displayTooltip(): void {}
 export function getIcon(): null { return null; }
 export function getLanguage(): string { return "en"; }
+
+interface Spot { line: number }
+interface Heading { heading: string; level: number; position: { start: Spot; end: Spot } }
+export function resolveSubpath(cache: { headings?: Heading[]; blocks?: Record<string, { position: { start: Spot; end: Spot } }> }, subpath: string): object | null {
+	const plain = (words: string): string => words.replace(/[!"#$%&()*+,.:;<=>?@^`{|}~/[\]\\\r\n]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+	const names = subpath.split("#").filter((name) => name !== ""), last = names[names.length - 1], headings = cache.headings ?? [];
+	if (last === undefined) return null;
+	if (last.startsWith("^")) {
+		const block = cache.blocks?.[last.slice(1).toLowerCase()];
+		return block ? { type: "block", block, start: block.position.start, end: block.position.end } : null;
+	}
+	let found = 0, level = 0;
+	for (const [i, current] of headings.entries()) {
+		if (current.level <= level || plain(current.heading) !== plain(names[found]!)) continue;
+		level = current.level;
+		if (++found < names.length) continue;
+		const next = headings.slice(i + 1).find((h) => h.level <= level) ?? null;
+		return { type: "heading", current, next, start: current.position.start, end: next?.position.start ?? null };
+	}
+	return null;
+}

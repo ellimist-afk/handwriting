@@ -1,27 +1,9 @@
-/**
- * Audit 46, overlay half: the overlay reads a note's ink in the frame of the font size stored
- * with that note, not the size the editor happened to be at when the overlay first measured it.
- *
- * Every stored coordinate is in the frame of the reference font size (fontZoom = current / reference). The data
- * half stores the reference with the note (InlineInkStore.fontRefPx / setFontRefPx, PageData.fontRefPx). These
- * cells drive the real handleResize (the overlay measuring the editor, as mount does) and the real loadInk (which
- * mount runs after it, and which the note-switch branch runs for the note that takes over), over the real
- * `inlineInk` store with a sidecar host stand-in, and read the overlay's reference and fontZoom.
- *
- * Asserted:
- * - a note stored at 16 and opened at 20 reads at reference 16, fontZoom 1.25, once its sidecar has loaded;
- * - a note with no stored reference latches the size it opens at, as before, and the store takes that size once,
- *   to ride the note's next ordinary save;
- * - two notes opened in turn in the same editor at two different stored sizes each read at their own;
- * - a note with nothing stored, opened after one stored at another size, latches and stores its own size;
- * - a note whose sidecar is already in the store reads at its stored reference the moment it opens, before the
- *   ink read resolves, so its first frame is never drawn at the editor's size and then shifted.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
 
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
+import { RigWin } from "./mountRig.test.util";
 import { WheelZoomRun } from "./WheelZoom";
 import { emptyPage } from "../model/PageData";
 import type { PageData } from "../model/PageData";
@@ -29,7 +11,6 @@ import type { InlineInkHost } from "./InlineInkStore";
 
 type Fields = Record<string, unknown>;
 
-/** Sidecars on "disk", by path: the stored font reference, or none. */
 const disk = new Map<string, number | null>();
 
 function sidecar(path: string): PageData | null {
@@ -67,17 +48,13 @@ function el(extra: Fields = {}): Fields {
 }
 
 interface Rig {
-	/** The editor's font moves to `fontPx` and the real handleResize measures it. */
 	resize(fontPx: number): void;
-	/** The real loadInk for `path`, with `path` the open note, awaited through the sidecar read. */
 	open(path: string): Promise<void>;
-	/** The real loadInk for `path`, NOT awaited: what the overlay holds before the ink read resolves. */
 	openNow(path: string): void;
 	refFontPx(): number;
 	fontZoom(): number;
 }
 
-/** The Object.create overlay of RemountFontRef.test.ts, with a note path and loadInk's collaborators. */
 function makeRig(): Rig {
 	const o = Object.create(InkOverlayPlugin.prototype) as Fields;
 	const contentHost = { fontSize: "16px" };
@@ -97,6 +74,7 @@ function makeRig(): Rig {
 		addEventListener: () => undefined,
 		removeEventListener: () => undefined,
 	});
+	const frames = new RigWin();
 	const win = {
 		devicePixelRatio: 1,
 		getComputedStyle: () => ({
@@ -104,6 +82,7 @@ function makeRig(): Rig {
 				return contentHost.fontSize;
 			},
 		}),
+		requestAnimationFrame: frames.requestAnimationFrame.bind(frames),
 		cancelAnimationFrame: () => undefined,
 		clearTimeout: () => undefined,
 	};
@@ -181,13 +160,14 @@ function makeRig(): Rig {
 		},
 		async open(path: string) {
 			openPath = path;
+			o.lastPath = path;
 			proto.loadInk.call(o, path);
 			await inlineInk.ensureLoaded(path);
-			// loadInk's own continuation is queued behind the same read.
 			for (let i = 0; i < 5; i++) await Promise.resolve();
 		},
 		openNow(path: string) {
 			openPath = path;
+			o.lastPath = path;
 			proto.loadInk.call(o, path);
 		},
 		refFontPx: () => o.refFontPx as number,
@@ -199,7 +179,7 @@ describe("audit 46: the overlay reads each note at its stored font reference", (
 	it("a note stored at 16 and opened at 20 reads at reference 16, fontZoom 1.25", async () => {
 		disk.set("stored16.md", 16);
 		const rig = makeRig();
-		rig.resize(20); // mount measures the editor first
+		rig.resize(20);
 		await rig.open("stored16.md");
 		expect(rig.refFontPx(), "the reference is the note's stored size").toBe(16);
 		expect(rig.fontZoom(), "ink stored at 16 is drawn 1.25x at 20").toBeCloseTo(1.25, 10);
@@ -225,7 +205,7 @@ describe("audit 46: the overlay reads each note at its stored font reference", (
 		await rig.open("first16.md");
 		expect(rig.refFontPx(), "first note").toBe(16);
 		expect(rig.fontZoom()).toBeCloseTo(1.25, 10);
-		await rig.open("second20.md"); // the note-switch branch runs loadInk for the note that takes over
+		await rig.open("second20.md");
 		expect(rig.refFontPx(), "second note, same editor").toBe(20);
 		expect(rig.fontZoom(), "second note").toBe(1);
 		await rig.open("first16.md");
@@ -239,7 +219,7 @@ describe("audit 46: the overlay reads each note at its stored font reference", (
 		rig.resize(20);
 		await rig.open("storedA16.md");
 		expect(rig.refFontPx(), "note A at its stored 16").toBe(16);
-		await rig.open("plainB.md"); // same editor, still at 20
+		await rig.open("plainB.md");
 		expect(rig.refFontPx(), "note B latches its own size").toBe(20);
 		expect(rig.fontZoom(), "note B").toBe(1);
 		expect(inlineInk.fontRefPx("plainB.md"), "note B's file stores 20, not note A's 16").toBe(20);
@@ -247,13 +227,13 @@ describe("audit 46: the overlay reads each note at its stored font reference", (
 
 	it("a note already in the store reads at its stored reference at open, before its ink read resolves", async () => {
 		disk.set("cached16.md", 16);
-		await inlineInk.ensureLoaded("cached16.md"); // read once already, as by another pane or an earlier open
+		await inlineInk.ensureLoaded("cached16.md");
 		const rig = makeRig();
 		rig.resize(20);
 		rig.openNow("cached16.md");
 		expect(rig.refFontPx(), "the stored reference is taken at open, not after the read").toBe(16);
 		expect(rig.fontZoom(), "the first frame is drawn in the stored frame").toBeCloseTo(1.25, 10);
-		await rig.open("cached16.md"); // let the read's continuation run out
+		await rig.open("cached16.md");
 		expect(rig.refFontPx()).toBe(16);
 	});
 });

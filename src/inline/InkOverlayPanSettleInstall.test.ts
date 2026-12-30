@@ -1,21 +1,3 @@
-/**
- * The pan, overscroll and settle methods live in InkOverlayPanSettle.ts and
- * are installed on InkOverlayPlugin.prototype when InkOverlay.ts loads. Two
- * things a type check cannot see are held here, as the install tests of the
- * other split files hold them for theirs.
- *
- * LOAD ORDER. InkOverlay.ts imports the install function, and the pan file
- * imports values back, so the two modules form a cycle. Every other test
- * imports InkOverlay.ts first. This file imports the pan file first, so a
- * cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when
- * that pan, bounce or settle path ran on a device. Eighteen test and fixture
- * files set a property over a moved name, one of them on the prototype
- * itself, which needs it writable.
- */
 import { describe, expect, it } from "vitest";
 
 import { installPanSettle } from "./InkOverlayPanSettle";
@@ -23,6 +5,7 @@ import { InkOverlayPlugin } from "./InkOverlay";
 
 const MOVED = [
 	"panFloor",
+	"writeTextPan",
 	"writeViewportPan",
 	"observeAboveContent",
 	"anchorPanTo",

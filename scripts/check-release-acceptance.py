@@ -148,7 +148,6 @@ def main():
         base = Path(args.acceptance).resolve().parent
         data = checker.read_json(Path(args.acceptance))
         record = data["candidate"]["receipt"]
-        # Delegate all package/source/hash/review/gate integrity to existing tooling.
         receipt = checker.safe_file(base, record["path"])
         expected = checker.normalized_hash(record["sha256"], "candidate receipt")
         integrity = checker.verify(argparse.Namespace(

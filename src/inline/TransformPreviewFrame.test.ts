@@ -1,17 +1,3 @@
-/**
- * A lasso resize, rotate or drag draws its preview once per shown frame, from the newest pen sample.
- *
- * A 240 Hz pen sends about four samples per 60 Hz frame. Each sample updates the gesture's state at once and asks for one
- * animation frame; the frame draws the picture once, from the state the last sample left. The lift draws the final sample
- * before it commits, while the picture still rides the tail, so the ink lands where it was last seen. An overlay torn down
- * before the frame draws nothing.
- *
- * Cells count the selection boxes drawn and compare each with the gesture's state; they never time. Real `lassoDown`,
- * `lassoMove`, `lassoUp`, `commitLiveDrag`, `redrawSelectionUI`, `selectionFrame` and `SelectionModel` on an overlay built with
- * Object.create, as LassoDragPicture.test.ts builds it. Substituted: the window's animation frames (a queue the cell runs), the
- * layer that draws (a proxy that draws nothing and records each selection box with its transform step, as the redraw passed
- * them), the repaint asks.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
 import { InsertSpaceRows } from "./InsertSpace";
@@ -52,7 +38,6 @@ type Drawn = Frame & { snapshot: boolean };
 function overlay() {
 	const o = Object.create(InkOverlayPlugin.prototype) as Record<string, any>;
 	const noop = () => {};
-	// The window's animation frames: queued, run when the cell says a frame is shown.
 	const frames = new Map<number, () => void>();
 	let next = 1;
 	const win = {
@@ -113,9 +98,7 @@ function overlay() {
 		noteStrokes: (p: string) => inlineInk.strokes(p),
 	});
 	o.selection.selectExactly(SELECTED);
-	/** Show one frame: run every queued frame callback once. */
 	const frame = () => { const cbs = [...frames.values()]; frames.clear(); for (const cb of cbs) cb(); };
-	/** What the newest state would draw now. */
 	const state = (): Frame => {
 		const f = proto.selectionFrame!.call(o) as { box: unknown; step?: unknown } | null;
 		return { box: structuredClone(f?.box ?? null), step: structuredClone(f?.step ?? null) };
@@ -132,7 +115,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** Grab the selection: inside the box for the drag, on the handle for a resize or a turn. Returns the grab point. */
 function grab(o: Record<string, any>, gesture: "drag" | TransformHandle): { x: number; y: number } {
 	const box = proto.selectionBounds!.call(o) as { x: number; y: number; width: number; height: number };
 	const at = gesture === "drag" ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : handlePoints(box, 1)[gesture];
@@ -205,7 +187,7 @@ describe("an overlay torn down with a preview frame pending", () => {
 		proto.lassoMove!.call(o, [s(at.x + 12, at.y + 9)]);
 		expect(frames.size, "premise: the sample asked for a frame").toBe(1);
 		drawn.length = 0;
-		o.container = null; // what teardown leaves
+		o.container = null;
 		frame();
 		expect(drawn.length, "a torn-down overlay drew the picture").toBe(0);
 	});
@@ -213,7 +195,6 @@ describe("an overlay torn down with a preview frame pending", () => {
 
 describe("the real unmount with a preview frame pending", () => {
 	it("cancels the frame and clears its id, so nothing is left queued against the dead overlay", () => {
-		// The constructor and destroy() -> unmount() run for real, on the rig UnmountReleasesBackings.test.ts builds.
 		const noop = (): undefined => undefined;
 		const el = (extra: Record<string, unknown> = {}) => ({
 			setCssStyles: noop, remove: noop,

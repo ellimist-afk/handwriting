@@ -1,18 +1,3 @@
-/**
- * The duplicate page-id census (the copied-note check) at plugin load.
- *
- * It ran only on the metadata cache's "resolved" event. Obsidian sends that
- * after its first index and then only when a file changes, so a plugin turned
- * on or updated while Obsidian runs got no census until some markdown file
- * changed: no copy was locked, and a note and its copy both wrote the one
- * shared ink file. At load, when the layout is ready and every markdown file
- * already has a file cache, the census now runs at once. A cold start, and a
- * load while any file is still unindexed, wait for "resolved" as before.
- *
- * The cells run the REAL registration block sliced out of main.ts (the same
- * technique as src/testUtils/LiveReloadTestHarness.ts), the REAL
- * buildPageIdIndex and the REAL inlineInk singleton, with a fake app.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformSync } from "esbuild";
 import { TFile } from "obsidian";
@@ -21,6 +6,7 @@ import onloadSource from "../PluginOnload.ts?raw";
 import HandwritingPlugin from "../main";
 import { PageIdIndex } from "../model/PageIdIndex";
 import { inlineInk } from "../inline/InkOverlay";
+import { resumeCopySaves } from "../inline/InlineInkStorePersist";
 import type { InlineInkHost } from "../inline/InlineInkStore";
 import { emptyPage, parsePage, serializePage } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
@@ -29,9 +15,6 @@ const ORIG = "Original.md";
 const COPY = "Original 1.md";
 const SHARED = "shared-page-id";
 
-// ---- slice the census registration out of onload --------------------------
-// The census lives in the page-id watch phase in PluginOnload.ts, read here with main.ts; the slice ends
-// at that phase's close.
 const source = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const startMarker = "\t\tconst runCensus = () => {";
 const endMarker = "\n\t}\n\nexport function installPluginOnload(";
@@ -40,8 +23,10 @@ expect(source.split(endMarker)).toHaveLength(2);
 const block = source.slice(source.indexOf(startMarker), source.indexOf(endMarker));
 const installCensus = new Function(
 	"TFile",
+	"resumeCopySaves",
+	"inlineInk",
 	transformSync(block, { loader: "ts", target: "es2022" }).code
-) as (this: object, tfile: typeof TFile) => void;
+) as (this: object, tfile: typeof TFile, resume: typeof resumeCopySaves, ink: typeof inlineInk) => void;
 
 function stroke(id: string): InkStroke {
 	return {
@@ -120,7 +105,6 @@ async function load(opts: Load) {
 		},
 	};
 
-	// The real inline store with a recording host, both notes open.
 	const saved = emptyPage(SHARED);
 	saved.surface = "inline";
 	saved.strokes = [stroke("original-1")];
@@ -155,8 +139,7 @@ async function load(opts: Load) {
 		register: () => undefined,
 	}) as { pageIdWatchReady: boolean };
 
-	// onload's census registration.
-	installCensus.call(plugin, TFile);
+	installCensus.call(plugin, TFile, resumeCopySaves, inlineInk);
 	await vi.advanceTimersByTimeAsync(0);
 	return {
 		plugin,
@@ -177,7 +160,6 @@ async function load(opts: Load) {
 describe("the copied-note check at plugin load", () => {
 	it("loaded while Obsidian runs, with a copied pair and no owner memory: both notes lock and the copy writes nothing to the shared ink file", async () => {
 		const l = await load({ layoutReady: true });
-		// No file changes, so Obsidian sends no "resolved".
 		await l.drawOnCopy();
 		expect.soft(l.plugin.pageIdWatchReady, "the census never ran on a load into an already indexed vault").toBe(true);
 		expect.soft(inlineInk.isDuplicateLocked(ORIG), "the original is not duplicate-locked").toBe(true);

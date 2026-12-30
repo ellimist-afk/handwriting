@@ -1,12 +1,3 @@
-/**
- * A read-only view (reading view, embeds, print) draws attached ink where the editor shows it.
- *
- * The editor shows a member stroke at its stored points plus its group's correction {dx, dy}, kept on the record as
- * `shown`, and takes the member's line anchor at that shown place (line under the shown top, top less the shown dy). A
- * read-only view draws each stroke with its own anchor's dy, plus its group's kept dx: never the record's dy, which the
- * anchor already carries. Every editor line and every rendered line here is 20 px, one block per text line, so rendered
- * tops equal the editor's and only the group's correction can move anything. Each cell names the defect that turns it red.
- */
 import { describe, expect, it } from "vitest";
 import type { InkStroke, LineAnchor } from "../ink/Stroke";
 import type { AttachmentData, AttachmentRecord } from "./InkAttachments";
@@ -21,7 +12,6 @@ const spansOf = (lines: readonly string[]): LineSpans => ({
 	skip: [],
 });
 
-/** A stroke stored at x, y (world units), its anchor taken as the editor takes it when the stroke is shown `dy` below. */
 function stroke(id: string, x: number, y: number, lines: readonly string[], dy: number): InkStroke {
 	const line = Math.floor((y + dy) / LINE) + 1;
 	const a: LineAnchor = { line, top: (line - 1) * LINE - dy, y, key: lineKey(lines[line - 1]!), width: 668, fontPx: 16, above: aboveHash(lines, line) };
@@ -50,8 +40,6 @@ const record = (strokeIds: string[], shown: { dx: number; dy: number }, id = "g1
 
 describe("a read-only view draws a member where the editor shows it", () => {
 	it("a member whose group moved sideways (shown dx 30, dy 0) is drawn 30 right of its stored x", () => {
-		// "the cat sat", "sat" circled and attached at x 60; "big " typed before "cat" moves the group 30 right.
-		// Defect: the read-only view drops the group's sideways follow and draws the circle at its stored x.
 		const lines = splitLines(["the big cat sat", "free ink here", "end"].join("\n"));
 		const member = stroke("m1", 60, 4, lines, 0);
 		const [view] = shownStrokes([member], spansOf(lines), 1, null, [record(["m1"], { dx: 30, dy: 0 })]);
@@ -62,8 +50,6 @@ describe("a read-only view draws a member where the editor shows it", () => {
 	});
 
 	it("a member whose group moved down (shown dx 0, dy 40) is drawn 40 below its stored y, once", () => {
-		// Two lines typed above the attached line move the group 40 down; the editor took the anchor at the shown place.
-		// Defect: the record's dy is added on top of the anchor's, and the member is drawn 80 down.
 		const lines = splitLines(["new one", "new two", "the cat sat", "end"].join("\n"));
 		const member = stroke("m2", 60, 4, lines, 40);
 		const [view] = shownStrokes([member], spansOf(lines), 1, null, [record(["m2"], { dx: 0, dy: 40 })]);
@@ -73,7 +59,6 @@ describe("a read-only view draws a member where the editor shows it", () => {
 	});
 
 	it("a member moved both ways takes the anchor's dy and the group's dx", () => {
-		// Defect: dx and dy taken from different places twice, or the dx dropped when the anchor moves the stroke.
 		const lines = splitLines(["new one", "new two", "the big cat sat", "end"].join("\n"));
 		const member = stroke("m4", 60, 4, lines, 40);
 		const [view] = shownStrokes([member], spansOf(lines), 1, null, [record(["m4"], { dx: 30, dy: 40 })]);
@@ -82,7 +67,6 @@ describe("a read-only view draws a member where the editor shows it", () => {
 	});
 
 	it("a free stroke beside a moved group stays at its stored place", () => {
-		// Defect: the sideways follow reaches ink in no group.
 		const lines = splitLines(["the big cat sat", "free ink here", "end"].join("\n"));
 		const member = stroke("m3", 60, 4, lines, 0);
 		const free = stroke("f1", 10, 24, lines, 0);
@@ -93,7 +77,6 @@ describe("a read-only view draws a member where the editor shows it", () => {
 	});
 
 	it("no records, an opaque record, or a group at dx 0: the list as it was", () => {
-		// Defect: a view with no sideways move copies every stroke (a new list per paint), or reads an opaque record.
 		const lines = splitLines(["the cat sat", "end"].join("\n"));
 		const list = [stroke("m5", 60, 4, lines, 0)];
 		const opaque: AttachmentData = { opaque: true, id: "g9", raw: { v: 2, id: "g9", strokeIds: ["m5"] } };
@@ -103,8 +86,6 @@ describe("a read-only view draws a member where the editor shows it", () => {
 	});
 
 	it("a member whose anchor fails a guard is drawn at its stored place, never moved sideways only", () => {
-		// Blind B2: the text under the anchor was edited outside the plugin, so its line key no longer matches and dy is 0.
-		// Defect: the group's kept dx is still added, and the circle is drawn sideways at its attach line, a place never shown.
 		const anchoredOn = splitLines(["new one", "new two", "the big cat sat", "end"].join("\n"));
 		const member = stroke("m7", 60, 4, anchoredOn, 40);
 		const now = splitLines(["new one", "new two", "the big dog sat here", "end"].join("\n"));
@@ -116,7 +97,6 @@ describe("a read-only view draws a member where the editor shows it", () => {
 	});
 
 	it("a member with no anchor (no editor ever anchored it) takes no sideways move", () => {
-		// Defect: dx is applied from the record to a stroke whose dy no anchor carries.
 		const lines = splitLines(["the big cat sat", "end"].join("\n"));
 		const member = { ...stroke("m8", 60, 4, lines, 0), lineAnchor: undefined } as InkStroke;
 		const list = [member];
@@ -124,7 +104,6 @@ describe("a read-only view draws a member where the editor shows it", () => {
 	});
 
 	it("the same placement twice gives the same copy; a new dx gives a new one", () => {
-		// Defect: the copy cache keys on dy only, so a group moved sideways again keeps its old copy.
 		const lines = splitLines(["the big cat sat", "end"].join("\n"));
 		const member = stroke("m6", 60, 4, lines, 0);
 		const a = shownStrokes([member], spansOf(lines), 1, null, [record(["m6"], { dx: 30, dy: 0 })])[0];

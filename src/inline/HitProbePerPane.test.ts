@@ -1,14 +1,3 @@
-/**
- * Audit 176: the pointer hit probe kept one context slot for the whole app. Every overlay mount overwrote it and
- * every unmount cleared it, so a report showed another pane's note coordinates, showed none after any other
- * editor closed, and in a popout listened on and read element stacks from the main window only.
- *
- * Rig: the real PenHitProbe module over fake panes. A pane is a root element with its own document and window;
- * each overlay registers a context provider for its own root (setHitProbeContext(provider, root)) and removes
- * only its own (setHitProbeContext(null, root)). A provider answers noteX 111 for pane A and 222 for pane B, so
- * the report line "note(111," names the pane whose context was used. The main window and document are stubbed
- * globals that record what is asked of them.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	clearHitProbe,
@@ -39,7 +28,6 @@ function fakeDocument(win: ReturnType<typeof fakeWindow>, topClass: string) {
 	return { defaultView: win, elementFromPoint: () => top, elementsFromPoint: () => [top] };
 }
 
-/** A pane: root, a target inside it, its own document and window. */
 function pane(topClass: string, win = fakeWindow()) {
 	const doc = fakeDocument(win, topClass);
 	const target: Record<string, unknown> = { tagName: "DIV", id: "", className: "cm-scroller", ownerDocument: doc };
@@ -80,7 +68,6 @@ describe("audit 176: the pointer hit probe reads each pane's own context", () =>
 		register(provider(222), b.root);
 		down(a);
 		expect(formatHitReport()).toContain("note(111,");
-		// And the other way round: a provider that answered for every pane would pass the line above alone.
 		down(b);
 		expect(formatHitReport()).toContain("note(222,");
 		register(null, a.root);
@@ -92,7 +79,7 @@ describe("audit 176: the pointer hit probe reads each pane's own context", () =>
 		const b = pane("pane-b");
 		register(provider(111), a.root);
 		register(provider(222), b.root);
-		register(null, b.root); // pane B's overlay unmounts
+		register(null, b.root);
 		down(a);
 		expect(formatHitReport()).toContain("note(111,");
 		register(null, a.root);

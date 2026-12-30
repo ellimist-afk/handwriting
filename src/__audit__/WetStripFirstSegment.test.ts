@@ -24,8 +24,6 @@ it("C1-001 includes the leading interior of a smoothed inline stroke while conta
 	wet.appendPoint(cam, style, { x: 140, y: 20, pressure: 0.5, t: 8 });
 	wet.appendPoint(cam, style, { x: 160, y: 20, pressure: 0.5, t: 16 });
 
-	// The accepted start is 100 and the committed line covers x=110.
-	// A tiny half-width cannot hide a 20px leading gap in the settled wet strip.
 	expect(geometryX.length).toBeGreaterThan(0);
 	expect(Math.min(...geometryX)).toBeLessThanOrEqual(110);
 });

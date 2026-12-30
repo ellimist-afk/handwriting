@@ -1,4 +1,3 @@
-// The list's plugin lookups: a PDF deleted while closed is seen waiting by the path its ink claims.
 import { describe, expect, it } from "vitest";
 import type { HandwritingPlugin } from "../main";
 import { findInkLookups } from "./FindInkModal";
@@ -7,7 +6,6 @@ import type { FindInkLookups } from "../../test/recover/findHarness";
 const CLOSED = "Papers/Closed.pdf";
 const ID = "pdf-0123456789abcdef0123456789abcdef";
 
-/** A plugin with no save, timer or open behind it; only the PDF store's deletions in their grace are set. */
 function pluginWith(waiting: string[]): HandwritingPlugin {
 	return {
 		pageIdWatchReady: false,

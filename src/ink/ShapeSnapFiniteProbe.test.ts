@@ -1,21 +1,3 @@
-/**
- * PROBE, not a pin: can `snapStroke` ever emit a non-finite coordinate?
- *
- * `ShapeSnap` synthesises the points that get STORED (the snapped shape
- * replaces the drawn stroke), it divides by `len`, `rx` and `ry` without
- * guarding any of them, and it contains zero `Number.isFinite` checks. The
- * serializer downstream has no finite guard either, and `JSON.stringify` turns
- * `NaN` into `null` - which the reader then counts as decode loss and reports
- * as damage, which opens the note blank.
- *
- * So this asks the only question that decides whether
- * `ink-writer-rejects-non-finite` is urgent or theoretical: can ordinary
- * degenerate input drive a `NaN` into a stored coordinate?
- *
- * It is deliberately adversarial about SHAPE, not about values - every input
- * here is finite and plausible for a real gesture. A probe that fed in `NaN`
- * would prove nothing.
- */
 import { describe, expect, it } from "vitest";
 import { snapStroke } from "./ShapeSnap";
 import type { InkStroke, InkPoint } from "./Stroke";
@@ -35,7 +17,6 @@ function pt(x: number, y: number, t: number): InkPoint {
 	return { x, y, pressure: 0.5, t };
 }
 
-/** Every degenerate gesture shape a hand can actually produce. */
 const cases: Array<[string, InkPoint[]]> = [
 	["a single point", [pt(10, 10, 0)]],
 	["two identical points", [pt(10, 10, 0), pt(10, 10, 8)]],
@@ -65,12 +46,6 @@ const cases: Array<[string, InkPoint[]]> = [
 	],
 ];
 
-/**
- * CALIBRATION. Every case is allowed to refuse to snap, and a suite where all
- * of them refused would be eight green tests asserting nothing. This counts the
- * cases that actually reached the emit path, and the last test fails if none
- * did - so the probe cannot report "no NaN" from a run that never ran.
- */
 let snapped = 0;
 let pointsChecked = 0;
 
@@ -78,7 +53,7 @@ describe("ShapeSnap never emits a non-finite stored coordinate", () => {
 	it.each(cases)("%s", (_name, points) => {
 		for (const dwell of [false, true]) {
 			const out = snapStroke(stroke(points), dwell);
-			if (!out) continue; // refusing to snap is a fine answer
+			if (!out) continue;
 			snapped++;
 			for (const p of out.points) {
 				pointsChecked++;

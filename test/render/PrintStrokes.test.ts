@@ -1,24 +1,3 @@
-/**
- * A HEAVILY INKED NOTE EXPORTED TO PDF OPENS FAST: THE PRINT LAYER DRAWS EVERY PEN STROKE AS ITS OWN PATH.
- *
- * The print layer (src/inline/EmbedInkPrint.ts, appendInk) folded consecutive strokes of one colour into one <path>.
- * Chromium writes each <path> as one PDF fill, so a page written in one colour printed as one fill holding every
- * stroke's outline, and a PDF reader drew that fill in seconds: Alan's Untitled 1 (5,795 strokes) took about 9 s in
- * Obsidian's pdf.js, the same shape the drawing PDF had before 2ba814de. Now every pen stroke is its own path; a
- * highlighter run stays one path (one wash, no dark seam where strokes cross). The drawing-only SVG export keeps
- * the fold (src/ink/SvgExport.test.ts holds it byte-equal).
- *
- * The note (printStrokesPage.ts): seeded rows of one-colour pen strokes and two highlighter strokes, mounted in the
- * Export to PDF shape and swapped to its print layer by beforeprint.
- *
- * Cells:
- * - the print layer holds one <path> per pen stroke and one for the highlighter run (always runs);
- * - opt-in, HW_PRINT_PDFJS=<folder holding pdf.min.mjs and pdf.worker.min.mjs, Obsidian's own pdf.js>: the note at
- *   Untitled 1's size is printed by page.pdf() and page 1 rendered at 1400 px wide in that pdf.js, three takes;
- *   the median is under 500 ms (it was over 5 s with the fold). HW_PRINT_OUT=<file> keeps the PDF.
- *
- * Run: npm run test:render -- PrintStrokes
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
@@ -74,7 +53,6 @@ it.skipIf(!HAVE_PDFJS)("pdf.js: the exported page of 5,800 strokes renders at 14
 	console.log("PRINT-STROKES stages", JSON.stringify({ mountMs: t1 - t0, pdfMs: t2 - t1, pdfBytes: pdf.length }));
 	await page.emulateMedia({ media: "screen" });
 	await page.evaluate(() => (window as any).endPrint());
-	// The reader page is served by route: pdf.js as Obsidian ships it, and the PDF just printed.
 	const files: Record<string, { contentType: string; body: string | typeof pdf }> = {
 		"/pdf.min.mjs": { contentType: "text/javascript", body: readFileSync(`${PDFJS}/pdf.min.mjs`, "utf8") },
 		"/pdf.worker.min.mjs": { contentType: "text/javascript", body: readFileSync(`${PDFJS}/pdf.worker.min.mjs`, "utf8") },

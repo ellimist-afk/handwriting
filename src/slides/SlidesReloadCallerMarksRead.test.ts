@@ -1,4 +1,3 @@
-/** A slides reload's read on the second-step road asks the host for a reload's own read, and the plugin's Slides host hands that to the store. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -14,7 +13,6 @@ import { type InkPoint, type InkStroke, computeBBox } from "../ink/Stroke";
 import { emptyPage, parsePage, serializePage } from "../model/PageData";
 import { resetForks } from "../persistence/ForkResolution";
 
-// Every notice the production Slides host gives (it calls blockNotice).
 const noticeLog = vi.hoisted(() => [] as string[]);
 vi.mock("../view/Notices", async (original) => ({
 	...(await original<typeof import("../view/Notices")>()),
@@ -43,8 +41,6 @@ function onDisk(adapter: FakeAdapter, id: string): string[] | null {
 async function drainMicrotasks(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
-
-// ---- a minimal presentation DOM (trimmed from SlidesSyncReplaceKeepsSavedInk.test.ts) ----
 
 interface Rect { left: number; top: number; width: number; height: number }
 
@@ -213,8 +209,6 @@ function liveDeck(): SlidesDeck {
 	return found;
 }
 
-// ---- one deck note, the real plugin's Slides host, the plugin's inline host wiring ----
-
 type Plugin = {
 	startSlidesInk(): void;
 	pageIds: PageIdIndex;
@@ -274,7 +268,6 @@ function vault() {
 			workspace: { getActiveFile: () => (activeFile ? file(activeFile) : null), iterateAllLeaves: () => {} },
 		},
 	});
-	// The inline host as PluginOnload.ts wires it, adoption pair included.
 	const inlineHost = {
 		readPageId: (p: string) => idOf(p) ?? null,
 		claimId: async (_p: string, proposed: string) => ({ pageId: proposed }),
@@ -289,7 +282,6 @@ function vault() {
 	vi.spyOn(console, "info").mockImplementation(() => undefined);
 	return {
 		adapter, store, notices: noticeLog,
-		/** A slides ink file for the deck holding `strokes`, as a device writes it. */
 		slidesBytes(strokes: InkStroke[]): string {
 			const sid = slidesSidecarId(DECK_ID);
 			return serializePage({
@@ -298,7 +290,6 @@ function vault() {
 				strokes,
 			});
 		},
-		/** Present the deck note through the production host and return the live deck. */
 		async present() {
 			const show = presentation(3);
 			vi.stubGlobal("document", show.doc);
@@ -318,7 +309,6 @@ async function settle(): Promise<void> {
 	await drainMicrotasks();
 }
 
-/** An open deck on the shared stroke "a", plus one stroke this device drew and saved. */
 async function deckWithSaved(v: Vault) {
 	const sid = slidesSidecarId(DECK_ID);
 	const live = sidecarPath(sid);
@@ -332,7 +322,6 @@ async function deckWithSaved(v: Vault) {
 	return { deck, show, sid, live, drawn };
 }
 
-/** Each pair step's look, the one after its path resolves, answers "no file" while the file stands (faked: exists answers false for any failure); each read of the ink file is recorded with the reload flag it was given. */
 function blindPairLooks(v: Vault, sid: string, live: string) {
 	const seen = { looks: 0, steps: [] as boolean[], reads: [] as string[][], flags: [] as boolean[] };
 	let stepping = 0;
@@ -410,7 +399,6 @@ describe("a slides reload's own read, on the second-step road", () => {
 			hostCalls.push(args);
 			return await ask(...args);
 		});
-		// The sync lands the other device's file (faked: the sync, the other device).
 		v.adapter.externalWrite(live, v.slidesBytes([stroke("a", 100, 100, pageOfSlide(0)), stroke("remote", 200, 150, pageOfSlide(0))]));
 		expect(slidesReloadCandidate() === sid && (await v.store.externallyChanged(sid)) && !v.store.hasQueuedWrite(sid), "precondition: the poll admits the reload").toBe(true);
 		await reloadSlidesExternal(sid);

@@ -1,26 +1,3 @@
-/**
- * The pen router's pointer input lives in InlinePenRouterInput.ts and is
- * installed on InlinePenRouter.prototype when InlinePenRouter.ts loads. Four things
- * a type check cannot see are held here, as the install tests of the other split
- * files hold them for theirs.
- *
- * LOAD ORDER. InlinePenRouter.ts imports the install function, and the input file
- * imports values back (the logger, the style helpers, the live router set and the
- * guard flag), so the two modules form a cycle. Every other test imports
- * InlinePenRouter.ts first. This file imports the input file first, so a cycle
- * that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the
- * descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when that
- * input path ran on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * input file declares each once, so a half-finished move cannot pass with the
- * old copy still shadowing the new one.
- *
- * ONE DOOR. The input file names nothing of the router beyond the list below.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installInlinePenRouterInput } from "./InlinePenRouterInput";
@@ -41,13 +18,14 @@ const MOVED = [
 	"pointerUpOrCancel",
 	"resumeEaseIfIdle",
 	"endPenStroke",
+	"settleHeldLift",
+	"dropPressedRun",
 	"retireAllContactsOnNativeEnd",
 	"retireEndedFingerContact",
 	"armEndBackstop",
 	"disarmEndBackstop",
 ] as const;
 
-/** Every name the input file takes from the router, and nothing else. */
 const FROM_ROUTER = [
 	"InlinePenRouter",
 	"backstopMayEnd",
@@ -55,13 +33,13 @@ const FROM_ROUTER = [
 	"csOf",
 	"guardEnabled",
 	"liveRouters",
+	"OWNERSHIP_TAIL_MS",
 	"tr",
 ];
 
 const routerSrc = routerRaw.replace(/\r\n/g, "\n");
 const inputSrc = inputRaw.replace(/\r\n/g, "\n");
 
-/** A router with no host, as the other install tests build theirs: the prototype and the fields a method reads. */
 function bareRouter(fields: Record<string, unknown>): InlinePenRouter {
 	const router = Object.create(InlinePenRouter.prototype) as InlinePenRouter;
 	for (const [name, value] of Object.entries(fields)) {
@@ -73,12 +51,9 @@ function bareRouter(fields: Record<string, unknown>): InlinePenRouter {
 describe("pointer input methods on the pen router prototype", () => {
 	it("load with the input file imported first, and moved methods run on a bare router", () => {
 		expect(typeof installInlinePenRouterInput).toBe("function");
-		// smoothed: with no mouse trail the samples come back as the same array.
 		const samples = [{ x: 1, y: 2 }] as unknown as Parameters<InlinePenRouter["smoothed"]>[0];
 		const plain = bareRouter({ mouseStrokeTrail: null });
 		expect(plain.smoothed(samples)).toBe(samples);
-		// resumeEaseIfIdle: the setup makes the idle branch real. On a bare object activePenId is
-		// undefined, which is not null, so without the fields below the cell would pass for the wrong reason.
 		const onAllContactsLifted = vi.fn();
 		const idle = bareRouter({
 			activePenId: null,

@@ -115,8 +115,6 @@ export async function paperMetadataTransitionProbe(shippedCss: string): Promise<
 	updateMetadataVisibility(remountRoot, () => ["handwriting-page-id", "title"]);
 	const after = snapshot(container, remountRoot);
 
-	// Sensitivity control: a unit selector check passes while forced mounted
-	// visibility keeps the repaired paper row visible.
 	const referenceStyle = document.createElement("style");
 	referenceStyle.textContent = ".reference-paper { display: block !important; }";
 	document.head.append(referenceStyle);

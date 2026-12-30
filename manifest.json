@@ -1,9 +1,9 @@
 {
 	"id": "handwriting",
 	"name": "Handwriting",
-	"version": "1.5.5",
+	"version": "1.6.0",
 	"minAppVersion": "1.12.3",
-	"description": "Handwrite, draw, highlight, and erase directly on your notes and PDFs. Your notes stay Markdown.",
+	"description": "Handwrite, draw, highlight, and erase directly on your notes and PDFs. Works with Apple Pencil, Surface Pen or any stylus. Your notes stay Markdown.",
 	"author": "Alan",
 	"authorUrl": "https://handwriting.md",
 	"fundingUrl": {

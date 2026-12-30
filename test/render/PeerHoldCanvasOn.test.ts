@@ -1,8 +1,3 @@
-/**
- * Infinite Canvas on, one note in two editor panes at two widths, free ink with no line anchor in the file: where the ink
- * shows in each pane and how many takes each pane's old-ink pass makes. A record cell; the asserts are its premises.
- * Run: npx vitest run --config vitest.render.mts test/render/PeerHoldCanvasOn.test.ts. HW_PH_OUT=<file> writes the record.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -41,7 +36,6 @@ const frame = () => new Promise(r => requestAnimationFrame(() => r()));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
 const path = "Peer hold canvas.md";
 
-// Old-ink passes counted per pane: runs, and anchors taken.
 const passes = new WeakMap();
 const realPass = LineAnchors.prototype.anchorMeasured;
 LineAnchors.prototype.anchorMeasured = function (...a) {
@@ -76,7 +70,6 @@ async function openPane(text, width, left) {
 	return { pane, view, overlay };
 }
 
-/** Frame-paced wait, no timer: up to 240 frames while the condition holds or the pane's pass is still armed. */
 async function until(p, wanted) {
 	let n = 0;
 	for (; n < 240 && (!wanted() || p.overlay.lineAnchorPassTimer > 0); n++) await frame();
@@ -148,7 +141,6 @@ async function openPage() {
 	return page;
 }
 
-/** Three short free strokes 30 world units right of the target's first character and 8 below its top; no line anchor. */
 function strokesNear(ref: { x: number; y: number } | null) {
 	const at = ref ?? { x: 100, y: 100 }, out: Array<{ id: string; tool: string; color: string; width: number; createdAt: number; pts: number[] }> = [];
 	for (let k = 0; k < 3; k++) {

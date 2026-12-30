@@ -1,7 +1,3 @@
-/**
- * Delete all ink backs the page up first. When that backup fails only because the ink folder is
- * mid-move, the notice must say try again, not blame the disk (audit 202).
- */
 import { describe, expect, it } from "vitest";
 import mainSource from "../main.ts?raw";
 import deleteAllSource from "../ink/DeleteAllInk.ts?raw";
@@ -24,7 +20,6 @@ describe("delete-all backup failure text", () => {
 	});
 	it("is the text the store throws, and both delete-all catches use the helper", () => {
 		expect(adoptSource).toContain("INK_FOLDER_MOVING_TEXT");
-		// Both catches (the note wipe and the PDF wipe) live in ink/DeleteAllInk.ts.
 		const source = deleteAllSource.replace(/\r\n/g, "\n");
 		expect(source.match(/deleteAllBackupFailureText\(err, /g)?.length).toBe(2);
 		expect(source).not.toContain("to the trash (disk error)");

@@ -1,4 +1,3 @@
-/** Closing Obsidian on desktop with a page queued and a slow flush to disk, through the real quit wiring. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./slides/SlidesInkSurface", async (importOriginal) => ({
@@ -33,7 +32,6 @@ class DesktopAdapter extends FakeAdapter {
 	}
 }
 
-/** Node's fs as the flush uses it: every sync takes five seconds; each open is written into the adapter's log. */
 function slowFs(adapter: FakeAdapter) {
 	return {
 		promises: {

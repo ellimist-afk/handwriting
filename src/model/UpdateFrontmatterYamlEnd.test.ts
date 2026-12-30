@@ -3,7 +3,6 @@ import { claimMarkdown, reassignMarkdown } from "../inline/InlineClaim";
 import { FM_PAGE_ID, FM_VERSION, MD_VERSION, composeMarkdownPage, parseMarkdownPage, updateFrontmatter } from "./MarkdownPage";
 import { BODY_BOX_ID, PageDocument } from "./PageDocument";
 
-// Our keys in a frontmatter block that ends with a YAML end line (`...`), through every caller that writes them.
 const ID = "a1b2c3d4-0000-4000-8000-0000000022a1";
 const OTHER = "a1b2c3d4-0000-4000-8000-0000000022a2";
 const EOLS: [label: string, eol: string][] = [
@@ -17,7 +16,6 @@ function fmLines(text: string): string[] {
 	return lines.slice(1, lines.indexOf("---", 1));
 }
 
-/** Content lines after the block's first column-0 `...` line: a second YAML document, which Obsidian cannot read. */
 function afterYamlEnd(fm: string[]): string[] {
 	const end = fm.findIndex((l) => /^\.\.\.(?:[ \t]|$)/.test(l));
 	return end < 0 ? [] : fm.slice(end + 1).filter((l) => l.trim() !== "" && !l.trim().startsWith("#"));
@@ -27,7 +25,6 @@ const idLine = (pad: string, id = ID): string => `${pad}${FM_PAGE_ID}: ${id}`;
 const versionLine = (pad: string): string => `${pad}${FM_VERSION}: ${MD_VERSION}`;
 const insertAt = (fm: string[], at: number, add: string[]): string[] => [...fm.slice(0, at), ...add, ...fm.slice(at)];
 
-// Blocks that end with a `...` line; `at` is the index of that line, where our keys go.
 const ENDED: [label: string, fm: string[], pad: string, at: number][] = [
 	["end line last", ["title: A", "tags: [a, b]", "..."], "", 2],
 	["end line with a comment", ["title: A", "... # end"], "", 1],
@@ -39,7 +36,6 @@ const ENDED: [label: string, fm: string[], pad: string, at: number][] = [
 	["indented block, comment first", ["# note", "    title: A", "..."], "    ", 2],
 ];
 
-// Blocks with no column-0 `...` line: our keys still go last, as before.
 const NOT_ENDED: [label: string, fm: string[], pad: string][] = [
 	["empty", [], ""],
 	["one key", ["title: A"], ""],
@@ -117,9 +113,11 @@ describe("every writer of our keys keeps them above a `...` line", () => {
 		});
 
 		it(`reassignMarkdown in an indented block ending with a \`...\` line keeps the id above it (${label})`, () => {
-			const r = reassignMarkdown(note(eol, ["  title: A", idLine(""), "..."]), OTHER);
+			const text = note(eol, ["  title: A", idLine(""), "..."]);
+			expect(parseMarkdownPage(text).pageId).toBe(ID);
+			const r = reassignMarkdown(text, OTHER);
 			expect(r.changed).toBe(true);
-			expect(r.content).toBe(note(eol, ["  title: A", idLine("  ", OTHER), "..."]));
+			expect(r.content).toBe(text.replace(ID, OTHER));
 			expect(afterYamlEnd(fmLines(r.content))).toEqual([]);
 			expect(parseMarkdownPage(r.content).pageId).toBe(OTHER);
 		});

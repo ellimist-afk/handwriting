@@ -1,61 +1,102 @@
-/**
- * Measuring a rendered root's lines: the line sources each section registers, the text rows and character tops read
- * from the DOM, the top-level blocks, and the spans the ink is placed against.
- */
-import { type BlockBox, type BlockLines, type BlockRows, type BlockTable, type CachedSection, frontmatterOf, type KeptRun, type LineSpans, spansFromCache, splitLines } from "./EmbedInkLines";
+import { type BlockBox, type BlockInEditor, type BlockLines, type BlockRows, type BlockTable, type CachedSection, frontmatterOf, type KeptRun, type LineSpans, type LineText, type PlacedBlock, type PlacedPicture, spansFromCache, splitLines, type ViewColumn } from "./EmbedInkLines";
 import { embedInkAnchor } from "./EmbedInkRoot";
+import { letterWidth } from "./ContentOrigin";
 import { isNotColumn, queueReplace } from "./EmbedInk";
 import { isHeldLine } from "./EmbedInkMobileExport";
+import type { PlacedBlockBox } from "./LineAnchor";
 
-/**
- * Where a rendered section's source lines come from, handed in by the post-processor and read at paint, never at
- * post-processing: the renderer keeps a section's element when text above it changes, so lines read then go stale.
- */
 export interface EmbedInkLineSource {
-	/** The renderer's own answer for this element (getSectionInfo), or null when the render gives none. */
 	section(): { text: string; lineStart: number; lineEnd: number } | null;
-	/**
-	 * For a render that gives no section info (an embed, an export): the note's cached sections and its text, or null
-	 * while the text is still being read; `wake` is called once it has been.
-	 */
 	cached(wake: () => void): { sections: readonly CachedSection[]; text: string } | null;
 }
 
-/** Each root's rendered sections and their line sources (`recordLines`). */
 export const lineSources = new WeakMap<HTMLElement, Map<HTMLElement, EmbedInkLineSource>>();
-/** Per root: the renderer's text last read, as lines, and each section's lines under that text. */
 export const lineMemos = new WeakMap<HTMLElement, { text: string; lines: string[]; of: WeakMap<HTMLElement, { lineStart: number; lineEnd: number }> }>();
-/**
- * Each section's top and height in its root, px, as last measured: a section the virtualised renderer has detached
- * keeps the place it was laid out at (the renderer holds the text still with a margin of the same height).
- */
 const lastBlockBoxes = new WeakMap<HTMLElement, BlockBox>();
-/** Each section's line height as last measured while it was attached: a detached section has no computed style. */
 const lastLineHeights = new WeakMap<HTMLElement, number>();
 
-/** Class of the box a print holds a kept run's room in: an in-flow svg, the last child of the block above the run. */
 export const ROOM_BOX_CLS = "handwriting-embed-ink-room";
 
-/** The height of the room boxes `el` holds as its own children, px: 0 outside a print. */
-function roomBoxHeight(el: HTMLElement): number {
-	const children = el.children as ArrayLike<Element> | undefined;
-	if (!children) return 0;
+const INK_STRIP_CLS = "handwriting-embed-ink-strip";
+
+const BLOCK_PICTURE_CLS = "handwriting-block-picture";
+const BLOCK_PICTURE_ID = "data-handwriting-block";
+
+export interface ToldBlock {
+	pageId: string;
+	at: number;
+	height(width: number, row: number): number | null;
+	inEditor?(width: number): BlockInEditor | null;
+}
+
+const toldBlocks = new WeakMap<Element, readonly ToldBlock[]>();
+
+export function tellPlacedBlock(el: HTMLElement, block: ToldBlock): void {
+	toldBlocks.set(el, [...(toldBlocks.get(el) ?? []).filter((b) => b.pageId !== block.pageId), block]);
+	placeInkAgain(el);
+}
+
+export function keepToldBlocks(el: HTMLElement, pageIds: ReadonlySet<string>): void {
+	const told = toldBlocks.get(el);
+	if (!told || told.every((b) => pageIds.has(b.pageId))) return;
+	toldBlocks.set(el, told.filter((b) => pageIds.has(b.pageId)));
+	placeInkAgain(el);
+}
+
+export function putBlockAside(holder: HTMLElement, pageId: string): { mark: Comment; back: () => void } {
+	const el = holder.parentElement, all = (el && toldBlocks.get(el)) ?? [], told = all.find((b) => b.pageId === pageId), mark = holder.ownerDocument.createComment("");
+	holder.replaceWith(mark);
+	if (el) keepToldBlocks(el, new Set(all.filter((b) => b !== told).map((b) => b.pageId)));
+	return { mark, back: () => {
+		mark.replaceWith(holder);
+		if (el && told) tellPlacedBlock(el, told);
+	} };
+}
+
+export function placeInkAgain(el: HTMLElement): void {
+	for (let root: HTMLElement | null = el; root; root = root.parentElement) {
+		if (!lineSources.has(root)) continue;
+		queueReplace(root);
+		return;
+	}
+}
+
+const lastPictureBoxes = new WeakMap<Element, { offset: number; height: number }>();
+
+function isBlockPicture(el: Element | null | undefined): boolean {
+	return !!el?.classList?.contains(BLOCK_PICTURE_CLS);
+}
+
+function isRoomBox(el: Element | null | undefined): boolean {
+	return !!el?.classList?.contains(ROOM_BOX_CLS);
+}
+
+function contentChild(el: Element): HTMLElement | null {
+	const first = el.firstElementChild;
+	if (!isBlockPicture(first)) return first as HTMLElement | null;
+	for (const c of Array.from(el.children)) if (!isBlockPicture(c) && !isRoomBox(c)) return c as HTMLElement;
+	return null;
+}
+
+function flowOf(el: Element): Element[] {
+	return Array.from((el.children as ArrayLike<Element> | undefined) ?? []).filter((c) => !c.classList?.contains(INK_STRIP_CLS));
+}
+
+function roomBoxHeight(el: HTMLElement, last = false): number {
 	let h = 0;
-	for (let i = 0; i < children.length; i++) {
-		const c = children[i];
-		if (c?.classList?.contains(ROOM_BOX_CLS)) h += parseFloat(c.getAttribute("height") ?? "") || 0;
+	for (const c of flowOf(el)) {
+		if (isRoomBox(c)) h += parseFloat(c.getAttribute("height") ?? "") || 0;
+		else if (last) h = 0;
 	}
 	return h;
 }
 
-/** Remember a rendered section of `root` and where its lines come from. */
 export function recordLines(root: HTMLElement, el: HTMLElement, source: EmbedInkLineSource): void {
 	let held = lineSources.get(root);
 	if (!held) lineSources.set(root, (held = new Map<HTMLElement, EmbedInkLineSource>()));
 	held.set(el, source);
 }
 
-/** An element's top in `root`, px, from the root's padding edge (where the layer's own top is measured from); null when it is not laid out there. */
 function topInRoot(root: HTMLElement, el: HTMLElement): number | null {
 	let top = 0;
 	for (let node: HTMLElement = el; node !== root; ) {
@@ -63,7 +104,6 @@ function topInRoot(root: HTMLElement, el: HTMLElement): number | null {
 		if (!parent) return null;
 		top += node.offsetTop;
 		if (parent === root) return top;
-		// The chain passed the root by (the root is not positioned): no top in its frame.
 		if (parent.contains(root)) return null;
 		top += parent.clientTop || 0;
 		node = parent;
@@ -71,7 +111,44 @@ function topInRoot(root: HTMLElement, el: HTMLElement): number | null {
 	return 0;
 }
 
-/** `target`'s computed line height, px; 0 when it has no computed style (it is detached). */
+function pictureOver(el: HTMLElement): number {
+	const own = isBlockPicture(el.firstElementChild) ? contentChild(el) : null;
+	if (!own) return 0;
+	const frame = el.getBoundingClientRect();
+	if (!(frame.height > 0) || !(el.offsetHeight > 0)) return 0;
+	const scale = Math.abs(el.offsetHeight - frame.height) <= 1 ? 1 : el.offsetHeight / frame.height;
+	return (own.getBoundingClientRect().top - frame.top) * scale;
+}
+
+function pictureUnder(el: HTMLElement): number {
+	const under = flowOf(el).reverse(), at = under.findIndex((c) => !isBlockPicture(c) && !isRoomBox(c));
+	return at >= 0 && under.slice(0, at).some(isBlockPicture) ? footIn(el, under[at]!) : 0;
+}
+
+function footIn(el: HTMLElement, child: Element): number {
+	const frame = el.getBoundingClientRect();
+	if (!(frame.height > 0) || !(el.offsetHeight > 0)) return 0;
+	const scale = Math.abs(el.offsetHeight - frame.height) <= 1 ? 1 : el.offsetHeight / frame.height;
+	return (child.getBoundingClientRect().bottom - frame.top) * scale;
+}
+
+export function feetOverPictures(blocks: readonly HTMLElement[]): Map<HTMLElement, number> {
+	const out = new Map<HTMLElement, number>();
+	const beside = (el: HTMLElement | undefined, over: boolean): Element[] => {
+		const flow = el ? flowOf(el) : [], own = (c: Element): boolean => !isBlockPicture(c) && !isRoomBox(c);
+		if (!over) flow.reverse();
+		const at = flow.findIndex(own);
+		return at < 0 && over ? [] : flow.slice(0, at < 0 ? flow.length : at);
+	};
+	blocks.forEach((el, k) => {
+		const under = beside(el, false), gap = [...under, ...beside(blocks[k + 1], true)];
+		if (!gap.some(isRoomBox) || !(gap.some(isBlockPicture) || isBlockPicture(el.nextElementSibling))) return;
+		const own = flowOf(el).reverse()[under.length];
+		out.set(el, own ? footIn(el, own) : el.offsetHeight - roomBoxHeight(el, true));
+	});
+	return out;
+}
+
 function computedLineHeight(target: HTMLElement): number {
 	const style = target.ownerDocument?.defaultView?.getComputedStyle?.(target);
 	const lh = parseFloat(style?.lineHeight ?? "");
@@ -80,12 +157,8 @@ function computedLineHeight(target: HTMLElement): number {
 	return Number.isFinite(font) && font > 0 ? font * 1.2 : 0;
 }
 
-/**
- * One rendered line's height in a block, px: its first child's computed line height (the paragraph, not its wrapper).
- * A block the renderer has detached has none, so it keeps the height it last had attached, else the root's.
- */
 function lineHeightOf(root: HTMLElement, el: HTMLElement): number {
-	const own = computedLineHeight((el.firstElementChild as HTMLElement | null) ?? el);
+	const own = computedLineHeight(contentChild(el) ?? el);
 	if (own > 0) {
 		lastLineHeights.set(el, own);
 		return own;
@@ -93,38 +166,18 @@ function lineHeightOf(root: HTMLElement, el: HTMLElement): number {
 	return lastLineHeights.get(el) ?? computedLineHeight(root);
 }
 
-/** The elements whose rows can pair with source lines (`rowsOf`). */
 const ROW_HOST = /^(UL|OL|PRE|P)$/;
 
-/**
- * Whether `el` can host rows: a list, a code block, a paragraph, or a paragraph a phone or tablet export holds as a div
- * (`isHeldLine`, by identity), whose rows are the paragraph's.
- */
 function isRowHost(el: Element | null): el is HTMLElement {
 	return !!el && (ROW_HOST.test(el.tagName) || isHeldLine(el));
 }
 
-/**
- * The rows `el` shows, by its kind (EmbedInkLines.ts, `BlockRows`), read from the block itself or, where a wrapper holds
- * it (a reading view's section, a print's block), from its first element child: a list's items, a code block's rows of
- * code, a paragraph's lines as its hard breaks and the line feeds in its text start them (`lineStarts`). A paragraph a
- * phone or tablet export wrote as a div (`holdHostLines`) is read as that paragraph, so a build after the hold reads the
- * same rows as the build before it. Offsets are
- * client rects from `el`'s own, brought to layout px by `el`'s layout height over its rect height, so a zoom or
- * transform on the way to the screen cancels out. A row
- * of text is found by its first character: characters of one font sit one distance under their line's top, so two
- * such characters' tops differ by what their lines' tops do. A line that holds an embed or a picture and no text has
- * no first character: its row is the least top of its embeds' and pictures' boxes, or its own row of text where they
- * are shorter than the line. Where the first line is such a line, a later line of text only takes its first
- * character's top less the leading above it. Nothing is read until a stroke asks for a row.
- */
 function rowsOf(el: HTMLElement): BlockRows | null {
-	const first = el.firstElementChild as HTMLElement | null;
+	const first = contentChild(el);
 	const host = isRowHost(el) ? el : isRowHost(first) ? first : null;
 	if (!host) return null;
 	const frame = el.getBoundingClientRect();
 	if (!(frame.height > 0) || !(el.offsetHeight > 0)) return null;
-	// The layout height is whole px: within a px of the rect, the rect is in layout px already.
 	const scale = Math.abs(el.offsetHeight - frame.height) <= 1 ? 1 : el.offsetHeight / frame.height;
 	const below = (clientTop: number) => (clientTop - frame.top) * scale;
 	if (host.tagName === "UL" || host.tagName === "OL") {
@@ -139,7 +192,6 @@ function rowsOf(el: HTMLElement): BlockRows | null {
 			},
 		};
 	}
-	// A row of text starts at its first line's top: the host's content top for the first row.
 	const style = el.ownerDocument.defaultView?.getComputedStyle(host);
 	const contentTop = below(host.getBoundingClientRect().top) + host.clientTop + (parseFloat(style?.paddingTop ?? "") || 0);
 	const fromFirst = (top: number | null, firstTop: number | null) =>
@@ -147,7 +199,6 @@ function rowsOf(el: HTMLElement): BlockRows | null {
 	if (host.tagName === "PRE") {
 		const code = host.querySelector<HTMLElement>(":scope > code");
 		if (!code) return null;
-		// Each row's first character, a line feed for an empty row; a line feed ending the text starts no row.
 		const starts: Array<[Text, number]> = [];
 		let open = true;
 		for (const node of textNodes(code)) {
@@ -167,13 +218,7 @@ function rowsOf(el: HTMLElement): BlockRows | null {
 	}
 	const held: LineHeld[] = [];
 	const starts = lineStarts(host, held);
-	// A row's top from a box of the paragraph's own text on it (a character, a hard break, an inline embed's span): the
-	// box less the leading the layout puts above it, half the line height's spare, floored to a whole px as Chromium
-	// splits it.
 	const textRowTop = (box: DOMRect) => below(box.top) - Math.floor((computedLineHeight(host) - box.height * scale) / 2);
-	// A line that holds an embed or a picture and no text: the least top of its boxes (a block's own, an inline
-	// picture's), and the row of its text boxes where the boxes are shorter than the line (the hard break ending it, an
-	// inline span).
 	const boxRowTop = (k: number): number | null => {
 		let least = Infinity, inline = true, strut: DOMRect | null = null;
 		for (const box of held[k]!.boxes) {
@@ -189,8 +234,6 @@ function rowsOf(el: HTMLElement): BlockRows | null {
 		const close = held[k + 1]?.br?.getBoundingClientRect();
 		if (close && close.height > 0) strut = close;
 		let own = inline && strut && strut.height > 0 ? textRowTop(strut) : Infinity;
-		// The paragraph's last line, its boxes all pictures: no hard break closes it and no box of text is on it. Its
-		// line ends at the content's bottom, so a picture shorter than the line still takes the line's own top.
 		if (inline && own === Infinity && k === held.length - 1) {
 			const bottom = below(host.getBoundingClientRect().bottom) - (parseFloat(style?.borderBottomWidth ?? "") || 0)
 				- (parseFloat(style?.paddingBottom ?? "") || 0);
@@ -208,8 +251,6 @@ function rowsOf(el: HTMLElement): BlockRows | null {
 			const line = held[k];
 			if (!line) return null;
 			if (!at) return line.boxes.length ? boxRowTop(k) : null;
-			// The first line holds an embed or a picture and no text, so no row counts from it: a line of text only takes
-			// its own.
 			if (!held[0]!.boxes.length || line.boxes.length || line.other) return null;
 			const box = charBox(at[0], at[1]);
 			return box ? textRowTop(box) : null;
@@ -217,37 +258,16 @@ function rowsOf(el: HTMLElement): BlockRows | null {
 	};
 }
 
-/** Inline elements whose text is the renderer's, not the source's: math, svg, an embed. */
 const NOT_LINES = "svg, math, mjx-container, .math, .internal-embed, .markdown-embed";
-/** Of those, an embed: its own top is its line's when the line holds no text. */
 const EMBED_BOX = ".internal-embed, .markdown-embed";
-/**
- * Elements the walk enters that are not the paragraph's text and not a picture: a line holding one is not a line of
- * text only.
- */
 const NOT_TEXT = "iframe, video, audio, canvas, object, embed, input";
 
-/** What a paragraph's source line holds beside its start (`lineStarts`). */
 interface LineHeld {
-	/**
-	 * The embeds and the pictures on the line, in document order. A picture is an img the walk meets: outside an embed
-	 * (whose subtree it skips), a linked picture's too.
-	 */
 	boxes: Element[];
-	/** Whether the line holds anything else that is not its text: math, an svg, a frame. */
 	other: boolean;
-	/** The hard break that started the line, which ends the line before it; null for a line a line feed started. */
 	br: Element | null;
 }
 
-/**
- * A paragraph's source lines as it shows them, in document order: each line's first character that is not white space,
- * null for a line with none. A line starts after each hard break and after each line feed in its text (strict line
- * breaks on: the renderer keeps the source's line feeds and the layout flows the lines together); the line feed the
- * renderer writes after a hard break starts no second line, and a line feed ending the text starts none. Text the
- * renderer draws in place of the source (math, an svg, an embed) holds none of the paragraph's lines: it is skipped,
- * and `held`, when given, gets what each line holds beside its start, one entry per line.
- */
 function lineStarts(host: HTMLElement, held?: LineHeld[]): Array<[Text, number] | null> {
 	const starts: Array<[Text, number] | null> = [null];
 	const lines: LineHeld[] = held ?? [];
@@ -296,6 +316,35 @@ function lineStarts(host: HTMLElement, held?: LineHeld[]): Array<[Text, number] 
 	return starts;
 }
 
+function lastTextOf(el: HTMLElement): LineText | null {
+	const own = /^(P|H[1-6]|UL|OL)$/.test(el.tagName) || isHeldLine(el) ? el : contentChild(el), frame = el.getBoundingClientRect();
+	if (!own || !(frame.height > 0) || !(el.offsetHeight > 0)) return null;
+	const list = own.tagName === "UL" || own.tagName === "OL", host = list ? own.lastElementChild as HTMLElement | null : own;
+	if (!host || (list ? host.tagName !== "LI" || host.querySelector("ul, ol, p") : !/^(P|H[1-6])$/.test(host.tagName) && !isHeldLine(host))) return null;
+	const held: LineHeld[] = [], first = lineStarts(host, held).pop(), last = held.pop()!;
+	if (!first || last.boxes.length > 0 || last.other || (held.length > 0 && !last.br)) return null;
+	const scale = Math.abs(el.offsetHeight - frame.height) <= 1 ? 1 : el.offsetHeight / frame.height, nodes = textNodes(host), words: number[][] = [];
+	const set = (by: Element): string => [getComputedStyle(by).fontFamily, getComputedStyle(by).fontSize].join();
+	let space = 0, letters = 0, open = false, mixed = false;
+	for (const node of nodes.slice(nodes.indexOf(first[0]))) {
+		const by = node.parentElement;
+		if (!mixed && by && by !== host) mixed = set(by) !== set(host);
+		const range = node.ownerDocument.createRange(), from = node === first[0] ? first[1] : 0;
+		letters += node.data.length - from;
+		for (const { 0: part, index } of node.data.slice(from).matchAll(PARTS)) {
+			range.setStart(node, from + index);
+			range.setEnd(node, from + index + part.length);
+			const width = Array.from(range.getClientRects()).reduce((sum, r) => sum + r.width * scale, 0), blank = part.trim() === "";
+			if (blank) space = Math.max(space, width);
+			else if (open) words[words.length - 1]!.push(width);
+			else words.push([width]);
+			open = !blank;
+		}
+	}
+	return words.some((parts) => parts.some((px) => px > 0)) ? { words, space, letters, mixed, pitch: letterWidth(/^H/.test(host.tagName) ? host.parentElement : host) } : null;
+}
+const PARTS = /[ \t\n]+|[\u2E80-\uFFEF]|[^ \t\n\u2E80-\uFFEF/?\u2013\u2014-]*[/?\u2013\u2014-]+|[^ \t\n\u2E80-\uFFEF/?\u2013\u2014-]+/gu;
+
 function textNodes(root: HTMLElement): Text[] {
 	const out: Text[] = [];
 	const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -303,7 +352,6 @@ function textNodes(root: HTMLElement): Text[] {
 	return out;
 }
 
-/** The client top of one character, or null when it is not laid out. */
 function charTop(node: Text, at: number): number | null {
 	const range = node.ownerDocument.createRange();
 	range.setStart(node, at);
@@ -312,7 +360,6 @@ function charTop(node: Text, at: number): number | null {
 	return rect && (rect.height > 0 || rect.width > 0) ? rect.top : null;
 }
 
-/** The client box of one character, or null when it is not laid out. */
 function charBox(node: Text, at: number): DOMRect | null {
 	const range = node.ownerDocument.createRange();
 	range.setStart(node, at);
@@ -321,7 +368,6 @@ function charBox(node: Text, at: number): DOMRect | null {
 	return rect && (rect.height > 0 || rect.width > 0) ? rect : null;
 }
 
-/** Top-level elements of a render that are not one of the note's sections. */
 const NOT_SECTION = ["inline-title", "metadata-container", "mod-header", "mod-footer", "frontmatter", "mod-frontmatter", "embed-title", "markdown-embed-title", "footnotes"];
 
 function notSection(el: Element | null): boolean {
@@ -330,11 +376,6 @@ function notSection(el: Element | null): boolean {
 	return false;
 }
 
-/**
- * A render's laid-out top-level blocks, for a render that gives no section info: `el`'s element children, less the
- * file name a print adds, our own layers and the elements that are not sections (the inline title, Properties,
- * frontmatter, the footnotes list).
- */
 function topBlocks(root: HTMLElement, el: HTMLElement): HTMLElement[] {
 	const title = el === root ? root.querySelector<HTMLElement>(":scope > h1") : null;
 	const out: HTMLElement[] = [];
@@ -349,13 +390,12 @@ function topBlocks(root: HTMLElement, el: HTMLElement): HTMLElement[] {
 	return out;
 }
 
-/** Block tops a print held before it paged the layout: the blocks and their tops in the layer's frame, px. */
 export interface HeldTops {
 	blocks: readonly HTMLElement[];
 	tops: readonly number[];
+	feet?: ReadonlyMap<HTMLElement, number>;
 }
 
-/** The text nodes under `el` in order, none under an element its own style hides (display none). */
 function shownTexts(el: Node, out: Text[] = []): Text[] {
 	for (let c = el.firstChild; c; c = c.nextSibling) {
 		if (c.nodeType === Node.TEXT_NODE) out.push(c as Text);
@@ -364,22 +404,13 @@ function shownTexts(el: Node, out: Text[] = []): Text[] {
 	return out;
 }
 
-/**
- * Elements whose tables are not drawn from the block's own source lines: an embed's (another note's text), a quote's and
- * a callout's (the source reads no table in quoted lines).
- */
 const NOT_OWN_TABLE = ".internal-embed, .markdown-embed, blockquote, .callout";
 
-/** One table a block draws from its own source lines, and its own rows (none of a table inside it). */
 interface OwnTable {
 	table: Element;
 	rows: Element[];
 }
 
-/**
- * The tables block `el` draws from its own source lines, in document order: each table under it less those inside an
- * element of NOT_OWN_TABLE that is itself inside `el` (the block may sit in an embed or a callout). One walk.
- */
 function ownTables(el: HTMLElement): OwnTable[] {
 	const out: OwnTable[] = [], rowsOf = new Map<Element, Element[]>();
 	for (const n of Array.from(el.querySelectorAll("table, tr"))) {
@@ -398,12 +429,6 @@ function ownTables(el: HTMLElement): OwnTable[] {
 	return out;
 }
 
-/**
- * The table `own` of block `el`, read for a link inside one of its cells: each cell's text as it is asked for. Null
- * unless the table shows `rows` rows of `ncol` cells (th or td), as the source reads. A character's place is its client
- * rect brought to layout px by the block's layout height over its rect height (as `rowsOf`): its top from the block's top
- * (`top()`, the held top in a print), its left from the root's padding edge less the layer's (`left()`).
- */
 function tableOf(root: HTMLElement, el: HTMLElement, table: OwnTable | undefined, rows: number, ncol: number, top: () => number | null, left: () => number): BlockTable | null {
 	const own = table?.rows ?? [];
 	if (!table || own.length !== rows) return null;
@@ -451,12 +476,6 @@ function tableOf(root: HTMLElement, el: HTMLElement, table: OwnTable | undefined
 	};
 }
 
-/**
- * What `root` knows of the note's lines, measured now: from the renderer's section info where it gives any, else from
- * the cached sections laid onto the render's blocks. Null when neither answers (no source recorded, the text not yet
- * read, a render the cached sections do not match). Each block is measured only when a stroke asks for its box, and
- * its table read only when a link inside one of its cells asks. `left` gives the ink layer's left in the root, px (layerAt), read only then.
- */
 export function measureSpans(root: HTMLElement, held?: HeldTops, left: () => number = () => 0): LineSpans | null {
 	const sources = lineSources.get(root);
 	if (!sources || sources.size === 0) return null;
@@ -464,34 +483,43 @@ export function measureSpans(root: HTMLElement, held?: HeldTops, left: () => num
 	const block = (el: HTMLElement, lineStart: number, lineEnd: number): BlockLines => {
 		let box: BlockBox | null | undefined;
 		let rows: BlockRows | null | undefined;
+		let text: LineText | null | undefined;
 		let tables: OwnTable[] | undefined;
 		const reads = new Map<string, BlockTable | null>();
 		const boxOf = (): BlockBox | null => {
 			if (box !== undefined) return box;
 			const k = held ? held.blocks.indexOf(el) : -1;
-			// A room box a print added is the room's, not the block's.
 			if (held && k >= 0 && held.tops[k] !== undefined) {
-				const room = roomBoxHeight(el), below = held.tops[k + 1];
+				const room = roomBoxHeight(el, true), below = held.tops[k + 1], foot = held.feet?.get(el);
 				box = { top: held.tops[k], height: el.offsetHeight - room };
-				// A held room box's top: the held top of the block below, less the box.
-				if (room > 0 && below !== undefined) box.roomTop = below - room;
+				if (room > 0 && below !== undefined && foot === undefined) box.roomTop = below - room;
+				const over = pictureOver(el), under = foot ?? pictureUnder(el);
+				if (over > 0) box.textTop = box.top + over;
+				if (under > 0) box.textFoot = box.top + under;
 				return box;
 			}
+			const inLayer = (b: BlockBox): BlockBox => {
+				const out: BlockBox = { top: b.top - anchorTop, height: b.height };
+				if (b.textTop !== undefined) out.textTop = b.textTop - anchorTop;
+				if (b.textFoot !== undefined) out.textFoot = b.textFoot - anchorTop;
+				return out;
+			};
 			const top = topInRoot(root, el);
 			if (top === null) {
 				const last = lastBlockBoxes.get(el);
-				return (box = last ? { top: last.top - anchorTop, height: last.height } : null);
+				return (box = last ? inLayer(last) : null);
 			}
-			const at = { top, height: el.offsetHeight - roomBoxHeight(el) };
+			const at: BlockBox = { top, height: el.offsetHeight - roomBoxHeight(el, true) }, over = pictureOver(el), under = pictureUnder(el);
+			if (over > 0) at.textTop = top + over;
+			if (under > 0) at.textFoot = top + under;
 			lastBlockBoxes.set(el, at);
-			return (box = { top: top - anchorTop, height: at.height });
+			return (box = inLayer(at));
 		};
 		return {
 			lineStart,
 			lineEnd,
 			box: boxOf,
 			table: (index, count, n, ncol) => {
-				// Each read is kept by the table's index as well as its shape: two tables of one shape in the block are two reads.
 				const key = `${index}/${count}:${n}x${ncol}`;
 				let read = reads.get(key);
 				if (read !== undefined) return read;
@@ -503,10 +531,9 @@ export function measureSpans(root: HTMLElement, held?: HeldTops, left: () => num
 			lineHeight: () => lineHeightOf(root, el),
 			node: el,
 			rows: () => (rows !== undefined ? rows : (rows = rowsOf(el))),
+			lastText: () => (text !== undefined ? text : (text = lastTextOf(el))),
 		};
 	};
-	// The renderer's own answers. The first section asked carries the text; while it stays the same string, a section
-	// already read keeps its lines, so a paint costs one walk of the renderer's sections rather than one per section.
 	let memo = lineMemos.get(root);
 	let asked = false;
 	const found: Array<{ el: HTMLElement; lineStart: number; lineEnd: number }> = [];
@@ -515,7 +542,6 @@ export function measureSpans(root: HTMLElement, held?: HeldTops, left: () => num
 		if (!lines || !asked || !el.isConnected) {
 			const info = source.section();
 			if (!info) {
-				// Not the renderer's any more (a section rendered again is a new element): forget it.
 				if (!el.isConnected || asked) sources.delete(el);
 				continue;
 			}
@@ -535,25 +561,175 @@ export function measureSpans(root: HTMLElement, held?: HeldTops, left: () => num
 		const blocks: BlockLines[] = [];
 		let end = -1;
 		for (const f of found) {
-			// The frontmatter's own section is no block, and of two elements on the same lines the connected one stands.
 			if (skip && f.lineStart <= skip.to) continue;
 			if (f.lineStart <= end || f.lineEnd < f.lineStart) continue;
 			blocks.push(block(f.el, f.lineStart, f.lineEnd));
 			end = f.lineEnd;
 		}
-		return { lines: memo.lines, blocks, skip: skip ? [skip] : [] };
+		return withViewReads(root, { lines: memo.lines, blocks, skip: skip ? [skip] : [] });
 	}
-	// No section info: the cached sections, laid onto the render's blocks in order. The first source that has its text
-	// answers; one still reading it asks for this root to be placed again once it has.
 	for (const [el, source] of sources) {
 		const cache = source.cached(() => queueReplace(root));
 		if (!cache) continue;
-		return spansFromCache(cache, topBlocks(root, el), (b) => [b.tagName, b.firstElementChild?.tagName ?? null] as const, block);
+		const spans = spansFromCache(cache, topBlocks(root, el), (b) => [b.tagName, contentChild(b)?.tagName ?? null] as const, block);
+		return spans && withViewReads(root, spans, el);
 	}
 	return null;
 }
 
-/** A margin set on a block to keep a run of blank lines open: its property, the inline value it replaced, ours, how far it moved the block below, and whether the block had no style attribute before ours. */
+function withViewReads(root: HTMLElement, spans: LineSpans, render?: HTMLElement): LineSpans {
+	spans.blankHeight = (above, below) => bodyLineHeight(root, [spans.blocks[above]?.node, spans.blocks[below]?.node]);
+	let column: ViewColumn | null | undefined;
+	spans.column = () => (column !== undefined ? column : (column = columnOf(spans.blocks)));
+	return withPlacedBlocks(spans, render);
+}
+
+interface HeldPicture {
+	el: Element;
+	host: number;
+	gap: number;
+	line: number;
+}
+
+const heldPictures = new WeakMap<LineSpans, readonly HeldPicture[]>();
+
+function linesInRun(run: KeptRun, pictures: readonly HeldPicture[]): number[] {
+	let at = run.from;
+	return pictures.map((p) => (at = Math.min(run.to + 1, Math.max(at, p.line))));
+}
+
+function withPlacedBlocks(spans: LineSpans, render?: HTMLElement): LineSpans {
+	const { blocks } = spans, held: HeldPicture[] = [];
+	const told: { block: ToldBlock; line: number }[] = [];
+	if (render) for (const block of toldBlocks.get(render) ?? []) told.push({ block, line: block.at });
+	blocks.forEach((b, k) => {
+		if (!b.node) return;
+		if (!render) for (const block of toldBlocks.get(b.node) ?? []) told.push({ block, line: b.lineStart + block.at });
+		const children = b.node.children as ArrayLike<Element> | undefined;
+		let own = false;
+		for (let i = 0; i < (children?.length ?? 0); i++) {
+			const el = children![i]!;
+			if (isBlockPicture(el)) held.push({ el, host: k, gap: own ? k + 1 : k, line: 0 });
+			else own = true;
+		}
+	});
+	if (render) held.push(...picturesBetween(render, blocks));
+	if (held.length === 0 && told.length === 0) return spans;
+	const rank = (p: HeldPicture): number => (p.host < 0 ? 1 : p.host < p.gap ? 0 : 2);
+	held.sort((a, b) => a.gap - b.gap || rank(a) - rank(b));
+	let boxes: Map<Element, PlacedPicture> | undefined;
+	const pictureOf = (el: Element | undefined) => () => (el ? (boxes ??= pictureBoxes(spans, held, render)).get(el) ?? null : null);
+	const placed: PlacedBlock[] = [], left = new Set(held);
+	for (const { block, line: at } of told) {
+		const p = held.find((h) => left.has(h) && h.el.getAttribute(BLOCK_PICTURE_ID) === block.pageId), line = Math.max(0, Math.min(at, spans.lines.length));
+		if (p) {
+			left.delete(p);
+			p.line = line;
+		}
+		placed.push({ line, height: (width, row) => block.height(width, row), inEditor: (width) => block.inEditor?.(width) ?? null, picture: pictureOf(p?.el) });
+	}
+	for (const p of left) {
+		p.line = blocks[p.gap]?.lineStart ?? spans.lines.length;
+		placed.push({ line: p.line, height: () => null, picture: pictureOf(p.el) });
+	}
+	heldPictures.set(spans, held);
+	spans.placed = placed.sort((a, b) => a.line - b.line);
+	return spans;
+}
+
+function picturesBetween(render: HTMLElement, blocks: readonly BlockLines[]): HeldPicture[] {
+	const out: HeldPicture[] = [];
+	const children = render.children as ArrayLike<Element> | undefined;
+	let k = 0;
+	for (let i = 0; i < (children?.length ?? 0); i++) {
+		const el = children![i]!;
+		if (isBlockPicture(el)) out.push({ el, host: -1, gap: k, line: 0 });
+		else if (blocks[k]?.node === el) k++;
+	}
+	return out;
+}
+
+function pictureBoxes(spans: LineSpans, held: readonly HeldPicture[], render?: HTMLElement): Map<Element, PlacedPicture> {
+	const { blocks } = spans, out = new Map<Element, PlacedPicture>();
+	const at = held.flatMap((p) => {
+		const box = p.host < 0 ? betweenBox(render!, p.el, blocks[p.gap - 1] ?? null, blocks[p.gap] ?? null) : childBox(blocks[p.host]!, p.el);
+		return box ? [{ ...p, ...box, scale: pictureScale(p.el, box.height) }] : [];
+	});
+	at.forEach((p, k) => {
+		const next = at[k + 1], under = blocks[p.gap]?.box() ?? null, over = blocks[p.gap - 1]?.box() ?? null;
+		const below = next?.gap === p.gap ? next.top : under ? under.textTop ?? under.top : p.top + p.height;
+		const first = at[k - 1]?.gap !== p.gap, foot = over ? over.textFoot ?? over.top + over.height : p.top;
+		const run = spans.kept?.find((r) => r.below === p.gap);
+		if (!run) return void out.set(p.el, { top: p.top, height: p.height, gap: p.gap, scale: p.scale, push: below - p.top, lead: first && !blocks[p.gap] ? Math.max(0, p.top - foot) : 0 });
+		const beside = at.filter((q) => q.gap === p.gap), lines = linesInRun(run, beside), n = beside.indexOf(p);
+		const lead = first && over ? p.top - foot - (lines[0]! - run.from) * run.lineHeight : 0;
+		out.set(p.el, { top: p.top, height: p.height, gap: p.gap, scale: p.scale, push: lead + below - p.top - ((lines[n + 1] ?? run.to + 1) - lines[n]!) * run.lineHeight, lead: 0 });
+	});
+	return out;
+}
+
+function pictureScale(holder: Element, height: number): number | undefined {
+	const img = holder.querySelector?.("img"), given = Number.parseFloat(img?.style.zoom ?? "");
+	if (!img) return undefined;
+	const box = img.getBoundingClientRect(), frame = holder.getBoundingClientRect();
+	if (img.naturalWidth > 0 && Math.abs((box.width * img.naturalHeight) / img.naturalWidth - box.height) > 2) return undefined;
+	return given > 0 ? given : img.naturalWidth > 0 && box.width > 0 && frame.height > 0 ? ((box.width / img.naturalWidth) * height) / frame.height : undefined;
+}
+
+function betweenBox(render: HTMLElement, picture: Element, above: BlockLines | null, below: BlockLines | null): PlacedBlockBox | null {
+	const frame = render.getBoundingClientRect();
+	if (!(frame.height > 0) || !(render.offsetHeight > 0)) return null;
+	const scale = Math.abs(render.offsetHeight - frame.height) <= 1 ? 1 : render.offsetHeight / frame.height;
+	const near = below ?? above, box = near?.box(), r = picture.getBoundingClientRect();
+	if (!near?.node || !box || !(r.height > 0)) return null;
+	const top = box.top + (r.top - near.node.getBoundingClientRect().top) * scale, over = below ? above?.box() : null;
+	return { top: over ? Math.max(top, over.top + over.height) : top, height: r.height * scale };
+}
+
+function childBox(b: BlockLines, picture: Element): PlacedBlockBox | null {
+	const box = b.box(), el = b.node;
+	if (!box || !el) return null;
+	const frame = el.getBoundingClientRect();
+	let at = lastPictureBoxes.get(picture);
+	if (frame.height > 0 && el.offsetHeight > 0) {
+		const scale = Math.abs(el.offsetHeight - frame.height) <= 1 ? 1 : el.offsetHeight / frame.height;
+		const r = picture.getBoundingClientRect();
+		if (r.height > 0) lastPictureBoxes.set(picture, (at = { offset: (r.top - frame.top) * scale, height: r.height * scale }));
+	}
+	return at ? { top: box.top + at.offset, height: at.height } : null;
+}
+
+function columnOf(blocks: readonly BlockLines[]): ViewColumn | null {
+	for (const b of blocks) {
+		const holder = b.node?.parentElement;
+		if (!holder) continue;
+		const style = holder.ownerDocument?.defaultView?.getComputedStyle(holder);
+		const pad = (Number.parseFloat(style?.paddingLeft ?? "") || 0) + (Number.parseFloat(style?.paddingRight ?? "") || 0);
+		const width = holder.clientWidth - pad, fontPx = Number.parseFloat(style?.fontSize ?? "");
+		return width > 0 && fontPx > 0 ? { width, fontPx } : null;
+	}
+	return null;
+}
+
+const COLUMN_SECTIONS = 8;
+
+export function readingColumn(sizer: HTMLElement): { left: number; width: number; row: number } | null {
+	const view = sizer.parentElement, win = sizer.ownerDocument.defaultView;
+	if (!view || !win) return null;
+	const edge = view.getBoundingClientRect().left + view.clientLeft - view.scrollLeft;
+	let column: { left: number; width: number } | null = null, read = 0;
+	for (const el of Array.from(sizer.children)) {
+		if (read === COLUMN_SECTIONS) break;
+		const box = isNotColumn(el) ? null : el.getBoundingClientRect();
+		if (!box || !(box.width > 0)) continue;
+		read++;
+		const style = win.getComputedStyle(el), before = Number.parseFloat(style.paddingLeft) || 0;
+		const left = box.left + before - edge, width = box.width - before - (Number.parseFloat(style.paddingRight) || 0);
+		if (!column || left > column.left + 0.5 || (left > column.left - 0.5 && width < column.width)) column = { left, width };
+	}
+	return column && { ...column, row: computedLineHeight(sizer) };
+}
+
 interface HeldRoom {
 	prop: "margin-bottom" | "margin-top";
 	prev: string;
@@ -562,38 +738,31 @@ interface HeldRoom {
 	bare: boolean;
 }
 
-/** Per root, each block carrying room for kept runs (`holdBlankRoom`): one room per margin, so the first block can hold two. */
 const rooms = new WeakMap<HTMLElement, Map<HTMLElement, HeldRoom[]>>();
 
-/** The line height a kept run's blank lines are laid out at: a paragraph's next to the run, else the root's. */
 function bodyLineHeight(root: HTMLElement, near: readonly (HTMLElement | undefined)[]): number {
-	for (const el of near) if (el && el.firstElementChild?.tagName === "P") return lineHeightOf(root, el);
+	for (const el of near) if (el && contentChild(el)?.tagName === "P") return lineHeightOf(root, el);
 	return computedLineHeight(root);
 }
 
-/** How far a run's leading room moved `el`, the first block, down, px: 0 when it carries none. */
 export function leadRoomOf(root: HTMLElement, el: HTMLElement): number {
 	return rooms.get(root)?.get(el)?.find((r) => r.prop === "margin-top")?.shift ?? 0;
 }
 
-/** Whether any of `root`'s blocks carries room for a kept run. */
 export function holdsBlankRoom(root: HTMLElement): boolean {
 	return (rooms.get(root)?.size ?? 0) > 0;
 }
 
-/** The blocks of `root` whose bottom margin carries a kept run's room: each is the block above a run. */
 export function blocksAboveRuns(root: HTMLElement): HTMLElement[] {
 	const out: HTMLElement[] = [];
 	for (const [el, rs] of rooms.get(root) ?? []) if (rs.some((r) => r.prop === "margin-bottom")) out.push(el);
 	return out;
 }
 
-/** Give back every margin `root`'s blocks carry for kept runs, where it is still ours. */
 export function releaseBlankRoom(root: HTMLElement): void {
 	const held = rooms.get(root);
 	if (!held) return;
-	// While a print holds a run's room in a box, the room and its record stay until the print gives the box back.
-	for (const el of held.keys()) if (roomBoxHeight(el) > 0) return;
+	for (const el of held.keys()) if (roomBoxHeight(el) > 0 || (el.parentElement && roomBoxHeight(el.parentElement) > 0)) return;
 	for (const [el, rs] of held) for (const r of rs) release(el, r);
 	rooms.delete(root);
 }
@@ -602,16 +771,13 @@ function release(el: HTMLElement, r: HeldRoom): void {
 	if (el.style.getPropertyValue(r.prop) !== r.ours) return;
 	if (r.prev) el.style.setProperty(r.prop, r.prev);
 	else el.style.removeProperty(r.prop);
-	// A style attribute that only ours made goes with it.
 	if (r.bare && el.getAttribute("style") === "") el.removeAttribute("style");
 }
 
-/** Each kept run with its body line height; with `write`, the margin that lays it out at its editor height, and room no longer kept given back. */
 export function holdBlankRoom(root: HTMLElement, spans: LineSpans, kept: readonly KeptRun[], write: boolean): (KeptRun & { lineHeight: number })[] {
 	const out: (KeptRun & { lineHeight: number })[] = [];
 	const held = rooms.get(root) ?? new Map<HTMLElement, HeldRoom[]>();
 	const want = new Map<HTMLElement, Set<HeldRoom["prop"]>>();
-	// While a print holds a run's room in a box, nothing is laid again or given back: the box is the room until the print ends.
 	const lay = write && !spans.blocks.some((b) => b.node && roomBoxHeight(b.node) > 0);
 	for (const run of kept) {
 		const above = run.above >= 0 ? spans.blocks[run.above]?.node : undefined, below = spans.blocks[run.below]?.node;
@@ -619,11 +785,13 @@ export function holdBlankRoom(root: HTMLElement, spans: LineSpans, kept: readonl
 		const lineHeight = bodyLineHeight(root, [above, below]);
 		if (!(lineHeight > 0)) continue;
 		out.push({ ...run, lineHeight });
-		const el = above ?? below;
-		let props = want.get(el);
-		if (!props) want.set(el, (props = new Set()));
-		props.add(above ? "margin-bottom" : "margin-top");
-		if (lay) layRoom(root, el, above ?? null, below, (run.to - run.from + 1) * lineHeight, held);
+		for (const s of stretchesOf(spans, run, above ?? null, below)) {
+			const el = s.over ?? s.under;
+			let props = want.get(el);
+			if (!props) want.set(el, (props = new Set()));
+			props.add(s.over ? "margin-bottom" : "margin-top");
+			if (lay) layRoom(root, el, s.over, s.under, s.lines * lineHeight, held);
+		}
 	}
 	if (lay) {
 		for (const [el, rs] of held) {
@@ -638,7 +806,29 @@ export function holdBlankRoom(root: HTMLElement, spans: LineSpans, kept: readonl
 	return out;
 }
 
-/** Set `el`'s margin until `below`'s top is `gap` px under `above`'s bottom (under where it sits with no room, for no `above`). */
+interface Stretch {
+	over: HTMLElement | null;
+	under: HTMLElement;
+	lines: number;
+}
+
+function stretchesOf(spans: LineSpans, run: KeptRun, above: HTMLElement | null, below: HTMLElement): Stretch[] {
+	const out: Stretch[] = [], pictures = (heldPictures.get(spans) ?? []).filter((p) => p.gap === run.below), lines = linesInRun(run, pictures);
+	let over: HeldPicture | null = null, from = run.from;
+	const add = (under: HeldPicture | null, to: number): void => {
+		let a: Element | null, b: Element | null;
+		if (under && under.host >= 0 && under.host === run.above) [a, b] = [under.el.previousElementSibling, under.el];
+		else if (over && over.host === run.below) [a, b] = [over.el, over.el.nextElementSibling];
+		else [a, b] = [over && over.host < 0 ? over.el : above, under && under.host < 0 ? under.el : below];
+		if (to > from && b && (a || (!over && run.above < 0))) out.push({ over: a as HTMLElement | null, under: b as HTMLElement, lines: to - from });
+		over = under;
+		from = to;
+	};
+	pictures.forEach((p, k) => add(p, lines[k]!));
+	add(null, run.to + 1);
+	return out;
+}
+
 function layRoom(root: HTMLElement, el: HTMLElement, above: HTMLElement | null, below: HTMLElement, gap: number, held: Map<HTMLElement, HeldRoom[]>): void {
 	const prop = above ? "margin-bottom" : "margin-top";
 	let rs = held.get(el) ?? [];
@@ -653,7 +843,6 @@ function layRoom(root: HTMLElement, el: HTMLElement, above: HTMLElement | null, 
 	const start = topInRoot(root, below);
 	if (start === null) return;
 	const base = above ? null : start - (r?.shift ?? 0);
-	// A few passes, for margins that collapse with the block's children.
 	for (let pass = 0; pass < 4; pass++) {
 		const top = topInRoot(root, below);
 		const from = above ? topInRoot(root, above) : base;
@@ -667,7 +856,6 @@ function layRoom(root: HTMLElement, el: HTMLElement, above: HTMLElement | null, 
 			held.set(el, (rs = [...rs, r]));
 		}
 		el.style.setProperty(prop, ours);
-		// Ours is the margin as the style reads it back ("144.00px" reads "144px").
 		r.ours = el.style.getPropertyValue(prop);
 	}
 	const end = topInRoot(root, below);

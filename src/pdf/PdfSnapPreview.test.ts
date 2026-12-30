@@ -1,12 +1,3 @@
-/**
- * The held shape on a PDF page, as on a note (issue 72, the shape preview): after DWELL_MS of a pen held still the matched
- * shape shows over the page; every pen move after that resizes and turns it about its box centre and is not ink; whatever
- * ends the gesture lands the shape exactly as it shows, as one add and two undo steps.
- *
- * Driven through the controller's own pen callbacks with the note's SnapPreview and the real fitter. Only the preview
- * canvas's draw is stood in for, as the note's cells stand it in (SnapDrag.test.ts), so a cell reads what was shown and
- * where. The pane window's timers and frames are the test's: the dwell runs on that window's clock.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CameraState, worldToScreen } from "../camera/coordinates";
 import type { InkOp } from "../inline/InkHistory";
@@ -67,10 +58,6 @@ function sample(x: number, y: number, timestamp: number): PenSample {
 	return { x, y, pressure: 0.5, timestamp, tiltX: 0, tiltY: 0 };
 }
 
-/**
- * A controller over two pages at `zoom` css px per point. `paneTimers: "own"` gives the pane window a timer queue of its
- * own that only `runPane` empties, so a cell can tell the pane's clock from the global one.
- */
 function rig(zoom = 2, paneTimers: "global" | "own" = "global") {
 	let ink: InkStroke[] = [];
 	const ops: InkOp[] = [];
@@ -140,16 +127,13 @@ function rig(zoom = 2, paneTimers: "global" | "own" = "global") {
 	const pages: Record<number, { page: number }> = { 1: { page: 1 }, 2: { page: 2 } };
 	pen.pageElement = (_scroller, page) => pages[page] ?? null;
 	pen.backingFor = () => ({ backing: BACKING });
-	// The wet pair is the stand-in above; nothing is put on these stand-in pages.
 	pen.attachPair = () => {};
 	pen.ensureOverlay = () => {};
-	/** Run every frame asked for so far, once; one asked inside a frame waits for the next. */
 	const frame = (): void => {
 		const due = [...frames.values()];
 		frames.clear();
 		for (const cb of due) cb(Date.now());
 	};
-	/** Run the pane window's timers that are due by now. */
 	const runPane = (): void => {
 		for (const t of pane.filter((p) => p.at <= Date.now())) {
 			pane.splice(pane.indexOf(t), 1);
@@ -162,7 +146,6 @@ type Rig = ReturnType<typeof rig>;
 
 const BODY = Array.from({ length: 20 }, (_, i) => [i * 12, i % 2 ? 3 : -3] as [number, number]);
 
-/** Pen down and a wobbly line, 16 ms a sample on the event clock, delivered at once; the pen stays down. Returns the end. */
 function stroke(r: Rig, from: [number, number] = [40, 100], pointerType = "pen", body = BODY): { x: number; y: number; t: number } {
 	const [x0, y0] = from;
 	const down = { buttons: 1, button: 0, pointerType } as PointerEvent;
@@ -173,7 +156,6 @@ function stroke(r: Rig, from: [number, number] = [40, 100], pointerType = "pen",
 	return { x: end.x, y: end.y, t: end.timestamp };
 }
 
-/** A pen sample at (x, y), the event clock moved on by the same ms as the wall clock. */
 function move(r: Rig, x: number, y: number, t: number, pointerType = "pen"): void {
 	r.pen.penRaw([sample(x, y, t)], { buttons: 1, button: -1, pointerType } as PointerEvent);
 }
@@ -182,7 +164,6 @@ function lift(r: Rig, x: number, y: number, t: number, type: "pointerup" | "poin
 	r.pen.penUp({ type, pointerType, clientX: x, clientY: y, timeStamp: t } as PointerEvent);
 }
 
-/** Largest distance of any point from the segment between the stroke's ends. */
 function wobble(s: InkStroke): number {
 	const a = s.points[0]!;
 	const b = s.points[s.points.length - 1]!;
@@ -267,7 +248,6 @@ describe("the held shape on a PDF page, as on a note (issue 72, the preview)", (
 				expect(shown.length, "premise: the shape shows").toBe(1);
 				const first = shown[0]!.stroke;
 				const count = r.pen.builder!.pointCount;
-				// The first move past the slack fixes the drag's centre and reach; it shows nothing new.
 				move(r, e.x + 7, e.y, e.t + 400);
 				move(r, e.x + 121, e.y, e.t + 416);
 				r.frame();
@@ -278,7 +258,6 @@ describe("the held shape on a PDF page, as on a note (issue 72, the preview)", (
 				move(r, e.x + 64, e.y, e.t + 432);
 				expect(r.pen.builder!.pointCount, "the stroke under the shape stopped growing").toBe(count);
 				expect(r.cursor.length, "the reticle follows the pen while it drags the shape").toBeGreaterThan(0);
-				// Lifted well off the last move: the sample still waiting for its frame shows, and that is what lands.
 				lift(r, e.x + 90, e.y + 40, e.t + 440);
 				const want = lastShown();
 				expect(want.bbox.width, "the last move shrank it back").toBeLessThan(grown.bbox.width);
@@ -401,7 +380,6 @@ describe("the held shape on a PDF page, as on a note (issue 72, the preview)", (
 	describe("f: a shape stays on its page: a drag past the right or bottom edge slides it back whole (A1 ANS-PDF-SNAP-PREVIEW-01)", () => {
 		const right = (s: InkStroke): number => s.bbox.x + s.bbox.width;
 		const bottom = (s: InkStroke): number => s.bbox.y + s.bbox.height;
-		/** Hold a line ending 32 css px short of the page's right edge, then drag it to about 1.9x: past the edge. */
 		function dragPastRight(r: Rig): { first: InkStroke; e: { x: number; y: number; t: number } } {
 			const e = stroke(r, [PAGE_W * r.zoom - 260, 300]);
 			vi.advanceTimersByTime(HELD);
@@ -451,7 +429,6 @@ describe("the held shape on a PDF page, as on a note (issue 72, the preview)", (
 		});
 		it("zoom 2: a round loop drawn just inside the bottom edge shows and lands as a circle wholly on the page", () => {
 			const r = rig(2);
-			// An oval 370 x 300 pt whose lowest point is 8 pt above the page's bottom edge: it fits a circle 335 pt across.
 			const loop = Array.from({ length: 49 }, (_, i) => {
 				const a = (i / 48) * 2 * Math.PI;
 				return [185 * r.zoom * (1 - Math.cos(a)), 150 * r.zoom * Math.sin(a)] as [number, number];
@@ -471,7 +448,6 @@ describe("the held shape on a PDF page, as on a note (issue 72, the preview)", (
 		});
 		it("zoom 2: a line drawn down past the bottom edge, its fit centred off the page, shows inside the walls, stays through a shrink to the smallest size, and lands as last shown", () => {
 			const r = rig(2);
-			// The real canvas draws nothing and says so when the box is wholly off the page (SnapPreviewCanvas.show); so does this one.
 			vi.spyOn(SnapPreviewCanvas.prototype, "show").mockImplementation((parent, cam, s, width, height, backing) => {
 				const a = worldToScreen(cam, s.bbox.x, s.bbox.y);
 				const b = worldToScreen(cam, s.bbox.x + s.bbox.width, s.bbox.y + s.bbox.height);
@@ -482,7 +458,6 @@ describe("the held shape on a PDF page, as on a note (issue 72, the preview)", (
 				return on;
 			});
 			const span = (s: InkStroke): number => Math.max(...s.points.map((p) => p.y)) - Math.min(...s.points.map((p) => p.y));
-			// A line from 780 pt down to 894 pt; page 1 ends at 792, so the fit's centre, near 837, is off the page.
 			const down = BODY.map(([x, y]) => [y, x] as [number, number]);
 			const e = stroke(r, [300, 780 * r.zoom], "pen", down);
 			vi.advanceTimersByTime(HELD);
@@ -492,7 +467,6 @@ describe("the held shape on a PDF page, as on a note (issue 72, the preview)", (
 			const first = lastShown();
 			expect(bottom(first), "the first show lands inside the page's bottom wall").toBeLessThanOrEqual(PAGE_H + 1e-6);
 			expect(first.bbox.height, "slid back whole, not squashed").toBeCloseTo(fit.bbox.height, 6);
-			// Past the slack toward the shape, then on along the same ray to a tenth of the way from its centre: the smallest size.
 			const c = { x: (first.bbox.x + first.bbox.width / 2) * r.zoom, y: (first.bbox.y + first.bbox.height / 2) * r.zoom };
 			const p = { x: e.x, y: e.y - 7 };
 			move(r, p.x, p.y, e.t + 400);
@@ -573,7 +547,6 @@ describe("the held shape on a PDF page, as on a note (issue 72, the preview)", (
 	});
 
 	describe("j: a contact that ends with no lift ends what the pinch bridge held for it: an abandoned stroke tells it the pen is off, a file switch drops it first", () => {
-		/** What the controller tells the bridge, in order, from here on. */
 		function told(r: Rig): string[] {
 			const calls: string[] = [];
 			const bridge = (r.pen as unknown as { pinchBridge: Record<string, unknown> }).pinchBridge;

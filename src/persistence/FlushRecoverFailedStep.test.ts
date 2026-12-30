@@ -3,8 +3,6 @@ import { FakeAdapter } from "./FakeAdapter";
 import { PageStore, contentStamp } from "./PageStore";
 import { PageData, emptyPage, parsePage, serializePage } from "../model/PageData";
 
-// A failed step inside flush recovery, then this session's next background flush and save.
-
 (globalThis as { window?: unknown }).window = globalThis;
 
 const LIVE = ".handwriting/p1.json";
@@ -86,7 +84,6 @@ let errors: string[];
 
 const holding = (id: string): boolean => [...disk.files.values()].some((text) => pageIdsIn(text).includes(id));
 
-// Each step that can throw inside the queued recovery, made fresh per cell: it throws once, "disk busy".
 const steps: Array<[string, () => (op: string, a: string, b?: string) => boolean]> = [
 	["the carrier's read is busy", () => (op, a) => op === "read" && a === CARRIER],
 	["the move aside of the live page is busy", () => (op, a, b) => op === "rename" && a === LIVE && (b ?? "").includes(".superseded-")],
@@ -105,7 +102,6 @@ function put(d: FakeAdapter, path: string, text: string): void {
 	d.mtimes.set(path, ++d.clock);
 }
 
-// The last session: live page a0; its carrier, built on those bytes, holds a0 + b1. b1 is in no other file.
 function lay(d: FakeAdapter): void {
 	put(d, LIVE, A);
 	put(d, CARRIER, `{"flushBase":${JSON.stringify(contentStamp(A))},"page":${serializePage(pageWith("a0", "b1"))}}`);
@@ -149,7 +145,6 @@ describe("flush recovery with a failed step, then this session draws and is put 
 			await settle();
 			expect(idsIn(disk.files.get(LIVE)), "precondition: this session's save landed").toContain("c1");
 			expect(holding("b1"), "the carrier's b1 is in no file").toBe(true);
-			// The next launch, on the same disk.
 			const after = new Disk();
 			for (const [k, v] of disk.files) put(after, k, v);
 			disk = after;

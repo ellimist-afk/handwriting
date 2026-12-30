@@ -14,7 +14,6 @@ function ev(ms: number, samples = 1, layoutReads = 0): MoveTraceEvent {
 	return { ms, samples, layoutReads };
 }
 
-/** A clock and a frame source the test drives by hand. */
 class FakeHost implements MoveTraceHost {
 	t = 0;
 	private next = 1;
@@ -31,7 +30,6 @@ class FakeHost implements MoveTraceHost {
 	cancelAnimationFrame(handle: number): void {
 		this.pending.delete(handle);
 	}
-	/** Advance the clock and deliver whatever frame is outstanding. */
 	tick(ms: number): void {
 		this.t += ms;
 		const [h, fn] = [...this.pending.entries()][0] ?? [];
@@ -148,7 +146,6 @@ describe("SlidesMoveTrace recording", () => {
 		expect(host.frameQueued).toBe(true);
 		const line = t.end(ORION);
 		expect(line).toContain("frames 3, slow frames 1 (>20 ms)");
-		// The loop is not left running behind the stroke that started it.
 		expect(host.frameQueued).toBe(false);
 	});
 

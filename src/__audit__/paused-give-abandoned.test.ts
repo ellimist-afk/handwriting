@@ -1,17 +1,3 @@
-/**
- * A zoom ease paused for a pen contact goes on when the contact ends without a lift.
- *
- * A lift's give easing back to the zoom cap is paused when a pen lands (beforePenDown, pausePinchGive) and resumed
- * only by endPenGesture (resumePinchGive). A contact that ends without a lift - strokeAbandoned (window blur, finger
- * ink turned into a pinch) or endLiveGestureForHistory (undo with the pen down) - never reaches it, so the preview
- * stays up at the paused past-cap scale until the 10 s measure-hold watchdog (rebasePinch) finishes it, and the note
- * reads busy meanwhile.
- *
- * Rig: an Object.create overlay with the collaborators these teardowns touch stubbed; the real strokeAbandoned,
- * endLiveGestureForHistory and resetGestureState run.
- *
- * Expected: red until a contact that ends without a lift resumes a paused give and replays what the contact deferred.
- */
 import { expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;

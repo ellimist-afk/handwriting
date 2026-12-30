@@ -1,19 +1,3 @@
-/**
- * The pen router's host callbacks interface lives in InlinePenCallbacks.ts and
- * InlinePenRouter.ts re-exports it as a type, so every importer keeps its import
- * line. A type check holds the importers; three things it cannot see are held
- * here.
- *
- * ONE DECLARATION. InlinePenRouter.ts declares no interface of that name, and
- * the callbacks file declares it once, so a half-finished move cannot pass with
- * an old copy still answering to the importers.
- *
- * TYPES ONLY. The callbacks file imports types only and exports no value, so it
- * stays out of the load order and out of the bundle.
- *
- * THE MEMBERS. The interface's member names are pinned, so a member dropped or
- * renamed in the move shows here even where no caller is typed against it.
- */
 import { describe, expect, it } from "vitest";
 
 import * as callbacks from "./InlinePenCallbacks";
@@ -43,6 +27,7 @@ const MEMBERS = [
 	"onStrokeAbandoned",
 	"fingerInk",
 	"pinchZoom",
+	"touchJoinsNoPinch",
 	"penLeaveEndsHoverHold",
 	"claimTouch",
 	"onFingerInkCancelled",

@@ -1,25 +1,3 @@
-/**
- * THE NOTE ARRIVES BEFORE ITS INK FILE, AND THIS DEVICE DRAWS IN THE GAP.
- *
- * Another device drew in a note and both files sync over. The markdown,
- * carrying the page id, lands first; this device opens the note, finds no ink
- * file, and draws one stroke. The other device's ink file then lands before
- * this device's save runs. The save's guard sees a file it never read, moves
- * it to `<id>.conflict-<mtime>.json` and publishes this device's one stroke as
- * the live page. The other device then adopts that page, so the note shows
- * only the stroke drawn in the gap, on both devices.
- *
- * Two revisions that each hold ink the other lacks are a fork, and the answer
- * to a fork is the user's choice, not a merge. So the copy moved aside must be
- * offered by the fix ink de-sync list, holding the other device's stroke, and
- * choosing it must make it the live page. The list only scanned
- * `.conflict-external-` pairs, so it never saw this copy. The existing
- * two-device test of this order asserts that every stroke survives somewhere
- * in the folder, not that anything lists the copy.
- *
- * Real PageStore, InlineInkStore and fork scan over a fake adapter; only
- * transport is faked.
- */
 import { afterEach, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window ??= globalThis;
@@ -50,7 +28,6 @@ function stroke(id: string): InkStroke {
 		bbox: { x: 10, y: 20, width: 20, height: 20 } };
 }
 
-/** Markdown here, ink file not yet; one stroke drawn; the other device's file lands; the save runs. */
 async function drawInTheGap() {
 	const files = new ListingAdapter();
 	files.externalWrite(notePath, `---\nhandwriting-page-id: ${noteId}\n---\nText`);

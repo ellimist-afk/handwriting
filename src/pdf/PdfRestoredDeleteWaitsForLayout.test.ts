@@ -1,22 +1,3 @@
-/**
- * A PDF deletion saved at the last quit, restored at the next cold start, waits for the layout before its grace.
- *
- * Obsidian loads every plugin before it lists the vault, and sets the layout ready only after that. A deletion still
- * in its grace at quit is restored when this plugin loads. Its retirement reads the vault's PDF list. Timed from the
- * load, on a large vault or a phone it ran before the vault was listed: a PDF back at its name read as gone, a sync
- * rename's new name read as absent, and the ink file went to the plugin's trash. The PDF then opened blank, with no
- * word.
- *
- * Wanted: no restored deletion is retired, and no claim of it moved by its retirement, before the layout is ready; the
- * grace starts there. Until then the waiting deletion still keeps an older same-bytes copy from taking the ink, and a
- * file's own open or rename, on the listed vault, still moves the ink to it. A live delete of the same path replaces
- * the restored one and keeps its own grace from the delete. A plugin turned on with the layout already ready keeps
- * today's timing. Unloaded before the layout is ready, nothing is armed and the saved deletion is kept for the next
- * start.
- *
- * Through the real plugin: its constructor, its onload and its unload, over an in-memory vault whose file list stays
- * empty until the test lists it, and a workspace whose layout callbacks wait until the test makes it ready.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -65,19 +46,12 @@ Object.assign(window, {
 
 import HandwritingPlugin from "../main";
 
-/** The PDF that was deleted. */
 const NAME = "Form.pdf";
-/** The name a sync rename gave it while Obsidian was closed. */
 const RENAMED = "Form renamed.pdf";
-/** The name a rename gives it once the vault is listed, before the layout is ready. */
 const MOVED = "Form moved.pdf";
-/** An older same-bytes copy, in the vault throughout. */
 const COPY = "Form copy.pdf";
-/** Where this device keeps the deletions in their grace across a restart. */
 const PENDING_KEY = "handwriting-pdf-pending-deletes";
-/** RECYCLE_GRACE_MS. */
 const GRACE = 10_000;
-/** How long the vault stays unlisted, and the layout not ready, at the cold start. */
 const UNLISTED = 12_000;
 
 const noop = () => {};
@@ -85,7 +59,6 @@ const emptyEventRef = {};
 
 type Plugin = Record<string, any> & { onload(): Promise<void>; onunload(): void };
 
-/** Every plugin a cell loaded: one a cell left loaded is unloaded after it, so its surfaces do not reach the next. */
 const loaded: Plugin[] = [];
 
 afterEach(() => {
@@ -110,7 +83,6 @@ function stroke(x: number, id: string): InkStroke {
 	};
 }
 
-/** One vault (disk, file list, this device's local storage) shared by every plugin session. */
 function vault() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -121,20 +93,16 @@ function vault() {
 		);
 		return { files, folders: [] };
 	};
-	// Every PDF here holds the same bytes.
 	const pdfBytes = new TextEncoder().encode(
 		"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n" + "x".repeat(5000) + "\n%%EOF\n"
 	);
-	/** The PDFs on disk. */
 	const files = new Set<string>();
-	/** Whether the app has listed the vault yet: until then it answers no file. */
 	const state = { listed: true };
 	const local = new Map<string, unknown>();
 	function sidecar(id: string) {
 		const bytes = adapter.files.get(`.handwriting/${id}.json`);
 		return bytes === undefined ? undefined : parsePage(bytes, id).data;
 	}
-	/** The strokes of every ink file in the trash, one list per file. */
 	function trashInk(): string[][] {
 		return [...adapter.files.entries()]
 			.filter(([p]) => p.includes("/trash/"))
@@ -156,15 +124,9 @@ function pdfFile(path: string) {
 	});
 }
 
-/**
- * The real plugin, constructed and loaded over the shared vault. With `ready` false the layout is not ready: every
- * onLayoutReady callback waits for `ready()`, as Obsidian holds them until it has listed the vault and loaded the
- * layout.
- */
 async function loadPlugin(v: ReturnType<typeof vault>, opts: { ready: boolean }) {
 	const layoutQueue: (() => void)[] = [];
 	const listed = () => (v.state.listed ? [...v.files] : []);
-	/** The vault event handlers the plugin registered, by event name, so a cell can fire one as Obsidian would. */
 	const handlers = new Map<string, ((...args: unknown[]) => void)[]>();
 	const workspace = {
 		layoutReady: opts.ready,
@@ -227,7 +189,6 @@ async function loadPlugin(v: ReturnType<typeof vault>, opts: { ready: boolean })
 	});
 	loaded.push(plugin);
 	await plugin.onload();
-	/** The app has loaded the layout: the layout is ready, and every callback that waited for it runs. */
 	function ready() {
 		workspace.layoutReady = true;
 		for (const fn of layoutQueue.splice(0)) fn();
@@ -247,7 +208,6 @@ async function loadPlugin(v: ReturnType<typeof vault>, opts: { ready: boolean })
 		plugin.pdfIds.delete(root);
 		plugin.pdfFiles.delete(root);
 	}
-	/** The vault renamed `from` to `to`: the files move, then every rename handler hears it. */
 	function rename(from: string, to: string) {
 		v.files.delete(from);
 		v.files.add(to);
@@ -258,10 +218,6 @@ async function loadPlugin(v: ReturnType<typeof vault>, opts: { ready: boolean })
 	return { plugin, ready, open, close, rename, waiting: () => layoutQueue.length };
 }
 
-/**
- * NAME inked in one session, then deleted, and Obsidian quit inside the grace: the deletion is saved for the next
- * start. Returns the ink file's id.
- */
 async function deletedAtQuit(v: ReturnType<typeof vault>): Promise<string> {
 	v.files.add(NAME);
 	const s = await loadPlugin(v, { ready: true });
@@ -279,7 +235,6 @@ async function deletedAtQuit(v: ReturnType<typeof vault>): Promise<string> {
 	return o.id;
 }
 
-/** A cold start: the plugin loads before the vault is listed, and the layout is not ready. */
 async function coldStart(v: ReturnType<typeof vault>) {
 	v.state.listed = false;
 	vi.useFakeTimers();
@@ -288,13 +243,11 @@ async function coldStart(v: ReturnType<typeof vault>) {
 	return s;
 }
 
-/** The app lists the vault and loads the layout. */
 function listAndReady(v: ReturnType<typeof vault>, s: Awaited<ReturnType<typeof loadPlugin>>) {
 	v.state.listed = true;
 	s.ready();
 }
 
-/** Run every grace and retry out, and let each retirement and write finish. */
 async function settle(s: Awaited<ReturnType<typeof loadPlugin>>) {
 	await vi.advanceTimersByTimeAsync(GRACE + 1);
 	await vi.waitFor(() => expect(s.plugin.pdfStore.pendingClaims().size).toBe(0));
@@ -463,7 +416,6 @@ describe("a PDF deletion saved at the last quit, restored at a cold start before
 		await vi.advanceTimersByTimeAsync(UNLISTED - 1_000);
 		v.state.listed = true;
 		expect(v.trashInk(), "the ink went to the trash before the vault was listed").toEqual([]);
-		// The digests held from the rename to the ready: the move lands before it only because the row awaits it.
 		const held = holdDigests();
 		const moves: Promise<void>[] = [];
 		const moveClaim = s.plugin.movePdfClaimOnRename.bind(s.plugin);

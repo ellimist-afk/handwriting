@@ -1,15 +1,8 @@
-/** A retained camera origin in an unchanged layout/raster basis. */
 export interface CameraOriginY {
 	y: number;
 	basis: readonly unknown[];
 }
 
-/** Rect subtraction can wobble as two elements scroll through fractional
- * screen coordinates. Bound the additional displacement in both displayed
- * CSS pixels and backing pixels, independent of distance from the origin.
- * Compare against the retained value so small real changes cannot accumulate
- * unnoticed. Callers keep exact camera/raster comparisons after this decision.
- */
 export function stableCameraOriginY(
 	raw: number, prior: CameraOriginY | null | undefined, basis: readonly unknown[],
 	cssScale: number, fontZoom: number, backing: number,

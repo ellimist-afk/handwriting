@@ -1,32 +1,3 @@
-/**
- * THE FINGER SCROLL CARRIES ITS OWN POSITION.
- *
- * THE SYMPTOM. At 10% a finger pan travels about three quarters of the
- * finger: thirty 1.3 px moves scroll the note 30 px of screen, not 39. At
- * 100% the plain scroller does the same at its own grain - a 1.3 px move
- * lands one layout px. The fling that follows a pan glides short the same
- * way.
- *
- * THE MECHANISM. The assist pan, the parole catch-up and the fling tick moved
- * the scroller with `scrollLeft -= d`, starting each move from the offset the
- * scroller reported. The engine keeps an offset on a grid - whole layout px on
- * a plain scroller, whole zoomed px under a zoom-shrunk host (ten layout px at
- * 10%) - so every move lost its remainder to the read-back and the next move
- * started from the rounded value. The fix (AssistScroll.ts) carries a float
- * target per gesture and writes it absolutely; the read-back only adopts a
- * scroll something else made.
- *
- * THE RIG. The real router on the shared element fake (test/routerHarness.ts)
- * with its two scroll offsets replaced by a model of the engine's grid: a
- * written offset is clamped to the range and kept as a whole number of grid
- * steps (floored, as the zoomed read-back was measured: +10 layout px for a
- * +13 write at 10%; a rounding variant shows the rule does not depend on the
- * engine's direction of rounding), and read back as that. Zoom path: one grid
- * step is one screen px, 1/k layout px. Plain path: one layout px. Travel is
- * reported in screen px, the unit the finger moves in. Every travel cell
- * compares with the requested distance, never with today's: at 100% the
- * plain path under-scrolled too, so "unchanged" would be the wrong claim.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { carryFrom, carryPinned, carryStep, scrollGrid } from "./AssistScroll";
@@ -80,10 +51,8 @@ function ptr(type: string, pointerId: number, x: number, y: number, buttons: num
 	} as unknown as PointerEvent;
 }
 
-/** A router at note scale `k` over a scroller that keeps its offsets on the engine's grid for `path`. */
 function rig(k: number, path: Path, rounding: Rounding = "floor", range = { x: 1_000_000, y: 1_000_000 }) {
 	const el = fakeEl() as ReturnType<typeof fakeEl> & Record<string, unknown>;
-	// Grid steps per layout px: one screen px under the zoomed host, one layout px on the plain scroller.
 	const perLayout = path === "zoom" ? k : 1;
 	const keep = (v: number, max: number) => {
 		const steps = Math.min(Math.max(0, v), max) * perLayout;
@@ -106,11 +75,6 @@ function rig(k: number, path: Path, rounding: Rounding = "floor", range = { x: 1
 
 type Rig = ReturnType<typeof rig>;
 
-/**
- * A finger down, one 10 px move past the assist slop (the assist engages and
- * scrolls), then `moves` moves of `dx` screen px, `ms` apart. Returns the
- * offsets after the engaging move and after the last move, before any lift.
- */
 function pan(r: Rig, moves: number, dx: number, ms = 16, startAt = 5000) {
 	r.el.scrollLeft = startAt;
 	let x = 600;
@@ -127,10 +91,8 @@ function pan(r: Rig, moves: number, dx: number, ms = 16, startAt = 5000) {
 	return { start, end: r.el.scrollLeft as number, x };
 }
 
-/** Screen px travelled between two offsets. */
 const screenPx = (r: Rig, from: number, to: number) => (to - from) * r.k;
 
-/** Lift the finger and run the fling's frames 16 ms apart until it stops itself. */
 function liftAndGlide(r: Rig, x: number) {
 	clock += 16;
 	r.fire(ptr("pointerup", 5, x, 300, 0));
@@ -150,7 +112,6 @@ describe("the carry's arithmetic (AssistScroll.ts)", () => {
 	it("keeps the float target through a read-back the grid rounded", () => {
 		const first = carryStep(carryFrom(5000), { offset: 5000, range: 1e6 }, 13, 10);
 		expect(first.carry.target).toBe(5013);
-		// The engine kept 5010; the next move starts from 5013, not from 5010.
 		const second = carryStep(first.carry, { offset: 5010, range: 1e6 }, 13, 10);
 		expect(second.adopted, "a read-back within one grid step of the last write is the engine's rounding, not a scroll").toBe(false);
 		expect(second.carry.target).toBe(5026);
@@ -234,8 +195,6 @@ describe("the fling after a pan glides the same distance and stops on the same f
 			return { r, ...liftAndGlide(r, p.x) };
 		};
 		const gridded = glide("zoom");
-		// The same pan and fling at the same k on the plain scroller, whose grid (1 layout px) is a tenth of the zoom
-		// grid: the reference glide.
 		const fine = glide("plain");
 		expect(gridded.pending, "the zoom glide never stopped").toBe(0);
 		expect(fine.pending, "the plain glide never stopped").toBe(0);
@@ -261,21 +220,16 @@ describe("a palm-gated finger that earns parole scrolls from the catch-up's carr
 	it("at 10% under the zoom host the catch-up and the move after it land within one grid step of the finger", () => {
 		const r = rig(0.1, "zoom");
 		r.el.scrollLeft = 5000;
-		// A pen hovering beside the page: the next touch is swallowed as a palm and watched for parole.
 		r.fire(ptr("pointermove", 9, 800, 300, 0, "pen"));
 		clock += 10;
 		r.fire(ptr("pointerdown", 5, 600, 300, 1));
 		clock += 16;
 		r.fire(ptr("pointermove", 5, 596, 300, 1));
 		expect(r.el.scrollLeft, "precondition: the touch was swallowed as a palm (it scrolled before earning parole)").toBe(5000);
-		// 23.99 px from the down point: past the parole distance, so the finger converts to the assist pan and the whole
-		// run-up is applied at once - 239.9 layout px, which the 10 px grid keeps as 230.
 		clock += 16;
 		r.fire(ptr("pointermove", 5, 600 - 23.99, 300, 1));
 		expect(r.el.scrollLeft, "precondition: parole was earned and the catch-up scrolled").toBeGreaterThan(5000);
 		expect(Math.abs(screenPx(r, 5000, r.el.scrollLeft as number) - 23.99), "the catch-up landed more than one grid step from the finger").toBeLessThanOrEqual(1);
-		// The next move is half a px. From the carried 5239.9 it reaches 5244.9, kept as 5240; from the rounded read-back it
-		// would reach 5235, kept as 5230, 1.49 px of screen short of the finger.
 		clock += 16;
 		r.fire(ptr("pointermove", 5, 600 - 24.49, 300, 1));
 		const got = screenPx(r, 5000, r.el.scrollLeft as number);

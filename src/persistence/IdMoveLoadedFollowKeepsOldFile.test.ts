@@ -1,5 +1,4 @@
-// A note loaded this launch whose id line changes keeps the old id's files under their names; green = the correct behaviour.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -82,7 +81,6 @@ type Vault = {
 
 const tfile = (path: string): TFile => Object.assign(new TFile(), { path, extension: "md", basename: path.slice(path.lastIndexOf("/") + 1, -3) });
 
-/** N carries X, with an ink file and a Slides file. */
 function vaultWith(): Vault {
 	const fake = new FakeAdapter();
 	fake.files.set(file(X), inlinePage(X, INK));
@@ -97,10 +95,6 @@ function cacheOf(vault: Vault, path: string) {
 	return frontmatter === undefined ? { sections } : { frontmatter, sections };
 }
 
-/**
- * One app session over `vault`; every rename or removal of an old id's file (`oldIds`) is logged in `touched`. `settings`:
- * what the session reads at its start (a launch: the last session's, as saveData kept them).
- */
 function session(vault: Vault, oldIds: string[] = [X], settings: Record<string, unknown> = { pageOwners: {}, cameras: {} }) {
 	const { fake, texts, files, listed } = vault;
 	const store = new PageStore({ vault: { adapter: fake } });
@@ -160,7 +154,6 @@ function session(vault: Vault, oldIds: string[] = [X], settings: Record<string, 
 	const rename = fake.rename.bind(fake);
 	const remove = fake.remove.bind(fake);
 	vi.spyOn(fake, "rename").mockImplementation(async (from: string, to: string) => {
-		// A save under the old id sets its live file aside under its own conflict name first; the end checks catch one left there.
 		if (old.has(from) && !to.startsWith(from.replace(/\.json$/, ".conflict-"))) touched.push(`rename ${from} -> ${to}`);
 		return rename(from, to);
 	});
@@ -173,7 +166,6 @@ function session(vault: Vault, oldIds: string[] = [X], settings: Record<string, 
 
 type Rig = ReturnType<typeof session>;
 
-/** The files and notes of `r` as the next launch finds them: a fresh adapter over a copy of the same bytes. */
 function quitVault(r: Rig): Vault {
 	const fake = new FakeAdapter();
 	for (const [path, bytes] of r.fake.files) fake.files.set(path, bytes);
@@ -187,13 +179,11 @@ async function settle(r: Rig): Promise<void> {
 	await r.store.flush();
 }
 
-/** A sync rewrites a note's id line, and the index hears it. */
 function setId(r: Rig, path: string, id: string): void {
 	r.texts.set(path, note(id));
 	r.plugin.checkPageIdentity(path);
 }
 
-/** A note arrives, listed and heard by the index. */
 function arrive(r: Rig, path: string, text: string): void {
 	r.texts.set(path, text);
 	r.files.set(path, tfile(path));
@@ -207,30 +197,25 @@ function idsIn(r: Rig, path: string, id: string): string[] | null {
 	return t === undefined ? null : parsePage(t, id).data.strokes.map((s) => s.id);
 }
 
-/** Stroke ids of each kept copy beside `id`'s live file, by file name. */
 function copiesBeside(r: Rig, id: string): string[][] {
 	const prefix = `.handwriting/${id}.conflict-`;
 	return [...r.fake.files.keys()].filter((k) => k.startsWith(prefix)).sort().map((k) => idsIn(r, k, id) ?? []);
 }
 
-/** The old id's two files, as they are now. */
 function oldBytes(r: Rig): Map<string, string | undefined> {
 	return new Map([X, slidesSidecarId(X)].map((id) => [file(id), r.fake.files.get(file(id))]));
 }
 
-/** Each old file under its name, byte-same. */
 function oldKept(r: Rig, was: Map<string, string | undefined>, when: string): void {
 	for (const [path, text] of was) expect.soft(r.fake.files.get(path), `${when}: ${path} is not under its name with its bytes`).toBe(text);
 	noneBesideOld(r, when);
 }
 
-/** No copy left beside an old id's file under its own conflict name. */
 function noneBesideOld(r: Rig, when: string): void {
 	const left = [...r.fake.files.keys()].filter((k) => [X, P].some((id) => k.startsWith(`.handwriting/${id}.conflict-`) || k.startsWith(`.handwriting/${slidesSidecarId(id)}.conflict-`)));
 	expect.soft(left, `${when}: a copy was left beside an old id's file`).toEqual([]);
 }
 
-/** What a note reads once opened, each stroke once. */
 async function reads(path: string): Promise<string[]> {
 	await inlineInk.ensureLoaded(path);
 	const ids = inlineInk.strokes(path).map((s) => s.id);
@@ -238,7 +223,6 @@ async function reads(path: string): Promise<string[]> {
 	return ids;
 }
 
-/** N opened and drawn on in this launch, its stroke saved under the old id. */
 async function drawn(r: Rig): Promise<void> {
 	await inlineInk.ensureLoaded(N);
 	inlineInk.commit(N, stroke("s5", 200));
@@ -247,7 +231,6 @@ async function drawn(r: Rig): Promise<void> {
 	expect(idsIn(r, file(X), X), "precondition: the drawn stroke is saved under the old id").toEqual([...INK, "s5"]);
 }
 
-/** A pane on N: what it shows, read again each time the note's ink is told changed. */
 function pane(path: string): { shown: () => string[]; close: () => void } {
 	let shown = inlineInk.strokes(path).map((s) => s.id);
 	const close = onInkChanged((p) => {
@@ -455,13 +438,11 @@ describe("a stroke lands under the old id while a file copies: the follow tries 
 		expect(idsIn(r, file(Y), Y), "precondition: the new id's file is as the round left it, without the late stroke").toEqual([...INK, "s5"]);
 		const kept = partDone(r)[N] as { kind?: string } | undefined;
 		expect.soft(kept?.kind, "the entry kept at the quit is not a copy").toBe("copy");
-		// The quit: the round's timer goes as onunload lets it go; the launch reads the same files and the same settings.
 		for (const timer of r.plugin.declaimTimers.values()) window.clearTimeout(timer);
 		r.plugin.declaimTimers.clear();
 		const was = new Map([file(X), file(slidesSidecarId(X)), file(Y)].map((path) => [path, r.fake.files.get(path)]));
 		inlineInk.handleDelete(N);
 		const v = quitVault(r);
-		// Q carries the old id on disk, listed but not yet in the metadata cache: the census does not index it.
 		v.texts.set(Q, note(X));
 		v.files.set(Q, tfile(Q));
 		v.listed.add(Q);
@@ -488,7 +469,6 @@ describe("a stroke lands under the old id while a file copies: the follow tries 
 });
 
 describe("a copy locked on the old id is left on it when the note follows the new id", () => {
-	/** M carries X on disk, locked as N's copy and opened; inside N's wait the index hears it. */
 	async function lockedOnX(r: Rig): Promise<void> {
 		r.texts.set(M, note(X));
 		r.files.set(M, tfile(M));
@@ -520,8 +500,27 @@ describe("a copy locked on the old id is left on it when the note follows the ne
 	it("a stroke drawn on the copy while locked: the old id's file holds it after the lift, the new id's page does not, and each note shows its own", async () => {
 		const r = session(vaultWith());
 		await drawn(r);
-		await lockedOnX(r);
+		r.texts.set(M, note(X));
+		r.files.set(M, tfile(M));
+		r.listed.add(M);
+		const bytes = r.fake.files.get(file(X));
+		r.cached.add(M);
+		const reading = inlineInk.ensureLoaded(M);
+		expect(inlineInk.isDuplicateLocked(M)).toBe(false);
 		inlineInk.commit(M, stroke("s9", 320));
+		expect(inlineInk.strokes(M)).toContainEqual(stroke("s9", 320));
+		inlineInk.markDuplicateLocked(M, N);
+		await reading;
+		r.cached.delete(M);
+		expect(inlineInk.isDuplicateLocked(M)).toBe(true);
+		const rec = inlineInk.byPath.get(M)!;
+		const history = rec.historyIdentity, gen = rec.mutationGeneration, ink = structuredClone(rec.strokes);
+		inlineInk.commit(M, stroke("refused", 380));
+		expect(rec.strokes).toEqual(ink);
+		expect(rec.historyIdentity).toBe(history);
+		expect(rec.mutationGeneration).toBe(gen);
+		expect(r.store.hasQueuedWrite(X)).toBe(false);
+		expect(r.fake.files.get(file(X))).toBe(bytes);
 		const deck = r.fake.files.get(file(slidesSidecarId(X)));
 		setId(r, N, Y);
 		await vi.advanceTimersByTimeAsync(1000);
@@ -582,4 +581,315 @@ describe("guards on the same road", () => {
 		expect.soft(r.fake.files.has(file(Y)), "the PDF's ink was copied to the note's new id").toBe(false);
 		noneBesideOld(r, "after the follow");
 	});
+});
+
+describe("note marker recovery", () => {
+	const key = "handwriting:noteLink";
+	const target = { kind: "paragraph", from: 0, to: 19, text: "Rate law [[Target]]", before: "", after: "" };
+	const group = ["p", "k", "d"];
+	const variants = [
+		{ name: "set", a: undefined, b: 1 },
+		{ name: "clear", a: 1, b: undefined },
+		{ name: "stable", a: 1, b: 1 },
+		{ name: "foreign", a: { future: [1, null] }, b: { future: [2, null] } },
+		{ name: "opaque", a: undefined, b: 1 },
+	];
+	type Variant = typeof variants[number];
+	function fixture(row: Variant, which: "a" | "b", peer = false) {
+		const raw = JSON.parse(inlinePage(X, [...group, "shared", ...(peer ? ["disk"] : [])]));
+		raw.futurePage = { data: ["keep", 0] };
+		raw.strokes[0].futurePointData = [2, false, null];
+		raw.attachments = [group, ["shared"], ...(peer ? [["disk"]] : [])].map((members, index) => ({
+			v: !index && row.name === "opaque" ? 9 : 1, id: "g-" + members[0], strokeIds: members,
+			target, ref: { x: 0, y: 80 }, layout: { width: 892, font: 26 },
+			probe: { id: members[0], x: 10, y: 0 }, future: { original: [members[0], false, null] },
+			...(!index && row[which] !== undefined ? { [key]: row[which] } : {}),
+		}));
+		const decoded = parsePage(JSON.stringify(raw), X);
+		expect(decoded.damaged).toBeFalsy();
+		const bytes = serializePage(decoded.data);
+		expect(JSON.parse(bytes)).toEqual(raw);
+		return bytes;
+	}
+
+	function revision(bytes: string) {
+		const raw = JSON.parse(bytes);
+		const parsed = parsePage(bytes, raw.pageId);
+		expect(parsed.damaged).toBeFalsy();
+		expect(JSON.parse(serializePage(parsed.data))).toEqual(raw);
+		return { page: { ...raw, pageId: X }, extras: parsed.data.unknownByObject, top: parsed.data.unknownTop };
+	}
+	function withoutMarker(bytes: string) {
+		const raw = JSON.parse(bytes);
+		delete raw.attachments[0][key];
+		return raw;
+	}
+	type Files = [string, string][];
+	function durable(files: Files) {
+		return files.filter(([path]) => [X, Y].some(id => path === file(id) ||
+			(path.startsWith(file(id).slice(0, -5) + ".conflict-") && /\.conflict-\d+(?:-\d+)?\.json$/.test(path))));
+	}
+	function observe(fake: FakeAdapter) {
+		const events: { op: string; args: string[]; before: Files; after: Files; result: string }[] = [];
+		const wrap = async (op: string, args: string[], execute: () => Promise<void>) => {
+			const event = { op, args, before: [...fake.files], after: [...fake.files], result: "waiting" };
+			events.push(event);
+			try {
+				await execute();
+				event.result = "ok";
+			} catch (error) {
+				event.result = String(error);
+				throw error;
+			} finally {
+				event.after = [...fake.files];
+			}
+		};
+		const write = fake.write.bind(fake), rename = fake.rename.bind(fake), remove = fake.remove.bind(fake);
+		fake.write = (path, bytes) => wrap("write", [path, bytes], () => write(path, bytes));
+		fake.rename = (from, to) => wrap("rename", [from, to], () => rename(from, to));
+		fake.remove = path => wrap("remove", [path], () => remove(path));
+		return events;
+	}
+	function freshStore(fake: FakeAdapter) {
+		return new PageStore({ vault: { adapter: fake } }, ".handwriting", () => 5_000_000);
+	}
+	async function reopen(fake: FakeAdapter) {
+		const cold = new FakeAdapter();
+		for (const [path, bytes] of fake.files) cold.files.set(path, bytes);
+		for (const [path, time] of fake.mtimes) cold.mtimes.set(path, time);
+		for (const dir of fake.dirs) cold.dirs.add(dir);
+		const store = freshStore(cold);
+		const pages: { path: string; bytes: string; record: ReturnType<typeof revision> }[] = [];
+		for (const [path, bytes] of durable([...cold.files])) {
+			const id = JSON.parse(bytes).pageId;
+			expect([X, Y]).toContain(id);
+			const record = revision(bytes);
+			if (path === file(X) || path === file(Y)) {
+				expect(path).toBe(file(id));
+				const opened = await store.load(id);
+				expect(opened).toBeTruthy();
+				expect(revision(serializePage(opened!.data))).toEqual(record);
+			}
+			pages.push({ path, bytes, record });
+		}
+		expect([...cold.files]).toEqual([...fake.files]);
+		expect(cold.log).toEqual([]);
+		return pages;
+	}
+
+	const lost: Record<string, string> = {
+		"set retry": "the Link mark", "set retry-peer": "the Link mark", "clear retry": "the cleared Link mark",
+		"clear retry-peer": "the cleared Link mark", "foreign retry": "a value this build does not read",
+		"opaque retry": "a later version's record",
+	};
+	const started = new Set<string>(), judged = new Set<string>();
+	afterAll(() => {
+		for (const name of started) if (lost[name]) expect(judged.has(name), name + " reached its ink check with every copy's ink one page's").toBe(true);
+	});
+	for (const row of variants) {
+		const changes = row.name !== "stable";
+		const marker = row.name === "set" || row.name === "clear";
+		const paths = ["interrupted", "retry", "copy-back", "move-back",
+			...(marker ? ["retry-peer"] : []), ...(row.name === "clear" ? ["same-writer"] : [])];
+		for (const route of paths) {
+			const name = row.name + " " + route, limit = lost[name];
+			const cell = limit ? it.fails : it;
+			const title = limit ? "known limit: two panes on one note, a failed save retried over the other pane's save: one pane's "
+				+ limit + " is lost, never ink bytes (" + name + ")" : name;
+			cell(title, async () => {
+				started.add(name);
+				const { gate } = await import("./FakeAdapter");
+				const { contentStamp } = await import("./PageStore");
+				const a = fixture(row, "a"), b = fixture(row, "b");
+				expect(withoutMarker(a)).toEqual(withoutMarker(b));
+				expect(a === b).toBe(!changes);
+				const peer = route === "retry-peer", same = route === "same-writer";
+				const incoming = peer ? fixture(row, "b", true) : b;
+				const A = revision(a), B = revision(incoming);
+				expect(A.page.attachments[0].strokeIds).toEqual(group);
+				expect(B.page.attachments[0].strokeIds).toEqual(group);
+				expect(B.page.strokes.slice(0, A.page.strokes.length)).toEqual(A.page.strokes);
+				const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+				const notices: string[][] = [];
+				const notice = (id: string, path: string) => { notices.push([id, path]); };
+				const rekey = (bytes: string) => JSON.stringify({ ...JSON.parse(bytes), pageId: Y });
+				let fake: FakeAdapter;
+				let events: ReturnType<typeof observe>;
+				let start: Files;
+				let history: unknown;
+				const back = route === "copy-back" || route === "move-back";
+				if (route === "interrupted") {
+					const v = vaultWith();
+					v.fake.externalWrite(file(X), a);
+					const r = session(v);
+					await inlineInk.ensureLoaded(N);
+					expect(inlineInk.pageIdOf(N)).toBe(X);
+					const keep = r.store.keepAsideUnder.bind(r.store);
+					const seed = observe(r.fake);
+					let atCopy: Files | undefined;
+					vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (...args: Parameters<PageStore["keepAsideUnder"]>) => {
+						const result = await keep(...args);
+						if (args[0] === X && !atCopy && result.kind === "moved" && result.to === file(Y)) {
+							atCopy = [...r.fake.files];
+							r.store.schedule(X, parsePage(b, X).data);
+						}
+						return result;
+					});
+					setId(r, N, Y);
+					await vi.advanceTimersByTimeAsync(5_100);
+					await r.store.flush();
+					expect(atCopy).toBeDefined();
+					expect(new Map(atCopy).get(file(X))).toBe(a);
+					expect(new Map(atCopy).get(file(Y))).toBe(rekey(a));
+					expect(r.fake.files.get(file(X))).toBe(b);
+					expect(r.fake.files.get(file(Y))).toBe(rekey(a));
+					expect(inlineInk.pageIdOf(N)).toBe(X);
+					expect(errors.mock.calls).toEqual([[expect.stringContaining("could not move the old id"), N, X, Y]]);
+					const settings = JSON.stringify({ pageOwners: {}, cameras: {}, partDoneFollows: partDone(r) });
+					const decoded = r.plugin.settingsFrom(JSON.parse(settings));
+					expect(decoded.partDoneFollows).toEqual(JSON.parse(settings).partDoneFollows);
+					expect(decoded.partDoneFollows[N]).toMatchObject({ held: X, id: Y, rounds: 1, kind: "copy",
+						wrote: contentStamp(rekey(a)), copied: { [X]: contentStamp(a) } });
+					for (const timer of r.plugin.declaimTimers.values()) window.clearTimeout(timer);
+					r.plugin.declaimTimers.clear();
+					inlineInk.handleDelete(N);
+					const next = quitVault(r);
+					fake = next.fake;
+					start = [...fake.files];
+					expect(new Map(start).get(file(X))).toBe(b);
+					expect(new Map(start).get(file(Y))).toBe(rekey(a));
+					events = observe(fake);
+					const resumed = session(next, [X, Y], { ...decoded });
+					resumed.store.onConflict = notice;
+					const reads = vi.spyOn(resumed.store, "readOldPage");
+					await settle(resumed);
+					expect(reads.mock.calls.map(([id]) => id)).toContain(X);
+					expect(resumed.plugin.pageIds.owner(Y)).toBe(N);
+					expect(fake.files.get(file(X))).toBe(b);
+					history = { atCopy, seed, settings, left: partDone(resumed), reads: reads.mock.calls };
+				} else {
+					fake = new FakeAdapter();
+					fake.dirs.add(".handwriting");
+					const store = freshStore(fake);
+					store.onConflict = notice;
+					if (back) {
+						fake.externalWrite(file(X), a);
+						await store.load(X);
+						const copied = await store.keepAsideUnder(X, Y, undefined, undefined, true);
+						expect(copied).toMatchObject({ kind: "moved", to: file(Y), copied: a });
+						expect(fake.files.get(file(Y))).toBe(rekey(a));
+						if (changes) fake.externalWrite(file(Y), rekey(b));
+						start = [...fake.files];
+						expect(new Map(start).get(file(X))).toBe(a);
+						expect(new Map(start).get(file(Y))).toBe(rekey(b));
+						events = observe(fake);
+						const result = await store.keepAsideUnder(Y, X, undefined, undefined, route === "copy-back");
+						history = { copied, result };
+						if (route === "copy-back") expect(fake.files.get(file(Y))).toBe(rekey(b));
+					} else {
+						fake.externalWrite(file(X), inlinePage(X, ["base"]));
+						await store.load(X);
+						const writeNow = store.writeNow.bind(store);
+						let phase = "queue";
+						const dispatch: { phase: string; id: string; writer: string | undefined; bytes: string; timed: boolean }[] = [];
+						vi.spyOn(store, "writeNow").mockImplementation((...args: Parameters<PageStore["writeNow"]>) => {
+							const [id, data, writer, , , timed] = args;
+							dispatch.push({ phase, id, writer, bytes: serializePage(data), timed: timed === true });
+							return writeNow(...args);
+						});
+						const sent = [
+							{ phase: "queue", id: X, writer: "A", bytes: a, timed: true },
+							{ phase: "queue", id: X, writer: same ? "A" : "B", bytes: incoming, timed: true },
+						];
+						const pause = gate();
+						events = observe(fake);
+						fake.writeGate = pause.promise;
+						try {
+							store.schedule(X, parsePage(a, X).data, "A");
+							await vi.advanceTimersByTimeAsync(701);
+							expect(fake.writeAttempts).toBe(1);
+							store.schedule(X, parsePage(incoming, X).data, same ? "A" : "B");
+							await vi.advanceTimersByTimeAsync(701);
+							expect(fake.writeAttempts).toBe(1);
+							expect(store.pending.has(X)).toBe(false);
+							fake.failWriteTimes = 1;
+						} finally {
+							fake.writeGate = null;
+							pause.release();
+						}
+						await vi.advanceTimersByTimeAsync(0);
+						await vi.advanceTimersByTimeAsync(0);
+						expect(events[0]).toMatchObject({ op: "write", result: "Error: EIO injected" });
+						expect(revision(events[0]!.args[1]!)).toEqual(A);
+						expect(fake.writeAttempts).toBe(2);
+						expect(revision(fake.files.get(file(X))!)).toEqual(B);
+						expect(errors.mock.calls).toEqual([[expect.stringContaining("sidecar write failed"), X, expect.any(Error)]]);
+						expect(store.pending.has(X)).toBe(!same);
+						expect(dispatch).toEqual(sent);
+						expect(store.lastWriter.get(X)).toBe(same ? "A" : "B");
+						const pending = store.pending.get(X);
+						const pendingWriter = store.pendingWriter.get(X);
+						expect(pendingWriter).toBe(same ? undefined : "A");
+						const pendingBytes = pending && serializePage(pending);
+						expect(pendingBytes).toBe(same ? undefined : a);
+						start = [...fake.files];
+						const landed = events.length;
+						phase = "timer";
+						await vi.advanceTimersByTimeAsync(10_000);
+						if (!same) sent.push({ phase, id: X, writer: "A", bytes: a, timed: true });
+						const beforeFlush = { dispatch: dispatch.slice(), attempts: fake.writeAttempts, events: events.length };
+						expect(beforeFlush.dispatch, "retry must precede flush").toEqual(sent);
+						expect(beforeFlush.attempts).toBe(same ? 2 : 3);
+						expect(store.pending.has(X)).toBe(false);
+						phase = "flush";
+						await store.flush();
+						history = { landed, pendingWriter, pendingBytes, beforeFlush, dispatch, attempts: fake.writeAttempts, events };
+						expect(dispatch, "flush must not supply another write").toEqual(sent);
+						expect(fake.writeAttempts).toBe(beforeFlush.attempts);
+						expect(events).toHaveLength(beforeFlush.events);
+						events = events.slice(landed);
+					}
+				}
+
+				const opened = await reopen(fake);
+				const end = [...fake.files];
+				const live = opened.find(p => p.path === file(X));
+				const bInk = JSON.stringify(B.page.strokes);
+				const inks = new Set([A, B].map(r => JSON.stringify(r.page.strokes)));
+				const onDisk = durable(end).map(([, bytes]) => JSON.stringify(JSON.parse(bytes).strokes));
+				const copies = [...opened.map(p => JSON.stringify(p.record.page.strokes)), ...onDisk];
+				const inkSame = opened.length > 0 && onDisk.length > 0 && copies.every(s => inks.has(s)) && copies.includes(bInk)
+					&& (!peer || (live !== undefined && JSON.stringify(live.record.page.strokes) === bInk));
+				if (limit && !inkSame) return;
+				expect(inkSame, "ink bytes of one page in every copy").toBe(true);
+				judged.add(name);
+				expect(events.every(event => event.result !== "waiting")).toBe(true);
+				const retry = !back && route !== "interrupted";
+				expect(errors.mock.calls).toHaveLength(back ? 0 : 1);
+				for (const event of events) {
+					for (const image of [event.before, event.after]) {
+						const kept = durable(image).map(([, bytes]) => revision(bytes));
+						if (!retry) expect.soft(kept, "original lost during " + event.op).toContainEqual(A);
+						expect.soft(kept, "new revision lost during " + event.op).toContainEqual(B);
+					}
+				}
+				expect.soft(live?.record, "wrong original-id page after reopen").toEqual(back ? A : B);
+				const all = opened.map(p => p.record);
+				expect.soft(all, "new revision missing on reopen").toContainEqual(B);
+				if (!changes || same) expect.soft(opened.filter(p => p.path !== file(X) && p.path !== file(Y))).toEqual([]);
+				if (!same && changes) {
+					expect.soft(all, "original revision missing on reopen").toContainEqual(A);
+					if (retry) expect.soft(opened.filter(p => p.path !== file(X)).map(p => p.record),
+						"failed writer needs its own recoverable page").toContainEqual(A);
+				}
+				if (route === "interrupted") {
+					expect(opened.some(p => p.path === file(Y))).toBe(true);
+					if (!changes) expect(events.some(e => e.args.some(path => path.includes(file(Y))))).toBe(false);
+				}
+				for (const page of opened) {
+					expect.soft([A, B], "mixed extras, changed membership or points at " + page.path).toContainEqual(page.record);
+				}
+			});
+		}
+	}
 });

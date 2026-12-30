@@ -1,21 +1,3 @@
-/**
- * A note and its copy carry the same page id, and only the copy is duplicate-locked. Both are open on the shared page.
- * The original is deleted, and the delete's clear reads the shared file again before the copy saves. Every notice the
- * user hears from the clear on is true when it shows, in this order:
- * - "duplicate resolved ... saves again" once, only after the read has landed and the note can save;
- * - a damaged file: its own notice alone;
- * - a read that throws while the copy holds ink not yet saved: "could not be read yet" at once, and "readable again"
- *   when a later read heals it; with nothing unsaved, nothing at the throw or at the heal;
- * - locked again during the read: the lock notice again, no "saves again"; cleared again before the read lands: one
- *   "saves again", after the read; locked again after that: the lock notice again, and the lock stands; that read
- *   throwing with ink drawn while locked: "could not be read yet", and no "saves again";
- * - the copy deleted during the read: nothing.
- * A clear on a copy never read speaks and saves at once, as before. With the clear's read in flight, settle waits for it,
- * and a dispatch after settle writes the copy's ink (the hide, quit and unload paths).
- *
- * Real InlineInkStore (the plugin's), real PageStore over FakeAdapter, the real delete handler on a plugin built without
- * its constructor. The delete runs as Obsidian runs it: the plugin's handler first, then the inline store's.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -49,10 +31,8 @@ function stroke(id: string, x = 10): InkStroke {
 
 const ids = (list: readonly { id: string }[]): string[] => list.map((s) => s.id);
 
-/** Lets every read the current rig holds go on (afterEach). */
 let releaseHeld = (): void => undefined;
 
-/** A notice by what it tells the user. */
 function kind(m: string): string {
 	if (m.includes("carry the same handwriting-page-id")) return "locked";
 	if (m.includes("duplicate resolved")) return "saves again";
@@ -62,11 +42,6 @@ function kind(m: string): string {
 	return m;
 }
 
-/**
- * Two notes on one id, the shared file holding p0. Saves and file reads are counted as the store is asked for them.
- * `hold` keeps every file read waiting until `release`; `throwNext` makes the next read of the shared file throw in the
- * adapter, as a busy disk or a sync client mid-write does, so the store answers that the file is not readable yet.
- */
 function rig() {
 	const fake = new FakeAdapter();
 	let throwing = false;
@@ -87,8 +62,6 @@ function rig() {
 	const waiting: Array<() => void> = [];
 	const files = new Map<string, TFile>();
 	for (const path of [N, C]) files.set(path, Object.assign(new TFile(), { path, extension: "md", basename: path.slice(0, -3) }));
-	// Obsidian's delete event fires while the metadata cache still holds the deleted note's frontmatter; the vault
-	// listing no longer has the file.
 	const listed = new Set([N, C]);
 	const cache = (path: string) => (files.has(path) ? { frontmatter: { "handwriting-page-id": X }, sections: [{ type: "yaml" }] } : null);
 	const notices: string[] = [];
@@ -138,7 +111,6 @@ function rig() {
 		const t = fake.files.get(FILE);
 		return t === undefined ? null : ids(parsePage(t, X).data.strokes);
 	};
-	/** The notices since `from`, each by what it tells. */
 	const said = (from: number): string[] => notices.slice(from).map(kind);
 	const hold = (): void => {
 		holding = true;
@@ -152,7 +124,6 @@ function rig() {
 	const throwNext = (): void => {
 		throwing = true;
 	};
-	/** The original is deleted: the plugin's delete handler, then the inline store's, as Obsidian calls them. */
 	const deleteOriginal = async (): Promise<void> => {
 		listed.delete(N);
 		const handled = plugin.onFileDeleted(files.get(N));
@@ -167,7 +138,6 @@ function rig() {
 	return { store, fake, notices, saves, reads, onDisk, said, hold, release, held, throwNext, deleteOriginal, drain };
 }
 
-/** The copy locked alone, as a failed repair leaves it; both notes open on the shared page. */
 async function lockedCopyOpen(r: ReturnType<typeof rig>): Promise<void> {
 	inlineInk.markDuplicateLocked(C, N);
 	await inlineInk.ensureLoaded(C);
@@ -178,11 +148,28 @@ async function lockedCopyOpen(r: ReturnType<typeof rig>): Promise<void> {
 	expect(r.said(0), "precondition: the lock notice, alone").toEqual(["locked"]);
 }
 
-/** The copy locked and open, with a stroke drawn on it while locked that the lock kept from the file. */
 async function lockedCopyDrew(r: ReturnType<typeof rig>): Promise<void> {
-	await lockedCopyOpen(r);
-	const before = r.saves.length;
+	await inlineInk.ensureLoaded(N);
+	const loading = inlineInk.ensureLoaded(C);
+	expect(inlineInk.isDuplicateLocked(C)).toBe(false);
 	inlineInk.commit(C, stroke("c1", 70));
+	expect(ids(inlineInk.strokes(C))).toContain("c1");
+	inlineInk.markDuplicateLocked(C, N);
+	expect(inlineInk.isDuplicateLocked(C)).toBe(true);
+	expect(inlineInk.isDuplicateLocked(N)).toBe(false);
+	await loading;
+	expect(ids(inlineInk.strokes(C))).toEqual(["p0", "c1"]);
+	expect(r.said(0)).toEqual(["locked"]);
+	const rec = inlineInk.byPath.get(C)!;
+	const history = rec.historyIdentity, generation = rec.mutationGeneration;
+	const ink = structuredClone(rec.strokes), bytes = r.fake.files.get(FILE);
+	const before = r.saves.length;
+	inlineInk.commit(C, stroke("refused", 90));
+	expect(rec.strokes).toEqual(ink);
+	expect(rec.historyIdentity).toBe(history);
+	expect(rec.mutationGeneration).toBe(generation);
+	expect(r.fake.files.get(FILE)).toBe(bytes);
+	expect(r.store.hasAnyQueuedWrite()).toBe(false);
 	await r.drain();
 	expect(r.saves.length - before, "precondition: the lock refused the copy's save").toBe(0);
 	expect(r.onDisk(), "precondition: the copy's stroke is not in the file").toEqual(["p0"]);
@@ -194,7 +181,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-	// A cell that fails while a read is held leaves it waiting in the shared store, and a later settle would wait on it.
 	releaseHeld();
 	await vi.advanceTimersByTimeAsync(4000);
 	vi.useRealTimers();
@@ -433,7 +419,6 @@ describe("a duplicate lock cleared on an open copy tells the user only what is t
 		await vi.advanceTimersByTimeAsync(500);
 		expect(settled, "settle returned while the clear's read was in flight").toBeNull();
 		r.release();
-		// Short of settle's own two-second limit, so a settle that gives up answers false here rather than true.
 		for (let i = 0; i < 100 && settled === null; i++) await vi.advanceTimersByTimeAsync(10);
 		expect(settled, "settle did not return once the clear's read landed").not.toBeNull();
 		await settling;

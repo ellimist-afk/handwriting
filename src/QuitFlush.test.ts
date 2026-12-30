@@ -1,29 +1,3 @@
-/**
- * Ink drawn just before Obsidian is closed is saved before the window goes.
- *
- * Closing the desktop app runs Obsidian's quit hook: it triggers the workspace
- * "quit" event with a task list, and when any task was added it holds the window
- * on "Saving..." until every task settles, then closes it. Nothing here answered
- * that event, so a stroke still parked behind a note's first id claim, or a page
- * write still inside its quiet period, could be gone on reopen with no notice.
- *
- * Obsidian's task list waits on Promise.all with no timeout: a task that never
- * settles holds the window open for good, and a task that rejects stops the close.
- * So the quit task is capped at three seconds and never rejects.
- *
- * Driven through the real wiring: onloadFlushAndForeground registers its handlers
- * on a fake workspace, and the test triggers "quit" with a double of Obsidian's
- * task list (add runs the callback at once, promise is Promise.all). The page
- * store is real, over a FakeAdapter. Substituted: the three settles, the stores'
- * parked-ink answers and the settings flush.
- *
- * Ink drawn on a PDF while its ink file could not be read is owed until a write of
- * it lands, whatever lock the file is under by then. It is pending at quit on its
- * own: the quit task reads each owed file once more, and a sound read saves the ink
- * merged with the file before the task resolves. Those cases use a real PDF store
- * over the same page store, with real damaged and newer-version bytes; a read that
- * throws or never lands is injected at the store's load.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./slides/SlidesInkSurface", async (importOriginal) => ({
@@ -57,7 +31,6 @@ function pageWith(id: string, strokeId: string) {
 	return page;
 }
 
-/** Obsidian's Tasks: add calls the callback at once and keeps its promise; promise waits on all of them, no timeout. */
 class TasksDouble {
 	readonly list: Promise<unknown>[] = [];
 	add(callback: () => Promise<unknown>): void {
@@ -101,7 +74,6 @@ function device() {
 	return { adapter, store, plugin, handlers, flushSettings, quit };
 }
 
-/** Watches a promise: which way it went, and whether it has yet. */
 function watch(p: Promise<unknown>) {
 	const state = { resolved: false, rejected: false, reason: undefined as unknown };
 	p.then(
@@ -134,7 +106,6 @@ describe("closing Obsidian right after drawing", () => {
 	it("(a) a parked stroke and a queued page: a quit task is added, and both are on disk once the quiet period has run", async () => {
 		const d = device();
 		d.store.schedule(QUEUED, pageWith(QUEUED, "queued"));
-		// The stroke on a note with no id yet: parked until the claim lands, which the settle waits for.
 		vi.mocked(inlineInk.parkedInk).mockReturnValue(true);
 		vi.mocked(inlineInk.settle).mockImplementation(async () => {
 			await Promise.resolve();
@@ -214,11 +185,13 @@ describe("closing Obsidian right after drawing", () => {
 		expect(onDiskAtResolve, "the quit task resolved before the parked stroke was written").toBe(true);
 	});
 
-	it("(f) only a parked stroke, no queued page: a quit task is still added", () => {
+	it("(f) only a parked stroke, no queued page: a quit task is still added", async () => {
 		const d = device();
 		vi.mocked(inlineInk.parkedInk).mockReturnValue(true);
 		const tasks = d.quit();
 		expect(tasks.list.length, "a parked stroke alone added no quit task").toBe(1);
+		await vi.advanceTimersByTimeAsync(CAP_MS);
+		await tasks.promise();
 	});
 
 	it("(g) a note id claim that never lands: the window still closes at the three second cap, not before", async () => {
@@ -245,16 +218,13 @@ function pdfFile(id: string, version: number | undefined, ...strokeIds: string[]
 	return version === undefined ? serializePage(page) : serializePage(page, version);
 }
 
-/** Let queued promise callbacks run: twenty microtask turns, no timer. */
 const drain = async (): Promise<void> => {
 	for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
 type Fault = "throw" | "hang";
-/** Reads that never land; each finishes, with no file, when its case is over. */
 const hung: Array<() => void> = [];
 
-/** The device above with a real PDF store over its page store, wired as PluginSettings wires it. */
 function pdfDevice() {
 	const d = device();
 	const pdfStore = new PdfInkStore();
@@ -292,7 +262,6 @@ function pdfDevice() {
 		askFaults,
 		put: (id: string, text: string): void => d.adapter.externalWrite(d.store.path(id), text),
 		bytes: (id: string): string | undefined => d.adapter.files.get(d.store.path(id)),
-		/** The stroke ids the file holds now; null with no file. */
 		inFile: (id: string): string[] | null => {
 			const text = d.adapter.files.get(d.store.path(id));
 			return text === undefined ? null : parsePage(text, id).data.strokes.map((s) => s.id);
@@ -301,7 +270,6 @@ function pdfDevice() {
 }
 type PdfDevice = ReturnType<typeof pdfDevice>;
 
-/** The first read finds the file damaged, then a stroke is drawn: owed, since nothing may be written. */
 async function owe(d: PdfDevice, id: string): Promise<void> {
 	d.put(id, DAMAGED_BYTES);
 	await d.pdfStore.ensureLoaded(id);
@@ -310,7 +278,6 @@ async function owe(d: PdfDevice, id: string): Promise<void> {
 	expect(d.pdfStore.lockedWithUnsavedInk(), "precondition: the stroke is owed").toContain(id);
 }
 
-/** Obsidian's quit, watched: the tasks, how the task list went, and what each file held the moment it resolved. */
 function quitAndWatch(d: PdfDevice, ...ids: string[]) {
 	const tasks = d.quit();
 	const atEnd: Record<string, string[] | null> = {};
@@ -420,10 +387,8 @@ describe("closing Obsidian with ink owed on a PDF whose ink file could not be re
 	});
 });
 
-/** The PDF store's wait between a read that finds a damaged ink file gone and its one more look. */
 const GONE_LOOK_MS = 10_000;
 
-/** Every ink file of `id` on disk, the live one and any copy kept beside it, with the stroke ids each holds. */
 function inkFiles(d: PdfDevice, id: string): { path: string; strokes: string[] }[] {
 	const live = d.store.path(id);
 	const stem = live.replace(/\.json$/, "");
@@ -432,11 +397,6 @@ function inkFiles(d: PdfDevice, id: string): { path: string; strokes: string[] }
 		.map(([path, text]) => ({ path, strokes: parsePage(text, id).data.strokes.map((s) => s.id) }));
 }
 
-/**
- * The ink file read damaged and a stroke was drawn (owed); then the file is gone, removed by the user or a sync. One
- * read with no file keeps the lock, since a sync replacing the file writes it back; still gone at one more look after a
- * wait, or at quit, there is nothing to write over: the lock lifts and the owed stroke is saved.
- */
 describe("ink owed on a PDF whose damaged ink file is then gone", () => {
 	afterEach(async () => {
 		for (const finish of hung.splice(0)) finish();
@@ -742,7 +702,6 @@ describe("ink owed on a PDF whose damaged ink file is then gone", () => {
 	});
 });
 
-/** A second read with no file inside the wait does not lift the lock. */
 describe("a second read with no file inside the wait", () => {
 	afterEach(async () => {
 		for (const finish of hung.splice(0)) finish();

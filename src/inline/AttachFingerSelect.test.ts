@@ -1,15 +1,3 @@
-/**
- * A finger tap on attached ink selects its whole group; the link icon shows which ink is attached.
- *
- * What it looks like: every attached group shows a small grey link icon at its top-left while you edit. A finger tap on
- * the ink line or the icon selects the whole group, with the same outline a lasso gives. A tap on the word inside a
- * circle still puts the cursor there. Free ink, a pan, a pinch and iPhone finger ink are as before.
- *
- * The overlay cells drive the real tap (tapReleasesSelection, the router's onTapLift) on a bare overlay with the real
- * selection, line anchors and follow (attachTapRig.test.util.ts). The router cells drive the real InlinePenRouter's
- * pointer handlers with that overlay's tap wired as its onTapLift, the window being a recording one, so what the tap
- * keeps from the text (the lift and its trailing touchend, mousedown, mouseup and click) is read off the events.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Decoration from "./AttachDecoration";
 import { InlinePenRouter } from "./InlinePenRouter";
@@ -25,7 +13,6 @@ beforeAll(() => {
 });
 afterAll(() => restore());
 
-/** Shown places (stored plus SHOWN for group ink). g1's ring shows at x 16..176, y 82..118; g2's at y 352..388. */
 const ON_G1_LINE = { x: 96, y: 70 + SHOWN.dy };
 const IN_G1_CIRCLE = { x: 150, y: 96 };
 const ON_G2_LINE = { x: 96, y: 340 + SHOWN.dy };
@@ -33,7 +20,6 @@ const IN_G2_CIRCLE = { x: 150, y: 366 };
 const ON_FREE_LINE = { x: 96, y: 780 };
 const G1 = ["c1", "c2"], G2 = ["d1", "d2"];
 
-/** The tap's scan count, read through the module so a build without it reads 0. */
 const scans = () => (Decoration as unknown as { attachTapCounts?: { scans: number } }).attachTapCounts?.scans ?? 0;
 
 describe("a finger tap on an attached stroke's line selects the whole group", () => {
@@ -71,7 +57,6 @@ describe("a finger tap on an attached stroke's line selects the whole group", ()
 	it("two rings overlapping: the tap takes the nearest stroke's group", () => {
 		const strokes = [ring("c1", 10, 70, 160, 36), ring("d1", 20, 74, 160, 36)];
 		const r = tapRig("finger-nearest.md", { strokes, attachments: [record("g1", ["c1"], "line 3 words"), record("g2", ["d1"], "line 3 words")] });
-		// 1 under g2's top edge (shown 86), 3 under g1's (shown 82).
 		r.tapAt(120, 85);
 		expect(r.selected(), "the nearer line's group").toEqual(["d1"]);
 	});
@@ -114,7 +99,6 @@ describe("with a selection, a tap on attached ink switches or narrows", () => {
 });
 
 describe("a tap on a group's link icon selects the group", () => {
-	/** The icon's middle, world units at zoom 1: 12 css px square, 3 up and left of the group box's corner. */
 	const iconMiddle = (box: { x: number; y: number }) => ({ x: box.x - 9, y: box.y - 9 });
 
 	it("nothing selected: a tap on g1's icon selects g1 and the tap is the overlay's", () => {
@@ -141,8 +125,7 @@ describe("a tap on a group's link icon selects the group", () => {
 		const r = tapRig("icon-held.md", { held: ["g1"] });
 		r.redraw();
 		const ops = r.paint("all");
-		// The icon's two rings, in the icon's own frame (drawLinkIcon): 12 css px, 3 clear of the box's corner.
-		const icons = ops.filter((op) => op.startsWith("arc -11.5,-9,3.25") || op.startsWith("arc -6.5,-9,3.25"));
+		const icons = ops.filter((op) => op.startsWith("arc -10.87,-9,2.44") || op.startsWith("arc -7.12,-9,2.44"));
 		expect(icons, "two rings: g2's icon alone, none on the held g1").toHaveLength(2);
 		const p = iconMiddle(r.shownBox(G1));
 		r.tapAt(p.x, p.y);
@@ -150,7 +133,6 @@ describe("a tap on a group's link icon selects the group", () => {
 	});
 });
 
-/** A recording window for the router: every capture listener kept, and fired in order. */
 function recordingWindow() {
 	const listeners = new Map<string, Array<(e: Event) => void>>();
 	const win = {
@@ -162,7 +144,6 @@ function recordingWindow() {
 		requestAnimationFrame: () => 1,
 		cancelAnimationFrame: () => {},
 	};
-	/** One event through the window's listeners: whether it was prevented and whether it was stopped. */
 	const fire = (type: string, x: number, y: number): { prevented: boolean; stopped: boolean } => {
 		const out = { prevented: false, stopped: false };
 		const ev = {
@@ -173,12 +154,10 @@ function recordingWindow() {
 		for (const h of [...(listeners.get(type) ?? [])]) h(ev);
 		return out;
 	};
-	/** How many listeners the window holds for these event types. */
 	const listening = (types: readonly string[]): number => types.reduce((n, type) => n + (listeners.get(type)?.length ?? 0), 0);
 	return { win, fire, listening };
 }
 
-/** The real router on a fake scroller, its onTapLift the rig's overlay tap; `fingerInk` arms finger ink. */
 function routerOn(r: ReturnType<typeof tapRig>, opts: { fingerInk?: boolean } = {}) {
 	const w = recordingWindow();
 	const el = Object.assign(fakeEl(), { scrollWidth: 800, clientWidth: 800, scrollHeight: 3600, clientHeight: 600, ownerDocument: { defaultView: w.win } });
@@ -190,7 +169,6 @@ function routerOn(r: ReturnType<typeof tapRig>, opts: { fingerInk?: boolean } = 
 		onTapLift: (s: { x: number; y: number }, ev: object) => (r.overlay as unknown as { tapReleasesSelection(s: object, ev?: object): unknown }).tapReleasesSelection(s, ev),
 	} as never, () => 1);
 	let id = 31;
-	/** One touch event on the scroller: whether its handler prevented it and stopped it. */
 	const touch = (type: string, x: number, y: number, t: number, pointerId = id, target?: object): { prevented: boolean; stopped: boolean } => {
 		const out = { prevented: false, stopped: false };
 		const ev = penEvent(type, t, { pointerId, pointerType: "touch", x, y, pressure: 0, buttons: type === "pointerup" ? 0 : 1 }) as unknown as Record<string, unknown>;
@@ -202,7 +180,6 @@ function routerOn(r: ReturnType<typeof tapRig>, opts: { fingerInk?: boolean } = 
 		h(ev as unknown as Event);
 		return out;
 	};
-	/** A tap; `target` is the element under the finger, set on both events (a plain finger tap has no capture). */
 	const tap = (x: number, y: number, t = 10, target?: object) => {
 		touch("pointerdown", x, y, t, id, target);
 		return touch("pointerup", x, y, t + 80, id, target);
@@ -277,9 +254,7 @@ describe("a tap that selects is kept from the text: the cursor does not move, th
 });
 
 describe("a second tap soon after a taken tap, near it, is not eaten", () => {
-	/** The first tap: on g1's ring's top edge, 40 px left of where ON_G1_LINE taps. */
 	const FIRST = { x: 56, y: 70 + SHOWN.dy };
-	/** 20 px above FIRST: above g1's padded box, so a tap there lets go of g1, and inside the eater's 24 px. */
 	const BESIDE = { x: FIRST.x, y: FIRST.y - 20 };
 
 	it("premise: the second tap's place is above g1's padded box and within the fallout distance of the first", () => {
@@ -425,7 +400,6 @@ describe("the hit runs once, at the lift", () => {
 			r.tapAt(q.x, q.y);
 			return performance.now() - t0;
 		};
-		// The first taps read the member and free lists once (kept after); the budget is every lift after them.
 		tap(g);
 		expect(r.selected(), "premise: the group tap selected the whole group").toHaveLength(500);
 		tap(f);
@@ -433,7 +407,6 @@ describe("the hit runs once, at the lift", () => {
 		for (let i = 0; i < 10; i++) { tap(g); tap(f); }
 		const fc = r.anchors.freeCounts, b0 = fc.builds, w0 = fc.whole;
 		const G: number[] = [], F: number[] = [];
-		// Group and free lifts interleaved, order swapped each pair, so a load spike lands on both alike.
 		for (let i = 0; i < 101; i++) {
 			if (i % 2) { F.push(tap(f)); G.push(tap(g)); } else { G.push(tap(g)); F.push(tap(f)); }
 		}
@@ -444,11 +417,7 @@ describe("the hit runs once, at the lift", () => {
 		const best = gs[0]! - fs[0]!;
 		const ms = (v: number) => v.toFixed(3);
 		console.log(`[attach-tap-budget] group median ${ms(gs[m]!)} best ${ms(gs[0]!)} ms, free median ${ms(fs[m]!)} best ${ms(fs[0]!)} ms, gap median ${ms(gs[m]! - fs[m]!)} best ${ms(best)} ms, median ratio ${(gs[m]! / fs[m]!).toFixed(1)}, lists rebuilt ${walked.builds}, whole walks ${walked.whole}, over ${gs.length} lift pairs`);
-		// What the budget guards: a lift reads the lists the anchors keep and never walks the note again. A count, so machine
-		// load cannot move it.
 		expect(walked, "free-list rebuilds and whole-note walks during the timed lifts").toEqual({ builds: 0, whole: 0 });
-		// The spec's 1.5 ms over the same tap on free ink, best lift of each: a load spike on some lifts cannot red it, a cost
-		// added to every lift can.
 		expect(best, "best group lift minus best free lift, ms").toBeLessThanOrEqual(1.5);
 	});
 });
@@ -498,11 +467,6 @@ describe("one group selected, a tap in a gap inside its box keeps it and is kept
 	});
 });
 
-/**
- * A Live Preview element under the finger: its tag, classes, input type and parent. closest() walks up the parents and
- * matches the simple selectors a tap check can name (tag, .class, tag.class, tag[type="x"], joined by commas). A selector
- * it cannot read throws, so a check naming something this stub does not model fails loudly instead of matching nothing.
- */
 interface LiveEl { tagName: string; classes: string[]; type?: string; parentElement: LiveEl | null; closest(sel: string): LiveEl | null }
 function liveEl(tag: string, classes: string[] = [], parent: LiveEl | null = null, type?: string): LiveEl {
 	const matches = (n: LiveEl, part: string): boolean => {
@@ -524,9 +488,7 @@ function liveEl(tag: string, classes: string[] = [], parent: LiveEl | null = nul
 	};
 	return el;
 }
-/** A line of the note in Live Preview, as the editor renders it. */
 const cmLine = () => liveEl("div", ["cm-line"], liveEl("div", ["cm-content"]));
-/** The task checkbox Live Preview draws for "- [ ]". */
 const checkbox = () => liveEl("input", ["task-list-item-checkbox"], liveEl("label", ["task-list-label"], cmLine()), "checkbox");
 
 describe("one group selected, a tap in a gap on a checkbox, link, tag or embed reaches it and the group stays selected", () => {

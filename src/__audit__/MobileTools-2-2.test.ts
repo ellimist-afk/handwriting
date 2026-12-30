@@ -1,32 +1,9 @@
-/**
- * AUDIT PROBE MobileTools-2-2 (1.4.21, tag 1a05f62c). Read-only audit; not part of the product suite.
- *
- * Claim: a mouse hover on the ACTIVE eraser reopens its size/mode pop and marks it hover-opened
- * (MobileTools.ts :1721-1731). Leaving the button schedules the 300 ms close (:1734-1737, :3587-3607),
- * which closes a hover-opened eraser pop (:3601-3605). The pop's own pointerenter (cancel the close) and
- * pointerdown (a contact is a decision) listeners are added only to the pen and highlighter pops
- * (:2279-2296), never to the eraser pop (this.slider, :2224-2249). So the pop vanishes under the cursor
- * 300 ms after the mouse leaves the button for the pop, even mid slider drag or after a chip click.
- *
- * Correct behaviour asserted: once the mouse has entered the eraser pop (and, in the other cells, pressed
- * its slider or clicked a mode chip), the pop is still showing after the close timer's 300 ms has passed.
- * A red here means the claimed mechanism is real. Preconditions asserted: the eraser is on, the pop was
- * closed by a real outside tap (the document pointerdown outsideTap handler), the mouse hover reopened it,
- * and the button's pointerleave armed a 300 ms timer. A CONTROL cell runs the identical sequence on the
- * PEN pop, which does carry the :2279 listeners, and must stay green: it shows the rig models the pop
- * listeners faithfully, so a red on the eraser is the missing listener and not the rig.
- *
- * Rig: the REAL MobileTools, on the fake DOM copied from src/inline/MobileTools.test.ts, with the host
- * fake copied from the same file. `window.setTimeout` is shimmed with a clock that records delays, as the
- * "hover previews a nib" describe in MobileTools.test.ts does, so time can be advanced exactly.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MobileTools, type MobileToolsHost } from "../inline/MobileTools";
 import { resetPenToolsForTest, markPenHardwareSeen } from "../inline/PenToolsMode";
 import { clearToolPicked, markToolPicked } from "../inline/MouseInk";
 import { penInkEnabled } from "../inline/PenInk";
 
-// Same honest setIcon mock MobileTools.test.ts uses: every call appends an svg.
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
 	return {
@@ -37,7 +14,6 @@ vi.mock("obsidian", async (importOriginal) => {
 	};
 });
 
-// ---------------------------------------------------------------- fake DOM (copied from MobileTools.test.ts)
 interface ElOpts {
 	cls?: string;
 	text?: string;
@@ -169,7 +145,6 @@ class FakeEl {
 	}
 }
 
-// ---------------------------------------------------------------- host fake (copied from MobileTools.test.ts)
 const fakeHost = (over: Partial<MobileToolsHost> = {}): MobileToolsHost => ({
 	exec: () => {},
 	activeTool: () => "pen",
@@ -202,11 +177,10 @@ const fakeHost = (over: Partial<MobileToolsHost> = {}): MobileToolsHost => ({
 	forgetPreset: () => {},
 	setEditorFocus: () => {},
 	penInksHere: () => penInkEnabled(),
-	hasTouch: () => false, // a desktop, mouse-only device
+	hasTouch: () => false,
 	...over,
 });
 
-// ---------------------------------------------------------------- fake clock for window.setTimeout
 interface Timer { id: number; due: number; delay: number; fn: () => void }
 let timers: Timer[] = [];
 let now = 0;
@@ -260,7 +234,7 @@ const popByAria = (pane: FakeEl, aria: string): FakeEl => {
 function buildEraserRig() {
 	const doc = new FakeDoc();
 	const pane = new FakeEl("div", doc);
-	const outside = new FakeEl("div", doc); // a page element, not inside the strip
+	const outside = new FakeEl("div", doc);
 	const eraser = { value: false };
 	const whole = { value: true };
 	const host = fakeHost({
@@ -277,8 +251,6 @@ function buildEraserRig() {
 	const pop = popByAria(pane, "Eraser size");
 	const input = descendants(pop).find((el) => el.getAttribute("aria-label") === "Eraser size")!;
 	const reticle = descendants(pop).find((el) => el.textContent === "Reticle")!;
-	// Pick the eraser up (the OFF-to-ON edge the strip watches), then erase on the page: the page
-	// pointerdown reaches the document-level outsideTap, which runs closeInkSliders (:1380 -> :3079).
 	eraser.value = true;
 	tools.refreshNow();
 	const showingAfterPickUp = pop.classes.has("is-showing");
@@ -287,7 +259,6 @@ function buildEraserRig() {
 	return { doc, tools, btn, pop, input, reticle, eraser, whole, showingAfterPickUp };
 }
 
-/** Mouse hovers the active eraser, then travels down off the button into its pop. */
 function hoverThenEnterPop(r: ReturnType<typeof buildEraserRig>): void {
 	expect(r.eraser.value, "precondition: eraser is on").toBe(true);
 	expect(r.pop.classes.has("is-showing"), "precondition: the page click closed the eraser pop").toBe(false);
@@ -299,7 +270,6 @@ function hoverThenEnterPop(r: ReturnType<typeof buildEraserRig>): void {
 		timers.some((t) => t.delay === 300),
 		"precondition: leaving the button armed the 300 ms slider close"
 	).toBe(true);
-	// The pointer arrives on the pop (pointerenter does not bubble; it is dispatched to the pop itself).
 	r.pop.fire("pointerenter", { pointerType: "mouse" });
 }
 
@@ -308,7 +278,7 @@ describe("MobileTools-2-2: a hover-opened eraser pop under the mouse", () => {
 		const r = buildEraserRig();
 		expect(r.showingAfterPickUp, "precondition: picking the eraser up shows its pop").toBe(true);
 		hoverThenEnterPop(r);
-		advance(400); // the cursor rests on the pop past the 300 ms beat
+		advance(400);
 		r.doc.flushFrames();
 		expect(r.eraser.value, "the eraser is still the tool").toBe(true);
 		expect(r.pop.classes.has("is-showing"), "eraser pop closed under the cursor 300 ms after leaving the button").toBe(true);
@@ -317,14 +287,11 @@ describe("MobileTools-2-2: a hover-opened eraser pop under the mouse", () => {
 	it("stays open while the mouse is dragging its size slider", () => {
 		const r = buildEraserRig();
 		hoverThenEnterPop(r);
-		// Mouse presses the range input; the pointerdown bubbles input -> pop -> strip (document capture first).
 		r.doc.fire("pointerdown", { target: r.input, pointerType: "mouse" });
 		r.input.fire("pointerdown", { pointerType: "mouse" });
 		r.pop.fire("pointerdown", { pointerType: "mouse", target: r.input });
 		r.input.value = "20";
 		r.input.fire("input", { pointerType: "mouse" });
-		// Contact makes this a chosen pop. A later leave still arms the
-		// normal close timer, but it must not close the chosen eraser pop.
 		r.pop.fire("pointerleave", { pointerType: "mouse" });
 		expect(timers.some((t) => t.delay === 300), "pop leave armed the close timer").toBe(true);
 		advance(400);
@@ -379,7 +346,6 @@ describe("MobileTools-2-2: a hover-opened eraser pop under the mouse", () => {
 		advance(400);
 		doc.flushFrames();
 		expect(pop.classes.has("is-showing"), "control: pen pop stays under the cursor").toBe(true);
-		// And the no-entry case still closes, so the timer really is live in this rig.
 		pop.fire("pointerleave", { pointerType: "mouse" });
 		advance(400);
 		doc.flushFrames();

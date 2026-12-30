@@ -1,25 +1,3 @@
-/**
- * AUDIT PROBE MobileTools-1-3 (1.4.21, tag 1a05f62c). Read-only audit; not part of the product suite.
- *
- * Claim: the note zoom bar (-, 100%, +, Fit) is built only inside the MobileTools constructor
- * (MobileTools.ts :1486-1503), and InkOverlay builds that strip only when
- * penToolsVisible(getPenToolsMode(), Platform.isMobileApp, penSeenThisSession()) is true
- * (InkOverlay.ts :2809-2811, destroyed at :2834-2837). On desktop with Toolbar visibility "auto" and no pen
- * seen, or with Toolbar visibility "hide", there is no strip, so there is no zoom bar, even with Infinite
- * Canvas on and Zoom bar on Auto/On ("Turns on Infinite canvas. Also turns on zoom bar.", main.ts :6123;
- * NoteZoomControlsMode.ts :13-16, :72-78 say the bar's existence does not ride the strip's pen-seen rule).
- *
- * Correct behaviour asserted: with Infinite Canvas on and the Zoom bar mode not "hide", an open note has a
- * zoom bar group, shown. The cells go red only if the bar is missing.
- *
- * Rig: the REAL InkOverlayPlugin.ensurePenTools / ensurePenToolsInner off the prototype (Object.create, the
- * idiom HoverRaisesPenTools.test.ts uses), which constructs the REAL MobileTools with the REAL production
- * host literal (InkOverlay.ts :2845-2982) on the REAL chromeHost(). Real PenToolsMode, NoteZoomControlsMode,
- * MouseInk. Only the editor view is faked: view.dom is a fake element with no parent (chromeHost() then
- * hangs the strip on view.dom itself), and state.field(editorInfoField) answers { app.commands, file }.
- * The control cells (Toolbar "show", and after a pen-tool command marks pen seen) prove the rig builds and
- * finds the bar when the strip exists, so a red elsewhere is the gate, not the rig.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -48,7 +26,6 @@ import { stripPenDown, stripPenUp } from "../inline/StripPenChrome";
 type Fields = Record<string, unknown>;
 const NOTE = "mt13-note.md";
 
-// ---------------------------------------------------------------- fake DOM (copied from MobileTools-1-2 / MobileTools.test.ts)
 interface ElOpts {
 	cls?: string;
 	text?: string;
@@ -120,7 +97,6 @@ class FakeEl {
 		return node;
 	}
 	empty(): void { this.children.length = 0; this.textContent = ""; }
-	// Real removal, so a destroyed strip's zoom bar leaves the tree.
 	remove(): void {
 		if (!this.parent) return;
 		const at = this.parent.children.indexOf(this);
@@ -160,21 +136,19 @@ class FakeEl {
 	removeEventListener(): void {}
 }
 
-// ---------------------------------------------------------------- overlay rig: real ensurePenTools, fake editor view
 function makeOverlay() {
 	const o = Object.create(InkOverlayPlugin.prototype) as Fields;
 	const doc = new FakeDoc();
-	const dom = new FakeEl("div", doc, { cls: "cm-editor" }); // parentElement null -> chromeHost() returns view.dom
+	const dom = new FakeEl("div", doc, { cls: "cm-editor" });
 	const exec = vi.fn();
 	const info = { app: { commands: { executeCommandById: exec } }, file: { path: NOTE } };
-	o.view = { dom, state: { field: (f: unknown) => (f === editorInfoField ? info : undefined) } }; // no history field -> undoDepth 0
-	o.container = {}; // mounted
+	o.view = { dom, state: { field: (f: unknown) => (f === editorInfoField ? info : undefined) } };
+	o.container = {};
 	o.mobileTools = null;
 	o.chromeHostPatched = null;
-	o.selection = { isEmpty: true }; // read by the host literal's hasInkSelection (:2937)
+	o.selection = { isEmpty: true };
 	const ensure = () => {
 		(o.ensurePenTools as () => void).call(o);
-		// ensurePenTools swallows a throw into console.error; surface it so a rig gap is never read as the gate.
 		const bad = errSpy.mock.calls.find((c: unknown[]) => c[0] === "[handwriting] pen tools strip failed");
 		if (bad) throw bad[1];
 	};
@@ -199,7 +173,6 @@ function makeOverlay() {
 }
 
 function infiniteCanvasOn(): void {
-	// main.ts setControlValue("extendCanvasWhileScrolling", true) (:6488-6497): both halves plus the push.
 	setScrollExpansionEnabled(true);
 	setZoomBarCanvasEnabled(true);
 	refreshNoteZoomControlsAll();
@@ -207,9 +180,9 @@ function infiniteCanvasOn(): void {
 
 let errSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
-	resetPenToolsForTest(); // Toolbar visibility "auto", penSeen false, no hardware latch
-	resetNoteZoomControlsForTest(); // Zoom bar "auto"
-	setMouseInk(false); // main.ts:543 default
+	resetPenToolsForTest();
+	resetNoteZoomControlsForTest();
+	setMouseInk(false);
 	infiniteCanvasOn();
 	errSpy = vi.spyOn(console, "error");
 });
@@ -247,8 +220,8 @@ describe("MobileTools-1-3: the zoom bar exists only while the pen strip does", (
 		const r = makeOverlay();
 		r.ensure();
 		expect(r.stripBuilt()).toBe(false);
-		markPenSeen(); // what main.ts :3156/:4013/:4470 do on a pen-tool / color command
-		r.ensure(); // refreshPenToolsAll -> ensurePenTools
+		markPenSeen();
+		r.ensure();
 		expect(errSpy).not.toHaveBeenCalled();
 		expect(r.stripBuilt()).toBe(true);
 		expect(r.barShown()).toBe(true);
@@ -257,11 +230,9 @@ describe("MobileTools-1-3: the zoom bar exists only while the pen strip does", (
 
 	it("TRIGGER 1: mouse/trackpad desktop, Toolbar Auto, Infinite Canvas on, Zoom bar Auto -> a zoom bar must exist", () => {
 		const r = makeOverlay();
-		r.ensure(); // mount path, InkOverlay.ts :2310-2311
+		r.ensure();
 		expect(errSpy, "ensurePenTools threw inside its try/catch").not.toHaveBeenCalled();
-		// Mechanism: the strip gate said no.
 		expect(r.stripBuilt(), "mechanism: penToolsVisible(auto, desktop, unseen) = false, no strip").toBe(false);
-		// The Infinite canvas row's push after the fact builds nothing either.
 		infiniteCanvasOn();
 		refreshNoteZoomControlsAll();
 		expect(r.bar(), "no zoom bar at all on a desktop note with Infinite Canvas on and Zoom bar Auto").not.toBeNull();
@@ -285,8 +256,8 @@ describe("MobileTools-1-3: the zoom bar exists only while the pen strip does", (
 		const r = makeOverlay();
 		r.ensure();
 		expect(r.barShown(), "setup: bar present while the toolbar is On").toBe(true);
-		setPenToolsMode("hide"); // settings row / toolbar toggle command; the mode listener fans out
-		r.ensure(); // refreshPenToolsAll -> ensurePenTools
+		setPenToolsMode("hide");
+		r.ensure();
 		expect(errSpy).not.toHaveBeenCalled();
 		expect(r.stripBuilt(), "mechanism: Toolbar Off destroyed the strip").toBe(false);
 		expect(r.bar(), "Toolbar Off took the zoom bar with it although Zoom bar = On").not.toBeNull();

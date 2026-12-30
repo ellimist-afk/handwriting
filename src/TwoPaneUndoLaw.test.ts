@@ -1,8 +1,3 @@
-/** One note in two panes, each with its own undo history, against the one ink store.
-	* A move step applies to all of its strokes or to none, and only when each stands where the
-	* step expects it; a removed stroke goes back next to the stroke it sat beside.
-	* The headless overlay mount follows ActiveInkSurfaceOwnership.test.ts.
-	*/
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction } from "@codemirror/state";
 import { history, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
@@ -24,7 +19,6 @@ import { InkOverlayPlugin, inlineInk } from "./inline/InkOverlay";
 import { clearInkClipboard } from "./inline/InkClipboard";
 import { inkApplied, inkEffect, inkHistorySupport, type InkOp } from "./inline/InkHistory";
 
-/** The gesture path rebinds, which constructs observers Node does not have. */
 class NoopObserver {
 	observe(): void {}
 	unobserve(): void {}
@@ -63,7 +57,6 @@ function editorNamed(name: string): Editor {
 	return { name } as unknown as Editor;
 }
 
-/** The active-editor info the workspace hands back for a pane. */
 function info(file: TFile | null, editor: Editor | undefined): MarkdownFileInfo {
 	return { app: {}, file, editor, hoverPopover: null } as unknown as MarkdownFileInfo;
 }
@@ -77,25 +70,8 @@ type Fixture = {
 	unmount(): void;
 };
 
-/**
- * A real `InkOverlayPlugin` in the real `instances` set, behind a REAL
- * CodeMirror state that carries `editorInfoField` - so `filePath()`,
- * `showsPath()` and the active-editor lookup all read the field the shipped
- * code reads - and a REAL history, so "the step went to B and not to A" is the
- * mechanism `undo` actually uses rather than a bookkeeping stand-in.
- *
- * Construction is two-phase for the reason `InlineStripSelectionRouting.test.ts`
- * gives: `mount()` builds canvases this environment has no DOM for, and it
- * bails when the field lookup is `undefined`, so it is allowed to bail and the
- * fields it would have set are supplied by hand afterwards. Only host chrome is
- * stubbed - repaints, the selection redraw, and the paste scroll-into-view,
- * which needs a laid-out canvas.
- */
 function mountOverlay(file: TFile, editor: Editor): Fixture {
 	const noop = (): void => undefined;
-	// The note's own editor root, for the gate `pasteInkHere` now asks
-	// (`ownsMarkdownEditorRoot`, issue 22): the editor is its own source view,
-	// inside no other editor, table or embed.
 	const dom: Record<string, unknown> = {
 		closest: (sel: string) => (sel === ".markdown-source-view" ? dom : null),
 		parentElement: { setCssStyles: noop, closest: () => null },
@@ -121,7 +97,6 @@ function mountOverlay(file: TFile, editor: Editor): Fixture {
 			scrollTop: 0,
 			scrollLeft: 0,
 		},
-		// `mount()` reads this once at construction and stays inert on undefined.
 		state: { field: () => undefined },
 	};
 	const overlay = new InkOverlayPlugin(view as never) as unknown as Record<string, unknown>;
@@ -133,8 +108,6 @@ function mountOverlay(file: TFile, editor: Editor): Fixture {
 	overlay.repaintPath = noop;
 	overlay.updateExtent = noop;
 	overlay.syncCamera = noop;
-	// Chrome: a paste scrolls what it pasted into view, which needs a laid-out
-	// canvas. WHERE the paste landed is asserted from the store, not from here.
 	overlay.selectionBounds = () => null;
 
 	const mine = info(file, editor);
@@ -147,9 +120,6 @@ function mountOverlay(file: TFile, editor: Editor): Fixture {
 		const tr = trOrSpec instanceof Transaction ? trOrSpec : cm.update(trOrSpec as never);
 		cm = tr.state;
 		view.state = cm;
-		// What the real ViewPlugin's `update()` does first on every
-		// transaction, with the same guard: the original gesture already put
-		// its change in the store, so only a re-dispatch (undo/redo) applies.
 		if (!tr.annotation(inkApplied)) {
 			for (const effect of tr.effects) {
 				if (effect.is(inkEffect)) {
@@ -170,7 +140,6 @@ function mountOverlay(file: TFile, editor: Editor): Fixture {
 	};
 }
 
-/** Publish the gesture already applied to the store; production stamps its identity. */
 function publish(f: Fixture, op: InkOp): void {
 	(f.overlay as unknown as { dispatchInk(op: InkOp): void }).dispatchInk(op);
 }
@@ -195,7 +164,6 @@ function positions(path: string): string[] {
 	return inlineInk.strokes(path).map((s) => `${s.id}@${s.points[0]!.x}`);
 }
 
-/** Translation must preserve point spacing, y, pressure and sample timestamps. */
 function expectShape(s: InkStroke, width: number): void {
 	expect(s.points).toHaveLength(2);
 	expect(s.points[1]!.x - s.points[0]!.x).toBe(width);
@@ -343,8 +311,6 @@ describe("one note in two panes: undo and redo", () => {
 		undoIn(a);
 		undoIn(b);
 
-		// S went back before T, its neighbour after; U went back before T, its
-		// neighbour after when it was deleted. U's step never saw S after it.
 		expect(ids(path)).toEqual(["S", "U", "T"]);
 	});
 
@@ -380,8 +346,6 @@ describe("one note in two panes: undo and redo", () => {
 		const path = "two-pane-depth-reload.md";
 		for (const [id, x] of [["U", 10], ["O", 11], ["S", 12], ["T", 14]] as const) inlineInk.commit(path, stroke(id, x));
 		const { a } = twoPanes(path);
-		// O came from the other device: while the reload is pending the
-		// store shows only this device's strokes, but the record holds all.
 		const rec = (inlineInk as unknown as { byPath: Map<string, { reloading: boolean; localStrokeIds: Set<string> }> }).byPath.get(path)!;
 		rec.localStrokeIds.delete("O");
 		rec.reloading = true;

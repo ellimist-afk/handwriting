@@ -1,23 +1,3 @@
-/**
- * A CANVAS NOTE'S READING VIEW SCROLLS AS FAR AS ITS EDITOR.
- *
- * Alan's note "Untitled 1" (an Infinite Canvas note, 5,795 strokes, ink far right and down): scrolled far right and
- * down, the editor's range reaches past the ink (the extent it granted the note: room to write and the room scrolling
- * out grew), and Reading view's ended at the ink's own box. At the end of each range the far stroke sat about 280 px
- * lower on screen in Reading view than in the editor, so on the switch far ink moved down.
- *
- * One page holds both views, as Obsidian's leaf does: the real CodeMirror editor with the real overlay (Infinite Canvas
- * on) is mounted and scrolled so the far stroke sits at the middle of its viewport (the canvas grows its grant as it
- * goes), then hidden as Reading view hides it; the note's Reading view is mounted beside it and scrolled the same way.
- * The rig (readingDriftPage.ts) reads each stroke's place from each view's own transform. The editor's range is not
- * compared at its end: scrolled to the end, the canvas grows it again. Cells: the far stroke's place against the
- * viewport's middle in both views; no editor (no grant): no spacer; the tab opening another note (one with no ink, or a
- * canvas note with ink and no grant) takes the spacer off; Infinite Canvas off: no spacer; the plugin's teardown takes
- * the spacer off.
- *
- * Input: HW_JUMP_DIR (`Untitled 1.md`, `sidecar.json`). Output: HW_JUMP_OUT/extent-results.json.
- * Run: npx vitest run --config vitest.render.mts ReadingExtent
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -41,11 +21,8 @@ let bundle = "";
 const results: Record<string, unknown> = {};
 const errors: string[] = [];
 let FAR = "";
-/** The Reading view's range with no grant: the ink's own box. */
 let inkRange: { scrollWidth: number; scrollHeight: number } | null = null;
-/** A row's box top-left against its viewport's middle, px. */
 const fromMiddle = (row: any, vp: { w: number; h: number }) => ({ x: row.vx - vp.w / 2, y: row.vy - vp.h / 2 });
-/** How far the view's range reaches past the stroke's box top-left, content px: where the range ends, against the ink. */
 const tail = (row: any, scroll: { scrollLeft: number; scrollTop: number; scrollWidth: number; scrollHeight: number }) =>
 	({ x: scroll.scrollWidth - scroll.scrollLeft - row.vx, y: scroll.scrollHeight - scroll.scrollTop - row.vy });
 
@@ -75,7 +52,6 @@ async function fresh(): Promise<Page> {
 }
 const call = (page: Page, fn: string, arg?: unknown) => page.evaluate(([f, a]) => (window as any)[f](a), [fn, arg] as const) as Promise<any>;
 
-/** The editor mounted, scrolled so the far stroke sits at its viewport's middle (the canvas grows its grant), then hidden. */
 async function editorAtFar(page: Page) {
 	const m = await call(page, "driftEditorMount", { text: TEXT, sidecar: SIDECAR, keep: null, font: FONT, lh: 1.66, paneW: PANE.w, paneH: PANE.h });
 	expect(m.error).toBeUndefined();
@@ -86,7 +62,6 @@ async function editorAtFar(page: Page) {
 	return { scroll, viewport: read.viewport, far: read.rows[0], fromMiddle: fromMiddle(read.rows[0], read.viewport), tail: tail(read.rows[0], scroll) };
 }
 
-/** The Reading view mounted and scrolled the same way (clamped by its range). */
 async function readingAtFar(page: Page) {
 	const m = await call(page, "driftReadingMount", { text: TEXT, keep: null, font: FONT, lh: 1.5, paneW: PANE.w, paneH: PANE.h });
 	const spacer = await call(page, "driftReadingSpacer");
@@ -98,7 +73,6 @@ async function readingAtFar(page: Page) {
 
 it.skipIf(!HAVE)("no editor this session (no grant): no spacer, the ink's own range", async () => {
 	const page = await fresh();
-	// A canvas note (Infinite Canvas on) that no editor has laid out: the store holds no grant for it.
 	await call(page, "driftCanvasSetting", true);
 	const r = await readingAtFar(page);
 	results.noGrant = r;
@@ -116,10 +90,8 @@ it.skipIf(!HAVE)("scrolled to the far stroke, it sits at the same place against 
 	const dy = reading.fromMiddle.y - editor.fromMiddle.y, dx = reading.fromMiddle.x - editor.fromMiddle.x;
 	expect(Math.abs(dy), `far stroke against the middle, y: Reading ${reading.fromMiddle.y}, editor ${editor.fromMiddle.y}`).toBeLessThanOrEqual(2);
 	expect(Math.abs(dx), `far stroke against the middle, x: Reading ${reading.fromMiddle.x}, editor ${editor.fromMiddle.x}`).toBeLessThanOrEqual(2);
-	// The range ends where the editor's does, measured from the same stroke: the grant at the view's ink zoom.
 	expect(Math.abs(reading.tail.y - editor.tail.y), `range past the far stroke, y: Reading ${reading.tail.y}, editor ${editor.tail.y}`).toBeLessThanOrEqual(2);
 	expect(Math.abs(reading.tail.x - editor.tail.x), `range past the far stroke, x: Reading ${reading.tail.x}, editor ${editor.tail.x}`).toBeLessThanOrEqual(2);
-	// The plugin's teardown (unload) takes the spacer off.
 	const torn = await call(page, "driftTeardown");
 	results.teardown = torn;
 	expect(torn.spacer).toBeNull();
@@ -157,8 +129,6 @@ it.skipIf(!HAVE)("Infinite Canvas off: the note is not a canvas note, no spacer"
 	const r = await readingAtFar(page);
 	results.notCanvas = r;
 	expect(r.spacer).toBeNull();
-	// The range is the ink's box, shorter than the granted one. Not compared with the no-editor page's: the hidden editor
-	// lends its line signature here, which places some anchored strokes elsewhere (EmbedInkLines.ts).
 	expect(r.scroll.scrollHeight).toBeLessThan((results.grant as any).reading.scroll.scrollHeight);
 	await page.close();
 	expect(errors).toEqual([]);

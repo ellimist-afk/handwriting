@@ -1,8 +1,3 @@
-/**
- * J1C-68: a third contact during a pinch must not make the pinch settle on
- * client (0,0). Real code: InlinePenRouter on the shared element fake.
- * Stubbed: callbacks (onPinch recorded), window, performance.now.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "../inline/InlinePenRouter";

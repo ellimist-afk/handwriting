@@ -1,10 +1,7 @@
-/** A pdf pinch's preview stops at the viewer's 1000% and 10%, the sizes its landing stops at. */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PdfViewerStub, type StubTimers } from "../testUtils/PdfViewerStub";
 import { PinchBridge } from "./PinchBridge";
 
-// Node has neither WheelEvent nor HTMLElement; the bridge builds wheels and the stub's elements need a prototype.
 const g = globalThis as unknown as Record<string, unknown>;
 g["WheelEvent"] ??= class {
 	constructor(type: string, init: Record<string, unknown>) {
@@ -17,7 +14,6 @@ const timers: StubTimers = {
 	clearTimeout: (id) => clearTimeout(id),
 };
 
-/** The size the preview shows, as a multiple of the size the pinch began at; 1 with no preview on. */
 const shown = (v: PdfViewerStub): number => {
 	const m = /scale\(([\d.]+)\)/.exec(v.styles["transform"] ?? "");
 	return m ? Number(m[1]) : 1;

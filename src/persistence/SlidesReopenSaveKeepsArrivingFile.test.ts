@@ -1,4 +1,3 @@
-/** A closed presentation's waiting save, landing while another presentation's reload of the same deck has read the other device's file, keeps that file on disk. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
@@ -12,7 +11,6 @@ const DECK_SOURCE = "slide 0\n\n---\n\nslide 1\n\n---\n\nslide 2";
 const SID = slidesSidecarId(DECK_ID);
 const LIVE = `.handwriting/${SID}.json`;
 
-// A save that runs past its 4 ms slice pauses through window.setTimeout: give every cell a window.
 beforeEach(() => {
 	vi.stubGlobal("window", globalThis);
 });
@@ -39,7 +37,6 @@ function plus(page: PageData, s: InkStroke): PageData {
 	return { ...page, strokes: [...page.strokes, s] };
 }
 
-/** A step the cell needs did not happen: the cell did not reach its road. */
 function reach(ok: boolean, what: string): void {
 	if (!ok) throw new Error(`ROAD NOT REACHED: ${what}`);
 }
@@ -52,10 +49,8 @@ function setup() {
 	const adapter = new FakeAdapter();
 	adapter.dirs.add(".handwriting");
 	const store = new PageStore({ vault: { adapter } } as never);
-	// The product's conflict notice is given from this hook (PluginOnload); each kept copy is named once.
 	const notices: string[] = [];
 	store.onConflict = (_id, kept) => void notices.push(kept);
-	// Every file the store deletes, with the strokes it held: the save guard's "own file" removal shows here.
 	const removed: string[] = [];
 	const remove = adapter.remove.bind(adapter);
 	vi.spyOn(adapter, "remove").mockImplementation(async (p: string) => {
@@ -71,11 +66,6 @@ function setup() {
 	return { adapter, store, notices, removed, inkMap, holding, copies };
 }
 
-/**
- * The road up to the window: A has read H0 {x} and holds its waiting page; the other device's sync replaces the
- * file (the old one goes first); B's reload starts in that gap, so its first step finds no file and holds the
- * baseline; the new file F1 {x, remote} lands and B's reload reads it, which moves the baseline onto F1.
- */
 async function toTheWindow() {
 	const s = setup();
 	s.adapter.externalWrite(LIVE, serializePage(deckPage([stroke("x", 100, 100)])));
@@ -97,16 +87,8 @@ function idsOf(page: PageData): string {
 	return page.strokes.map((t) => t.id).sort().join(",");
 }
 
-/** Where A's reload read falls in the other ordering. */
 type AReadAt = "before B opens" | "before B's second step" | "after B's second step" | "after B's second step, on F3";
 
-/**
- * The other ordering: A is closed partway through its own reload, and B's second step
- * runs before A's second step and A's write. H0 {x}; A read H0. F1 {x, r1} lands; A's first step holds the baseline.
- * B opens and reads F1. F2 {x, r1, r2} lands; B's first step takes A's hold and holds F1; B's reload reads F2; B's
- * second step. A's reload read falls where `at` says (F3 {x, r1, r2, r3} lands first on the last road); then A's second
- * step, then A's waiting save. Every pair step's look is blind. Returns the newest outside stroke, "r2" or "r3".
- */
 async function otherOrdering(at: AReadAt) {
 	const s = setup();
 	const x = stroke("x", 100, 100);
@@ -150,7 +132,6 @@ async function otherOrdering(at: AReadAt) {
 	expect(s.copies().filter((p) => !s.notices.includes(p)), `RESULT: a conflict copy was kept with no notice. ${line}`).toEqual([]);
 }
 
-/** The next pair step's look at the live file, the one after its path resolves, answers "no file" while the file stands (the B4 cells' fake). */
 function blindNextStep(r: { store: PageStore; adapter: FakeAdapter }): void {
 	let armed = false;
 	const resolve = r.store.resolvePath.bind(r.store);
@@ -171,14 +152,12 @@ function blindNextStep(r: { store: PageStore; adapter: FakeAdapter }): void {
 	});
 }
 
-/** A pair step whose look is blind; it must come back without a pair. */
 async function blindStep(r: { store: PageStore; adapter: FakeAdapter }, page: PageData, again: boolean, who: string): Promise<void> {
 	blindNextStep(r);
 	const prep = await r.store.prepareExternalAdoption(SID, page, "slides", again);
 	reach(prep.kind === "unavailable", `${who} came back without a pair (kind ${prep.kind})`);
 }
 
-/** What a user would find on disk after A's waiting save, and at the end. */
 function facts(r: Road, label: string, afterA: { ink: string; removed: string[]; holding: string[]; noticed: string[] }): string {
 	return `${label} FACTS: after A's save: ink ${afterA.ink}; removed ${JSON.stringify(afterA.removed)}; files holding remote ` +
 		`[${afterA.holding.join(", ")}]; noticed then ${JSON.stringify(afterA.noticed)}; end: ink ${r.inkMap()}; conflict copies ` +
@@ -201,7 +180,6 @@ function expectKept(r: Road, afterA: Awaited<ReturnType<typeof aSaves>>, line: s
 	expect(r.copies().filter((p) => !r.notices.includes(p)), `RESULT: a conflict copy was kept with no notice. ${line}`).toEqual([]);
 }
 
-/** The pin's road: a blind first look, a read of the other device's file, a second step that pairs and is accepted, two saves. */
 async function blindFirstLookPin(): Promise<void> {
 	const s = setup();
 	const x = stroke("x", 100, 100);
@@ -227,7 +205,6 @@ async function blindFirstLookPin(): Promise<void> {
 	expect(s.notices, line).toEqual([]);
 }
 
-/** Runs `run` with a clock that moves 5 ms at each read, so every save slice runs past its 4 ms and pauses. */
 async function withEverySliceOver4ms(run: () => Promise<void>): Promise<void> {
 	let now = performance.now();
 	const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 5));
@@ -296,7 +273,6 @@ describe("a closed presentation's waiting save while another presentation of the
 		s.adapter.externalWrite(LIVE, serializePage(deckPage([stroke("x", 100, 100)])));
 		const a = await s.store.load(SID);
 		reach(a !== null, "A read H0");
-		// A reload's first step fails for a reason of its own (here the file is gone a moment and back, unchanged).
 		const h0 = s.adapter.files.get(LIVE)!;
 		const mtime = s.adapter.mtimes.get(LIVE)!;
 		await s.adapter.remove(LIVE);
@@ -453,7 +429,6 @@ describe("a closed presentation's waiting save while another presentation of the
 	});
 });
 
-/** After the next save: the other device's newest stroke is on a file a notice names, and the saver's own stroke is on disk. */
 function expectNewestKept(s: ReturnType<typeof setup>, newest: string, own: string, label: string, facts: string): void {
 	const line = `${label} FACTS: ${facts}; end: ink ${s.inkMap()}; removed ${JSON.stringify(s.removed)}; files holding ${newest} ` +
 		`[${s.holding(newest).join(", ")}]; notices ${JSON.stringify(s.notices)}; copies with no notice ${JSON.stringify(s.copies().filter((p) => !s.notices.includes(p)))}`;
@@ -485,7 +460,6 @@ describe("the gap: B's hold is taken and the marks end before B's reload reads a
 		s.adapter.externalWrite(LIVE, serializePage(deckPage(outside)));
 		const bRead = await s.store.load(SID);
 		reach(bRead !== null && idsOf(bRead.data) === "r1,r2,x", "B's reload read F2");
-		// B goes away here: its second step never runs.
 		await s.store.saveNow(SID, plus(mine, stroke("mine-2", 360, 280)));
 		await s.store.flush();
 		expectNewestKept(s, "r2", "mine-2", "GAP-STEP2", `after A's first save: ink ${afterFirst}`);

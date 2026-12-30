@@ -1,18 +1,3 @@
-/**
- * The box of a live lasso drag is the box at pen-down moved by the distance
- * travelled, never a pass over the note's strokes.
- *
- * Every pen sample of a selection drag asked for the selection's box twice
- * (once before the move, once to draw it), and each ask is a pass over every
- * stroke of the note to find the few that are selected. The selection cannot
- * change mid-drag, so the box is read once at pen-down.
- *
- * Cells count calls and compare the drawn box with the truth; they never time.
- * Real `lassoDown`, `lassoMove`, `lassoUp`, `redrawSelectionUI`, `moveLive` and
- * `SelectionModel` on an overlay built with Object.create, as
- * A2-1-lasso-drag-above-top builds it. Substituted: the layer that draws
- * (a proxy that records the box it is asked to draw).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Text } from "@codemirror/state";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
@@ -42,11 +27,6 @@ function stroke(id: string, x: number, y: number): InkStroke {
 	} as InkStroke;
 }
 
-/**
- * The backing the fixture's committed layers report, the stand-in's ratio, so a drag's offset is not whole backing px. The lift
- * moves the store by the offset the picture showed: each axis's total to whole backing px at the lift's camera, in y the next
- * px down when the nearest would put the grab's box above the note's top (shownLassoOffset).
- */
 const K = 1.8257;
 const q = (v: number, k = K) => Math.round(v * k) / k;
 const qy = (v: number, boxY: number, k = K) => {
@@ -54,7 +34,6 @@ const qy = (v: number, boxY: number, k = K) => {
 	return (y / k < Math.min(0, -boxY) ? Math.ceil(v * k) : y) / k;
 };
 
-/** Twenty strokes, of which three are selected. */
 const SELECTED = ["a", "b", "c"];
 const ALL = [
 	stroke("a", 100, 60),
@@ -72,10 +51,8 @@ function truthBox(): BBox {
 	return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
-/** The drag's own box (selectionBounds): the box at pen-down moved by the drag's total. */
 const dragBox = (o: Record<string, any>) => proto.selectionBounds!.call(o) as BBox;
 
-/** After the lift the store's box is the drag's own box moved from `down` by the offset the picture showed, within float rounding. */
 function expectLanded(down: BBox, box: BBox, why: string): void {
 	const t = truthBox(), at = { ...box, x: down.x + q(box.x - down.x), y: down.y + qy(box.y - down.y, down.y) };
 	for (const k of ["x", "y", "width", "height"] as const) expect(t[k], `${why} (${k})`).toBeCloseTo(at[k], 9);
@@ -83,7 +60,6 @@ function expectLanded(down: BBox, box: BBox, why: string): void {
 
 function overlay() {
 	const o = Object.create(InkOverlayPlugin.prototype) as Record<string, any>;
-	// A shown frame after every sample: the frame runs at once and returns null, as a number would leave a stale frame id.
 	Object.defineProperty(o, "winRef", { value: { requestAnimationFrame: (cb: () => void) => { cb(); return null; }, cancelAnimationFrame: () => {} } }); o.container = {};
 	const drawn: BBox[] = [];
 	const noop = () => {};
@@ -92,7 +68,6 @@ function overlay() {
 	});
 	Object.assign(o, {
 		filePath: () => NOTE,
-		// The Attach button's colours read the theme off view.dom; with none they fall back.
 		view: { dom: null },
 		scale: 1,
 		cssScale: 1,
@@ -137,13 +112,12 @@ afterEach(() => {
 describe("a live lasso drag", () => {
 	it("ten samples: the selection's box is not computed from the strokes after pen-down", () => {
 		const { o } = overlay();
-		proto.lassoDown!.call(o, s(130, 100)); // inside the selection: grab
+		proto.lassoDown!.call(o, s(130, 100));
 		const down = truthBox();
 		const bounds = vi.spyOn(o.selection as SelectionModel, "bounds");
 
 		for (let i = 1; i <= 10; i++) proto.lassoMove!.call(o, [s(130 + i * 5, 100 + i * 7)]);
 
-		// A drag sample moves no store (the selected ink rides the tail as a picture, the lift moves the store once).
 		expect([dragBox(o).x > down.x, truthBox()], "premise: the drag's own box moved and the store stayed until the lift").toEqual([true, down]);
 		expect(bounds, "the box was recomputed from the note's strokes during the drag").not.toHaveBeenCalled();
 		proto.lassoUp!.call(o);
@@ -173,13 +147,12 @@ describe("a live lasso drag", () => {
 		const down = truthBox();
 		drawn.length = 0;
 
-		// The wall holds the drag's own box; the store stays where it was until the lift, which lands it at the wall-held box.
 		proto.lassoMove!.call(o, [s(130, -400)]);
 		expect(dragBox(o).y, "the wall did not hold, so this cell proves nothing").toBe(0);
 		expect(drawn[0], "box at the wall").toEqual({ ...down, y: 0 });
 		proto.lassoMove!.call(o, [s(130, -300)]);
 		expect(drawn[1], "box while the pen is still above the stop point").toEqual({ ...down, y: 0 });
-		proto.lassoMove!.call(o, [s(130, 150)]); // the stop point was pen y 40 (grab 40 below the box's top); now 110 below it
+		proto.lassoMove!.call(o, [s(130, 150)]);
 		expect(drawn[2], "box after the pen came back").toEqual({ ...down, y: 110 });
 		expect(drawn.length).toBe(3);
 		expect(truthBox(), "the store moved during the drag").toEqual(down);
@@ -214,7 +187,7 @@ describe("the selection changes while the pen is still down", () => {
 		proto.lassoMove!.call(o, [s(150, 130)]);
 		const letGo = truthBox();
 
-		(o.selection as SelectionModel).clear(); // what Escape does
+		(o.selection as SelectionModel).clear();
 		drawn.length = 0;
 		proto.redrawSelectionUI!.call(o);
 		proto.lassoMove!.call(o, [s(300, 300)]);
@@ -231,7 +204,6 @@ describe("the selection changes while the pen is still down", () => {
 		proto.lassoMove!.call(o, [s(150, 130)]);
 		const letGo = { ...o.dragTotal };
 
-		// The tail calls and the offset each picture draw used, from here on.
 		const calls: string[] = [], pictures: { dx: number; dy: number }[] = [];
 		o.tail = new Proxy({}, {
 			get: (_t, name) => (name === "drawSelectionBox" ? (_cam: unknown, box: BBox) => drawn.push({ ...box }) : () => { calls.push(String(name)); }),
@@ -239,7 +211,7 @@ describe("the selection changes while the pen is still down", () => {
 		const picture = proto.drawSpacePicture!;
 		o.drawSpacePicture = function (this: unknown, ...a: unknown[]) { pictures.push({ ...o.dragTotal }); return picture.apply(this, a); };
 
-		(o.selection as SelectionModel).clear(); // what Escape does
+		(o.selection as SelectionModel).clear();
 		drawn.length = 0;
 		proto.redrawSelectionUI!.call(o);
 		proto.lassoMove!.call(o, [s(300, 300)]);
@@ -260,15 +232,14 @@ describe("the selection changes while the pen is still down", () => {
 		expect(o.spaceSnapshot?.kind, "no lasso picture at the grab, so this cell proves nothing").toBe("lasso");
 		proto.lassoMove!.call(o, [s(150, 130)]);
 
-		// A full tail, so the shrink would run; the calls it makes from here on.
 		const calls: string[] = [];
 		o.tail = new Proxy({}, {
 			get: (_t, name) => (name === "inlineGrid" ? { mode: "full" } : () => { calls.push(String(name)); }),
 		});
-		(o.selection as SelectionModel).clear(); // what Escape does
+		(o.selection as SelectionModel).clear();
 		expect(proto.selectionBounds!.call(o), "premise: the cleared selection still has a box").toBeNull();
 		o.tailShrinkQueued = true;
-		proto.shrinkTailNow!.call(o); // the task of a shrink queued before the grab
+		proto.shrinkTailNow!.call(o);
 
 		expect(calls, "the shrink wiped the tail under the live picture").toEqual([]);
 		expect(o.tailShrinkQueued, "the shrink task did not clear its flag").toBe(false);
@@ -280,7 +251,7 @@ describe("the selection changes while the pen is still down", () => {
 		proto.lassoMove!.call(o, [s(150, 130)]);
 
 		const live = new Set(inlineInk.strokes(NOTE).map((st) => st.id).filter((id) => !SELECTED.includes(id)));
-		(o.selection as SelectionModel).prune(live, new Set()); // what an ink change that removed them does
+		(o.selection as SelectionModel).prune(live, new Set());
 		drawn.length = 0;
 		proto.redrawSelectionUI!.call(o);
 
@@ -296,7 +267,6 @@ describe("a stroke pruned from the selection mid-drag", () => {
 		const down = truthBox();
 		proto.lassoMove!.call(o, [s(150, 130)]);
 
-		// What an ink change that removed one selected stroke does to the selection; the pen-down ids still ride the picture.
 		const live = new Set(inlineInk.strokes(NOTE).map((st) => st.id).filter((id) => id !== "c"));
 		(o.selection as SelectionModel).prune(live, new Set());
 		expect((o.selection as SelectionModel).size, "no stroke was pruned, so this cell proves nothing").toBe(SELECTED.length - 1);
@@ -312,9 +282,8 @@ describe("a stroke pruned from the selection mid-drag", () => {
 describe("a fractional drag into the top wall", () => {
 	it("steps that do not add up exactly: after the lift no stroke's box top is below 0", () => {
 		const { o } = overlay();
-		proto.lassoDown!.call(o, s(130, 100)); // grab 40 below the selection's top (60)
+		proto.lassoDown!.call(o, s(130, 100));
 
-		// Twenty fractional steps up, then a few back and forth at the wall.
 		let y = 100;
 		for (let i = 0; i < 20; i++) {
 			y -= 7.3 + i * 0.011;

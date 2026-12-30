@@ -1,19 +1,3 @@
-/**
- * A settle that gives up at unload is told to the user.
- *
- * `finishPersistence` waits on three settles before the final flush: the inline
- * ink store, the slides ink, and the PDF store. Each one returns `false` when its
- * 2000 ms deadline wins, with a read or claim still open; here the inline store,
- * the slides ink and the PDF store also report ink parked behind it. The old code dropped that `false` and
- * warned only about a write already in the queue, so a stroke parked on a slow
- * read at quit was lost with no notice at all. A settle that gives up with no ink
- * parked is UnloadNoticeParkedInk.test.ts.
- *
- * Real `finishPersistence` on the plugin prototype. Substituted: the three
- * settles (each resolves the value a case sets), the stores' parked-ink answers
- * (ink is parked), the settings flush, and `Notice`,
- * which records. The store is real, over a `FakeAdapter`.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const signals = vi.hoisted(() => ({ notices: [] as string[] }));
@@ -46,7 +30,6 @@ function stroke(id: string): InkStroke {
 	return { id, tool: "pen", color: "#000000", width: 2, createdAt: 7, points, bbox: computeBBox(points, 4), page: 1 };
 }
 
-/** `queued`: a page whose write is queued and failing, so the store alone would warn. */
 function device(opts: { pdfSettle: boolean; queued: boolean }) {
 	const adapter = new FakeAdapter();
 	const store = new PageStore({ vault: { adapter } } as never);

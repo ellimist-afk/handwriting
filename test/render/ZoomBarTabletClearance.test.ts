@@ -1,21 +1,3 @@
-/**
- * On an iPad-width pane with Infinite Canvas on, the note zoom bar sits just
- * below the pen strip or its folded pill, in every top corner, never on it.
- *
- * The phone fix puts the bar below the strip by the same safe-area inset the
- * strip takes. That was checked at phone width only; this measures it at
- * tablet width, with the body classes Obsidian sets on an iPad, the real
- * MobileTools and the real stylesheet.
- *
- * The plant (HW_ZOOMBAR_PLANT=1) moves the bar to the strip's own top in
- * this fixture, so the same assertions can be shown to go red.
- *
- * WHAT THIS CANNOT ANSWER
- *   - the safe-area insets, which resolve to 0 in desktop Chromium. The bar
- *     and the strip carry the same env() term, so a real inset moves both.
- *   - anything about Obsidian's own header on iPad. The real acceptance is
- *     the device.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { writeFileSync } from "node:fs";
 import type { Browser } from "playwright";
@@ -23,10 +5,8 @@ import { launch, openNoteZoomStrip, type NoteZoomHarness } from "./harness";
 
 declare const process: { env: Record<string, string | undefined> };
 
-/** Measured boxes, one line per arm, written to HW_ZOOMBAR_OUT when set. */
 const rows: string[] = [];
 
-/** iPad Air, portrait and landscape, in CSS px. */
 const TABLETS = [
 	{ name: "portrait", width: 820, height: 1180 },
 	{ name: "landscape", width: 1180, height: 820 },
@@ -65,7 +45,6 @@ describe("zoom bar clearance at tablet width, iPad classes, canvas on", () => {
 						pane.style.height = `${hgt}px`;
 						const strip = pane.querySelector<HTMLElement>(".handwriting-mobile-tools")!;
 						const pill = pane.querySelector<HTMLElement>(".handwriting-pen-pill");
-						// What MobileTools.setCorner puts on both forms.
 						for (const el of [strip, pill]) el?.classList.add(cornerClass);
 						if (folded) {
 							strip.classList.add("is-collapsed");
@@ -73,7 +52,6 @@ describe("zoom bar clearance at tablet width, iPad classes, canvas on", () => {
 						}
 						const bar = pane.querySelector<HTMLElement>(".handwriting-note-viewport-controls")!;
 						if (plant) {
-							// Plant: put the bar on the toolbar's own corner box.
 							const r0 = (folded && pill ? pill : strip).getBoundingClientRect();
 							bar.style.top = `${r0.top}px`;
 							bar.style.left = `${r0.left}px`;

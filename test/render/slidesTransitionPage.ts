@@ -1,13 +1,3 @@
-/**
- * A real SlidesDeck over a three-slide deck laid out by Reveal's own transition rules (the test injects them), for the
- * slide-change follow. Reveal's script is not loaded: `go` does what Reveal's slide() does to the DOM - the past,
- * present and future classes, then `slidechanged` on `.reveal` - and the CSS transitions that starts are Reveal's
- * own. They are paused and seeked through `document.getAnimations()`, so a mid-move frame is exact, not timed.
- *
- * Slide 1: a magenta pen stroke and a yellow highlighter wash. Slide 2: a cyan pen stroke and a yellow wash. Slide 3:
- * a green pen stroke. Strokes are put straight into the deck's map (persistence is not under test) and painted by the
- * deck's own repaint.
- */
 import { SlidesDeck, type SlideNib, type SlidesInkHost } from "../../src/slides/SlidesInkSurface";
 import { emptyPage, type PageData } from "../../src/model/PageData";
 import type { InkStroke } from "../../src/ink/Stroke";
@@ -26,15 +16,12 @@ let watcher: MutationObserver | null = null;
 
 const BG = "#191919";
 
-/** A straight stroke in slide-logical units (the deck's 960x700 space). */
 function stroke(id: string, tool: "pen" | "highlighter", color: string, y: number, width: number): InkStroke {
 	const points = Array.from({ length: 19 }, (_, j) => ({ x: 300 + j * 20, y, pressure: 0.5, t: j * 8 }));
 	return { id, tool, color, width, createdAt: 0, points, bbox: { x: 300 - width, y: y - width, width: 360 + 2 * width, height: 2 * width } };
 }
 
 const origGetContext = HTMLCanvasElement.prototype.getContext;
-// The follow pair's canvases carry "follow" in their class; refusing them is WebKit's silent refusal. A throwing
-// draw gives them a context whose setTransform throws, the first call of the pair's draw block.
 HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: unknown[]) {
 	if (refuse && this.className.includes("follow")) return null;
 	const ctx = (origGetContext as (...a: unknown[]) => unknown).apply(this, args);
@@ -50,11 +37,9 @@ function build(transition: string) {
 	reveal = container.createDiv({ cls: `reveal ${transition}` });
 	reveal.style.background = BG;
 	slides = reveal.createDiv({ cls: "slides" });
-	// What Reveal's layout() writes: the deck size, centred, scaled by k.
 	slides.style.cssText = "width:960px;height:700px;left:50%;top:50%;bottom:auto;right:auto;transform:translate(-50%, -50%) scale(0.9)";
 	for (let i = 0; i < 3; i++) {
 		const section = slides.createEl("section", { cls: i === 0 ? "present" : "future" });
-		// Reveal shows every slide in its view distance with an inline display, and sizes it to the deck.
 		section.style.cssText = "display:block;top:0;height:100%";
 		const text = section.createDiv({ cls: "transition-title", text: `Slide ${i + 1}` });
 		text.style.cssText = "position:absolute;left:40px;top:40px;font:bold 40px/40px sans-serif;color:#dddddd";
@@ -68,7 +53,6 @@ function build(transition: string) {
 		notify: () => {}, buildId: "slides-transition-fixture",
 	};
 	deck = new SlidesDeck(container, reveal, slides, host);
-	// A paused transition is held across screenshots; the timeout has its own case.
 	(deck as unknown as { followTimeoutMs?: number }).followTimeoutMs = 60_000;
 }
 
@@ -102,7 +86,6 @@ async function open(transition = "slide", opts: { refuse?: boolean; throwDraw?: 
 	return state();
 }
 
-/** What Reveal's slide() does to the DOM, then pause every transition it started at its first frame. */
 async function go(to: number) {
 	const sections = [...slides.querySelectorAll(":scope > section")] as HTMLElement[];
 	sections.forEach((s, i) => {
@@ -116,7 +99,6 @@ async function go(to: number) {
 	return state();
 }
 
-/** Every running transition to `fraction` of its own duration. */
 async function seek(fraction: number) {
 	for (const a of document.getAnimations()) {
 		a.pause();
@@ -127,7 +109,6 @@ async function seek(fraction: number) {
 	return state();
 }
 
-/** Let the paused transitions run on in real time to their ends. */
 async function play() {
 	for (const a of document.getAnimations()) a.play();
 	const start = performance.now();
@@ -148,7 +129,6 @@ function fnv(data: Uint8ClampedArray): string {
 	return (h >>> 0).toString(16);
 }
 
-/** The main pair's pixels, then again after a plain repaint of the present slide: byte-same means no snap. */
 function arrivedVsPlain() {
 	const l = deck.layers;
 	if (!l) return { arrived: "", plain: "" };
@@ -188,11 +168,6 @@ async function pen(a: Pt, b: Pt) {
 	return state();
 }
 
-/**
- * Each shown slide title's box on screen, moved and faded with its slide; the test never reads ink there. A title its
- * slide hides (Reveal's zoom past and future are visibility:hidden, and scaled 16 times or a fifth) paints nothing and
- * is left out. `present` marks the present slide's title.
- */
 function titles() {
 	return ([...slides.querySelectorAll(".transition-title")] as HTMLElement[])
 		.filter(el => getComputedStyle(el).visibility !== "hidden")
@@ -202,10 +177,6 @@ function titles() {
 		});
 }
 
-/**
- * Every stroke's box on screen, its slide-logical bbox mapped through its own section's box, for each section whose
- * computed transform is a translation only (a rotated section's box is not a linear map of the deck).
- */
 function inkBoxes() {
 	const sections = [...slides.querySelectorAll(":scope > section")] as HTMLElement[];
 	const out: Array<{ id: string; box: { left: number; top: number; right: number; bottom: number } }> = [];
@@ -226,7 +197,6 @@ function inkBoxes() {
 
 async function resize() { window.dispatchEvent(new Event("resize")); await frames(2); return state(); }
 function dispose() { deck.dispose(); return state(); }
-/** The production land timeout back, for the case that waits it out in real time. */
 function timeout(ms: number) { (deck as unknown as { followTimeoutMs: number }).followTimeoutMs = ms; }
 
 const api = { open, go, seek, play, finish, arrivedVsPlain, state, titles, inkBoxes, pen, resize, dispose, timeout, frames };

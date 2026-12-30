@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { StrokeBuilder } from "./StrokeBuilder";
 
-/** One contact fed (x, y, pressure, t) samples after a start at time 0. */
 function feed(b: StrokeBuilder, samples: Array<[number, number, number, number]>): void {
 	b.start(0);
 	for (const [x, y, p, t] of samples) b.add(x, y, p, t);
 }
 
 describe("a builder used for a second contact", () => {
-	// A confident run, then a light tail that travels: the shape the release filter cuts at the lift.
 	const tail: Array<[number, number, number, number]> = [
 		[0, 0, 0.5, 0],
 		[10, 0, 0.5, 10],

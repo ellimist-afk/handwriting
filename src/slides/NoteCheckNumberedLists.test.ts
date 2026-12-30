@@ -1,18 +1,6 @@
-/**
- * The note check reads a deck of short numbered lists, and lines that end in
- * a block id, as the presenter shows them.
- *
- * The rendered slide shows an ordered list's items and never their numbers
- * (the browser draws the number, it is not text of the slide), and it shows no
- * block id (`^abc`) at the end of a block. A deck whose slides are short
- * numbered lists failed the note check on its own note: the digits of the
- * list markers cost the 3 in 4 coverage, so saved ink was not loaded and new
- * ink was not saved.
- */
 import { describe, expect, it } from "vitest";
 import { noteMatchesDeck } from "./SlidesInkSurface";
 
-/** Each pair is [the note's section, the slide's text as rendered]. */
 type Slide = readonly [string, string];
 
 const check = (slides: readonly Slide[]): boolean =>
@@ -126,7 +114,6 @@ describe("the note check keeps what the slide does show", () => {
 				["Room 14) is booked", "Room 14) is booked"],
 			])
 		).toBe(true);
-		// The digit is part of the slide here, so a slide without it covers less.
 		expect(
 			check([
 				["Version 2. Next", "Version Next"],
@@ -150,8 +137,6 @@ describe("the note check keeps what the slide does show", () => {
 	});
 
 	it("a caret at the end of a line inside text is not a block id", () => {
-		// "x^2" ends its line but the caret has no space or line start before
-		// it, so it is part of the text and the slide shows it.
 		expect(check([["a^1\nb^2\nc^3", "a^1b^2c^3"]])).toBe(true);
 		expect(check([["a^1\nb^2\nc^3", "abc"]])).toBe(false);
 	});

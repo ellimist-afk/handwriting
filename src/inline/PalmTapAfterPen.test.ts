@@ -1,8 +1,3 @@
-/**
- * A touch is a tap only if the palm gate is open when it lands, open when it lifts, and no pen hovered or went down in
- * any pane in between. Through real routers; stubbed: callbacks, window, performance.now. onTapLift is where a tap drops a
- * selection or toggles Attach, so a palm that never reaches it does neither.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
@@ -23,7 +18,6 @@ afterEach(() => {
 const PEN = 9;
 const PALM = 21;
 
-/** `leaveEntry`: the note's callback that lets a pen leaving range end the hover hold. */
 function pane(opts: { leaveEntry?: boolean } = {}) {
 	const el = fakeEl() as ReturnType<typeof fakeEl> & Record<string, unknown>;
 	Object.assign(el, {
@@ -39,24 +33,20 @@ function pane(opts: { leaveEntry?: boolean } = {}) {
 			...(opts.leaveEntry ? { penLeaveEndsHoverHold: () => true } : {}) } as never, () => 1);
 	routers.push(router);
 	router.setCanvasMomentumDisabled(true);
-	/** One event `dt` ms after the last one, on any pane. */
 	const fire = (type: string, pointerType: string, id: number, x: number, y: number, buttons: number, dt = 16) => {
 		clock += dt;
 		el.handlers.get(type)!(penEvent(type, clock, { pointerId: id, pointerType, x, y, pressure: buttons ? 0.5 : 0, buttons }));
 	};
 	const palmDown = (dt = 16) => fire("pointerdown", "touch", PALM, 300, 400, 1, dt);
 	const palmUp = (dt: number) => fire("pointerup", "touch", PALM, 302, 401, 0, dt);
-	/** A quick stroke; the lift is the pen's last event, no hover after it. */
 	const stroke = (dt = 30) => {
 		fire("pointerdown", "pen", PEN, 200, 200, 1, dt);
 		fire("pointermove", "pen", PEN, 220, 210, 1);
 		fire("pointerup", "pen", PEN, 220, 210, 0);
 	};
-	/** The pen in hover range, no contact: `n` hover reports 16 ms apart. */
 	const hover = (n: number, dt = 30) => {
 		for (let i = 0; i < n; i++) fire("pointermove", "pen", PEN, 200 + i, 200, 0, i === 0 ? dt : 16);
 	};
-	/** The pen goes out of range: a leave to no element, `dt` ms after the last event. */
 	const leave = (dt = 16) => {
 		clock += dt;
 		el.handlers.get("pointerleave")!({

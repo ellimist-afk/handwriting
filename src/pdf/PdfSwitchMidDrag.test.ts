@@ -1,10 +1,3 @@
-/**
- * A PDF in-place document switch in the middle of a live drag.
- * forgetHistory() and resetGestureState() left `liveDirty` set, so the new
- * document inherited "a live op is unwritten" and its next gesture wrote its
- * ink file with no change in it.
- * Rig as CX5DeleteDuringDrag.test.ts, with a document id that can change.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { computeBBox, InkStroke } from "../ink/Stroke";
 import { InkOp } from "../inline/InkHistory";
@@ -34,7 +27,6 @@ function rig() {
 		requestAnimationFrame: (fn: () => void) => { frames.set(++next, fn); return next; },
 		cancelAnimationFrame: (id: number) => frames.delete(id),
 	};
-	// A drag applies its move in the next animation frame (editFrame).
 	const flush = () => { const pending = [...frames.values()]; frames.clear(); pending.forEach((fn) => fn()); };
 	const doc = { id: "pdf-A" };
 	const persist = vi.fn();
@@ -57,7 +49,6 @@ describe("a PDF document switch in the middle of a live drag", () => {
 	beforeEach(() => resetTipModeForTest());
 
 	function dragThenSwitch(r: ReturnType<typeof rig>): void {
-		// Select the stroke with a barrel-button lasso, then drag it live.
 		r.pen.penDown(sample(150, 150), { buttons: 2, button: 2, pointerType: "pen" } as PointerEvent);
 		r.pen.penRaw([sample(250, 150), sample(250, 250), sample(150, 250), sample(150, 150)]);
 		r.pen.penUp();
@@ -80,8 +71,6 @@ describe("a PDF document switch in the middle of a live drag", () => {
 		const r = rig();
 		dragThenSwitch(r);
 		setTipMode("space");
-		// Above the stroke, so the divider has ink below it (a space move
-		// with none refuses at pen-down). No travel: it changes nothing.
 		r.pen.penDown(sample(300, 100));
 		expect((r.pen as unknown as { spaceLineY: number | null }).spaceLineY, "precondition: the space contact started").not.toBeNull();
 		r.pen.penUp();

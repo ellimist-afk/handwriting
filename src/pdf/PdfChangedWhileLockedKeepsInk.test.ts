@@ -1,16 +1,3 @@
-/**
- * A PDF opened while its ink file was mid-sync is locked: ink drawn on it is kept on screen and not saved until the
- * file reads again. When the PDF's own bytes then change (a sync, a re-export over the file), its pane moves to a
- * new ink file and the user is told the ink drawn before the change "is kept in its old ink file". Nothing read the
- * old ink file again: the live-reload poll walks only the ids panes show, and the pane now shows the new one. The
- * ink drawn under the lock was in no file, and was gone at quit.
- *
- * These cells run the production change path (onPdfModified, resolvePdfId) and the production poll over a real page
- * store: once the old ink file reads sound in the session, pane or no pane, the ink drawn under the lock is saved to
- * it, merged with what the file holds. A file that still reads damaged is never written, a file that has not changed
- * is not read again, and a record a busy pane still shows is not read under its gesture. A pane that takes the old
- * ink while the poll reads it is repainted with the merged ink. Notice texts are unchanged.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "../persistence/PageStore";
@@ -34,7 +21,6 @@ vi.mock("obsidian", async (importOriginal) => {
 const KEPT_NOTICE = "Handwriting: this PDF changed on disk. Ink drawn before the change is kept in its old ink file; new ink goes to a new one.";
 const LOCK_NOTICE = "Handwriting: this PDF's ink file could not be read yet. New ink on it is not saved until it loads.";
 const changeNotices = () => shown.filter((m) => m.startsWith("Handwriting: this PDF changed on disk."));
-// An ink file caught mid-write by a sync client: it does not parse.
 const TRUNCATED = '{"surface":"pdf","strokes":[';
 
 beforeEach(() => {
@@ -70,17 +56,14 @@ function vault() {
 }
 type Vault = ReturnType<typeof vault>;
 
-/** A re-export over the file: one head byte changes, so its ink id does. */
 function mutate(v: Vault, at = 100, to = 121) {
 	const after = v.pdfs.get("Paper.pdf")!.slice();
 	after[at] = to;
 	v.pdfs.set("Paper.pdf", after);
 }
 
-/** The PDF's first bytes, as vault() wrote them. */
 const firstBytes = () => new TextEncoder().encode("%PDF-1.4\n" + "x".repeat(70000) + "\n%%EOF\n");
 
-/** The next read of `path` waits for `until`; `entered` says it has started. */
 function holdRead(v: Vault, path: string, until: Promise<void>) {
 	const read = v.adapter.read.bind(v.adapter);
 	let entered = false;
@@ -94,11 +77,6 @@ function holdRead(v: Vault, path: string, until: Promise<void>) {
 	return { entered: () => entered };
 }
 
-/**
- * One session: the production plugin methods over a real page store, and the production poll. `midSyncOnOpen`
- * makes the first ink read of the session find the file mid-write, as a sync client writing it between the claim
- * read and the load leaves it.
- */
 function session(v: Vault, midSyncOnOpen = false) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const pdfStore = new PdfInkStore();
@@ -167,7 +145,6 @@ function session(v: Vault, midSyncOnOpen = false) {
 		expect(id, "production resolution must bind a PDF identity").toMatch(/^pdf-[0-9a-f]+(?:-\d+)?$/);
 		return { root, id, controller };
 	}
-	/** Close a pane the way syncPdfControllers does: drop its maps, then release its id. */
 	function close(root: HTMLElement) {
 		leaves.splice(leaves.findIndex((l) => l.view.containerEl === root), 1);
 		const was = plugin.pdfIds.get(root);
@@ -176,7 +153,6 @@ function session(v: Vault, midSyncOnOpen = false) {
 		plugin.pdfFiles.delete(root);
 		if (was) plugin.releasePdfId(was);
 	}
-	/** One poll pass that checks the ink files (not one the idle backoff spaces out), run to its end. */
 	async function checkedTick() {
 		for (let i = 0; i < 10; i++) {
 			const checks = plugin.pollStats.checks;
@@ -186,18 +162,15 @@ function session(v: Vault, midSyncOnOpen = false) {
 		}
 		throw new Error("no poll pass checked the ink files");
 	}
-	/** Let every queued save land. */
 	async function settle() {
 		await vi.advanceTimersByTimeAsync(1000);
 		await pdfStore.settle();
 		await store.flush();
 		for (let i = 0; i < 20; i++) await Promise.resolve();
 	}
-	/** The mid-sync load waits for `until` before it reads; `entered` says it has started. */
 	function holdMidSyncLoad(until: Promise<void>) {
 		gate = until;
 	}
-	/** The next load of `id` waits for `until` before it reads; `heldLoadEntered` says it has started. */
 	function holdLoadOf(id: string, until: Promise<void>) {
 		heldLoad = { id, until };
 	}
@@ -213,10 +186,6 @@ const strokesIn = (v: Vault, path: string): string[] => {
 	return parsePage(raw!, "x").data.strokes.map((s) => s.id);
 };
 
-/**
- * Seed: an earlier session drew "disk-ink" on Paper.pdf and saved it. This session opens the PDF while a sync is
- * writing that ink file (locked), and draws "during" under the lock.
- */
 async function seed(v: Vault) {
 	const writer = session(v);
 	const first = await writer.open();
@@ -241,7 +210,6 @@ async function lockedOpen(v: Vault) {
 	return { s, pane, oldPath, sound };
 }
 
-/** The PDF's bytes change while its ink file is locked: the pane moves to a new ink file, and the old one is "kept". */
 async function changedWhileLocked(v: Vault) {
 	const opened = await lockedOpen(v);
 	const { s, pane } = opened;
@@ -253,13 +221,8 @@ async function changedWhileLocked(v: Vault) {
 	return { ...opened, now };
 }
 
-/**
- * The F8 road: the old ink file reads sound and the poll saves it, ink drawn on the new bytes is saved, the pane closes,
- * and the PDF changes again while no pane shows it. The third version opens on an ink file of its own.
- */
 async function thirdOpenedWithNoPane(v: Vault) {
 	const { s, pane, oldPath, sound, now } = await changedWhileLocked(v);
-	// The sync client finishes the old ink file; then the user draws on the new bytes, and that ink is saved.
 	v.adapter.externalWrite(oldPath, sound);
 	s.pdfStore.commit(now, stroke("after", 300));
 	await s.settle();
@@ -268,7 +231,6 @@ async function thirdOpenedWithNoPane(v: Vault) {
 	await s.settle();
 	s.close(pane.root);
 	await s.settle();
-	// The PDF changes again while no pane shows it.
 	mutate(v, 101, 122);
 
 	const third = await s.open();
@@ -286,7 +248,6 @@ describe("a PDF whose bytes change while its ink file is locked", () => {
 	it("F1: once the old ink file reads sound, the poll saves the ink drawn under the lock to it; the new file and the notices stay as they were", async () => {
 		const v = vault();
 		const { s, pane, oldPath, sound, now } = await changedWhileLocked(v);
-		// The sync client finishes writing the old ink file.
 		v.adapter.externalWrite(oldPath, sound);
 
 		await s.checkedTick();
@@ -299,7 +260,6 @@ describe("a PDF whose bytes change while its ink file is locked", () => {
 		expect(s.notices, "the heal told the user something").toEqual([LOCK_NOTICE]);
 		expect(s.errors, "the poll failed").toEqual([]);
 
-		// The old bytes come back in a later session: their ink file opens with the ink drawn under the lock.
 		v.pdfs.set("Paper.pdf", new TextEncoder().encode("%PDF-1.4\n" + "x".repeat(70000) + "\n%%EOF\n"));
 		const later = session(v);
 		const reopened = await later.open();
@@ -310,7 +270,6 @@ describe("a PDF whose bytes change while its ink file is locked", () => {
 	it("F2: an old ink file that still reads damaged is never written: the lock holds and the ink stays in the session", async () => {
 		const v = vault();
 		const { s, pane, oldPath } = await changedWhileLocked(v);
-		// The sync client writes more of the file, still mid-write.
 		v.adapter.externalWrite(oldPath, `${TRUNCATED}{`);
 
 		await s.checkedTick();
@@ -374,8 +333,6 @@ describe("a PDF whose bytes change while its ink file is locked", () => {
 	it("F6: a locked record a busy pane still shows is not read under its gesture; the ink is saved once that pane has moved on", async () => {
 		const v = vault();
 		const { first, oldPath, sound } = await seed(v);
-		// Two panes opened together (a restored workspace): both read the ink file's claim before the first load
-		// finds the file mid-write.
 		const s = session(v, true);
 		let release!: () => void;
 		s.holdMidSyncLoad(new Promise<void>((r) => (release = r)));
@@ -433,8 +390,6 @@ describe("a PDF whose bytes change while its ink file is locked", () => {
 		s.holdLoadOf(pane.id, new Promise<void>((r) => (release = r)));
 		const tick = s.checkedTick();
 		await vi.waitFor(() => expect(s.heldLoadEntered(), "the poll did not read the old ink file").toBe(true));
-		// While that read is out, the PDF's bytes go back to the old version: the pane moves back to the old ink, whose
-		// load is already under way, so its open paints what the session holds now.
 		const painted: string[][] = [];
 		pane.controller.refresh.mockImplementation(() => void painted.push(s.pdfStore.strokes(pane.id).map((x) => x.id)));
 		v.pdfs.set("Paper.pdf", firstBytes());
@@ -459,10 +414,6 @@ describe("a PDF whose bytes change while its ink file is locked", () => {
 		expect(s.errors).toEqual([]);
 	});
 
-	// Known limit, expected to fail: a PDF changed with no pane carries
-	// from the claimant with the newest file time, and the poll's save of the old ink file makes it that
-	// claimant. The want stays; a later fix to which ink a changed PDF carries turns it green. The road and the checks
-	// that must hold on it are the cell above; this cell holds the limit's own line only.
 	it.fails("F8 KNOWN LIMIT, expected to fail: a third version opened while no pane shows the PDF should carry the ink of the version it changed from; it carries the old file the poll saved", async () => {
 		const v = vault();
 		const { s, third } = await thirdOpenedWithNoPane(v);
@@ -477,7 +428,6 @@ describe("a PDF whose bytes change while its ink file is locked", () => {
 		const check = holdRead(v, oldPath, new Promise<void>((r) => (release = r)));
 		const tick = s.checkedTick();
 		await vi.waitFor(() => expect(check.entered(), "the poll did not check the old ink file").toBe(true));
-		// While that check is out, the bytes go back to the old version: the pane's own open reads the file and saves.
 		v.pdfs.set("Paper.pdf", firstBytes());
 		await s.plugin.onPdfModified("Paper.pdf");
 		expect(s.plugin.pdfIds.get(pane.root), "precondition: the pane is back on the old ink").toBe(pane.id);

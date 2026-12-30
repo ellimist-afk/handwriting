@@ -1,8 +1,3 @@
-/**
- * The pressure choice lives under a second key, `pressureChoice`, because a 1.4.20 build launching on a synced
- * vault pins `pressureSensitivity` back to true and saves (audit 133). This build reads the new key first,
- * the old one only when the new is absent, and every save writes both. The old key is never removed.
- */
 import { describe, expect, it } from "vitest";
 import HandwritingPlugin from "./main";
 import tabSource from "./settings/HandwritingSettingTab.ts?raw";
@@ -10,7 +5,6 @@ import settingsSource from "./settings/PluginSettings.ts?raw";
 
 type Settings = Record<string, unknown>;
 
-/** The real settingsFrom, run on a bare instance: it reads only its argument. */
 function settingsFrom(raw: unknown): Settings {
 	const plugin = Object.create(HandwritingPlugin.prototype) as { settingsFrom: (r: unknown) => Settings };
 	return plugin.settingsFrom(raw);
@@ -58,8 +52,6 @@ describe("pressure choice key", () => {
 		expect("pressureSensitivity" in settingsFrom({ pressureChoice: false })).toBe(true);
 	});
 
-	// Since the 1.5.0 pressure lock the row hands the switch to setPressureSwitch (PluginSettings.ts), which has to read
-	// what unmarked ink drew under before it writes the keys; the two writes moved there with it.
 	it("the toggle writes both keys", () => {
 		const source = tabSource.replace(/\r\n/g, "\n");
 		const at = source.indexOf('case "pressureSensitivity":');

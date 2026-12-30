@@ -1,8 +1,3 @@
-// Undo after a live-page erase keeps each page's z-order, and the store's
-// by-page index and forget guard see changes made after they were taken.
-// The erase entry mirrors PdfInkController.recordErase (a before/after diff at
-// pen-up) and the undo mirrors the history inverse (invertInkOp + applyOp),
-// both through the real PdfInkStore.
 import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "../ink/Stroke";
 import { PdfInkStore } from "./PdfInkStore";
@@ -17,7 +12,6 @@ function stroke(id: string, page: number): InkStroke {
 	return { id, tool: "pen", color: "#000", width: 2, points, bbox: computeBBox(points, 4), createdAt: 0, page } as InkStroke;
 }
 
-// recordErase's entry: indices against before (removed) and after (inserted).
 function eraseEntry(before: readonly InkStroke[], after: readonly InkStroke[]): InkOp {
 	const afterIds = new Set(after.map((s) => s.id));
 	const beforeIds = new Set(before.map((s) => s.id));
@@ -37,7 +31,6 @@ describe("undo after a live-page erase", () => {
 		const a = stroke("a", 1), x = stroke("x", 2), b = stroke("b", 1), c = stroke("c", 1);
 		store.replaceAll("doc", [a, x, b, c]);
 		const before = [...store.strokes("doc")];
-		// One sample wipes a and b; indices are page 1's list [a, b, c].
 		store.applyLivePage("doc", { type: "replace", path: "doc", removed: [a, b], removedAt: [0, 1], inserted: [], insertedAt: [] } as InkOp);
 		const after = [...store.strokes("doc")];
 		expect(onPage(after, 1), "page 1 after the erase").toEqual(["c"]);
@@ -60,7 +53,6 @@ describe("undo after a live-page erase", () => {
 		const a = stroke("a", 1), x = stroke("x", 2), b = stroke("b", 1), c = stroke("c", 1), y = stroke("y", 2);
 		store.replaceAll("doc", [a, x, b, y, c]);
 		const before = [...store.strokes("doc")];
-		// b is split into two pieces; page 1's list is [a, b, c].
 		const b1 = stroke("b1", 1), b2 = stroke("b2", 1);
 		store.applyLivePage("doc", { type: "replace", path: "doc", removed: [b], removedAt: [1], inserted: [b1, b2], insertedAt: [1, 2] } as InkOp);
 		const after = [...store.strokes("doc")];
@@ -97,8 +89,6 @@ describe("undo after a live-page erase, seeded sweep", () => {
 			const store = new PdfInkStore();
 			store.replaceAll("doc", doc);
 			const before = [...store.strokes("doc")];
-			// One to three samples, each removing one stroke of the page and
-			// inserting zero to two pieces where it was.
 			const samples = 1 + rand(3);
 			for (let t = 0; t < samples; t++) {
 				const list = store.strokesOnPage("doc", page);

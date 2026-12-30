@@ -1,8 +1,3 @@
-/**
- * The palm tails after a pen lift: 250 ms after the lift and 300 ms after the last hover. Once both have run out, one
- * finger is a plain finger and pans at once; inside them a resting palm stays still. Through a real router.
- * Stubbed: callbacks, window, performance.now.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
@@ -33,19 +28,16 @@ function pane() {
 		{ ...rec.cb, fingerInk: () => false, penOff: () => false } as never, () => 1);
 	routers.push(router);
 	router.setCanvasMomentumDisabled(true);
-	/** Fire one scroller-level event `dt` ms after the last one. */
 	const fire = (type: string, pointerType: string, id: number, x: number, y: number, buttons: number, dt = 16) => {
 		clock += dt;
 		el.handlers.get(type)!(penEvent(type, clock, { pointerId: id, pointerType, x, y, pressure: buttons ? 0.5 : 0, buttons }));
 	};
-	/** One pen stroke, then the pen leaves the glass with no hover after it: the lift is the last event. */
 	const write = () => {
 		fire("pointerdown", "pen", 9, 200, 200, 1);
 		fire("pointermove", "pen", 9, 220, 210, 1);
 		fire("pointerup", "pen", 9, 220, 210, 0);
 		expect(rec.downs, "premise: the pen wrote").toBe(1);
 	};
-	/** One finger lands `dt` ms after the last event and travels `px` straight up in `moves` moves 16 ms apart. */
 	const drag = (dt: number, px: number, moves: number) => {
 		fire("pointerdown", "touch", 21, 300, 400, 1, dt);
 		for (let i = 1; i <= moves; i++) fire("pointermove", "touch", 21, 300, 400 - Math.round((px * i) / moves), 1);

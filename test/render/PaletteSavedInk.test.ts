@@ -1,16 +1,3 @@
-/**
- * Editable colour slots (1.5.0), in a real browser canvas.
- *
- * 1. Saved ink never changes how it looks: a stroke drawn in a slot's colour
- *    paints pixel for pixel the same after that slot is edited.
- * 2. A custom near-white and a custom near-black slot are readable when the
- *    ink lands on a known page: drawn onto a white page and onto a dark page
- *    with the export readability setting on, the painted colour reaches
- *    EXPORT_MIN_CONTRAST on both - the contrast readableInkColor promises,
- *    which it meets with the smallest move past it. Screen paint with no
- *    known page stays the stored colour, byte for byte; a white pick on a
- *    light theme is the user's choice.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -57,10 +44,6 @@ window.oldInk = () => {
 	for (let i = 0; i < before.length; i++) { if (before[i] !== after[i]) diff++; if (i % 4 === 3 && before[i]) ink++; }
 	return { diff, ink };
 };
-// One pixel inside the stroke, on a page and with no page known (screen
-// paint). The stroke runs from x 40 to 268 on row 60 at zoom 2 and is 16 px
-// wide there, so (150, 60) is ink on both, never page or antialiased edge.
-// Not "the most opaque pixel": with a page under it every pixel is opaque.
 window.onPage = (hex, page) => {
 	reset();
 	setInkExportReadability(true);
@@ -120,16 +103,13 @@ it.each([
 	try {
 		for (const bg of ["#ffffff", "#1e1e1e"]) {
 			const r = await page.evaluate(([h, p]) => (window as any).onPage(h, p), [hex, bg]);
-			// The sample spot is ink: with no page under it, it is fully covered by the stroke.
 			expect(r.screen[3], `premise: (150, 60) is inside the stroke (${JSON.stringify(r)})`).toBe(255);
 			expect(r.onPage[3], `${hex} on ${bg}: nothing painted`).toBe(255);
 			const ratio = contrastRatio(lum(r.onPage), lum(hexRgb(bg)));
-			// The measured number goes in the log on a pass too; the handback quotes it.
 			console.log(`contrast ${hex} on ${bg}: ${ratio.toFixed(3)}`);
 			expect(ratio, `${hex} on ${bg}: painted rgb(${r.onPage.slice(0, 3)}), contrast ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
 				EXPORT_MIN_CONTRAST
 			);
-			// With no page known (the screen), the stored colour is what paints.
 			expect(r.stored).toBe(hex);
 			expect(r.screen.slice(0, 3), `${hex}: screen paint was adjusted`).toEqual(hexRgb(hex));
 		}

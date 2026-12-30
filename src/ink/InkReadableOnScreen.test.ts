@@ -1,4 +1,3 @@
-// The on-screen readability switch: off paints every stroke as saved; on paints grey pens readable on the theme's page.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as InkTheme from "./InkTheme";
 import {

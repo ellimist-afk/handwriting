@@ -1,4 +1,3 @@
-// The old page's ink reaches a note open under the new id in its own size, place and choices, whole, joined or beside; green = the correct behaviour.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -38,7 +37,6 @@ function stroke(id: string, x = 10, page?: number): InkStroke {
 	};
 }
 
-/** What a page holds beside its strokes. `legacy`: no surface (a canvas page); `textBox`: one text box. */
 type Frame = { fontRefPx?: number; columnRefPx?: number; noteCanvas?: boolean; notePaper?: NotePaperKind; coordSpace?: string; legacy?: boolean; textBox?: boolean };
 
 function inlinePage(id: string, strokeIds: string[], frame: Frame = {}): string {
@@ -77,7 +75,6 @@ type Vault = { fake: FakeAdapter; texts: Map<string, string>; files: Map<string,
 
 const tfile = (path: string): TFile => Object.assign(new TFile(), { path, extension: "md", basename: path.slice(path.lastIndexOf("/") + 1, -3) });
 
-/** N carries X; X's ink page holds `ink` and `frame`, beside a Slides page. */
 function vaultWith(frame: Frame = {}, ink: string[] = INK): Vault {
 	const fake = new FakeAdapter();
 	fake.files.set(file(X), inlinePage(X, ink, frame));
@@ -92,10 +89,6 @@ function cacheOf(vault: Vault, path: string) {
 	return frontmatter === undefined ? { sections } : { frontmatter, sections };
 }
 
-/**
- * One app session over `vault`; `settings` carries what the last session kept (a launch). `openFirst` notes open before
- * the census (a restored tab), then `ready` runs (the editor on them). Every notice is kept: the store's and the host's.
- */
 async function session(vault: Vault, settings: Record<string, unknown> = { pageOwners: {}, cameras: {} }, openFirst: string[] = [], ready?: () => void) {
 	const { fake, texts, files, listed } = vault;
 	const store = new PageStore({ vault: { adapter: fake } });
@@ -159,7 +152,6 @@ async function session(vault: Vault, settings: Record<string, unknown> = { pageO
 
 type Rig = Awaited<ReturnType<typeof session>>;
 
-/** The vault as a quit leaves it. */
 function quitVault(r: Rig): Vault {
 	const fake = new FakeAdapter();
 	for (const [path, bytes] of r.fake.files) fake.files.set(path, bytes);
@@ -173,7 +165,6 @@ async function settle(r: Rig): Promise<void> {
 	await r.store.flush();
 }
 
-/** A sync rewrites the note's id line, and the index hears it. */
 function setId(r: Rig, path: string, id: string): void {
 	r.texts.set(path, note(id));
 	r.plugin.checkPageIdentity(path);
@@ -184,7 +175,6 @@ function pageIn(r: Rig, path: string, id: string): PageData | null {
 	return t === undefined ? null : parsePage(t, id).data;
 }
 
-/** Each kept copy beside Y's live file, by file name. */
 function copiesBeside(r: Rig): PageData[] {
 	const prefix = `.handwriting/${Y}.conflict-`;
 	return [...r.fake.files.keys()].filter((k) => k.startsWith(prefix)).sort().map((k) => pageIn(r, k, Y)!);
@@ -193,7 +183,6 @@ function copiesBeside(r: Rig): PageData[] {
 const ids = (page: PageData | null): string[] | null => page?.strokes.map((s) => s.id) ?? null;
 const shown = (): string[] => inlineInk.strokes(N).map((s) => s.id);
 
-/** A page's frame and choices, as the note or a file holds them. */
 function frameOf(page: PageData | null): Record<string, unknown> | null {
 	if (page === null) return null;
 	return { fontRefPx: page.fontRefPx ?? null, columnRefPx: page.columnRefPx ?? null, noteCanvas: page.noteCanvas ?? null, notePaper: page.notePaper ?? null };
@@ -204,17 +193,14 @@ function noteFrame(): Record<string, unknown> {
 	return { fontRefPx: inlineInk.fontRefPx(N), columnRefPx: inlineInk.columnRefPx(N), noteCanvas: c.canvas ?? null, notePaper: c.paper ?? null };
 }
 
-/** The old id's two files, as they are now. */
 function oldBytes(r: Rig): Map<string, string | undefined> {
 	return new Map([X, slidesSidecarId(X)].map((id) => [file(id), r.fake.files.get(file(id))]));
 }
 
-/** Each old file under its name, byte-same. */
 function oldKept(r: Rig, was: Map<string, string | undefined>, when: string): void {
 	for (const [path, text] of was) expect.soft(r.fake.files.get(path), `${when}: ${path} is not under its name with its bytes`).toBe(text);
 }
 
-/** Every stroke the note, the new id's file and each copy beside it hold has the points it was stored or drawn with. */
 function pointsKept(r: Rig, stored: readonly InkStroke[], when: string): void {
 	const want = new Map(stored.map((s) => [s.id, JSON.stringify(s.points)]));
 	const check = (strokes: readonly InkStroke[], where: string): void => {
@@ -225,7 +211,6 @@ function pointsKept(r: Rig, stored: readonly InkStroke[], when: string): void {
 	for (const c of copiesBeside(r)) check(c.strokes, "a copy beside");
 }
 
-/** Each join into N (applyAdd). */
 function watchJoin(): string[][] {
 	const joined: string[][] = [];
 	const add = inlineInk.applyAdd.bind(inlineInk);
@@ -236,7 +221,6 @@ function watchJoin(): string[][] {
 	return joined;
 }
 
-/** The note's id changes and it opens under the new id before the copy runs, where the editor latches `latch` px. */
 async function openUnderNewId(r: Rig, latch: number): Promise<void> {
 	setId(r, N, Y);
 	await vi.advanceTimersByTimeAsync(2000);
@@ -246,16 +230,11 @@ async function openUnderNewId(r: Rig, latch: number): Promise<void> {
 	expect(inlineInk.setFontRefPx(N, latch), "premise: the editor latched its own font size").toBe(true);
 }
 
-/** A stroke drawn on the open note: the strokes as the note holds them. */
 function draw(id: string, x: number): InkStroke[] {
 	inlineInk.commit(N, stroke(id, x));
 	return inlineInk.strokes(N).filter((s) => s.id === id);
 }
 
-/**
- * The launch finishes a kept copy whose ink pair was never copied (the first session's round found it held), with the
- * note open under the new id and no file there. `ready` runs on the open note before the finish.
- */
 async function launchWithNoteOpen(frame: Frame, ready: () => void): Promise<{ l: Rig; was: Map<string, string | undefined>; old: PageData }> {
 	const r = await session(vaultWith(frame));
 	await inlineInk.ensureLoaded(N);
@@ -295,7 +274,6 @@ async function launchWithNoteOpen(frame: Frame, ready: () => void): Promise<{ l:
 
 const closers: (() => void)[] = [];
 
-/** An editor pane on N in the frame `px`, its pen down when `locked`: the overlay's own frame code runs, nothing paints. */
 type Pane = { refFontPx: number; heldFontRef: string | null; frame: { locked: boolean }; releaseHeldFontRef(): number };
 
 function paneOn(px: number, locked = false): Pane {
@@ -317,7 +295,6 @@ function paneOn(px: number, locked = false): Pane {
 	return pane as unknown as Pane;
 }
 
-/** The pages that hold every one of `strokeIds`: the new id's file and each copy beside it. */
 function holding(r: Rig, strokeIds: readonly string[]): PageData[] {
 	return [pageIn(r, file(Y), Y), ...copiesBeside(r)].filter((p): p is PageData => p !== null && strokeIds.every((id) => p.strokes.some((s) => s.id === id)));
 }
@@ -410,7 +387,6 @@ describe("the note open under the new id holds nothing of its own when the copy 
 		const was = oldBytes(r);
 		const old = parsePage(was.get(file(X))!, X).data;
 		const pane = paneOn(16);
-		// The pane's selection: a read of the note's file again clears it.
 		const selected = { ids: [] as string[], clear(): boolean { const had = this.ids.length > 0; this.ids = []; return had; } };
 		Object.assign(pane, { selection: selected });
 		await openUnderNewId(r, 16);
@@ -538,7 +514,6 @@ describe("the note open under the new id holds nothing of its own when the copy 
 		});
 	}
 
-	// The choice is made while the copy reads the old page, so its save is still queued when the copy is made.
 	for (const paper of ["grid", "lines"] as const) {
 		it(`the note made a ${paper} paper choice and drew nothing, its save still queued as the copy is made: the old page takes the new id's file whole, the note shows it, its paper choice stays, and nothing goes beside`, async () => {
 			const r = await session(vaultWith(FULL));
@@ -919,7 +894,6 @@ describe("a later round, and a page with more than strokes: the same rule", () =
 			const first = { joined: joined.length, shown: shown(), y: frameOf(pageIn(r, file(Y), Y)), yIds: ids(pageIn(r, file(Y), Y)) };
 			expect(first.shown, "premise: the first round brought the old page's strokes").toEqual(INK);
 			if (changed) expect(inlineInk.applyRemove(N, ["n2"]), "premise: the note erased a brought stroke").toHaveLength(1);
-			// The old page gains a stroke, and (unchanged note) a new paper choice.
 			const late = inlinePage(X, [...INK, "n5"], changed ? FULL : { ...FULL, notePaper: "lines" });
 			r.fake.files.set(file(X), late);
 			const now = parsePage(late, X).data;

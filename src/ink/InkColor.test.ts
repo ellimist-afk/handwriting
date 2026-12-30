@@ -47,8 +47,8 @@ describe("nextInkColor — cycling", () => {
 			seen.push(n.name);
 			hex = n.hex;
 		}
-		expect(seen[seen.length - 1]).toBe(PEN_COLORS[0]!.name); // wrapped home
-		expect(new Set(seen).size).toBe(PEN_COLORS.length); // visited every entry
+		expect(seen[seen.length - 1]).toBe(PEN_COLORS[0]!.name);
+		expect(new Set(seen).size).toBe(PEN_COLORS.length);
 	});
 
 	it("an off-palette current value restarts the cycle", () => {
@@ -75,23 +75,20 @@ describe("per-tool selection state", () => {
 		a.start(0);
 		a.add(0, 0, 0.5, 0, 0, 0);
 		a.add(50, 0, 0.5, 8, 0, 0);
-		// User switches color mid-session…
 		setInkColorHex("pen", "#8e4ec6");
 		const strokeA = a.finish()!;
-		// …the in-flight/finished stroke keeps the color it was born with.
 		expect(strokeA.color).toBe("#46a758");
 		const b = new StrokeBuilder("pen", getInkColorHex("pen"), 2.2);
 		b.start(10);
 		b.add(0, 10, 0.5, 10, 0, 0);
 		b.add(50, 10, 0.5, 18, 0, 0);
 		expect(b.finish()!.color).toBe("#8e4ec6");
-		expect(strokeA.color).toBe("#46a758"); // still untouched
+		expect(strokeA.color).toBe("#46a758");
 	});
 
 	it("colorsFor routes to the right palette", () => {
 		expect(defaultColorsFor("pen")).toBe(PEN_COLORS);
 		expect(defaultColorsFor("highlighter")).toBe(HIGHLIGHTER_COLORS);
-		// The live palette starts as the defaults, slot for slot.
 		expect(colorsFor("pen").map((c) => [c.name, c.hex])).toEqual(PEN_COLORS.map((c) => [c.name, c.hex]));
 		expect(colorsFor("highlighter").map((c) => [c.name, c.hex])).toEqual(HIGHLIGHTER_COLORS.map((c) => [c.name, c.hex]));
 	});

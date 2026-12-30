@@ -5,14 +5,6 @@ import { InkPoint, InkStroke, computeBBox } from "./Stroke";
 
 declare const process: { env: Record<string, string | undefined> };
 
-/**
- * One-stroke arrows a hand might draw, at three sizes and four angles, held the way the pen holds (the overlay confirms
- * the dwell, so every point is the figure). The rows a hand draws often snap at the two larger sizes, with either hand and
- * at every angle; the shapes and letters that must stay as drawn stay so at every size. For each stroke that stays as
- * drawn the table names the check that turned it down. ARROW_MEASURE_OUT=<file> writes the table there.
- */
-
-/** A seeded hand: the same wobble every run. */
 function hand(seed: number): (amp: number) => number {
 	let s = seed | 0;
 	return (amp) => {
@@ -28,7 +20,6 @@ interface Q {
 	y: number;
 }
 
-/** The pen along a path of corners, a sample every 5 world units, each off by up to `amp`; it ends on the last corner. */
 function drawn(path: readonly Q[], amp: number, seed: number): InkPoint[] {
 	const jit = hand(seed);
 	const out: InkPoint[] = [];
@@ -51,14 +42,12 @@ function strokeOf(points: InkPoint[]): InkStroke {
 	return { id: "raw", tool: "pen", color: "#4b7bec", width: 2.2, points, bbox: computeBBox(points, 4.4), createdAt: 1 } as InkStroke;
 }
 
-/** What the pen's held stroke becomes: a kind, or "none" and the first check that turned it down. */
 function outcome(points: InkPoint[]): { kind: string; why: string } {
 	const s = snapStroke(strokeOf(points), true);
 	if (s) return { kind: snapKindOf(s) ?? "?", why: "" };
 	return { kind: "none", why: lastSnapMiss() ?? "(no reason)" };
 }
 
-/** Points in a frame of size `len` from (300, 300), turned by `deg` degrees. */
 function frame(len: number, deg: number) {
 	const r = (deg * Math.PI) / 180;
 	const c = Math.cos(r);
@@ -66,7 +55,6 @@ function frame(len: number, deg: number) {
 	return (x: number, y: number): Q => ({ x: 300 + (x * c - y * s) * len, y: 300 + (x * s + y * c) * len });
 }
 
-/** A barb end `barb` of the shaft back from the tip (1, 0), `deg` degrees off the shaft, on side `side`. */
 function barbEnd(at: (x: number, y: number) => Q, barb: number, deg: number, side: 1 | -1): Q {
 	const r = (deg * Math.PI) / 180;
 	return at(1 - barb * Math.cos(r), side * barb * Math.sin(r));
@@ -74,7 +62,6 @@ function barbEnd(at: (x: number, y: number) => Q, barb: number, deg: number, sid
 
 type Row = { name: string; path: (at: (x: number, y: number) => Q) => Q[] };
 
-/** Arrows drawn in one stroke, shaft from (0, 0) to the tip (1, 0) unless the row says otherwise. */
 const ARROWS: Row[] = [
 	{ name: "control: head 0.25 at 30 deg", path: (at) => [at(0, 0), at(1, 0), barbEnd(at, 0.25, 30, 1), at(1, 0), barbEnd(at, 0.25, 30, -1)] },
 	{ name: "wide head: 0.25 at 65 deg", path: (at) => [at(0, 0), at(1, 0), barbEnd(at, 0.25, 65, 1), at(1, 0), barbEnd(at, 0.25, 65, -1)] },
@@ -101,7 +88,6 @@ const ARROWS: Row[] = [
 	},
 ];
 
-/** The rows that snap to an arrow at the two larger sizes, with either hand and at every angle. */
 const MUST_SNAP = [
 	"control: head 0.25 at 30 deg",
 	"wide head: 0.25 at 65 deg",
@@ -112,10 +98,6 @@ const MUST_SNAP = [
 	"head drawn first",
 ];
 const SNAP_SIZES = [150, 400];
-/**
- * Must-snap cells that a check other than the loosened ones turns down (row, hand, size, angle, the check). They stay as
- * drawn, so a change that moves them shows here.
- */
 const NEEDS_OTHER_CHECK: Array<[string, string, number, number, string]> = [
 	["small head: 0.1 at 30 deg", "loose", 150, 45, "an end has 0 barb(s) one side, 1 the other"],
 	["small head: 0.1 at 30 deg", "loose", 150, 90, "barb at 139 deg, over 70"],
@@ -124,16 +106,13 @@ const NEEDS_OTHER_CHECK: Array<[string, string, number, number, string]> = [
 	["sloppy tip return: back to 0.08 short, 0.04 aside", "loose", 150, 200, "an end has 1 barb(s) one side, 2 the other"],
 	["one short barb: 0.25 and 0.1", "loose", 150, 90, "an end has 0 barb(s) one side, 1 the other"],
 ];
-/** Keep cells that already snapped to another shape before arrows loosened (row, hand, size, angle, kind). */
 const SNAPPED_BEFORE: Array<[string, string, number, number, string]> = [["M", "loose", 60, 200, "rectangle"]];
 
-/** An underline whose end flicks back up and to the left, `f` of its length. */
 function flick(f: number): Row["path"] {
 	const d = f / Math.SQRT2;
 	return (at) => [at(0, 0), at(1, 0), at(1 - d, -d)];
 }
 
-/** Shapes and letters in one stroke that must stay as drawn. Frame height 1, y down. */
 const KEEP: Row[] = [
 	{ name: "check mark", path: (at) => [at(0, 0.6), at(0.3, 1), at(1, 0)] },
 	{ name: "V", path: (at) => [at(0, 0), at(0.5, 1), at(1, 0)] },

@@ -1,18 +1,3 @@
-/**
- * The settings methods live in settings/PluginSettings.ts and are installed on
- * HandwritingPlugin.prototype when main.ts loads. Two things a type check
- * cannot see are held here.
- *
- * LOAD ORDER. main.ts imports the install function; PluginSettings.ts imports
- * only types from main, so there is no cycle. This file imports the settings
- * file first anyway, so a value import added back from main fails here, at
- * load, and not on a device.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the module augmentation declares it, and would only
- * fail when that settings path ran.
- */
 import { describe, expect, it } from "vitest";
 
 import { installPluginSettings } from "./PluginSettings";

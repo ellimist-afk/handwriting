@@ -1,16 +1,3 @@
-/**
- * C2 red-first cells for audit item 175: "Diagnostics:
- * show presentation capture" samples the wrong screen area at a zoom other
- * than 100% and takes its background from one corner only (audit 175,
- * PresentProbe.ts capturePresented).
- *
- * The third root cause, "always captures the main window's webContents"
- * (popouts), has its own cell at the end: the pane's window is passed in.
- *
- * Rig: window.require is faked the way Obsidian's renderer provides it
- * (electron.remote.getCurrentWebContents().capturePage, and electron.webFrame
- * for the page zoom); the captured image is a hand-built BGRA bitmap.
- */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { capturePresented } from "../inline/PresentProbe";
 
@@ -18,13 +5,12 @@ type Rect = { x: number; y: number; width: number; height: number };
 const g = globalThis as unknown as { window?: Record<string, unknown> };
 let before: Record<string, unknown> | undefined;
 
-/** A width x height BGRA bitmap of one background colour, with `paint` overrides. */
 function bitmap(width: number, height: number, bg: [number, number, number], paint: Array<[number, number, [number, number, number]]> = []) {
 	const buf = new Uint8Array(width * height * 4);
 	for (let i = 0; i < width * height; i++) {
-		buf[i * 4] = bg[2]; // B
+		buf[i * 4] = bg[2];
 		buf[i * 4 + 1] = bg[1];
-		buf[i * 4 + 2] = bg[0]; // R
+		buf[i * 4 + 2] = bg[0];
 		buf[i * 4 + 3] = 255;
 	}
 	for (const [x, y, rgb] of paint) {
@@ -81,7 +67,6 @@ describe("C2-175: presentation capture geometry", () => {
 	it("at 150% zoom the rect is in window DIPs (css box x 1.5)", async () => {
 		const rects = rig(1.5, flat);
 		await capturePresented(box);
-		// capturePage works in DIPs: css px x page zoom factor.
 		expect(rects).toEqual([{ x: 150, y: 300, width: 450, height: 120 }]);
 	});
 
@@ -94,13 +79,11 @@ describe("C2-175: presentation capture geometry", () => {
 	});
 
 	it("ink touching one corner does not become the background", async () => {
-		// 6x6 of background (10,10,10); ink at the top-left corner and two pixels inside.
 		const ink: [number, number, number] = [200, 20, 20];
 		const image = { w: 6, h: 6, buf: bitmap(6, 6, [10, 10, 10], [[0, 0, ink], [2, 2, ink], [3, 3, ink]]) };
 		rig(1, image);
 		const r = await capturePresented(box);
 		expect(r.ok).toBe(true);
-		// Three of four corners are background, so that is the background: exactly the three ink pixels differ.
 		expect(r.presentedPx, "counted against the ink corner: nearly every background pixel reads as presented").toBe(3);
 	});
 	it("a note in a popout is captured from the popout's own window, not the main one", async () => {

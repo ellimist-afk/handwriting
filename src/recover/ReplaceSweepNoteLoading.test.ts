@@ -1,4 +1,3 @@
-// Replace onto a note with an id whose ink is still loading: refused with the did-not-finish line, nothing written.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inlineInk } from "../inline/InkOverlay";
 import type { InlineInkHost } from "../inline/InlineInkStore";
@@ -48,7 +47,6 @@ describe("Replace onto a note whose ink is still loading", () => {
 		inlineInk.attachHost({
 			readPageId: (p) => (p === NOTE ? "X" : null),
 			claimId: async () => ({ pageId: "X" }),
-			// The file is read, then the load waits before it hands the page to the note.
 			loadSidecar: async (id) => {
 				const page = await store.load(id);
 				await held.promise;

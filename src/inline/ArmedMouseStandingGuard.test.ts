@@ -1,41 +1,3 @@
-/**
- * THE STANDING GUARD IS RE-ARMED BY A PEN, NOT BY A POINTER THAT IS MERELY
- * ACCEPTED.
- *
- * THE SYMPTOM. Mouse ink armed, no pen anywhere near the machine. A finger
- * pans the note and lifts, and the standing guard opens its native touch
- * window: touch-action restored on the scroller, the one-shot re-arm timer
- * running, so the next finger gesture is fully native, inertia included.
- * Then the mouse moves - the ordinary desk state - and the window slams
- * shut: touch-action: none is back, the re-arm timer is cancelled, and the
- * next finger is carried by the assist pan instead. With the mouse moving
- * DURING the pan, the lift finds the guard already reset and the window
- * never opens at all.
- *
- * THE MECHANISM. `InlinePenRouter`'s hover branch (pointermove and
- * pointerrawupdate alike) is entered by every pointer it accepts, and with
- * mouse ink armed a MOUSE is accepted through `mouseActsAsPen`. That branch
- * fed `manip.penSignal()` to the standing guard for every accepted pointer.
- * The guard's touch-action: none exists so a cold PEN contact meets a
- * committed opt-out and inks instead of panning; a mouse is not subject to
- * touch-action at all, so its hover buys the mouse nothing and costs the
- * finger its window. The signal now sits under the same
- * `pointerType === "pen"` test the `penHoverAt` stamp and the palm-gate warm
- * beside it already use.
- *
- * THE RIG. The real router on the shared element fake
- * (`test/routerHarness.ts`). The guard's style half writes the scroller's
- * inline touch-action and the subtree class, and those are the assertions:
- * "" with no class means the window is open, "none" with the class means
- * armed. A finger pan here is a touch down, one move past the assist slop
- * (so the assist engages and the lift reports "panned"), and a lift.
- *
- * The negative controls are the important half: a real PEN hovering after
- * the window opens must still re-arm the guard instantly, and a palm landing
- * beside that pen must still be swallowed. An armed mouse STROKE is left
- * exactly as it was: a claimed stroke owns the surface whatever pointer
- * holds it, and the last block pins that.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { GUARD_SUBTREE_CLASS } from "./GuardStyle";
@@ -43,7 +5,6 @@ import { setMouseInk } from "./MouseInk";
 import { InlinePenRouter } from "./InlinePenRouter";
 import { harness, installFakeWindow } from "../../test/routerHarness";
 
-/** One pointer event with its own id; the router's touch bookkeeping is keyed by id. */
 function ptr(
 	type: string,
 	pointerType: string,
@@ -73,7 +34,6 @@ function ptr(
 }
 
 const finger = (id: number): PointerEvent => ptr("pointerdown", "touch", id, 120, 300, 1);
-/** 40 px of travel: past the assist slop, so the gesture counts as a pan. */
 const fingerMove = (id: number): PointerEvent => ptr("pointermove", "touch", id, 120, 340, 1);
 const fingerUp = (id: number): PointerEvent => ptr("pointerup", "touch", id, 120, 340, 0);
 
@@ -81,7 +41,6 @@ let undoWindow: () => void;
 let h: ReturnType<typeof harness>;
 let router: InlinePenRouter;
 
-/** What the guard's style half has written to the scroller right now. */
 function guard(): { touchAction: string; classed: boolean } {
 	return {
 		touchAction: h.el.style.touchAction,
@@ -89,7 +48,6 @@ function guard(): { touchAction: string; classed: boolean } {
 	};
 }
 
-/** A finger pans and lifts; the touch window must be open afterwards. */
 function panAndLift(id: number): void {
 	h.fire(finger(id));
 	h.fire(fingerMove(id));
@@ -156,9 +114,6 @@ describe("mouse ink armed, no pen has ever been seen: a moving mouse does not re
 	});
 
 	it("and it behaves exactly as it does with mouse ink off", () => {
-		// The control: the same events with the switch off. A mouse with ink
-		// off never enters the hover branch at all, so this is what "no pen
-		// in the room" is supposed to look like.
 		setMouseInk(false);
 		panAndLift(2);
 		h.fire(ptr("pointermove", "mouse", 1, 500, 500));
@@ -189,9 +144,6 @@ describe("negative control: a real pen still re-arms the guard, and the palm is 
 
 	it("the raw stream's half: a pen pointerrawupdate re-arms the guard", () => {
 		panAndLift(2);
-		// The raw listener is bound only during a stroke now, so no hover raw
-		// reaches the router in use; the raw hover path still exists for a raw
-		// that lands between a claim and the take, and this binds it by hand.
 		h.router.bindRawListener();
 		h.fire(ptr("pointerrawupdate", "pen", 7, 300, 300, 0));
 

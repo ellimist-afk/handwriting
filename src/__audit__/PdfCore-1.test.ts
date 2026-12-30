@@ -1,24 +1,3 @@
-/**
- * AUDIT PROBE PdfCore-1 (read-only audit of 1.4.21, tag 1a05f62c), lens EXECUTION.
- *
- * Claim: reopening a PDF runs resolvePdfId, whose instance scan calls
- * PageStore.load on every family sidecar (main.ts:1410-1412). That load
- * re-stamps knownMtime/knownHash from the file now on disk
- * (PageStore.ts:1005-1007), while PdfInkStore.ensureLoaded is a no-op for
- * the record kept from the first open (PdfInkStore.ts:249; nothing in main
- * calls forget). The poll then answers "unchanged" and the next stroke's
- * write sees no external change, so another device's ink is overwritten
- * with no conflict copy.
- *
- * Production code executed: resolvePdfId, pdfHeadSource, the pane sweep and
- * the pdfStore.attachHost wiring, each sliced verbatim out of main.ts; the
- * real live-reload poll (LiveReloadTestHarness slices main.ts the same way);
- * the stroke sink's applyOp + replaceAll; real PageStore, PdfInkStore,
- * PdfIdentity, PdfHead. Stand-ins: an in-memory adapter with list(), and
- * the leaf/root/controller objects.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformSync } from "esbuild";
 import mainSource from "../main.ts?raw";
@@ -48,7 +27,6 @@ function sliceMethod(startMarker: string): string {
 	return claims.slice(start, end + 3);
 }
 
-// --- production code, sliced verbatim ---------------------------------------
 const resolveText = sliceMethod("\tasync function resolvePdfId(this: HandwritingPlugin,").replace(
 	"\tasync function resolvePdfId(this: HandwritingPlugin,",
 	"async function resolvePdfId(this: HandwritingPlugin,"
@@ -65,7 +43,6 @@ const sliced = new Function(
 		"\nreturn { resolvePdfId, pdfHeadSource };"
 );
 
-// attachHost wiring (loadSettings, settings/PluginSettings.ts).
 const hostStartMarker = "\t\tthis.pdfStore.attachHost({";
 expect(settingsSource.split(hostStartMarker)).toHaveLength(2);
 const hostStart = settingsSource.indexOf(hostStartMarker);
@@ -78,7 +55,6 @@ const installPdfHost = new Function(
 	transformSync(hostText, { loader: "ts", target: "es2022" }).code
 );
 
-// The pane sweep (main.ts:1364-1370).
 const sweepStart = "\t\tfor (const [root, controller] of [...this.pdfInk]) {\n\t\t\tif (seen.has(root) && root.isConnected) continue;\n";
 expect(claims.split(sweepStart)).toHaveLength(2);
 const ss = claims.indexOf(sweepStart);
@@ -88,11 +64,9 @@ expect(sweepCode).toContain("controller.unmount();");
 expect(sweepCode).toContain("this.pdfIds.delete(root);");
 const runSweep = new Function("seen", transformSync(sweepCode, { loader: "ts", target: "es2022" }).code);
 
-// The committed-stroke sink shape (main.ts:1272-1280).
 expect(claims).toContain("const next = applyOp(this.pdfStore.strokes(id), op);");
 expect(claims).toContain("this.pdfStore.replaceAll(id, next);");
 
-// --- fixtures -----------------------------------------------------------------
 class ListingAdapter extends FakeAdapter {
 	async list(path: string): Promise<{ files: string[]; folders: string[] }> {
 		const prefix = path.endsWith("/") ? path : `${path}/`;
@@ -153,9 +127,6 @@ async function rig() {
 		pdfInk: new Map(),
 		pdfIds: new Map(),
 		pdfFiles: new Map(),
-		// The sweep hands a closed pane's id to releasePdfId, which forgets the record once its write lands. This
-		// probe is the case where the record stays - another pane still shows the PDF, or it is reopened before the
-		// write settles - so the release keeps it; the forget path has its own cell (PdfReopenReload.test.ts).
 		releasePdfId: () => {},
 		pollStats: { ticks: 0, hidden: 0, spaced: 0, checks: 0 },
 		registerInterval: (h: number) => h,
@@ -190,12 +161,10 @@ async function rig() {
 		await fns.resolvePdfId.call(host, leaf, root, ctl);
 		return { root, ctl };
 	};
-	/** The pane closes; the next workspace sync's sweep runs (production code). */
 	const close = (root: Root): void => {
 		root.isConnected = false;
 		runSweep.call(host, new Set());
 	};
-	/** A committed stroke through the sink main.ts builds. */
 	const draw = (s: InkStroke): void => {
 		const next = applyOp(pdfStore.strokes(ID), { type: "add", strokes: [s], path: ID } as never);
 		pdfStore.replaceAll(ID, next);
@@ -267,7 +236,6 @@ describe("PdfCore-1: reopening a PDF after another device wrote its sidecar", ()
 		await r.settleWrites();
 		r.close(first.root);
 		r.adapter.externalWrite(r.LIVE, serializePage(pdfPage(r.ID, ["base", "desk1", "ipad1"])));
-		// No reopen: write straight from the kept (stale) record.
 		r.draw(stroke("desk2", 300));
 		await r.settleWrites();
 		expect(r.liveIds()).toContain("desk2");
@@ -284,19 +252,16 @@ describe("PdfCore-1: reopening a PDF after another device wrote its sidecar", ()
 		expect(r.liveIds()).toEqual(["base", "desk1"]);
 
 		r.close(first.root);
-		// PRECONDITION: the production sweep dropped the pane, the record stays.
 		expect(r.host.pdfInk.size).toBe(0);
 		expect(r.host.pdfIds.size).toBe(0);
 		expect(r.pdfStore.canPersist(r.ID)).toBe(true);
 
-		// iPad revision lands while A.pdf is closed.
 		r.adapter.externalWrite(r.LIVE, serializePage(pdfPage(r.ID, ["base", "desk1", "ipad1"])));
 		const ipadMtime = r.adapter.mtimes.get(r.LIVE)!;
 		const knownBeforeReopen = r.known();
 		expect(knownBeforeReopen).not.toBe(ipadMtime);
 
 		const second = await r.open();
-		// PRECONDITION: reopen resolved the same id; the pane is poll-eligible.
 		expect(r.host.pdfIds.get(second.root)).toBe(r.ID);
 		expect(r.host.pdfInk.get(second.root)).toBe(second.ctl);
 		const knownAfterReopen = r.known();
@@ -309,7 +274,6 @@ describe("PdfCore-1: reopening a PDF after another device wrote its sidecar", ()
 
 		r.draw(stroke("desk2", 300));
 		await r.settleWrites();
-		// PRECONDITION: the stroke reached disk.
 		expect(r.liveIds()).toContain("desk2");
 		const holders = r.holders("ipad1");
 		console.log("[PdfCore-1]", JSON.stringify({
@@ -317,9 +281,7 @@ describe("PdfCore-1: reopening a PDF after another device wrote its sidecar", ()
 			live: r.liveIds(), holders, files: [...r.adapter.files.keys()], log: r.adapter.log,
 		}));
 
-		// CORRECT: the iPad ink reaches the screen after reopen + poll...
 		expect.soft(shownAfterPoll, "ipad1 shown after reopen + poll").toContain("ipad1");
-		// ...and it survives the next desktop stroke, live or as a conflict copy.
 		expect(holders, "ipad1 must survive on disk (live file or conflict copy)").not.toEqual([]);
 	});
 });

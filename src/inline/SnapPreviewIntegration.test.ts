@@ -11,7 +11,6 @@ import { STROKE_GEN, type InkStroke } from "../ink/Stroke";
 const path = "snap-preview-note.md";
 const realShow = SnapPreviewCanvas.prototype.show;
 let shown: InkStroke | null;
-/** A busy main thread: while on, no timer or frame callback runs; they wait in `held`, in order, for the thread to free. */
 const busy = { on: false, held: [] as (() => void)[] };
 const later = (fn: () => void, ms: number) => setTimeout(() => { if (busy.on) busy.held.push(fn); else fn(); }, ms);
 beforeEach(() => {
@@ -21,7 +20,7 @@ beforeEach(() => {
  vi.spyOn(SnapPreviewCanvas.prototype, "clear").mockImplementation(() => {});
 });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); setShapeSnap(true); });
-function rig(frames = false) {
+function emptyRig(frames: boolean) {
  const v = Object.create(InkOverlayPlugin.prototype) as any;
  const ops: InkOp[] = [];
  const ctx = { beginPath(){}, moveTo(){}, lineTo(){}, closePath(){}, arc(){}, fill(){}, stroke(){}, save(){}, restore(){} };
@@ -44,6 +43,10 @@ function rig(frames = false) {
   syncCamera(){},recordPenDownState(){},ensurePenTools(){},startFrameTicker(){},probeSample(){},
   backingNow:()=>1,dispatchInk:(op:InkOp)=>ops.push(op)
  });
+ return {v, ops};
+}
+function rig(frames = false) {
+ const {v, ops} = emptyRig(frames);
  v.penDown({x:20,y:30,pressure:0.5,timestamp:0},{pointerType:"pen",pointerId:7,buttons:1,button:0});
  const builder = v.builder as StrokeBuilder;
  const raw = (x:number,y:number,pressure=0.5,t=performance.now()) => v.penRaw([{x,y,pressure,timestamp:t}],{timeStamp:t});
@@ -163,9 +166,6 @@ it.each([40, 0])("the preview box lands on the committed shape's box at layer of
  expect(Math.abs(visRight - (Math.ceil(box.x + box.width + 2) + translate))).toBeLessThan(0.1);
 });
 
-// A main-thread stall mid-stroke. The pen draws on, samples every 4 ms and 10 px apart, and none is read for 400 ms. When the
-// thread frees, the dwell timer that came due during the stall runs first, and the samples queued behind it after. The pen
-// never stopped, so no shape may hold the stroke: the queued samples are ink and the lift commits the freehand.
 function stall(r: ReturnType<typeof rig>, step: number) {
  vi.advanceTimersByTime(120);
  let x = 140;
@@ -202,4 +202,190 @@ it.each([false, true])("a pen held still through a stall still gets its shape, a
  r.up();
  expect(r.ops.map(op => op.type)).toEqual(["add", "replace"]);
  expect(inlineInk.strokes(path).at(-1)!.points).toEqual(candidate.points);
+});
+
+it.each(["pointerup", "pointercancel"])("keeps the last visible snap after an adjustment crosses the page on %s", type => {
+ const r = rig();
+ r.v.pageContact = { left: 0, top: 0, right: 240, bottom: 180, last: { x: 140, y: 31 }, ended: false };
+ vi.advanceTimersByTime(350);
+ const first = structuredClone(shown!);
+ r.raw(124, 31, .5, 400);
+ r.raw(130, 36, .5, 410);
+ const valid = structuredClone(shown!);
+ expect(valid.points).not.toEqual(first.points);
+ r.raw(227, 31, .5, 420);
+ expect(shown).toEqual(valid);
+ r.up(type);
+ expect(inlineInk.strokes(path).at(-1)!.points).toEqual(valid.points);
+});
+
+it.each(["pointerup", "pointercancel", "blur"])("a rejected contact resumes the interrupted settle once on %s", type => {
+ const v = Object.create(InkOverlayPlugin.prototype);
+ const resume = vi.fn(), retry = vi.fn(), end = vi.fn();
+ Object.assign(v, { outsidePage: true, resumeStrandedPan: resume, retryCanvasOffReset: retry, endPenGesture: end });
+ v.penUp(type === "blur" ? undefined : { type });
+ expect(v.outsidePage).toBe(false);
+ expect(end).not.toHaveBeenCalled();
+ expect(resume).toHaveBeenCalledTimes(1);
+ expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it("an early predicted exit drops only the predicted suffix", () => {
+ const { v, raw } = rig();
+ const sample = (x: number) => ({ x, y: 31, timestamp: x, pressure: .5 });
+ v.pageContact = { left: 0, top: 0, right: 142, bottom: 90, last: sample(140), ended: false };
+ v.predReal = [137, 138, 139, 140].map(sample);
+ v.router = { predictedSamples: () => [141, 143, 144].map(sample) };
+ v.activeWet.liveWidthPx = () => 2;
+ const tail = v.planPredictedTail({ timeStamp: 140 }, v.camera.snapshot);
+ expect(tail.points.map((s: { x: number }) => s.x)).toEqual([141]);
+ expect(v.pageContact.ended).toBe(false);
+ raw(142, 31, .5, 154);
+ v.builder.flushRaw();
+ expect(v.builder.lastPoint.x).toBe(142);
+});
+
+it.each([
+ ["outside", "pointerup"],
+ ["outside", "pointercancel"],
+ ["outside", "blur"],
+ ["inside", "pointerup"],
+ ["inside", "pointercancel"],
+ ["inside", "blur"],
+ ["outsideThenInside", "pointerup"],
+ ["noContact", "none"],
+ ["settledOutside", "pointerup"],
+ ["zoomOff", "pointerup"],
+])("Zoom ease after %s contact ends with %s", async (scenario, type) => {
+ const { setRegularNoteZoomEnabled } = await import("./InkOverlay");
+ const { getRegularNoteZoomOn } = await import("./NoteZoomControlsMode");
+ const previous = getRegularNoteZoomOn();
+ const zero = Date.now();
+ const elapsed = () => Date.now() - zero;
+ vi.spyOn(performance, "now").mockImplementation(elapsed);
+ const off = scenario === "zoomOff", animating = !off && scenario !== "settledOutside";
+ const k = off ? 1 : 2, cap = 8;
+ const requestMeasure = vi.fn(), measure = vi.fn(), commits: number[] = [];
+ const noPaint = () => {}, origin = () => ({left:0,top:0,width:800,height:600,right:800,bottom:600});
+ const pageBox = {left:48,top:0,right:1648,bottom:1200,width:1600,height:1200};
+ const pageRead = vi.fn(() => pageBox);
+ try {
+  setRegularNoteZoomEnabled(!off);
+  const {v, ops} = emptyRig(true);
+  Object.assign(v.view, {requestMeasure, measure, posAtCoords:()=>null,
+    contentDOM:{getBoundingClientRect:origin, children:[]},
+    scrollDOM:{getBoundingClientRect:origin,scrollLeft:0,scrollTop:0,clientWidth:800,clientHeight:600}});
+  Object.assign(v.view.dom, {clientWidth:800,clientHeight:600, getBoundingClientRect:origin});
+  Object.assign(v, {
+    canvasMode:false, fontZoom:1, dpr:1, committedBacking:1, cssScale:k, scale:k, viewportGeneration:0,
+    viewportLayout:off ? null : {width:800,height:600,baseTransform:"none",externalScale:1},
+    regularPage:off ? undefined : {path, width:800, height:600, el:{getBoundingClientRect:pageRead}},
+    container:{setCssStyles:noPaint}, selectionContactAt:()=>null, frame:{locked:false,
+     begin(){this.locked=true}, end(){this.locked=false}, cancel(){this.locked=false}},
+    wheelZoomRun:{isLive:false}, pinchScaleNow:k, pinchRasterScale:k, pinchRefScale:null,
+    pinchStartPan:{x:0,y:0}, pinchBand:{history:[],lastPan:{x:0,y:0}}, zoomFloor:0.1,
+    pinchAnchor:null,pinchPending:null,pinchGive:null,pinchRaf:0,pinchScrollAt:0,
+    pinchPreview:false,measureHold:null,pinchHiddenCanvases:new Map(),bounceOffset:{x:0,y:0},
+    getNoteViewportState:()=>({busy:false}),prepareViewportLayout:()=>true,
+    hideBlankPinchLayers:noPaint,columnLocalAt:()=>null,contentTopLocalAt:()=>null,
+    captureRasterColumn:noPaint,beginPreviewPaper:noPaint,applyViewportBox:noPaint,
+    syncRegularPage:noPaint,applyPreviewInkOffset:noPaint,putUpHeldRaster:noPaint,
+    measurePreviewPaperBox:noPaint,refreshPinchConstraint:noPaint,anchorPanTo:noPaint,
+    followHeldScroll:noPaint,refreshPenCursor:noPaint,settleBlank:()=>({x:0,y:0}),
+    markPageGuidesPreview:noPaint,followPinchEnded:noPaint,anchorNewInk:noPaint,
+    commitCameraScale:(next:number)=>{
+     if (v.frame.locked) throw Error("commit attempted during contact");
+     commits.push(next);
+     v.pinchScaleNow=next; v.cssScale=next; v.scale=next; return true;
+    }
+  });
+  const resume = vi.spyOn(v, "resumePinchGive"), end = vi.spyOn(v, "endPenGesture");
+  const watchdog = vi.spyOn(v, "rebasePinch"), pause = vi.spyOn(v, "pausePinchGive");
+  const finish = vi.spyOn(v, "finishPinchGive"), panAttempt = vi.spyOn(v, "resumeStrandedPan");
+  const observe = (stage:string) => {
+   const s = {stage, ms:elapsed(), k:v.pinchScaleNow, give:v.pinchGive!==null, paused:v.pinchGive?.paused??null,
+     frameQueued:!!v.pinchGive?.raf, preview:v.pinchPreview, held:!!v.measureHold, queued:v.measureHold?.requests.length??0,
+     delivered:requestMeasure.mock.calls.length, measures:measure.mock.calls.length,
+     outside:!!v.outsidePage, locked:v.frame.locked, builder:!!v.builder, pageReads:pageRead.mock.calls.length,
+     pause:pause.mock.calls.length, resume:resume.mock.calls.length, end:end.mock.calls.length,
+     panAttempt:panAttempt.mock.calls.length, watchdog:watchdog.mock.calls.length, finish:finish.mock.calls.length,
+     commits:[...commits], ops:ops.map(o=>o.type), strokes:inlineInk.strokes(path).length};
+   return s;
+  };
+  const down = (inside:boolean,id:number) => {
+   const clientX=inside?320:16, clientY=240;
+   v.beforePenDown();
+   v.penDown({x:clientX/v.cssScale,y:clientY/v.cssScale,pressure:0.5,timestamp:elapsed()},
+    {type:"pointerdown",clientX,clientY,pointerType:"pen",pointerId:id,buttons:1,button:0,pressure:0.5});
+  };
+  const lift = (kind:string,id:number) => v.penUp(kind==="blur"?undefined:
+    {type:kind,pointerType:"pen",pointerId:id,buttons:0,pressure:0});
+  expect(v.noteZoomOn()).toBe(!off);
+  expect(inlineInk.strokes(path)).toHaveLength(0);
+  if (animating) {
+   const center={x:280,y:240};
+   v.pinch("start",1,center);
+   v.pinch("move",4.2,center);
+   vi.advanceTimersByTime(16);
+   expect(v.pinchScaleNow).toBeCloseTo(8.4);
+   v.pinch("end",4.2,center);
+   expect(v.pinchGive?.to).toBe(cap);
+   vi.advanceTimersByTime(16);
+   expect(v.pinchScaleNow).toBeGreaterThan(cap);
+   expect(v.pinchScaleNow).toBeLessThan(8.4);
+  }
+  const lastFrame=elapsed();
+  const queued = {key:{}, read:()=>1};
+  v.view.requestMeasure(queued);
+  v.view.measure();
+  const before=observe("before");
+  expect(before).toMatchObject({give:animating,frameQueued:animating,preview:animating,held:animating,
+    delivered:animating?0:1,measures:animating?0:1,queued:animating?1:0});
+  const rejected = scenario.startsWith("outside") || scenario==="settledOutside";
+  if (scenario!=="noContact") {
+   down(scenario==="inside",7);
+   const on=observe("down");
+   expect(on).toMatchObject({outside:rejected,locked:!rejected,builder:!rejected,pause:animating?1:0,
+    paused:animating?true:null,frameQueued:false,pageReads:off?0:1});
+   vi.advanceTimersByTime(64);
+   expect(v.pinchScaleNow).toBe(before.k);
+   lift(type,7);
+  }
+  const up=observe("lift");
+  expect(up.outside).toBe(false);
+  if (scenario!=="noContact") expect(up.panAttempt).toBe(1);
+  if (rejected) expect(up).toMatchObject({end:0,ops:[],strokes:0});
+  if (scenario==="inside"||off) expect(up).toMatchObject({end:1,ops:["add"],strokes:1});
+  vi.advanceTimersByTime(640);
+  const after=observe("640msAfterLift");
+  if (!animating) {
+   expect(after).toMatchObject({give:false,held:false,preview:false,pause:0,resume:0,finish:0,commits:[],k});
+   return;
+  }
+  if (scenario==="outsideThenInside") {
+   expect(after).toMatchObject({give:false,held:false,k:cap,strokes:0});
+   down(true,8);
+   expect(observe("secondDown")).toMatchObject({outside:false,locked:true,builder:true});
+   vi.advanceTimersByTime(64);
+   lift("pointerup",8);
+   expect(observe("secondLift")).toMatchObject({resume:1,paused:null,frameQueued:false});
+   vi.advanceTimersByTime(640);
+   expect(observe("secondLiftPlus640")).toMatchObject({finish:1,watchdog:0,commits:[cap],held:false,strokes:1});
+  }
+  vi.advanceTimersByTime(lastFrame+9999-elapsed());
+  observe("beforeFallback");
+  vi.advanceTimersByTime(1);
+  const final=observe("fallbackDeadline");
+  expect(final).toMatchObject({held:false,preview:false,give:false,finish:1,k:cap,commits:[cap],delivered:1,measures:1});
+  expect(v.view.measure).toBe(measure);
+  expect(v.view.requestMeasure).toBe(requestMeasure);
+  expect(requestMeasure).toHaveBeenCalledWith(queued);
+  if (scenario!=="outsideThenInside") {
+   expect.soft(up).toMatchObject({resume:scenario==="noContact"?0:1,paused:false,frameQueued:true});
+   expect.soft(after).toMatchObject({held:false,preview:false,give:false,finish:1,k:cap,commits:[cap],delivered:1,measures:1});
+   expect.soft(final.watchdog).toBe(0);
+  }
+ } finally {
+  setRegularNoteZoomEnabled(previous);
+ }
 });

@@ -1,4 +1,3 @@
-/** The copy's own file found past a free name: a hand export deleted before it. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AutoSvgCopy, type AutoSvgCopyHost } from "./AutoSvgCopy";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
@@ -80,7 +79,6 @@ it("the hand export at the copy's name deleted: the next change writes over the 
 	copier.activeChanged(null);
 	await run();
 	expect(writes).toEqual([["create", TWO]]);
-	// The user deletes the hand export; the auto copy at -2 is the one their embed shows.
 	files.delete(COPY);
 	ink.push(stroke("c", [50, 60]));
 	copier.markOwed(ID);

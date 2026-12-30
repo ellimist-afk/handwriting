@@ -1,25 +1,3 @@
-/**
- * E4 probe for audit item 182 (finding id main-2-5): a popout's note decides
- * whether the main window's status bar is hidden.
- *
- * Claim: applyStatusBarVisibility reads workspace.getActiveFile(), which
- * follows the active leaf into a popout window, and stamps the answer on the
- * global document.body, which is always the main window's. Only the main
- * window has a status bar. So with "hide the status bar on inked notes" on,
- * an inked note focused in a popout hides the main window's bar over an
- * ordinary note, and an ordinary note focused in a popout shows the bar over
- * the main window's inked note.
- *
- * Production code driven: the real HandwritingPlugin.applyStatusBarVisibility
- * on a prototype instance (as src/StatusBarUntouched.test.ts does), with the
- * real inlineInk's inkPresence stood in per note. The workspace has two
- * leaves: one in the main window's root split, one in a popout built by
- * test/popoutWindow.ts; the popout leaf is the active one.
- *
- * Asserts the CORRECT behaviour: the main window's body follows the main
- * window's note. The control holds both leaves in the main window and proves
- * the stand-ins stamp and clear the body at all.
- */
 import { afterEach, describe, expect, it } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -38,7 +16,6 @@ afterEach(() => {
 	inlineInk.inkPresence = realPresence;
 });
 
-/** The main window's body, as the plugin's bare `document` sees it. */
 function mainBody(initial: readonly string[] = []) {
 	const seen = new Set(initial);
 	const classList = {
@@ -57,10 +34,6 @@ function mainBody(initial: readonly string[] = []) {
 	return { doc, stamped: () => seen.has(CLASS) };
 }
 
-/**
- * A workspace with a main-window leaf and a second leaf, the second active.
- * `second` says which window the second leaf lives in.
- */
 function pluginWith(main: typeof INKED, active: typeof INKED, second: "popout" | "main") {
 	const popout = makePopoutWindow();
 	const body = mainBody();
@@ -81,7 +54,6 @@ function pluginWith(main: typeof INKED, active: typeof INKED, second: "popout" |
 			rootSplit,
 			activeLeaf,
 			getActiveFile: () => activeLeaf.view.file,
-			// Obsidian: the most recently active leaf under `root`, or overall with none.
 			getMostRecentLeaf: (root?: object) =>
 				root === undefined || activeLeaf.parent === root ? activeLeaf : root === rootSplit ? mainLeaf : null,
 		},

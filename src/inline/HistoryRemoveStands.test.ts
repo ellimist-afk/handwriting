@@ -1,11 +1,3 @@
-/**
- * A remove from history (Scribble to erase, lasso Delete, Delete all, Cut, and a draw's undo) leaves a stroke in place where
- * the change to it came in from the file (another device, a sync reload): place, shape, look. One already gone is skipped,
- * the rest applies, and the put-back returns only what was taken, where it was. Another pane's change in this session does
- * not spend the step: as today, the remove takes the stroke and the put-back returns it as that pane left it, once. Rig:
- * the production store, the overlay's replay, one CodeMirror history per pane; the other device's write is an adoption
- * through an in-memory host.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import { history, redo, undo } from "@codemirror/commands";
@@ -50,7 +42,6 @@ const inlinePage = (id: string, strokes: InkStroke[]): PageData => {
 	return p;
 };
 
-/** `storedRef`: the note's file holds this font reference and its read is held open until `land()`. */
 async function rig(o: { storedRef?: number } = {}) {
 	const path = `history-remove-${++serial}.md`;
 	paths.add(path);
@@ -92,7 +83,6 @@ async function rig(o: { storedRef?: number } = {}) {
 		overlay.view = { get state() { return state; }, dispatch };
 		return {
 			overlay,
-			/** Run undo or redo here; how many store writes (a save, or a remove that changed the note) it made. */
 			step(c: StateCommand): number {
 				const save = vi.spyOn(inlineInk, "save");
 				const rem = vi.spyOn(inlineInk, "applyRemove");
@@ -111,24 +101,20 @@ async function rig(o: { storedRef?: number } = {}) {
 		pane,
 		path,
 		strokes: () => inlineInk.strokes(path),
-		/** The pen's lift: the store holds the strokes, then one add step. */
 		draw(...s: InkStroke[]) {
 			for (const x of s) inlineInk.commit(path, x);
 			one.overlay.dispatchInk({ type: "add", path, strokes: s });
 		},
-		/** Scribble to erase as the pen path records it: the strokes out, then one remove step. */
 		scribble(targets: string[]) {
 			const op = removeSelectedInlineStrokes(inlineInk, path, targets);
 			expect(op, "premise: the scribble took ink").not.toBeNull();
 			one.overlay.dispatchInk(op!);
 		},
-		/** The other device's page is adopted here, whole. */
 		async otherDeviceWrote(strokes: InkStroke[], viaFile = false) {
 			const page = inlinePage(pageId, strokes);
 			incoming = viaFile ? parsePage(serializePage(page), pageId).data : page;
 			expect((await inlineInk.adoptExternal(path, () => true)).outcome).toBe("adopted");
 		},
-		/** This note's own last save, read back from its file and adopted, as the file watcher does. */
 		async ownSaveAdopted() {
 			inlineInk.save(path);
 			for (let i = 0; i < 10 && !lastSaved; i++) await Promise.resolve();
@@ -136,7 +122,6 @@ async function rig(o: { storedRef?: number } = {}) {
 			incoming = parsePage(serializePage(lastSaved!), pageId).data;
 			expect((await inlineInk.adoptExternal(path, () => true)).outcome).toBe("adopted");
 		},
-		/** The held read lands. */
 		async land() {
 			release!();
 			await loaded;
@@ -146,7 +131,6 @@ async function rig(o: { storedRef?: number } = {}) {
 }
 type Rig = Awaited<ReturnType<typeof rig>>;
 
-/** The step takes nothing and writes nothing. */
 function spent(r: Rig, c: StateCommand) {
 	const before = shown(r.strokes());
 	const writes = r.one.step(c);
@@ -154,15 +138,12 @@ function spent(r: Rig, c: StateCommand) {
 	expect(writes, "nothing written").toBe(0);
 }
 
-/** A remove step taken, then undone, so the next redo is the remove again. */
 async function removedAndBack(r: Rig, remove: () => void, want: string[]) {
 	remove();
 	expect(ids(r.strokes()), "premise: the remove took the ink").toEqual([]);
 	r.one.step(undo);
 	expect(ids(r.strokes()), "premise: the undo put it back").toEqual(want);
 }
-
-// ---- Scribble to erase, redo side
 
 it("Scribble to erase, undone, then the other device recoloured and moved the stroke: the redo is spent, the stroke stays red", async () => {
 	const r = await rig();
@@ -225,8 +206,6 @@ it("Scribble to erase of two, undone, then the other device erased one: the redo
 	expect(ids(r.strokes())).toEqual(["B"]);
 });
 
-// ---- lasso Delete, Delete all and Cut, redo side
-
 it("lasso Delete, undone, then the other device recoloured the stroke: the redo is spent", async () => {
 	const r = await rig();
 	r.draw(mk("S"));
@@ -260,8 +239,6 @@ it("Cut, undone, then the other device recoloured the stroke: the redo is spent"
 	spent(r, redo);
 	expect(colours(r.strokes())).toEqual(["S #ff0000"]);
 });
-
-// ---- a draw's undo
 
 it("a drawn stroke moved and recoloured by the other device: this pane's undo of the draw is spent", async () => {
 	const r = await rig();
@@ -326,8 +303,6 @@ it("two strokes drawn as one step, one recoloured by the other device: the undo 
 	expect(colours(r.strokes())).toEqual(["A #000000", "B #ff0000"]);
 });
 
-// ---- as today: an unchanged stroke still goes
-
 it("as today: Scribble to erase, undone, redone with nothing changed: the redo takes the stroke", async () => {
 	const r = await rig();
 	r.draw(mk("S"));
@@ -352,8 +327,6 @@ it("as today: two strokes drawn as one step, one erased by the other device: the
 	expect(ids(r.strokes())).toEqual([]);
 });
 
-// ---- guard: a draw's undo still takes the stroke after a change that is no edit of it
-
 it("guard: the note's own save adopted back from its file: the undo of the draw takes the stroke", async () => {
 	const r = await rig();
 	r.draw(mk("S", { x: 3.14159265, y: 2.71828182 }));
@@ -374,8 +347,6 @@ it("guard: a drawn stroke recoloured in another pane, then the note's own save r
 	r.one.step(undo);
 	expect(ids(r.strokes())).toEqual([]);
 });
-
-// ---- known limit, recorded as built: a file read's copy, then another pane's edit
 
 it("known limit: a drawn stroke read back unchanged from its file, then recoloured in another pane: the undo of the draw here is spent, the stroke stays red", async () => {
 	const r = await rig();

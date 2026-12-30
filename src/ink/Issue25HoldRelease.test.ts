@@ -1,10 +1,3 @@
-/**
- * Issue 25 device side-button choice and unchanged contact/tool controls.
- * The contact assertions use the real
- * router, contact intent, tool state, restoration, eraser chip and toolbar
- * rendering are not mocked. Canvas painting and an absent note are the same
- * unit boundary used by EraserModeSticks and InlineEraserSelection.
- */
 import { describe, expect, it, vi } from "vitest";
 import { sha256 } from "../pdf/Sha256";
 import { readFileSync } from "node:fs";
@@ -54,7 +47,6 @@ const noop = (): void => {};
 const priorPen = { inlineTool: "pen" as const, inkSizeMult: 1.5, tipMode: "nib" as const, toolbarTool: "pen" as const };
 const reticle = { wholeStrokes: false, radiusPx: 23 };
 
-/** DOM methods copied from the pinned MobileTools.test.ts fake, below. */
 function toolbarHost(focus: (focused: boolean) => void): MobileToolsHost {
   return {
     exec: vi.fn(), activeTool: getInlineTool, setPlacement: noop,
@@ -140,7 +132,6 @@ function makeRig() {
   const pane = new FakeEl("div", doc);
   const eraserEl = new FakeEl("div", doc);
   const overlay = Object.create(InkOverlayPlugin.prototype) as Overlay;
-  // Drawing surfaces only: contact handlers and state getters/setters stay real.
   const wet = {
     beginStroke: noop, appendPoint: noop, clearStroke: noop,
     contactHalfWidth: () => 1, liveHalfWidth: () => 1, liveWidthPx: () => 2,
@@ -212,7 +203,6 @@ function makeRig() {
       isPrimary: input.isPrimary, x: input.clientX, y: input.clientY,
       pressure: input.pressure, buttons: input.buttons,
     });
-    // penEvent has no button option; also retain absent captured isPrimary.
     Object.assign(event, { button: input.button, isPrimary: input.isPrimary,
       target: element, composedPath: () => [element, window] });
     if (input.type === "pointerleave") Object.assign(event, { relatedTarget: null });
@@ -271,7 +261,6 @@ describe("issue25 constructed hold and release routes", () => {
       expect(rig.downs).toEqual([31, 31]);
       expect(rig.ups).toEqual([31, 31]);
       expect(rig.captured).toEqual([31, 31]);
-      // Native up releases capture in the platform; endPenStroke does not call releasePointerCapture.
       expect(rig.released).toEqual([]);
       expect(rig.router.isStroking).toBe(false);
       assertState(rig, arm.prior);
@@ -354,7 +343,6 @@ describe("issue25 constructed hold and release routes", () => {
       expect(rig.downs).toEqual(count ? [id] : []);
       expect(rig.ups).toEqual(count ? [id] : []);
       expect(rig.captured).toEqual(count ? [id] : []);
-      // Native up/cancel/lost-capture ends ownership without requesting release again.
       expect(rig.released).toEqual([]);
       if (control.id === "barrel-hover-only") expect(rig.hovered.length).toBeGreaterThan(0);
       if (control.id === "ordinary-tip") expect(rig.raw.length).toBeGreaterThan(0);
@@ -395,14 +383,6 @@ function assertLedgerFidelity(candidate: Ledger): void {
   expect(Object.keys(candidate).sort()).toEqual(Object.keys(sealedLedger).sort());
 }
 
-/** Only trace sites emitted by the pinned router's known registrations.
- * pen-hover/first-raw/suppressed are diagnostic annotations, not native inputs.
- * Raw R/P channels do not establish a target: retain every row, route none.
- * Captured primary status is absent; leave it undefined instead of inventing it.
- * timeMs is a recorded trace observation time, not a native event.timeStamp.
- * Replay uses it as a synthetic event timestamp and independent fake-clock
- * target. This does not recover a native timestamp, coalesced batch or target.
- */
 const elementKinds = new Set(["pointerdown", "pointermove", "pointerrawupdate", "pointerup", "pointerleave", "gotpointercapture", "lostpointercapture"]);
 function traceStimulus(row: TraceRecord): Stimulus | null {
   const windowRoute = (row.kind === "window-pointerdown" && row.body.includes("includes a Handwriting editor scroller")) ||
@@ -423,7 +403,6 @@ describe("issue25 complete captured-ledger fidelity and bounded replay", () => {
     expect(header).toMatch(/6 native event\(s\) suppressed/);
     expect(retained.traceEvents.filter(row => row.kind === "suppressed")).toHaveLength(2);
     expect(retained.rawRows.filter(row => row.kind === "contextmenu")).toHaveLength(3);
-    // All 253 trace records and 1678 rows survive even when not routable.
     const ledgerBefore = JSON.stringify(retained);
     withRig(priorPen, reticle, rig => {
       let routed = 0;
@@ -450,7 +429,6 @@ describe("issue25 complete captured-ledger fidelity and bounded replay", () => {
   });
 });
 
-// Reused verbatim: pinned MobileTools.test.ts lines 595-599 and 698-898.
 interface ElOpts {
 	cls?: string;
 	text?: string;
@@ -472,15 +450,10 @@ class FakeDoc {
 		this.listeners.set(type, list);
 	}
 	removeEventListener(): void {}
-	/** Fire a DOCUMENT-level handler: the strip releases a held slider here,
-	 * because a drag very often ends with the pointer off the input. `type`
-	 * is on the event because the drag's document-level end reads it to tell
-	 * a lift from a cancel. */
 	fire(type: string, ev: Record<string, unknown> = {}): void {
 		const event = { type, preventDefault: (): void => {}, pointerType: "mouse", ...ev };
 		for (const fn of this.listeners.get(type) ?? []) fn(event);
 	}
-	/** Run every frame callback `refresh()` queued, including any queued by one. */
 	flushFrames(): void {
 		for (let i = 0; i < 20 && this.frames.length > 0; i++) {
 			const due = this.frames.splice(0, this.frames.length);
@@ -498,16 +471,7 @@ class FakeEl {
 	readonly listeners = new Map<string, Array<(ev: unknown) => void>>();
 	textContent = "";
 	value = "";
-	/** Mocks the DOM `hidden` property - not a class, so it needs its own
-	 * field rather than riding `classes`. Nothing in `MobileTools.ts` writes
-	 * it today: Delete selection, Lasso: copy selection and Lasso: paste dim
-	 * instead of hiding (the owner's ruling after trying the hide on vault
-	 * test 2, 2026-09-05 - see "the selection group dims rather than hides"
-	 * below). Kept for whichever button first needs it. */
 	hidden = false;
-	/** Mocks the DOM `disabled` property, same reasoning as `hidden` above:
-	 * the note-viewport buttons write it directly (`button.disabled = ...` in
-	 * `refreshNow`), never through a class. */
 	disabled = false;
 	readonly offsetWidth = 0;
 	readonly offsetLeft = 0;
@@ -548,13 +512,6 @@ class FakeEl {
 		return this.children[0] ?? null;
 	}
 	insertBefore(node: FakeEl, ref: FakeEl | null): FakeEl {
-		// DETACH FIRST, which the DOM does and this fake used to not:
-		// `insertBefore` MOVES a node that is already a child rather than
-		// adding a second copy of it. `MobileTools` builds the eraser's mode
-		// chips with `createDiv` (which appends) and then insertBefore's them
-		// to the front, so the eraser's pop read as chips, slider, chips here
-		// and as chips, slider in a browser. Nothing asserted the pop's whole
-		// shape before, so the extra child sat unnoticed.
 		const had = this.children.indexOf(node);
 		if (had >= 0) this.children.splice(had, 1);
 		const at = ref ? this.children.indexOf(ref) : -1;
@@ -574,23 +531,10 @@ class FakeEl {
 	setCssStyles(styles: Record<string, string>): void {
 		Object.assign(this.style, styles);
 	}
-	/**
-	 * Zeros by default: nothing here asserts on where an open pop is placed.
-	 * SETTABLE since drag-to-anchor, because the drop rule is answered from
-	 * boxes and a strip whose every edge is zero cannot express a drag at
-	 * all - a test that wants a real pane, a real strip and a real actions
-	 * row writes them here.
-	 */
 	rect = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
 	getBoundingClientRect(): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
 		return this.rect;
 	}
-	/**
-	 * Pointer capture, recorded rather than performed. The strip takes it on
-	 * the handle so the gesture keeps arriving once the finger leaves the
-	 * 24px of grip it started on; there is no retargeting to model here, so
-	 * what a test can read is that it was asked for and given back.
-	 */
 	captured: number | null = null;
 	setPointerCapture(id: number): void {
 		this.captured = id;
@@ -616,7 +560,6 @@ class FakeEl {
 	removeAttribute(k: string): void {
 		this.attrs.delete(k);
 	}
-	/** Tag ("svg") or one class (".handwriting-sr-only"); nothing else is used. */
 	querySelector(sel: string): FakeEl | null {
 		for (const kid of this.children) {
 			const hit = sel.startsWith(".") ? kid.classes.has(sel.slice(1)) : kid.tag === sel;
@@ -636,7 +579,6 @@ class FakeEl {
 		this.listeners.set(type, list);
 	}
 	removeEventListener(): void {}
-	/** Fire the handlers the strip registered, the way a real click would. */
 	fire(type: string, ev: Record<string, unknown> = {}): void {
 		const event = {
 			type,
@@ -648,7 +590,6 @@ class FakeEl {
 		};
 		for (const fn of this.listeners.get(type) ?? []) fn(event);
 	}
-	/** The control carrying this label - ownName moves aria-label to dataset. */
 	findByTipLabel(label: string): FakeEl | null {
 		for (const kid of this.children) {
 			if (kid.dataset.tipLabel === label) return kid;

@@ -33,7 +33,6 @@ const inlinePage = (id: string, strokes: InkStroke[]): PageData => {
 	return p;
 };
 
-/** Production store, overlay replay and CodeMirror history; host I/O is in memory. */
 async function rig() {
 	const path = `redo-after-sync-${++serial}.md`;
 	paths.add(path);
@@ -44,7 +43,6 @@ async function rig() {
 		claimId: async () => ({ pageId }),
 		loadSidecar: async (): Promise<ParseResult> => ({ data: inlinePage(pageId, []), recovered: false }),
 		scheduleSidecar() {},
-		// The sync poll's preserving adoption (main.ts live-reload poll).
 		prepareExternalAdoption: async () => ({ kind: "prepared", prepared: {
 			pageId, data: incoming!, reused: false, mtime: 1, stamp: "s" } as never }),
 		acceptExternalAdoption() {},
@@ -75,12 +73,11 @@ async function rig() {
 it("redo after a sync adoption does not lay a stroke back over the pieces another device erased it into", async () => {
 	const r = await rig();
 	r.draw(stroke("S"));
-	// The other device partially erased S: two surviving pieces, new ids.
 	await r.otherDeviceWrote([stroke("piece-a", 0), stroke("piece-b", 6)]);
 	expect(ids(r.strokes())).toEqual(["piece-a", "piece-b"]);
-	expect(r.run(undo)).toBe(true); // S is not on the page; nothing changes
+	expect(r.run(undo)).toBe(true);
 	expect(ids(r.strokes())).toEqual(["piece-a", "piece-b"]);
-	expect(r.run(redo)).toBe(true); // must not resurrect S on top of its own pieces
+	expect(r.run(redo)).toBe(true);
 	expect(ids(r.strokes())).toEqual(["piece-a", "piece-b"]);
 });
 

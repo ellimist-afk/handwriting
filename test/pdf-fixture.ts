@@ -1,14 +1,3 @@
-/**
- * PDFs built for tests, rather than checked in as bytes.
- *
- * A fixture whose cross-reference offsets are computed here is one whose
- * offsets are known to be right, and it can be varied - rotation, a shared
- * resources object, a box that does not start at the origin - without
- * finding a document in the wild that happens to have that shape. Shared by
- * the reader's suite and the append writer's.
- */
-
-/** Objects numbered from 1, with a classic table over them. */
 export function assemble(objects: readonly string[], trailerExtra = ""): string {
 	let out = "%PDF-1.7\n";
 	const offsets: number[] = [];
@@ -25,12 +14,6 @@ export function assemble(objects: readonly string[], trailerExtra = ""): string 
 	return out;
 }
 
-/**
- * A document of `count` pages. `page` adds to each page dictionary, `tree` to
- * the node above them, `after` appends further objects the pages can point at
- * - a content stream, a shared resources dictionary - and `box` is the page
- * box, or null to leave it out so the tree above can supply it.
- */
 export function document(
 	count: number,
 	page: (i: number) => string = () => "",
@@ -51,12 +34,10 @@ export function document(
 	]);
 }
 
-/** A content stream object, sized the way the reader will check it. */
 export function streamObject(body: string): string {
 	return `<< /Length ${body.length} >>\nstream\n${body}\nendstream`;
 }
 
-/** One cross-reference stream row, in the `/W [1 4 2]` shape this file uses. */
 function row(type: number, a: number, b: number): string {
 	return String.fromCharCode(
 		type,
@@ -69,13 +50,6 @@ function row(type: number, a: number, b: number): string {
 	);
 }
 
-/**
- * A document whose table is a STREAM, which is what a 1.5+ writer emits.
- *
- * Written without a filter. That is legal, and it keeps the fixture readable
- * as bytes while still exercising every part of the reader except the
- * decompressor, which has its own suite.
- */
 export function streamedDocument(
 	count = 1,
 	page: (i: number) => string = () => "",
@@ -108,11 +82,6 @@ export function streamedDocument(
 	return out + `startxref\n${startxref}\n%%EOF\n`;
 }
 
-/**
- * A document whose catalog, page tree and pages are all PACKED into an object
- * stream - so none of them has a byte offset of its own, and reaching a page
- * means opening the bundle first.
- */
 export function packedDocument(count = 1, page: (i: number) => string = () => ""): string {
 	const kids = Array.from({ length: count }, (_, i) => `${3 + i} 0 R`).join(" ");
 	const bodies = [

@@ -1,4 +1,3 @@
-// The write route Fix ink de-sync and Recover share: ink that reaches the page after its copy is not written over.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformSync } from "esbuild";
 import commandsSource from "../commands/RegisterCommands.ts?raw";
@@ -35,10 +34,9 @@ afterEach(() => {
 	resetForks();
 });
 
-/** The fork host the resolve-ink-fork command builds, sliced out of RegisterCommands.ts and run with `self` for the plugin. */
 function pluginHost(self: unknown, ink: InlineInkStore): ForkHost {
 	const from = "const host: ForkHost = forkHostFor({";
-	const to = "// Every folder a page can be served from";
+	const to = "runDetached(\n\t\t\t\t\t(async () => {\n\t\t\t\t\t\tfor (const folder of this.store.inkFolders()) await refreshForks(host, folder);";
 	const source = commandsSource.replace(/\r\n/g, "\n");
 	expect(source.split(from), "the fork host is built once in RegisterCommands.ts").toHaveLength(2);
 	const at = source.indexOf(from);
@@ -54,7 +52,6 @@ function pluginHost(self: unknown, ink: InlineInkStore): ForkHost {
 	) as ForkHost;
 }
 
-/** Every file on the disk whose page holds a stroke with this id. */
 function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 	const out: string[] = [];
 	for (const [path, text] of d.files) {
@@ -62,13 +59,11 @@ function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 			const raw = JSON.parse(text) as { strokes?: { id?: unknown }[] };
 			if (raw?.strokes?.some((s) => s.id === strokeId)) out.push(path);
 		} catch {
-			// Not a page file.
 		}
 	}
 	return out.sort();
 }
 
-/** The plugin over a real page store and PDF store, with one pane open on the PDF. */
 function pdfSession() {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);
@@ -118,14 +113,12 @@ function pdfSession() {
 	return { disk, store, pdfStore, plugin, open, host: pluginHost(plugin, new InlineInkStore()) };
 }
 
-/** A note stroke: no PDF page number. */
 function noteStroke(id: string, x = 10): InkStroke {
 	const s = stroke(id, x);
 	delete s.page;
 	return s;
 }
 
-/** A note page of the id with one stroke per name. */
 function notePage(names: string[]): string {
 	const p: PageData = emptyPage(NOTE_ID);
 	p.surface = "inline";
@@ -133,7 +126,6 @@ function notePage(names: string[]): string {
 	return serializePage(p);
 }
 
-/** One open note over a real page store and inline ink store, with the plugin's fork host. */
 function noteSession() {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);
@@ -162,20 +154,17 @@ function noteSession() {
 	return { disk, store, ink, host: pluginHost(self, ink) };
 }
 
-/** Saves and timers run to their end. */
 async function drain(): Promise<void> {
 	await vi.advanceTimersByTimeAsync(800);
 	for (let i = 0; i < 60; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** Recover's rig with the plugin's store counting saves, as Recover's host passes the plugin's page store. */
 function recoverOnPluginStore(d: ListingAdapter, id: string) {
 	const r = recoverRig(d, F, () => 9000, { notes: { X: ["A.md"] }, ids: [id] });
 	Object.assign(r.host.store, { scheduled: r.store.scheduled });
 	return r;
 }
 
-/** A note holding new ink, and a trash copy of the ink it lost. */
 function lostInk(): { d: ListingAdapter; src: string } {
 	const d = new ListingAdapter();
 	d.dirs.add(F);
@@ -204,7 +193,6 @@ describe("Fix ink de-sync restoring a kept copy, ink reaching the page after the
 		vi.spyOn(s.store, "preserve").mockImplementation(async (pid: string) => {
 			const kept = await preserve(pid);
 			if (copies++ === 0) {
-				// Once the copy is taken: the other device's save lands, and the live-reload read takes it into the open note.
 				const before = s.store.scheduled.get(NOTE_ID) ?? 0;
 				s.disk.externalWrite(live, notePage(["l1", "ext"]));
 				await s.ink.reloadExternal(NOTE);
@@ -240,7 +228,6 @@ describe("Fix ink de-sync restoring a kept copy, ink reaching the page after the
 		let copies = 0;
 		vi.spyOn(s.store, "preserve").mockImplementation(async (pid: string) => {
 			const kept = await preserve(pid);
-			// Once the copy is taken: a stroke on the open pane.
 			if (copies++ === 0) s.pdfStore.commit(id, stroke("drawn", 40));
 			return kept;
 		});
@@ -320,7 +307,6 @@ describe("Fix ink de-sync restoring a kept copy, ink reaching the page after the
 		vi.spyOn(s.store, "preserve").mockImplementation(async (pid: string) => {
 			const kept = await preserve(pid);
 			if (copies++ === 0) {
-				// Once the copy is taken: the note opens, and a stroke is drawn on it while its file is still read.
 				const before = s.store.scheduled.get(NOTE_ID) ?? 0;
 				holdNext = true;
 				loading = s.ink.ensureLoaded(NOTE);
@@ -356,7 +342,6 @@ describe("Recover through the same route, on the plugin's page store", () => {
 		let copies = 0;
 		vi.spyOn(r.store, "preserve").mockImplementation(async (pid: string) => {
 			const kept = await preserve(pid);
-			// Once the copy is taken: a stroke on the new note, handed to the store.
 			if (copies++ === 0) r.store.schedule(pid, parsePage(pageText(pid, ["drawn"]), pid).data);
 			return kept;
 		});

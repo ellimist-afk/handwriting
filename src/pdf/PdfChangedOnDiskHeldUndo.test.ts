@@ -1,16 +1,3 @@
-// Two panes on one inked PDF; the PDF changes on disk while the pen is down in the second pane. The change check skips
-// the busy pane and leaves it on the old ink file with its undo ring, and the idle pane carries the old file's ink into
-// the new one. An undo or redo the second pane makes before it is identified again acts on the old file, and the later
-// carry adds only what the new file lacks and was never given: the step is lost, or an undone erase saves the whole
-// stroke over its own pieces.
-//
-// Want, for every step: the press either makes the step or leaves the ink as it was, and what the pane shows right after
-// the press is what the new file holds once the pane is identified again. The new file never holds a stroke together
-// with its erased pieces. Pins: a lone busy pane, and two busy panes, where no carry was made, undo as today.
-//
-// The rig is the one in PdfChangedOnDiskKeepsInk.test.ts (synthetic vault; production identity, PDF store and
-// PageStore), with the second pane's controller the real one syncPdfControllers builds (mount stubbed, as in
-// PdfSnipDestination.test.ts), so each step runs through the production historyStep and op sink.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "../persistence/PageStore";
@@ -20,7 +7,6 @@ import { PdfInkController } from "./PdfInkController";
 import type { InkStroke } from "../ink/Stroke";
 import type { InkOp } from "../inline/InkHistory";
 
-// What the plugin told the user through Obsidian's Notice. The stub's Notice is an empty class, so it is replaced here.
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -32,10 +18,8 @@ vi.mock("obsidian", async (importOriginal) => {
 	return { ...actual, Notice };
 });
 
-// Taken before any cell fakes the clock: the late digest waits on the real one.
 const realTimeout = globalThis.setTimeout;
 
-/** Make the platform digest land `ms` of real time late, as a loaded machine's thread pool can. */
 function lateDigest(ms: number) {
 	const subtle = globalThis.crypto.subtle;
 	const digest = subtle.digest.bind(subtle);
@@ -66,7 +50,6 @@ function stroke(id: string, x = 10): InkStroke {
 	};
 }
 
-/** Each stroke as its id and where it starts, sorted: a move changes the place, not the id. */
 const shape = (strokes: readonly InkStroke[]) => strokes.map((s) => `${s.id}@${s.points[0]!.x},${s.points[0]!.y}`).sort();
 
 function vault() {
@@ -81,14 +64,12 @@ function vault() {
 	return { adapter, pdfs: new Map([["Paper.pdf", bytes]]) };
 }
 
-/** A re-export: one head byte of the PDF changes, so its ink id changes. A second re-export changes another byte. */
 function mutate(v: ReturnType<typeof vault>, at = 100) {
 	const after = v.pdfs.get("Paper.pdf")!.slice();
 	after[at] = 121;
 	v.pdfs.set("Paper.pdf", after);
 }
 
-/** The second pane: the real controller, a committed gesture recorded for undo, the pen held down or lifted, Ctrl+Z. */
 interface Pen {
 	root: HTMLElement;
 	controller: PdfInkController;
@@ -122,7 +103,6 @@ function session(v: ReturnType<typeof vault>) {
 		store, pdfStore, pdfInk: new Map(), pdfIds: new Map(), pdfFiles: new Map(),
 		pdfCalibration: false, settings: { inkPdfColorMode: "auto" },
 	});
-	// Every identification, so a cell can wait for the one syncPdfControllers starts detached.
 	const resolutions: Promise<void>[] = [];
 	const resolve = plugin.resolvePdfId as (...args: unknown[]) => Promise<void>;
 	plugin.resolvePdfId = function (this: unknown, ...args: unknown[]) {
@@ -130,7 +110,6 @@ function session(v: ReturnType<typeof vault>) {
 		resolutions.push(done);
 		return done;
 	};
-	// Every change check, the retry a held pane's settle starts included.
 	const passes: Promise<void>[] = [];
 	const check = plugin.onPdfModified as (...args: unknown[]) => Promise<void>;
 	plugin.onPdfModified = function (this: unknown, ...args: unknown[]) {
@@ -138,7 +117,6 @@ function session(v: ReturnType<typeof vault>) {
 		passes.push(pass);
 		return pass;
 	};
-	/** A pane whose controller is a stand-in: it draws nothing, it is idle unless a cell says not. */
 	async function openPlain() {
 		const root = { isConnected: true } as unknown as HTMLElement;
 		const controller = { refresh() {}, refreshStrip() {}, forgetHistory() {}, unmount() {}, idle: true };
@@ -149,7 +127,6 @@ function session(v: ReturnType<typeof vault>) {
 		await plugin.resolvePdfId(leaf, root, controller);
 		return { root, controller };
 	}
-	/** A pane opened the way the plugin opens one: syncPdfControllers builds its controller and identifies it. */
 	async function openPen(): Promise<Pen> {
 		const win = { devicePixelRatio: 1, setTimeout: () => 0, clearTimeout() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {} };
 		const root = { isConnected: true, ownerDocument: { defaultView: win } } as unknown as HTMLElement;
@@ -162,7 +139,6 @@ function session(v: ReturnType<typeof vault>) {
 		expect(controller, "a real controller").toBeInstanceOf(PdfInkController);
 		expect(plugin.pdfIds.get(root), "production resolution bound an id").toMatch(/^pdf-[0-9a-f]+(?:-\d+)?$/);
 		const pen = controller as unknown as { emit(op: InkOp): boolean; historyStep(redo: boolean): boolean };
-		// The pen held on the glass: a stroke, an erase or a lasso is live. Only `idle` is read for it here.
 		let held = false;
 		Object.defineProperty(controller, "idle", { configurable: true, get: () => !held });
 		return {
@@ -177,7 +153,6 @@ function session(v: ReturnType<typeof vault>) {
 	return { store, pdfStore, plugin, passes, resolutions, openPlain, openPen };
 }
 
-/** The held pane's retry is due within the plugin's settle time (1 s): it runs once, and this waits for it to end. */
 async function heldRetry(passes: Promise<void>[]): Promise<void> {
 	const before = passes.length;
 	await vi.advanceTimersByTimeAsync(1000);
@@ -185,7 +160,6 @@ async function heldRetry(passes: Promise<void>[]): Promise<void> {
 	await passes[passes.length - 1];
 }
 
-/** Gestures the second pane commits before the change, on its own id. */
 const draw = (path: string, ...strokes: InkStroke[]): InkOp => ({ type: "add", path, strokes });
 const erase = (path: string, all: readonly InkStroke[], cut: InkStroke, pieces: InkStroke[]): InkOp => {
 	const at = all.findIndex((s) => s.id === cut.id);
@@ -196,13 +170,9 @@ const move = (path: string, s: InkStroke, dx: number): InkOp =>
 
 interface Road {
 	name: string;
-	/** What the second pane does before the change, on its own id `was`. */
 	before(pen: Pen, s: ReturnType<typeof session>, was: string): void;
-	/** The step pressed after the other pane carried: undo or redo. */
 	step: "undo" | "redo";
-	/** What the old file shows once the step is made. */
 	stepped: string[];
-	/** What it showed before the press. */
 	unchanged: string[];
 }
 
@@ -272,11 +242,6 @@ const roads: Road[] = [
 	},
 ];
 
-/**
- * The second pane's step after the other pane carried, and the one check every cell makes: the press made the step or
- * left the ink as it was, the new file ends holding what the pane showed right after the press, and never a stroke with
- * its erased pieces.
- */
 function settles(road: Road, pressed: string[], now: readonly InkStroke[]) {
 	expect([road.stepped, road.unchanged], "the press made the step, or left the ink as it was").toContainEqual(pressed);
 	const held = now.map((s) => s.id);
@@ -317,10 +282,6 @@ for (const road of roads) {
 	}
 }
 
-/**
- * The other pane is painted from the new file once the busy pane's step lands there. A late carry that only takes a
- * stroke out or swaps one, and adds none, must still repaint it, or it goes on showing ink the file no longer holds.
- */
 for (const road of roads) {
 	it(`busy pane on a changed PDF, after the other pane carried, the other pane paints what the new file holds: ${road.name}`, async () => {
 		const v = vault();
@@ -352,13 +313,6 @@ for (const road of roads) {
 	});
 }
 
-/**
- * The PDF changes twice. The busy pane is held across the first change while the idle pane carries the old file into
- * the middle one; it then goes idle and makes its step on the old file. The second change lands before its retry, so
- * one check identifies both panes (a wait for every pane takes over the wait for one): the idle pane carries the middle
- * file on and the busy pane carries the old file, into the same newest file. In either order the newest file ends
- * holding what the busy pane showed after the press.
- */
 for (const order of ["the idle pane", "the busy pane"] as const) {
 	for (const road of roads) {
 		it(`busy pane on a PDF that changes twice, ${order} carried first into the newest file: ${road.name}`, async () => {
@@ -400,12 +354,6 @@ for (const order of ["the idle pane", "the busy pane"] as const) {
 	}
 }
 
-/**
- * A stroke that came through an earlier change. The PDF changes once with both panes idle, and both carry the stroke
- * into the middle file. The second pane edits it there and undoes the edit, then is busy when the PDF changes again
- * and the idle pane carries the middle file on; it goes idle and redoes the edit on the middle file. The newest file
- * ends holding what the pane showed after the press.
- */
 const redoneAfterAnEarlierCarry: Road[] = [
 	{
 		name: "an erase redone on the middle file leaves the pieces without the whole stroke, or nothing changes",
@@ -473,8 +421,6 @@ it("busy pane on a changed PDF: an erase undone while the other pane's carry is 
 	await s.store.flush();
 	pen.down(true);
 	mutate(v);
-	// The check takes the old file's ink for the idle pane now and carries it once the new id lands; the press comes
-	// between the two.
 	const check = s.plugin.onPdfModified("Paper.pdf");
 	expect(s.plugin.pdfIds.get(pen.root), "the busy pane is left on the old file").toBe(was);
 	pen.down(false);
@@ -508,11 +454,6 @@ it("a lone pane busy during the change, with no carry made, undoes an erase as t
 	expect(shape(s.pdfStore.strokes(now)), "the new file holds the undone ink").toEqual(shape([X]));
 });
 
-/**
- * The busy pane is left on the old file while the other carries, then identified again: by its own retry, or by a switch
- * to another PDF. The bytes then go back to the old version, which has its own ink file, and the pane is on that file
- * once more. A stroke drawn there now is undone as today.
- */
 for (const away of ["its retry", "a switch to another PDF and back"] as const) {
 	it(`a busy pane identified again by ${away}, then back on the old version's file, undoes a new stroke as today`, async () => {
 		const v = vault();

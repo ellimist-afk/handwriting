@@ -27,7 +27,6 @@ function page(id: string, ...strokes: InkStroke[]): PageData {
 	return p;
 }
 
-/** An embed content box already laid out, recording what it last drew. */
 function embedRoot() {
 	const attrs = new Map<string, string>();
 	const style = { position: "relative", minHeight: "", removeProperty(k: string): void {
@@ -55,7 +54,6 @@ function embedRoot() {
 				setCssStyles(this: { style: Record<string, string> }, s: Record<string, string>) {
 					Object.assign(this.style, s);
 				},
-				// Any 2D call is a no-op; property writes (globalAlpha, fillStyle...) are kept.
 				getContext: () =>
 					new Proxy({} as Record<string, unknown>, {
 						get: (t, k) => (k in t ? t[k as string] : () => {}),
@@ -110,7 +108,6 @@ beforeEach(() => {
 		acceptExternalAdoption: (prep: { pageId: string }) => void changedOnDisk.delete(prep.pageId),
 		notify: () => {},
 	} as never);
-	// Exactly the plugin's wiring (main.ts: initEmbedInkRefresh + onInkChanged -> embedInkChanged).
 	initEmbedInkRefresh((p) => store.strokes(p));
 	unsubscribe = onInkChanged((p) => embedInkChanged(p));
 });
@@ -135,34 +132,32 @@ describe("embeds follow store changes that are not gestures", () => {
 		const root = await loadedWithInk("a.md", "pid-a", stroke("s1", 40));
 		expect(root.style.minHeight).toBe("40px");
 
-		// Device 2 adds a long stroke while a.md has no open editor; a.md is reopened.
 		disk.set("pid-a", page("pid-a", stroke("s1", 40), stroke("s2", 500)));
 		changedOnDisk.add("pid-a");
-		expect(await store.ensureLoaded("a.md")).toBe(true); // editor repaints from this
+		expect(await store.ensureLoaded("a.md")).toBe(true);
 		expect(store.strokes("a.md")).toHaveLength(2);
 
-		// The embed of a.md elsewhere still shows the 40px picture.
 		expect(root.style.minHeight).toBe("500px");
 	});
 
 	it("note deleted: an embed of it does not keep the dead note's ink", async () => {
 		const root = await loadedWithInk("gone.md", "pid-gone", stroke("s1", 120));
-		store.handleDelete("gone.md"); // main.ts vault 'delete'
+		store.handleDelete("gone.md");
 		expect(store.strokes("gone.md")).toHaveLength(0);
 		expect(root.hasInk).toBe(false);
 	});
 
 	it("id line removed from a duplicate copy: its embed stops showing the original's ink", async () => {
 		const root = await loadedWithInk("copy.md", "pid-shared", stroke("s1", 120));
-		ids.delete("copy.md"); // the user follows the duplicate notice
-		store.handleDeclaimed("copy.md"); // main.ts declaimNow
+		ids.delete("copy.md");
+		store.handleDeclaimed("copy.md");
 		expect(store.strokes("copy.md")).toHaveLength(0);
 		expect(root.hasInk).toBe(false);
 	});
 
 	it("id line removed from a duplicate copy that carries its own ink: its embed shows only that ink", async () => {
 		const root = await loadedWithInk("copy2.md", "pid-shared2", stroke("s1", 120));
-		store.commit("copy2.md", stroke("mine", 77)); // drawn on the copy before it was found to share an id
+		store.commit("copy2.md", stroke("mine", 77));
 		store.markDuplicateLocked("copy2.md", "original2.md");
 		expect(root.style.minHeight).toBe("120px");
 		ids.delete("copy2.md");
@@ -181,10 +176,9 @@ describe("embeds follow store changes that are not gestures", () => {
 		attachEmbedInk(root as unknown as HTMLElement, "fix.md", store.strokes("fix.md"));
 		expect(root.hasInk, "premise: nothing to draw while the file is damaged").toBe(false);
 
-		// Another device's copy repairs the file; the note is reopened.
 		damagedOnDisk.delete("pid-fix");
 		disk.set("pid-fix", page("pid-fix", stroke("s1", 500)));
-		expect(await store.ensureLoaded("fix.md")).toBe(true); // editor repaints from this
+		expect(await store.ensureLoaded("fix.md")).toBe(true);
 		expect(store.strokes("fix.md")).toHaveLength(1);
 
 		expect(root.hasInk).toBe(true);

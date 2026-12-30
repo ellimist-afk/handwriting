@@ -1,11 +1,3 @@
-/**
- * Cells for test/popoutWindow.ts, the second-window fake the E4 popout probes
- * stand on. A probe that goes green on a harness that cannot see anything
- * proves nothing, so each door the harness offers is pinned here first: its
- * listeners are counted and its close fires in browser order, its clock and
- * frames are its own and not the global ones, its timers stop when it closes,
- * and its document's hidden state is its own.
- */
 import { describe, expect, it } from "vitest";
 import { makePopoutWindow } from "../../test/popoutWindow";
 

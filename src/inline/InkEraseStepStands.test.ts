@@ -1,9 +1,3 @@
-/**
- * An erase step, its undo and its redo apply only where every stroke they would take out stands as the step left it:
- * place, shape and look. Else the step is spent and nothing is written. A page adopted from another device that left those
- * strokes as they were still undoes. Production store, overlay replay and one CodeMirror history per pane; host I/O in
- * memory, no DOM.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import { history, redo, undo } from "@codemirror/commands";
@@ -28,7 +22,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** A two-point stroke from (x, y); `tail` is how far right its second point lies. */
 function stroke(id: string, x = 0, y = 0, color = "#000000", tail = 10): InkStroke {
 	return { id, tool: "pen", color, width: 2, createdAt: 0,
 		points: [{ x, y, pressure: 0.5, t: 0 }, { x: x + tail, y: y + 10, pressure: 0.5, t: 8 }],
@@ -59,7 +52,6 @@ async function rig() {
 		notify() {},
 	});
 	await inlineInk.ensureLoaded(path);
-	/** One pane on the note: its own editor state and history, an overlay that replays its ink steps. */
 	const pane = () => {
 		let state = EditorState.create({ doc: "note", extensions: [history(), inkHistorySupport()] });
 		const overlay = Object.create(InkOverlayPlugin.prototype) as any;
@@ -73,7 +65,6 @@ async function rig() {
 		overlay.view = { get state() { return state; }, dispatch };
 		return {
 			overlay,
-			/** Run undo or redo here; how many saves it made. */
 			step(c: StateCommand): number {
 				const save = vi.spyOn(inlineInk, "save");
 				c({ state, dispatch });
@@ -81,7 +72,6 @@ async function rig() {
 				save.mockRestore();
 				return n;
 			},
-			/** A lasso move as the live gesture records it: the store moved first, then one move step. */
 			move(id: string, dx: number, dy: number) {
 				inlineInk.moveStrokes(path, [id], dx, dy);
 				overlay.dispatchInk({ type: "move", path, strokeIds: [id], dx, dy });
@@ -94,7 +84,6 @@ async function rig() {
 		pane,
 		strokes: () => inlineInk.strokes(path),
 		draw(s: InkStroke) { inlineInk.commit(path, s); one.overlay.dispatchInk({ type: "add", path, strokes: [s] }); },
-		/** A partial erase in pane one as the live gesture records it: the store changed first, then one replace step. */
 		erase(s: InkStroke, pieces: InkStroke[]) {
 			const at = inlineInk.strokes(path).findIndex((x) => x.id === s.id);
 			inlineInk.takeLive(path, [s.id]);
@@ -102,7 +91,6 @@ async function rig() {
 			inlineInk.save(path);
 			one.overlay.dispatchInk({ type: "replace", path, removed: [s], removedAt: [at], inserted: pieces, insertedAt: pieces.map((_, i) => at + i) });
 		},
-		/** The other device's page, adopted by the sync poll; `viaFile` reads it back through the file format first. */
 		async otherDeviceWrote(strokes: InkStroke[], viaFile = false) {
 			const page = inlinePage(pageId, strokes);
 			incoming = viaFile ? parsePage(serializePage(page), pageId).data : page;
@@ -111,7 +99,6 @@ async function rig() {
 	};
 }
 
-/** Draw S, erase its middle: piece-a and piece-b in, one replace step in pane one. */
 async function erased(a = stroke("piece-a", 0, 0), b = stroke("piece-b", 6, 0)) {
 	const r = await rig();
 	const S = stroke("S", 0, 0);
@@ -121,7 +108,6 @@ async function erased(a = stroke("piece-a", 0, 0), b = stroke("piece-b", 6, 0)) 
 	return r;
 }
 
-/** Undo or redo in pane one is spent: the note as it was, no save. */
 function spent(r: Awaited<ReturnType<typeof rig>>, c: StateCommand) {
 	const before = shown(r.strokes());
 	const saves = r.one.step(c);

@@ -1,10 +1,8 @@
-/** Paper background and Toolbar placement drawn as pictures: same name, words, search terms, stored key and options as the menu rows in SettingsPageLayout.base.json, on both painters. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 const rec = vi.hoisted(() => ({ settings: [] as unknown[] }));
 
-// The stub's Setting does no work, so the 1.12 painter gets one that keeps each row it draws.
 vi.mock("obsidian", async () => {
 	const actual = (await vi.importActual("obsidian")) as Record<string, unknown>;
 	class KeptSetting {

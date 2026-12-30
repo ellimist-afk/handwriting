@@ -1,11 +1,3 @@
-/**
- * TF-9: a finger (or a passive stylus that reports touch) drawing ink takes no shape preview, so nothing it draws may snap at
- * the lift: zero snap, nothing lands that was not shown. A rectangle is drawn by touch, held past the dwell, and lifted. What
- * lands must be what was shown: the preview's shape if one showed, else the freehand the wet layer drew.
- *
- * The rig is SnapPreviewIntegration.test.ts's, with the window's clock in the test's hand, so the hold is read where penUp
- * reads it. The control runs the same rectangle with the pen, which shows the shape and commits exactly it.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { InkOverlayPlugin, inlineInk, setShapeSnap } from "./InkOverlay";
 import { SnapPreviewCanvas } from "./SnapPreview";
@@ -26,7 +18,6 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); setShapeSnap(true); });
 
-/** A 160 x 100 rectangle, corner to corner and back, 8 ms a sample, then held still past the dwell and lifted. */
 function drawRectangle(pointerType: "touch" | "pen") {
  const v = Object.create(InkOverlayPlugin.prototype) as any;
  const ops: InkOp[] = [];
@@ -65,7 +56,6 @@ function drawRectangle(pointerType: "touch" | "pen") {
   vi.advanceTimersByTime(8);
  });
  const freehand = (v.builder as { snapshotReleaseFiltered(): InkStroke[] }).snapshotReleaseFiltered();
- // Held still past the dwell, then lifted.
  clock.now += DWELL_MS + 50;
  vi.advanceTimersByTime(DWELL_MS + 50);
  const wasShown = shown ? structuredClone(shown) : null;
@@ -80,7 +70,6 @@ function expectLandedAsShown(r: ReturnType<typeof drawRectangle>, who: string): 
  if (r.wasShown) expect(r.landed[0]!.points, `${who}: the shape that showed is the one that lands`).toEqual(r.wasShown.points);
  else {
   expect(r.ops.map((op) => op.type), `${who}: nothing showed, so nothing replaces the freehand`).toEqual(["add"]);
-  // The lift flushes the last raw sample onto the freehand, so it lands with at least the points drawn; a snapped shape has a handful.
   expect(r.landed[0]!.points.length, `${who}: nothing showed, so the freehand lands`).toBeGreaterThanOrEqual(r.freehand[0]!.points.length);
  }
 }

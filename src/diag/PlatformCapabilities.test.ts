@@ -11,17 +11,6 @@ import {
 	type PointerObservations,
 } from "./PlatformCapabilities";
 
-/**
- * The header exists to answer one question from a device this machine will
- * never run: can inline ink draw here.
- *
- * The regression these guard is the first version of this file, which decided
- * that question with `"onpointerrawupdate" in window`. That is false on
- * Chromium, where the event fires anyway, so the header reported "no
- * rawupdate" on the exact platform the plugin ships for. The verdict is driven
- * by observed events now, and nothing here may reintroduce a feature test.
- */
-
 const desktopObserved: PointerObservations = {
 	rawUpdateEvents: 4820,
 	moveEvents: 610,
@@ -144,7 +133,6 @@ describe("ink path verdict: decided by events that arrived, never by a feature t
 	});
 
 	it("counts events, so a platform advertising nothing still reads correctly", () => {
-		// The Chromium trap: no on-handler exposed, events flowing anyway.
 		const chromiumLikeButUnadvertised: PointerObservations = {
 			rawUpdateEvents: 12,
 			moveEvents: 3,
@@ -208,14 +196,6 @@ describe("readCapabilities on a host with no global navigator", () => {
 		vi.unstubAllGlobals();
 	});
 
-	/**
-	 * CI pins node 20, which has NO global `navigator`; node 21 added it and
-	 * this machine runs 22, so the ordinary gate cannot see this. A bare
-	 * `navigator` here throws ReferenceError under CI - and `navigator?.x`
-	 * throws too, because optional chaining guards null values, not
-	 * UNDECLARED bindings. The release line shipped exactly that in 1.3.11
-	 * and its checks went red.
-	 */
 	it("reports zero touch points instead of throwing", () => {
 		vi.stubGlobal("navigator", undefined);
 		vi.stubGlobal("window", { devicePixelRatio: 2, innerWidth: 800, innerHeight: 600 });

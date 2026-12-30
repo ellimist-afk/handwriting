@@ -1,9 +1,3 @@
-/**
- * Trace rows page (issues 30 and 37): a real CodeMirror note taller than its
- * view, with the real overlay and pen router, driven by real pen input from
- * the test over CDP. Recording is switched on or off before the pen moves,
- * and the pen trace is read back as text.
- */
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { inlineInk, inkOverlayExtension, overlayForPath } from "../../src/inline/InkOverlay";

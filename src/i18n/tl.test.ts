@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// tl(): Obsidian's language picks a table by exact code; English when there is none; each {slot} filled once.
-
 type Tl = typeof import("./tl").tl;
 
 async function load(language: () => string, tables?: Record<string, Record<string, string>>): Promise<Tl> {

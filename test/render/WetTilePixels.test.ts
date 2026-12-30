@@ -1,14 +1,3 @@
-/**
- * Arm E, pixels: a stroke that crosses the wet tile's edge must look the
- * same as the same stroke with the tile off, before the lift. What the user
- * sees with the tile on is the full wet canvas with the tile over it at the
- * tile origin; that is compared with the tile-off full wet canvas, per
- * backing pixel, max channel difference 2.
- *
- * The plant owed by the arm: drop the copy of the tile
- * into the full canvas when the origin moves (the flush). The ink drawn
- * before the move is then missing, and "crossing the edge" goes red.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -17,10 +6,8 @@ import { chromium, type Browser, type Page } from "playwright";
 declare const process: { env: Record<string, string | undefined> };
 
 type Result = { hasContract: boolean; origin: { x: number; y: number } | null; maxDiff: number; over: number; offInk: number; onFullInk: number; rawMaxDiff: number; rawOver: number; overPixels: unknown[]; rawOverPixels: unknown[]; tile: { width: number; height: number } };
-/** Both measures, one line: the seen-over-paper one the cells assert and the raw stored-channel one. */
 const measures = (r: Result) => `maxDiff ${r.maxDiff} over ${r.over} rawMaxDiff ${r.rawMaxDiff} rawOver ${r.rawOver} overPixels ${JSON.stringify(r.overPixels)} rawOverPixels ${JSON.stringify(r.rawOverPixels)}`;
 let browser: Browser, page: Page;
-/** The page bundle, kept for the note zoom cells, which launch their own browsers at a device ratio. */
 let bundleText = "";
 const ratioBrowsers = new Map<number, Browser>();
 
@@ -69,14 +56,6 @@ describe("arm E: wet tile pixels", () => {
 	});
 });
 
-/**
- * The same comparison above 200 percent note zoom, where a backing px is still a displayed device px but the
- * backing is large. Each row is the band the real overlay sizes at that zoom on the zoom pins' tablet pane
- * (ZoomLayersPins.test.ts), in a browser launched with the real device ratio, with the zoom and a zoom host passed
- * as the overlay passes them, so the tile finds the grid it finds in the app. The stroke spans most of the band and
- * crosses the tile edge, so ink is copied into the full canvas at least once. Same contract: diff 2 seen over paper
- * (alpha, and colour times alpha), as wetTilePage.ts measures it.
- */
 const ODD_RATIO = 1.8257418870925903;
 const ZOOM_ROWS: { dpr: number; zoom: number; band: [number, number] }[] = [
 	{ dpr: 2, zoom: 2.5, band: [3555, 2730] },

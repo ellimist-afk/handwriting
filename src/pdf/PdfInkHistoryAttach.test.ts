@@ -1,7 +1,3 @@
-/**
- * Ink attached to text on a PDF: the attach step (attach, and detach as its inverse) leaves a PDF's stroke list exactly
- * as it was, element by element, order included.
- */
 import { describe, expect, it } from "vitest";
 import { applyOp } from "./PdfInkHistory";
 import { invertInkOp, type InkOp } from "../inline/InkHistory";
@@ -14,7 +10,6 @@ const rec: AttachmentRecord = { v: 1, id: "att-1", strokeIds: ["a"], target: tar
 
 describe("attach step on a PDF", () => {
 	it("attach and detach return the stroke list unchanged", () => {
-		// Plant pdf-drop: the attach case drops a stroke.
 		const strokes = [stroke("a", 20), stroke("b", 40), stroke("c", 60)];
 		const attach: InkOp = { type: "attach", path: "doc.pdf", id: "att-1", before: null, after: rec };
 		const detach = invertInkOp(attach);

@@ -1,11 +1,3 @@
-/**
- * External reload (live sync): a clean, settled record adopts a sidecar
- * another device wrote, through the normal load path. The poll gates
- * (disk actually changed, no active gesture) live outside the store; what
- * is under test here is that the record-side guards hold and the adopted
- * content is what renders.
- */
-
 import { beforeEach, describe, expect, it } from "vitest";
 import { InlineInkStore, InlineInkHost } from "./InlineInkStore";
 import { PageData, ParseResult, emptyPage } from "../model/PageData";
@@ -49,7 +41,6 @@ class FakeHost implements InlineInkHost {
 	async loadSidecar(pageId: string): Promise<ParseResult | null> {
 		return this.sidecars.get(pageId) ?? null;
 	}
-	/** The PAGE as well as the id: what a save actually puts on disk. */
 	scheduledPages: PageData[] = [];
 	scheduleSidecar(pageId: string, page: PageData): void {
 		this.scheduled.push(pageId);
@@ -109,7 +100,6 @@ describe("InlineInkStore.reloadExternal", () => {
 
 		host.sidecars.set("p1", ok(pageWith("p1", "a", "b")));
 		expect(await store.reloadExternal("note.md")).toBe(false);
-		// the lock survived: the record was not rebuilt
 		expect(store.strokes("note.md").map((s) => s.id)).toEqual(["a"]);
 	});
 
@@ -122,11 +112,6 @@ describe("InlineInkStore.reloadExternal", () => {
 		expect(await bare.reloadExternal("note.md")).toBe(false);
 	});
 
-	// The poll fires BECAUSE the file just changed, so it lands on exactly
-	// the moments a sync client is part-way through writing one. Clearing
-	// the record before the re-read succeeded emptied the note on screen and
-	// left it unable to save until it was reopened. PdfInkStore has guarded
-	// this since it was written; these pin the same guard here.
 	it("a sidecar caught mid-sync leaves the ink on screen", async () => {
 		host.sidecars.set("p1", ok(pageWith("p1", "a", "b")));
 		await store.ensureLoaded("note.md");
@@ -145,8 +130,6 @@ describe("InlineInkStore.reloadExternal", () => {
 		host.sidecars.delete("p1");
 		expect(await store.reloadExternal("note.md")).toBe(false);
 		expect(store.strokes("note.md").map((s) => s.id)).toEqual(["a"]);
-		// And the note can still save, which is what rebuilding the record
-		// took away: the id was gone until the next claim.
 		expect(store.pageIdOf("note.md")).toBe("p1");
 		store.save("note.md");
 		expect(host.scheduled).toContain("p1");
@@ -163,10 +146,6 @@ describe("InlineInkStore.reloadExternal", () => {
 		expect(store.strokes("note.md").map((s) => s.id)).toEqual(["a"]);
 	});
 
-	// Read-only, not invisible. A note whose sidecar came from a newer build
-	// used to show NO ink at all on this surface, while the canvas view had
-	// always rendered what it recognised and refused to write it. Showing
-	// nothing reads as exactly the data loss the lock exists to prevent.
 	it("renders what it can from a newer-schema sidecar, still locked", async () => {
 		const bare = new InlineInkStore();
 		const h = new FakeHost();
@@ -177,7 +156,6 @@ describe("InlineInkStore.reloadExternal", () => {
 
 		await bare.ensureLoaded("note.md");
 		expect(bare.strokes("note.md").map((s) => s.id)).toEqual(["from-the-future"]);
-		// Rendered, and still not writable: a save must not reach the host.
 		bare.save("note.md");
 		expect(h.scheduled).toEqual([]);
 	});
@@ -190,18 +168,9 @@ describe("InlineInkStore.reloadExternal", () => {
 		bad.damaged = true;
 		host.sidecars.set("p1", bad);
 		await store.reloadExternal("note.md");
-		// The reload ran the normal load path, so the damage lock re-applied
-		// and a FURTHER reload refuses to touch the locked record.
 		expect(await store.reloadExternal("note.md")).toBe(false);
 	});
 
-	// The strokes were put back and the BASE PAGE was not, and the next save
-	// wrote that emptiness to disk. Nothing looks wrong at the moment of the
-	// failed re-read - the record still renders the kept strokes - so the
-	// loss (images, and any field a newer build wrote that this one only
-	// carries through unread) only shows up when the note is reopened
-	// somewhere the geometry is simply gone. Port of efea5c1 on the 1.5.0
-	// line, which pins the same guard for that build's text boxes.
 	it("a sidecar that has gone leaves the note's images and unknown fields alone too", async () => {
 		const page = pageWith("p1", "a");
 		page.images = [{ id: "img-1", x: 10, y: 20, width: 100, height: 80, z: 0 }];
@@ -209,15 +178,10 @@ describe("InlineInkStore.reloadExternal", () => {
 		host.sidecars.set("p1", ok(page));
 		await store.ensureLoaded("note.md");
 
-		// The file is gone (a sync client deleted and recreated it), so the
-		// re-read reads nothing and the record has to be put back whole.
 		host.sidecars.delete("p1");
 		expect(await store.reloadExternal("note.md")).toBe(false);
 		expect(store.strokes("note.md").map((s) => s.id)).toEqual(["a"]);
 
-		// And the write that follows carries the image and the unknown field,
-		// rather than erasing them from a record whose basePage had been
-		// cleared and never put back.
 		store.save("note.md");
 		const written = host.scheduledPages.at(-1);
 		expect(written?.images.map((im) => im.id)).toEqual(["img-1"]);

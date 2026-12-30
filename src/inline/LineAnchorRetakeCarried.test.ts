@@ -1,14 +1,3 @@
-/**
- * The re-take of a moved group's members (LineAnchor.ts retakeMembers) at an Enter reads no anchor of a member it carried
- * before whose line no measure reads now (past the measured lines, or a rebase window open): the re-take could only carry
- * it again, the same anchor, so it is not read. A carried member the measured lines now reach is still read, and taken
- * again from where it is shown when its anchor no longer says that. A carried anchor reaches a read-only view and the
- * next save as an anchor read at every Enter would, also when its line's box read is due or its line is above the body.
- *
- * Bare surfaces over one store list and one layout, called as updateLineAnchors, followDocChanged and the measure loop's
- * followMoved call them; no DOM. The setup is LineAnchorCarriedRead.test.ts's. One cell runs the overlay's own
- * lineAnchorsDrawn on a bare overlay, its pass timer recorded, not run.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -19,13 +8,10 @@ import { embedInkDy, type LineSpans } from "./EmbedInkLines";
 
 const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const LH = 40;
-/** How much taller than its guess the editor measures the typed line. */
 const DELTA = 7;
 
-/** Every line LH tall, plus `extra` px on every line from `from` down. */
 const topOf = (from: number, extra: number) => (n: number) => (n - 1) * LH + (n >= from ? extra : 0);
 
-/** The editor's layout (editorLineLayout) over `doc`: its first body line under a frontmatter, 1 for a note without one. */
 const layoutOf = (doc: Text, top = topOf(1, 0)): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: top, pxPerWorld: 1, bodyFrom: bodyFromOf(doc) });
 
 const view = (doc: Text, top = topOf(1, 0)) => ({
@@ -47,17 +33,14 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 
 const lines = (n: number) => Text.of(Array.from({ length: n }, (_, i) => `line ${i + 1} words`));
 
-/** A group: its id, the line its paragraph target is on, and its members' ids. */
 type Group = { id: string; line: number; members: string[] };
 type Pane = { doc: Text; st: { layout: LineLayout }; a: LineAnchors; src: InkStroke[]; list: readonly AttachmentData[]; groups: Group[] };
 
-/** The read of one stroke's anchor: every read of an anchor goes through it. */
 type Inner = { honoured: (s: InkStroke, ...rest: unknown[]) => number | null };
 const inner = (a: LineAnchors) => a as unknown as Inner;
 const byId = (p: Pane, id: string) => p.src.find((s) => s.id === id)!;
 const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
 
-/** Runs `act`, counting the reads of the anchors of the strokes `ids` names. */
 function countingReads<T>(p: Pane, ids: readonly string[], act: () => T): { out: T; reads: number } {
 	const i = inner(p.a), real = i.honoured, watched = new Set(ids.map((id) => byId(p, id)));
 	let reads = 0;
@@ -72,7 +55,6 @@ function countingReads<T>(p: Pane, ids: readonly string[], act: () => T): { out:
 	}
 }
 
-/** The groups' records, each on its line's paragraph, its probe its first member. */
 function records(doc: Text, strokes: InkStroke[], groups: Group[]): AttachmentRecord[] {
 	return groups.map((g) => {
 		const line = doc.line(g.line), m0 = strokes.find((s) => s.id === g.members[0])!;
@@ -83,12 +65,6 @@ function records(doc: Text, strokes: InkStroke[], groups: Group[]): AttachmentRe
 	});
 }
 
-/**
- * One pane on an `n`-line note, every line drawn and measured. Each stroke is anchored as committed; then the groups'
- * records are listed and read where the text puts them. `onScreen`: whether a measure can read the pane's lines. `opt.doc`:
- * the note's text in place of `lines(n)`; `opt.boxes`: line box tops (world units, by line) a measure read before the strokes
- * were committed.
- */
 function onePane(path: string, n: number, strokes: InkStroke[], groups: Group[], onScreen: () => boolean = () => true, opt: { doc?: Text; boxes?: ReadonlyMap<number, number> } = {}): Pane {
 	const doc = opt.doc ?? lines(n);
 	const st = { layout: layoutOf(doc) };
@@ -110,12 +86,10 @@ function onePane(path: string, n: number, strokes: InkStroke[], groups: Group[],
 	return { doc, st, a, src, list, groups };
 }
 
-/** The follow's measure, run again while it leaves groups in the view to read (its read cap), as the measure loop asks again. */
 function measureAll(a: LineAnchors, v: ReturnType<typeof view>): void {
 	for (let i = 0; i < 100 && a.follow.measure(v).more; i++);
 }
 
-/** `groups` groups of `per` members, group k on line 4 + 2k, each member drawn on its group's line; a `lines`-line note. */
 function manyGroups(path: string, groups: number, per: number, n: number): Pane {
 	const gs: Group[] = [], strokes: InkStroke[] = [];
 	for (let k = 0; k < groups; k++) {
@@ -133,20 +107,12 @@ function manyGroups(path: string, groups: number, per: number, n: number): Pane 
 const memberIds = (p: Pane) => p.groups.flatMap((g) => g.members);
 
 type Typed = {
-	/** Every member's anchor read once just before the re-take, as a re-take that reads every member would. */
 	readFirst?: boolean;
-	/** What is typed: an Enter at the end of the line by default; `atStart` puts it at the line's start. */
 	insert?: string;
 	atStart?: boolean;
-	/** The lines the change drew go on record through this, in place of the surface's own drawn. */
 	drawn?: () => void;
 };
 
-/**
- * `insert` typed on line `at` (an Enter at its end by default), as the editor takes it: the anchors' change (the rebase
- * window opens), the changed lines drawn, then followDocChanged's retakeMembers with the follow's snapshot, its reads of
- * the members' anchors counted.
- */
 function enter(path: string, p: Pane, at: number, opt: Typed = {}) {
 	const { doc, st, a, src } = p;
 	const insert = opt.insert ?? "\n";
@@ -178,10 +144,6 @@ function enter(path: string, p: Pane, at: number, opt: Typed = {}) {
 	return { edit, logged, windowOpen, carried, reads, dys };
 }
 
-/**
- * The measure loop after the Enter on line `at`: its measure read the changed lines as guessed (marked as the measure loop
- * marks them), the layout update, then followMoved's retakeMembers on the follow's measure, its member reads counted.
- */
 function measureAfter(path: string, p: Pane, at: number) {
 	const { a, src } = p;
 	a.drawn(at, at + 1, false, true);
@@ -193,13 +155,11 @@ function measureAfter(path: string, p: Pane, at: number) {
 	return { windowOpen: a.windowOpen, carried, reads };
 }
 
-/** Each member's anchor as a save writes it: the fields a page holds. */
 const saved = (p: Pane, ids: readonly string[]) => ids.map((id) => {
 	const a = byId(p, id).lineAnchor;
 	return a ? { id, line: a.line, top: r6(a.top), y: r6(a.y), key: a.key, above: a.above ?? null, width: a.width, fontPx: a.fontPx } : { id, absent: true };
 });
 
-/** Why a member draws where it does in a read-only view: no anchor, a guard failing, or the dy it draws at. */
 const readOnly = (p: Pane, ids: readonly string[], top = topOf(1, 0)) => {
 	const spans = spansOf(p.doc, top);
 	return ids.map((id) => {
@@ -210,11 +170,6 @@ const readOnly = (p: Pane, ids: readonly string[], top = topOf(1, 0)) => {
 	});
 };
 
-/**
- * The count cell: five Enters at the end of the top line above 20 groups of 50 members, the measure loop between. `twice`:
- * the store list holds one member's id twice (a copy with no anchor at its end), so the re-take walks the whole list, not
- * the moved groups' ids.
- */
 function countRun(path: string, twice: boolean) {
 	const p = manyGroups(path, 20, 50, 50);
 	const ids = memberIds(p);
@@ -232,7 +187,6 @@ function countRun(path: string, twice: boolean) {
 	expect(enters.map((e) => e.reads), `the re-take's reads of the members' anchors, Enter by Enter ${info}`).toEqual([1000, 0, 0, 0, 0]);
 }
 
-/** Two panes on one note, A with focus and B, over one store list and one layout; A commits the strokes, B opens after. */
 function twoPanes(path: string, n: number, strokes: InkStroke[], groups: Group[]) {
 	const doc = lines(n);
 	const st = { layout: layoutOf(doc), focus: "a" };
@@ -261,10 +215,6 @@ function twoPanes(path: string, n: number, strokes: InkStroke[], groups: Group[]
 	return { pa, st, b };
 }
 
-/**
- * A run on two panes: A types two Enters on line 5, B hearing each; then B, given the focus, types a word at the start of
- * line 2, A hearing it; then settleLineAnchors, as a save runs it. `readFirst`: A reads every member at each Enter.
- */
 function twoPaneRun(path: string, readFirst: boolean) {
 	const ids = ["m1", "m2", "m3"];
 	const { pa, st, b } = twoPanes(path, 20, [strokeAt("m1", 10, 7 * LH + 5), strokeAt("m2", 40, 9 * LH + 5), strokeAt("m3", 70, 9 * LH + 5)], [{ id: "two-group", line: 10, members: ids }]);
@@ -289,7 +239,6 @@ function twoPaneRun(path: string, readFirst: boolean) {
 	return { ids, was, enters, folded, now: saved(pa, ids), v: readOnly(pa, ids) };
 }
 
-/** A bare overlay running its own lineAnchorsDrawn over pane `p`: each arm of the old-ink pass recorded, its timer not run. */
 function passRig(path: string, p: Pane) {
 	let arms = 0;
 	const rig = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
@@ -308,11 +257,8 @@ function passRig(path: string, p: Pane) {
 	return {
 		get arms() { return arms; },
 		get armed() { return rig.lineAnchorPassTimer > 0; },
-		/** The update that drew lines: a document change's changed lines, or the measure loop's whole viewport. */
 		drawn: (measure: boolean, only?: { from: number; to: number }) => rig.lineAnchorsDrawn(path, p.doc, p.src, measure, only ? { ...only } : undefined),
-		/** followMoved's arm, on the re-take's answer. */
 		moved: (answer: number) => { if (answer > 0 && !(rig.lineAnchorPassTimer > 0)) rig.armLineAnchorPass(path, 0); },
-		/** The pass timer fires: the pass runs anchorMeasured, as armLineAnchorPass's callback runs it once the editor is quiet. */
 		fire: () => {
 			rig.lineAnchorPassTimer = 0;
 			return p.a.anchorMeasured(path, p.src);
@@ -331,14 +277,11 @@ describe("the re-take at an Enter reads no member it carried before whose line n
 
 	it("reach: a carried member the measured lines now reach, its anchor no longer what its group shows, is read and taken again from where it is shown; a carried member whose anchor says where it is shown keeps it", () => {
 		const path = "retake-carried-reach.md";
-		// m1 on line 3, above the Enter on line 5, so its line does not move with its group; m2 on the group's line 10.
 		const ids = ["m1", "m2"];
 		const p = onePane(path, 20, [strokeAt("m1", 10, 2 * LH + 5), strokeAt("m2", 40, 9 * LH + 5)], [{ id: "reach-group", line: 10, members: ids }]);
 		const was = saved(p, ids);
 		const e = enter(path, p, 5);
 		const carried = ids.map((id) => byId(p, id).lineAnchor);
-		// The editor measures the typed line DELTA taller than its guess: every line from 7 down sits DELTA lower; the measure
-		// closes the window and the follow reads the group DELTA lower too.
 		const real = topOf(7, DELTA);
 		p.st.layout = layoutOf(p.doc, real);
 		p.a.drawn(5, 6, false, true);
@@ -389,8 +332,6 @@ describe("the re-take at an Enter reads no member it carried before whose line n
 		const ids = ["m1", "m2"];
 		const make = (at: string) => onePane(at, 20, [strokeAt("m1", 10, 9 * LH + 5), strokeAt("m2", 40, 9 * LH + 5)], [{ id: "own-group", line: 10, members: ids }]);
 		const p = make(path), q = make(path + ".twin");
-		// The twin reads every member at each Enter, as a re-take that reads every member does; the word moves no group, so no
-		// re-take runs at it and neither pane reads a member there.
 		const run = (x: Pane, at: string, readFirst: boolean) => [
 			enter(at, x, 5, { readFirst }),
 			enter(at, x, 11, { insert: "more ", atStart: true }),
@@ -413,22 +354,18 @@ describe("the re-take at an Enter reads no member it carried before whose line n
 		const ids = ["m1", "m2"], screen = { on: true };
 		const p = onePane(path, 20, [strokeAt("m1", 10, 9 * LH + 5), strokeAt("m2", 40, 9 * LH + 5)], [{ id: "pass-group", line: 10, members: ids }], () => screen.on);
 		const rig = passRig(path, p);
-		// The Enter carries both members, and followMoved arms the pass on that answer.
 		const e1 = enter(path, p, 5, { drawn: () => rig.drawn(false, p.a.changedLines) });
 		rig.moved(e1.carried);
 		const armed1 = rig.armed;
-		// The pass runs while no measure can read the pane's lines: the window stays open, nothing is taken, no timer is left.
 		screen.on = false;
 		const took1 = rig.fire();
 		screen.on = true;
 		const open1 = p.a.windowOpen;
 		const carried = ids.map((id) => byId(p, id).lineAnchor);
-		// A second Enter: its re-take answers how many it carried, and only that answer arms the pass in followMoved.
 		const arms0 = rig.arms;
 		const e2 = enter(path, p, 5, { drawn: () => rig.drawn(false, p.a.changedLines) });
 		rig.moved(e2.carried);
 		const carried2 = ids.map((id) => byId(p, id).lineAnchor);
-		// The measure loop: its update draws the whole viewport and marks the lines; the follow's measure; followMoved.
 		rig.drawn(true);
 		p.a.layoutChanged(path, p.src, "measure");
 		const snap = p.a.follow.snapshot();
@@ -454,15 +391,9 @@ describe("the re-take at an Enter reads no member it carried before whose line n
 
 	it("save, a carried member's line box read due: its line's box read after the Enter that carried it, then two Enters above with the box read again between: each member's anchor at the save is the one a re-take that read every member at every Enter leaves", () => {
 		const path = "retake-carried-box-due.md";
-		// m1 on line 3, above the Enters on line 5, so its line keeps its box through them; m2 on the group's line 10. A box read
-		// on line 1 before the strokes are committed: each is anchored under the height map on a line with no box read, so its
-		// line's box read is due.
 		const ids = ["m1", "m2"], box = 2 * LH + 3;
 		const make = (at: string) => onePane(at, 20, [strokeAt("m1", 10, 2 * LH + 5), strokeAt("m2", 40, 9 * LH + 5)], [{ id: "box-group", line: 10, members: ids }], () => true, { boxes: new Map([[1, 0]]) });
 		const p = make(path), q = make(path + ".twin");
-		// Line 3's box reads 3 px under the height map's top, twice, an Enter between: a read of m1 after the first holds its
-		// anchor under the map; the second agrees with the first and settles the line; a read after that takes the anchor under
-		// the box. No measure runs between the changes.
 		const boxRead = (x: Pane, at: string) => x.a.boxesRead(at, x.src, new Map([[3, box]]), 1);
 		const run = (x: Pane, at: string, readFirst: boolean) => {
 			const enters = [enter(at, x, 5, { readFirst })];
@@ -486,13 +417,10 @@ describe("the re-take at an Enter reads no member it carried before whose line n
 
 	it("save, a carried member above the body: a frontmatter closed above its line after the Enter that carried it: each member's anchor at the save is the one a re-take that read every member at every Enter leaves", () => {
 		const path = "retake-carried-above-body.md";
-		// Line 1 is a fence with no fence to close it, so the body starts at line 1. m1 on line 2, m2 on the group's line 10.
 		const ids = ["m1", "m2"];
 		const doc = Text.of(Array.from({ length: 20 }, (_, i) => (i === 0 ? "---" : `line ${i + 1} words`)));
 		const make = (at: string) => onePane(at, 20, [strokeAt("m1", 10, LH + 5), strokeAt("m2", 40, 9 * LH + 5)], [{ id: "body-group", line: 10, members: ids }], () => true, { doc });
 		const p = make(path), q = make(path + ".twin");
-		// An Enter on line 5 carries both; a fence typed as a new line 3 closes the frontmatter: the body starts at line 4, m1's
-		// line 2 is above it, and every line from 3 down moves one line on, the group with them. No measure runs between.
 		const run = (x: Pane, at: string, readFirst: boolean) => [
 			{ ...enter(at, x, 5, { readFirst }), from: bodyFromOf(x.doc) },
 			{ ...enter(at, x, 3, { insert: "---\n", atStart: true, readFirst }), from: bodyFromOf(x.doc) },
@@ -510,10 +438,6 @@ describe("the re-take at an Enter reads no member it carried before whose line n
 	});
 });
 
-/**
- * One member on line 10 waiting on its line's first box read (a box read on line 1 before it was committed), carried by an
- * Enter on line 5, then the measure loop. Returns the pane and the carried anchor with its top as carried.
- */
 function carriedWaiting(path: string) {
 	const p = onePane(path, 20, [strokeAt("m", 40, 9 * LH + 5)], [{ id: "wait-group", line: 10, members: ["m"] }], () => true, { boxes: new Map([[1, 0]]) });
 	const taken = byId(p, "m").lineAnchor;
@@ -525,7 +449,6 @@ function carriedWaiting(path: string) {
 	return { p, carried, top: carried.top, info };
 }
 
-/** Line `n`'s box read at `box` (world units) through the surface, then the member's anchor read as the overlay reads it. */
 function readLine(path: string, p: Pane, n: number, box: number): number | null {
 	p.a.boxesRead(path, p.src, new Map([[n, box]]), 1);
 	const s = byId(p, "m");
@@ -534,8 +457,6 @@ function readLine(path: string, p: Pane, n: number, box: number): number | null 
 
 describe("a carried member waiting on its line's first box read keeps the map it was drawn against", () => {
 	it("a layout with the line's map moved since the take, its box off the map, read twice: the carried anchor's top stays", () => {
-		// Defect: the carried copy loses where the map put the line at the take; the two agreeing reads in a layout that is not
-		// the take's settle the line and the anchor takes that layout's box less map.
 		const path = "retake-carried-wait-layout.md";
 		const { p, carried, top, info } = carriedWaiting(path);
 		p.st.layout = layoutOf(p.doc, topOf(11, 25));

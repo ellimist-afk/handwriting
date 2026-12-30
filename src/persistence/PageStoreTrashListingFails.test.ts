@@ -1,16 +1,3 @@
-/**
- * A restored note's trash folder cannot be listed. Deleting a note moves its ink file into the ink folder's trash, and a
- * note that comes back (from Obsidian's .trash, or undeleted by a sync client) loads with no live ink file, so the load
- * looks in every ink folder's trash for the newest generation and moves it back. Obsidian's desktop adapter reads the
- * folder, then stats each entry with no catch, so one entry gone between the two rejects the whole listing, with
- * Node's ENOENT for that entry. Before the fix a listing that threw was skipped like a trash that is not there: the
- * note opened blank, and its next stroke began a second ink file under the same id, with the earlier ink left in the
- * trash for good. With an older generation in the other folder's trash, that older one came back instead.
- *
- * Wanted: one failed trash listing is tried again and the note's newest ink comes back. A trash that keeps failing
- * opens the note blank, as before, and a new note is never locked. A trash folder that is not there is still an empty
- * one.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -39,13 +26,8 @@ function pageOf(id: string, ...labels: string[]): PageData {
 	return p;
 }
 
-/**
- * How the host rejects a listing. Desktop: Node's error, with its code. Mobile: the code only when the message says
- * "does not exist", so another message carries none.
- */
 type Host = "desktop" | "mobile";
 
-/** The in-memory vault, with a listing that fails as the host's does. */
 function disk(host: Host = "desktop") {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -55,8 +37,8 @@ function disk(host: Host = "desktop") {
 		[...adapter.files.keys()].filter((p) => p.startsWith(folder + "/") && !p.slice(folder.length + 1).includes("/"));
 	adapter.list = async (folder: string) => {
 		const files = inFolder(folder);
-		// The host reads the folder first: one that is not there rejects at the read.
-		if (files.length === 0 && !adapter.dirs.has(folder)) {
+		const holdsFolder = [...adapter.files.keys()].some((p) => p.startsWith(folder + "/"));
+		if (files.length === 0 && !adapter.dirs.has(folder) && !holdsFolder) {
 			if (host === "mobile") throw new Error(`could not open folder ${folder}`);
 			throw Object.assign(new Error(`ENOENT: no such file or directory, scandir '${folder}'`), { code: "ENOENT" });
 		}
@@ -64,16 +46,13 @@ function disk(host: Host = "desktop") {
 		const left = failing.trash.get(folder) ?? 0;
 		if (left > 0) {
 			failing.trash.set(folder, left - 1);
-			// Then it stats each entry; one gone since the read rejects the whole listing, with that entry's ENOENT.
 			if (host === "mobile") throw new Error(`could not stat ${folder}/p0-1.json.tmp`);
 			throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${folder}/p0-1.json.tmp'`), { code: "ENOENT" });
 		}
 		return { files, folders: [] };
 	};
-	// A folder is there while it holds a file, as on disk.
 	const exists = adapter.exists.bind(adapter);
 	adapter.exists = async (p: string) => (await exists(p)) || inFolder(p).length > 0;
-	/** The next `n` listings of `folder` fail (Infinity: every one). */
 	function listingFails(folder: string, n: number) {
 		failing.trash.set(folder, n);
 	}
@@ -96,12 +75,10 @@ function store(d: Disk) {
 	return new PageStore({ vault: { adapter: d.adapter } } as never, ".handwriting", () => clock);
 }
 
-/** Every generation of `pageId` in `folder`'s trash. */
 function trashed(d: Disk, folder: string, pageId: string): string[] {
 	return [...d.adapter.files.keys()].filter((p) => p.startsWith(`${folder}/trash/${pageId}-`) && p.endsWith(".json")).sort();
 }
 
-/** The note is inked with these strokes in `folder`, saved, then deleted: its ink file goes to that folder's trash. */
 async function inkedThenDeleted(d: Disk, folder: string, pageId: string, ...labels: string[]) {
 	d.adapter.files.set(`${folder}/${pageId}.json`, JSON.stringify(pageOf(pageId, ...labels)));
 	d.adapter.mtimes.set(`${folder}/${pageId}.json`, 42);
@@ -113,7 +90,6 @@ async function inkedThenDeleted(d: Disk, folder: string, pageId: string, ...labe
 
 const ids = (page: { data: PageData } | null | undefined) => page?.data.strokes.map((x) => x.id);
 
-/** Every live ink file of `pageId`, trash excluded, in both well-known folders. */
 function live(d: Disk, pageId: string): string[] {
 	return [...d.adapter.files.keys()].filter((p) => p.endsWith(`/${pageId}.json`) && !p.includes("/trash/")).sort();
 }

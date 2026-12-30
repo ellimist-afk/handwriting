@@ -1,23 +1,3 @@
-/**
- * A NOTE OPENED AGAIN WHILE ANOTHER PANE IS MID-ERASE: THE OTHER DEVICE'S NEW
- * STROKE MUST SURVIVE ON DISK.
- *
- * The regular sync check refuses to take another device's revision while a
- * pane is busy or a save is queued. Opening the note again (a second pane, a
- * switch back, an embed) takes the same revision through a second route whose
- * only condition is that the ink did not change while it waited.
- *
- * Here this device has erased stroke "erased-here" with the pen still down (removed in
- * memory, not saved). The other device added stroke "added-elsewhere" and its file lands.
- * The note is opened again; while the adoption is being prepared, the pen
- * lifts and the erase is saved. The save was queued from the page before the
- * adoption, and once the adoption is accepted the store takes the other
- * device's file for its own last write, so the queued save replaces it with
- * no copy kept. "added-elsewhere" is then on disk nowhere.
- *
- * Real InlineInkStore and PageStore over a fake adapter; the only hook is a
- * pause inside the adoption's preparation, where the lift lands.
- */
 import { expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window ??= globalThis;
@@ -70,15 +50,11 @@ async function rig(liftDuringPrepare: boolean, panesBusy = false) {
 	} as never);
 	await ink.ensureLoaded(PATH);
 	expect(ink.strokes(PATH).map(s => s.id), "the note did not load its ink").toEqual(["erased-here"]);
-	// The eraser takes "erased-here" with the pen still down: removed in memory, nothing saved.
 	ink.takeLive(PATH, ["erased-here"]);
-	// The other device added "added-elsewhere"; its file lands.
 	fake.externalWrite(LIVE, serializePage(page(["erased-here", "added-elsewhere"])));
-	// The note is opened again in a second pane.
 	const reopen = ink.ensureLoaded(PATH);
 	await Promise.race([inPrepare, reopen]);
 	if (!panesBusy) expect(prepares, "the reopen never tried to take the other device's revision, so this cell proves nothing").toBe(1);
-	// The pen lifts while the adoption is being prepared: the erase is saved.
 	if (liftDuringPrepare) ink.save(PATH);
 	pause.release();
 	await reopen;

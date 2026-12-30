@@ -156,7 +156,6 @@ describe("Clipboard commands after selected ink is removed", () => {
 			const r = rig(); r.loop();
 			copyInk([structuredClone(r.ink()[0]!)], "prior-document");
 			const marker = inkClipboardMarker();
-			// Another writer removed the selected stroke; its old selection ID remains.
 			r.ink().splice(0, 1);
 			const remaining = structuredClone(r.ink());
 			expect(r.controller.hasSelection).toBe(false);

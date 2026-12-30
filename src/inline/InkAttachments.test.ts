@@ -1,8 +1,5 @@
-/**
- * Ink attached to text: the model's acceptance cells, A1 to A15 where the model alone can answer them. Nothing is mounted
- * and no stroke point is written. Each cell names the defect that must turn it red.
- */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { AttachFollow } from "./AttachFollow";
 import { ChangeSet, Text } from "@codemirror/state";
 import {
 	alignShown,
@@ -23,7 +20,9 @@ import {
 	replaceMembers,
 	resolveAttachments,
 	resolveTarget,
+	setLinkLookup,
 	targetAt,
+	targetsNote,
 	type AttachmentData,
 	type AttachmentRecord,
 } from "./InkAttachments";
@@ -34,7 +33,6 @@ import { appendFileSync } from "node:fs";
 
 declare module "node:fs" { export function appendFileSync(path: string, data: string): void; }
 declare const process: { env: Record<string, string | undefined> };
-/** HW_TABLE_ATTACH_OUT=<path>: the long cell's time is appended there too (passing cells' console is not kept). */
 const OUT = process.env.HW_TABLE_ATTACH_OUT ?? "";
 
 const DOC = "Intro line here.\nThe word benzene sits in this line.\nLast line of the note.\n";
@@ -52,7 +50,6 @@ describe("A1 attach", () => {
 		const { list, step } = attachGroup([], r);
 		expect(list).toEqual([r]);
 		expect(step).toEqual({ type: "attach", id: "att-1", before: null, after: r });
-		// Plant a1-ref-off: attach records the ref one line off; the next follow then moves the ink.
 		expect(followOffset(list[0] as AttachmentRecord, { x: 0, y: 40 })).toEqual({ dx: 0, dy: 0 });
 		expect(followOffset(r, { x: 0, y: 64 })).toEqual({ dx: 0, dy: 24 });
 		expect(followOffset(r, null)).toBeNull();
@@ -69,7 +66,6 @@ describe("A3 mixed selections (model half)", () => {
 		expect(attachmentSelection(two, ["free"])).toMatchObject({ attach: true, detach: false, groupIds: [] });
 	});
 	it("Detach removes only the chosen group's record, whatever is selected", () => {
-		// Plant a3-detach-by-selection: detach removes every group the selection touches.
 		const { list, step } = detachGroup(two, "g1");
 		expect(list).toEqual([two[1]]);
 		expect(step?.before).toEqual(two[0]);
@@ -86,8 +82,6 @@ describe("A3 mixed selections (model half)", () => {
 		expect((list.find((g) => g.id === "g1") as AttachmentRecord).strokeIds).toEqual(["a", "b", "free"]);
 	});
 	it("an attach that reaches another group's strokes, then undo: every group is as it was, including one the attach would empty", () => {
-		// Plant: the attach takes the strokes out of the other group while its step carries only the attached record, so undo
-		// leaves g1 short, or gone. The attach is refused instead, with no step.
 		const one: AttachmentData[] = [record(DOC, "benzene", "g1", ["a"]), record(DOC, "Last", "g2", ["c"])];
 		for (const [before, taken] of [[two, "b"], [one, "a"]] as const) {
 			const { list, step } = attachGroup(before, record(DOC, "Last", "g2", ["c", taken]));
@@ -103,7 +97,6 @@ describe("A5 edits inside the target", () => {
 	it("insertion at from and at to stays outside; inside grows the range", () => {
 		const { from, to } = r.target;
 		expect(mapTarget(r.target, insert(DOC, from, "XX"))).toMatchObject({ from: from + 2, to: to + 2 });
-		// Plant a5-assoc: from mapped with assoc -1 and to with 1; the insertion at the edge joins the target.
 		expect(mapTarget(r.target, insert(DOC, to, "XX"))).toMatchObject({ from, to });
 		expect(mapTarget(r.target, insert(DOC, from + 3, "XX"))).toMatchObject({ from, to: to + 2 });
 	});
@@ -137,13 +130,10 @@ describe("A7 deletion and restoration (model half)", () => {
 		expect((back.list[0] as AttachmentRecord).ref).toEqual(r.ref);
 	});
 	it("delete and retype the same text with the same context twice elsewhere: still needs reattachment", () => {
-		// Every copy of the line sits between the same 40-dash rules, so each retyped copy carries the original's text and
-		// its 32 characters of context on both sides.
 		const rule = `\n${"-".repeat(40)}\n`, line = "The word benzene sits in this line.";
 		const doc = `${rule}${line}${rule}`, own = record(doc);
 		const del = ChangeSet.of([{ from: own.target.from, to: own.target.to }], doc.length);
 		const after = apply(doc, del) + `${line}${rule}${line}${rule}`;
-		// Plant a7-nearest: resolve takes the first match instead of refusing a duplicate.
 		expect(resolveAttachments(mapAttachments([own], del), after).status.get("att-1")).toBe("needs-reattachment");
 	});
 });
@@ -188,7 +178,6 @@ describe("A9 reopen (model half)", () => {
 describe("A10 sync", () => {
 	it("adopting a sidecar whose ink and refs moved together computes no move", () => {
 		const r = record(), moved = { ...r, ref: { x: 0, y: 88 } };
-		// Plant a10-reconcile-on-adoption: resolveAttachments rewrites ref from the old record.
 		const out = resolveAttachments([moved], DOC);
 		expect((out.list[0] as AttachmentRecord).ref).toEqual({ x: 0, y: 88 });
 		expect(followOffset(out.list[0] as AttachmentRecord, { x: 0, y: 88 })).toEqual({ dx: 0, dy: 0 });
@@ -203,14 +192,11 @@ describe("A10 sync", () => {
 
 describe("A11 duplicate paragraphs", () => {
 	const para = "Same paragraph text.";
-	// Each copy sits between the same 40-dash rules, so both carry the same text and the same 32 characters of context:
-	// only the stored position tells them apart.
 	const rule = `\n${"-".repeat(40)}\n`;
 	const doc = `${rule}${para}${rule}${para}${rule}`;
 	const secondFrom = 2 * rule.length + para.length;
 	const second = (): AttachmentRecord => ({ ...record(doc, para), target: targetAt(doc, secondFrom, secondFrom + para.length, "paragraph") });
 	it("attached to the second of two identical paragraphs: resolved at the stored offset", () => {
-		// Plant a11-search-first: resolve searches before checking the stored offset.
 		expect(resolveTarget(second().target, doc)).toEqual(second().target);
 	});
 	it("second moved above the first by a local cut and paste: needs reattachment", () => {
@@ -258,7 +244,6 @@ describe("A15 erase", () => {
 		expect((full[0] as AttachmentRecord).strokeIds).toEqual(["s1a", "s1b"]);
 		const empty = replaceMembers(full, new Map([["s1a", []], ["s1b", []]]));
 		expect(empty).toHaveLength(1);
-		// Plant a15-keep-empty: liveAttachments keeps a group with no live member.
 		expect(liveAttachments(empty, new Set(["free"]))).toEqual([]);
 		expect(liveAttachments(full, new Set(["s1a", "free"]))).toEqual([{ ...full[0], strokeIds: ["s1a"] }]);
 	});
@@ -302,43 +287,33 @@ describe("a table cell's source matched to the text the cell draws", () => {
 		console.log(line);
 		if (OUT) appendFileSync(OUT, line + "\n");
 	};
-	// Plain text that ends a longer cell.
 	const TAIL = " and the rest of the cell is plain text";
-	// [the source with the word in braces (not in the note), the drawn text, the word's first drawn index].
 	const CASES: [string, string, number][] = [
-		// Markup letters that a later word also holds: the word keeps its own drawn letters.
 		["beta<br>{bob}", "betabob", 4],
 		["x<br>{rb}", "xrb", 1],
 		['[a](u "t") {t}', "a t", 2],
-		// Markup letters that an earlier word also holds.
 		["{bob}<br>x", "bobx", 0],
-		// Between two <br>s that hold its letters.
 		["a<br>{b}<br>c", "abc", 1],
 		["1<br>{r}<br>2", "1r2", 1],
 		["x<br>{br}<br>y", "xbry", 1],
 		["to oa<br>b<br>{rlu}", "to oabrlu", 6],
-		// Other markup with letters: an HTML tag, a wikilink's target under its alias, a link's title.
 		["<b>{bold}</b> b", "bold b", 0],
 		["[[bob\\|al]] {b}", "al b", 3],
 		['[x](b "b") {b}', "x b", 2],
-		// Read right before this fix too: they stay right.
 		["beta<br>{gamma}", "betagamma", 4],
 		["**b** {bold}", "b bold", 2],
 		["[[alpha\\|al]] {x}", "al x", 3],
 		["plain {words}", "plain words", 6],
-		// Drawn characters the source does not hold in order: only the whole alignment places the word after them.
 		["<https://a> {b}", "https://a b", 10],
 		["x<br><https://a> {b}", "xhttps://a b", 11],
 		["a &lt; {b}", "a < b", 4],
 		["a&nbsp;{b}", "a\u00a0b", 2],
 		["[[n#h]] {b}", "n > h b", 6],
-		// The same in a longer cell, its plain text after the word.
 		["<https://a> {b}" + TAIL, "https://a b" + TAIL, 10],
 		["x<br><https://a> {b}" + TAIL, "xhttps://a b" + TAIL, 11],
 		["a &lt; {b}" + TAIL, "a < b" + TAIL, 4],
 		["a&nbsp;{b}" + TAIL, "a\u00a0b" + TAIL, 2],
 		["[[n#h]] {b}" + TAIL, "n > h b" + TAIL, 6],
-		// An entity's name and a comment's text hold the word's letters across a <br>.
 		["&amp;<br>{amp}", "&amp", 1],
 		["%%b%%<br>{b}", "b", 0],
 		["%%s%%<br>{s}<br>x", "sx", 0],
@@ -351,7 +326,6 @@ describe("a table cell's source matched to the text the cell draws", () => {
 		});
 	}
 
-	/** mulberry32, seeded. */
 	const rng = (seed: number) => {
 		let a = seed >>> 0;
 		return () => {
@@ -362,7 +336,6 @@ describe("a table cell's source matched to the text the cell draws", () => {
 			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 		};
 	};
-	/** One cell of words, <br>s, bold, links with addresses and titles and escaped pipes, with each source character's true drawn index. */
 	const fuzzCell = (r: () => number) => {
 		const ALPHA = "abrtoul";
 		const word = () => Array.from({ length: 1 + Math.floor(r() * 4) }, () => ALPHA[Math.floor(r() * ALPHA.length)]!).join("");
@@ -408,10 +381,6 @@ describe("a table cell's source matched to the text the cell draws", () => {
 		expect(wrong).toBe(0);
 	});
 
-	/**
-	 * One cell of more markup: italics, highlight, strike, code, HTML tags, wikilinks with an alias or a heading, entities,
-	 * comments and autolinks too, with each source character's true drawn index.
-	 */
 	const fuzzCell2 = (r: () => number) => {
 		const ALPHA = "abrtoulmpshin";
 		const word = () => Array.from({ length: 1 + Math.floor(r() * 4) }, () => ALPHA[Math.floor(r() * ALPHA.length)]!).join("");
@@ -482,7 +451,6 @@ describe("a table cell's source matched to the text the cell draws", () => {
 		expect(Array.from(alignShown("**x** a\\|b", "x a|b").slice(6, 10))).toEqual([2, 3, 3, 4]);
 	});
 
-	/** k blocks of `<p><i><br>**b<i>**`: the source, the drawn text, and each block's two words' source and drawn places. */
 	const longCell = (k: number, p: string) => {
 		let src = "", shown = "";
 		const places: [number, number][] = [];
@@ -511,7 +479,6 @@ describe("a table cell's source matched to the text the cell draws", () => {
 });
 
 describe("a table cell's entities: the characters its drawing hides", () => {
-	// [a cell's source, 1 for each character hiddenInCell marks hidden].
 	const PINS: [string, string][] = [
 		["&amp;", "01111"],
 		["&#38;x", "011110"],
@@ -539,7 +506,565 @@ describe("mapping cost", () => {
 		};
 		median(groups); median([]);
 		const control = median([]), arm = median(groups);
-		// Plant cost-scan: each mapping rescans the document text.
 		expect(arm - control).toBeLessThan(5);
+	});
+});
+
+describe("a link renamed while the note was closed (resolveTarget's second pass)", () => {
+	const lineTarget = (doc: string, line: string) => { const from = doc.indexOf(line); return targetAt(doc, from, from + line.length, "paragraph"); };
+	const movedTo = (t: AttachmentRecord["target"], next: string, line: string) => { const from = next.indexOf(line); return { ...t, from, to: from + line.length }; };
+
+	const mark = "See [[Alpha]]", beta = "See [[Beta]]";
+	const home = "Home projects for the living room (ready)\nSee [[Beta]]\n";
+	const work = "Work orders for the new factory (open)";
+	const suffix = "[please contact the purchasing department]\n\n";
+	const survivor = beta + "\n[home]\n";
+	const gap = "a   long sequence of words\n";
+	for (const [name, doc, next, expected] of [
+		["head punctuation", home + "\n" + work + "\n" + mark + "\n", home, null],
+		["head plain", home + "\n" + work.slice(0, -1) + "\n" + mark + "\n", home, null],
+		["tail bracket", mark + "\n" + suffix + survivor, survivor, null],
+		["tail plain", mark + "\n" + suffix.slice(1) + survivor, survivor, null],
+		["ordinary close", "work]\n" + mark, "home]\n" + beta, null],
+		["unmatched open", mark + " [work", beta + " [home", null],
+		["unrelated link", "[[Alpha]]" + gap + mark, "[[Other]]" + gap + beta, null],
+		["intervening words", "[[Alpha]]" + gap + mark, "[[Beta]] extra)" + gap + beta, null],
+		["true rename", "Work\n" + mark + "\nDone\n", "Work\nSee [[Renamed]]\nDone\n", "See [[Renamed]]"],
+		["exact", "Work\n" + mark + "\nDone\n", "Work\n" + mark + "\nDone\n", mark],
+		["literal punctuation", "work]\n" + mark + " [open", "work]\n" + beta + " [open", beta],
+		["equal context limit", ".".repeat(40) + mark + ".".repeat(40) + beta + ".".repeat(40), ".".repeat(40) + beta + ".".repeat(40), beta],
+	] as const) {
+		it("reopen edge: " + name, () => {
+			const target = lineTarget(doc, mark);
+			const a = { ...record(doc, mark), target, shown: { dx: 7, dy: -11 } };
+			const saved = structuredClone(a);
+			const place = resolveTarget(target, next);
+			const { list, status } = resolveAttachments([a], next);
+			expect(a).toEqual(saved);
+			if (expected !== null) {
+				const moved = movedTo(target, next, expected);
+				expect(place).toEqual(moved);
+				expect(list).toEqual([{ ...saved, target: moved }]);
+				expect(status.get(a.id)).toBe("resolved");
+				if (name === "exact") expect(place).toBe(target);
+				return;
+			}
+			expect.soft(place).toBeNull();
+			expect.soft(status.get(a.id)).toBe("needs-reattachment");
+			expect.soft(list).toEqual([saved]);
+			const follow = new AttachFollow();
+			follow.setList(list, status);
+			const reads: number[] = [];
+			follow.measure({ inView: () => true, blockTop: () => 0, refAt: (pos) => {
+				reads.push(pos);
+				return { x: 0, y: 200 };
+			} });
+			expect.soft(reads).toEqual([]);
+			for (const id of a.strokeIds) expect.soft(follow.offsetOf(id)).toEqual(saved.shown);
+			expect(a).toEqual(saved);
+		});
+	}
+
+	const checkHeld = (target: AttachmentRecord["target"], next: string) => {
+		const strokes: InkStroke[] = ["s1", "s2"].map((id, i) => ({
+			id, tool: "pen", color: "#000000", width: 2, createdAt: 0,
+			points: [{ x: 10 + i, y: 20, pressure: 0.5, t: 0 }], bbox: { x: 9 + i, y: 19, width: 2, height: 2 },
+		}));
+		const ink = JSON.stringify(strokes);
+		const results = [];
+		for (const shown of [{ dx: 7, dy: -11 }, undefined]) {
+			const raw = { ...record(), target, probe: { id: "s1", x: 10, y: 20 }, ...(shown ? { shown } : {}) };
+			const decoded = readAttachment(JSON.parse(JSON.stringify(raw)) as Record<string, unknown>, isSafePageId);
+			if (!decoded || "opaque" in decoded) throw new Error("Expected a readable group");
+			expect(decoded).toEqual(raw);
+			const bytes = JSON.stringify(decoded);
+			results.push({ encoded: JSON.stringify(raw), bytes, decoded, ink, next });
+			const list = [decoded];
+			const resolved = resolveAttachments(list, next);
+			expect.soft(resolveTarget(decoded.target, next)).toBeNull();
+			expect.soft(resolved.status.get(decoded.id)).toBe("needs-reattachment");
+			expect.soft(resolved.list).toBe(list);
+			expect.soft(resolved.list[0]).toBe(decoded);
+			for (const live of [false, true]) {
+				const follow = new AttachFollow();
+				if (live) {
+					follow.setList(list);
+					follow.measure({ inView: () => true, blockTop: () => 0, refAt: () => ({ x: 9, y: 45 }) });
+					expect(follow.offsetOf("s1")).toEqual({ dx: 9, dy: 5 });
+					follow.setList(list, new Map([[decoded.id, "needs-reattachment"]]));
+				}
+				follow.setList(resolved.list, resolved.status);
+				const reads: number[] = [];
+				follow.measure({
+					inView: () => true,
+					blockTop: (pos) => { reads.push(pos); return 0; },
+					refAt: (pos) => { reads.push(pos); return { x: 0, y: 200 }; },
+				});
+				expect.soft(reads).toEqual([]);
+				const offset = live ? { dx: 9, dy: 5 } : shown ?? { dx: 0, dy: 0 };
+				for (const stroke of strokes) {
+					expect.soft(follow.offsetOf(stroke.id)).toEqual(offset);
+					const point = stroke.points[0]!;
+					expect.soft(follow.shown(stroke)?.points[0]).toMatchObject({ x: point.x + offset.dx, y: point.y + offset.dy });
+				}
+			}
+			expect(JSON.stringify(decoded)).toBe(bytes);
+			expect(JSON.stringify(strokes)).toBe(ink);
+		}
+		return results;
+	};
+
+	for (const [oldLink, newLink] of [["[[Alpha]]", "[[Longer name]]"], ["[Alpha](Alpha.md)", "[Longer name](Longer%20name.md)"]] as const) {
+		for (const left of [true, false]) {
+			it("reopen edge: clipped " + oldLink + (left ? " left" : " right"), () => {
+				const line = "See " + oldLink;
+				const doc = left ? oldLink + gap + line : line + gap + oldLink;
+				const t = lineTarget(doc, line);
+				expect(left ? t.before : t.after).toBe(left ? oldLink.slice(-5) + "a long sequence of words " : "a long sequence of words " + oldLink.slice(0, 5));
+				const next = doc.replaceAll(oldLink, newLink);
+				checkHeld(t, next);
+			});
+		}
+		const line = "See " + oldLink;
+		const wiki = oldLink.startsWith("[[");
+		const literal = oldLink.slice(0, 5);
+		it("right proof: literal cut " + oldLink, () => {
+			const replacement = wiki ? "[[Alpha 2]]" : "[Alpha 2](Alpha%202.md)";
+			const doc = line + gap + oldLink, next = doc.replaceAll(oldLink, replacement);
+			expect(gap.length + literal.length).toBe(32);
+			expect(oldLink.length).toBeGreaterThan(literal.length);
+			expect(replacement.slice(0, 5)).toBe(literal);
+			const t = lineTarget(doc, line);
+			expect(t.after).toBe("a long sequence of words " + literal);
+			const moved = movedTo(t, next, "See " + replacement);
+			expect(resolveTarget(t, next)).toEqual(moved);
+			const a = { ...record(doc, line), target: t };
+			const resolved = resolveAttachments([a], next);
+			expect(resolved.status.get(a.id)).toBe("resolved");
+			expect(resolved.list).toEqual([{ ...a, target: moved }]);
+			checkFound(t, next, "See " + replacement);
+		});
+
+		for (const kind of ["paragraph", "range"] as const) {
+			for (const paste of [false, true]) {
+				it("right proof: " + oldLink + " " + kind + (paste ? " paste" : " creation"), () => {
+					const space = paste ? gap : "\na  long sequence of words\n";
+					const next = "See " + newLink + space + newLink;
+					const endings = [space + literal, space + oldLink];
+					if (paste) endings.unshift("a long sequence of words\n" + literal);
+					const full = wiki ? 36 : 44;
+					expect(endings.map((s) => s.length)).toEqual(paste ? [30, 32, full] : [32, full]);
+					const histories = endings.map((ending) => {
+						const doc = line + ending;
+						const direct = targetAt(doc, 0, line.length, kind);
+						const target = paste
+							? refreshTarget(mapTarget(targetAt(line, 0, line.length, kind), insert(line, line.length, ending)), doc)
+							: direct;
+						expect(target).toEqual(direct);
+						expect(target.after).toBe((paste ? "" : " ") + "a long sequence of words " + literal);
+						return checkHeld(target, next);
+					});
+					for (const history of histories) expect(history).toEqual(histories[0]);
+				});
+			}
+		}
+	}
+
+	const checkEnd = "\nA recurring checklist with identical steps.\n";
+	const md = "See [Note](Alpha.md)", mdNext = "See [Note](Beta.md)";
+	const mdHome = "[Note](Beta.md)\n" + mdNext + checkEnd;
+	const wikiHome = "[[Beta]]\n" + beta + checkEnd;
+	const dots = "\n" + ".".repeat(34) + "\n";
+	const workHome = "[Home](Home.md)\nSee [Home](Home.md)" + dots;
+	const pad = ".".repeat(27) + "\n";
+	for (const [name, prefix, line, end, next, from, deleted, expected] of [
+		["Work deleted", "(Work.md)\n", "See [Work](Work.md)", dots, workHome, 10, true, null],
+		["Markdown prose", "(Alpha.md)\n", md, checkEnd + "\n", mdHome, 11, true, null],
+		["wiki prose", "ha]]\n", mark, checkEnd + "\n", wikiHome, 5, true, null],
+		["exact boundary", "ha]]" + pad, mark, checkEnd + "\n", "[[Beta]]" + pad + beta + checkEnd, 32, true, null],
+		["collapsed boundary", "ha]]" + " ".repeat(27) + "\n", mark, checkEnd + "\n", wikiHome, 32, true, null],
+		["literal rename", "(Alpha.md)\n", md, checkEnd, "(Alpha.md)\n" + mdNext + checkEnd, 11, false, mdNext],
+		["Markdown cut", "[Note](Alpha.md)" + " ".repeat(21) + "\n", md, checkEnd, mdHome, 38, false, null],
+		["collapsed wiki cut", "[[Alpha]]" + " ".repeat(27) + "\n", mark, checkEnd, wikiHome, 37, false, null],
+	] as const) {
+		it("saved prefix: " + name, () => {
+			const doc = prefix + line + end + (deleted ? next : "");
+			const target = lineTarget(doc, line);
+			expect(target.from).toBe(from);
+			if (name.startsWith("collapsed")) expect(target.before).toBe("ha]] ");
+			if (expected === null) checkHeld(target, next);
+			else checkFound(target, next, expected);
+		});
+	}
+
+	const longer = "[[Longer name]]", renamed = "See " + longer;
+	const suffix31 = ".".repeat(26) + "[[Alp";
+	for (const [name, line, after, next, expected] of [
+		["wiki literal", mark, "[[Alp", renamed + longer, null],
+		["Markdown literal", md, "[Note](Alp", mdNext + "[Note](Beta.md)", null],
+		["31 units", mark, suffix31, renamed + ".".repeat(26) + longer, null],
+		["trailing target space", mark + " ", suffix31, renamed + " " + ".".repeat(26) + longer, null],
+		["unchanged punctuation", mark, "[[Alp", renamed + "[[Alp", renamed],
+		["complete links", mark, "[[Alpha]]", renamed + longer, renamed],
+		["empty", mark, "", renamed, renamed],
+		["exact", mark, "[[Alp", mark + "[[Alp", mark],
+		["duplicate", mark, "[[Alp", renamed + longer + "\n" + renamed + "[[Alp", null],
+		["overlap", "[[Alpha]][[Alpha]]", "[[Alp", longer.repeat(3) + "[[Alp", null],
+	] as const) {
+		it("saved suffix: " + name, () => {
+			const doc = line + after;
+			const target = targetAt(doc, 0, line.length, "range");
+			expect(target.after).toBe(after);
+			const a = { ...record(doc, line), target, shown: { dx: 7, dy: -11 } };
+			const bytes = JSON.stringify(a);
+			const place = resolveTarget(target, next);
+			const { list, status } = resolveAttachments([a], next);
+			expect(JSON.stringify(a)).toBe(bytes);
+			if (expected !== null) {
+				const moved = movedTo(target, next, expected);
+				expect(place).toEqual(moved);
+				expect(list).toEqual([{ ...a, target: moved }]);
+				expect(status.get(a.id)).toBe("resolved");
+				if (name === "exact") expect(place).toBe(target);
+				return;
+			}
+			expect.soft(place).toBeNull();
+			expect.soft(status.get(a.id)).toBe("needs-reattachment");
+			expect.soft(JSON.stringify(list[0])).toBe(bytes);
+			const follow = new AttachFollow();
+			follow.setList(list, status);
+			const reads: number[] = [];
+			follow.measure({ inView: () => true, blockTop: () => 0, refAt: (pos) => {
+				reads.push(pos);
+				return { x: 0, y: 200 };
+			} });
+			expect.soft(reads).toEqual([]);
+			for (const id of a.strokeIds) expect.soft(follow.offsetOf(id)).toEqual({ dx: 7, dy: -11 });
+			expect(JSON.stringify(a)).toBe(bytes);
+		});
+	}
+
+	it("saved suffix: complete and clipped endings can decode identically", () => {
+		const literal = "a long sequence of words\n[[Alp";
+		const endings = [literal, gap + "[[Alp", gap + "[[Alpha]]"];
+		expect(endings.map((s) => s.length)).toEqual([30, 32, 36]);
+		const inputs = endings.map((ending) => {
+			const doc = mark + ending;
+			const a = { ...record(doc, mark), target: lineTarget(doc, mark), shown: { dx: 7, dy: -11 } };
+			const decoded = readAttachment(JSON.parse(JSON.stringify(a)) as Record<string, unknown>, isSafePageId);
+			expect(decoded).toEqual(a);
+			return { decoded, next: renamed + gap + longer };
+		});
+		expect(inputs[0]).toEqual(inputs[2]);
+		expect(inputs[1]).toEqual(inputs[2]);
+	});
+
+	const checkFound = (target: AttachmentRecord["target"], next: string, line: string) => {
+		const raw = { ...record(), target, shown: { dx: 7, dy: -11 } };
+		const a = readAttachment(JSON.parse(JSON.stringify(raw)) as Record<string, unknown>, isSafePageId);
+		if (!a || "opaque" in a) throw new Error("Expected a readable group");
+		const bytes = JSON.stringify(a), moved = movedTo(target, next, line);
+		expect(resolveTarget(a.target, next)).toEqual(moved);
+		const { list, status } = resolveAttachments([a], next);
+		expect(status.get(a.id)).toBe("resolved");
+		expect(list).toEqual([{ ...a, target: moved }]);
+		const follow = new AttachFollow(), reads: number[] = [];
+		follow.setList([a]);
+		follow.setList(list, status);
+		follow.measure({ inView: () => true, blockTop: () => 0, refAt: (pos) => {
+			reads.push(pos);
+			return { x: 0, y: 200 };
+		} });
+		expect(reads).toEqual([moved.from]);
+		for (const id of a.strokeIds) expect(follow.offsetOf(id)).toEqual({ dx: 0, dy: 160 });
+		expect(JSON.stringify(a)).toBe(bytes);
+	};
+
+	for (const kind of ["range", "paragraph"] as const) {
+		for (const [old, current, fragment, space] of [
+			["[Note](Work.md)", "[Note](Home.md)", "(Work.md)", " in the project files.\n"],
+			["[[Work]]", "[[Home]]", "ork]]", gap],
+		] as const) {
+			const line = "See " + old, replacement = "See " + current;
+			const end = "\nThe following checklist applies to all records in this note.\n";
+			const next = current + space + replacement + end;
+			const title = "left offset: " + kind + " " + old;
+			const need = old.length - fragment.length;
+			for (let outside = 0; outside < need; outside++) {
+				it(title + " deletion at " + (32 + outside), () => {
+					const prefix = (outside === 1 ? " " : ".".repeat(outside)) + fragment + space;
+					const doc = prefix + line + end + next;
+					expect(prefix.length).toBe(32 + outside);
+					const target = targetAt(doc, prefix.length, prefix.length + line.length, kind);
+					expect(target.before.startsWith(fragment)).toBe(true);
+					checkHeld(target, next);
+				});
+			}
+			it(title + " exact fit", () => {
+				const prefix = old + space;
+				expect(prefix.length).toBe(32 + need);
+				checkHeld(targetAt(prefix + line + end, prefix.length, prefix.length + line.length, kind), next);
+			});
+			it(title + " changed right", () => {
+				checkHeld(targetAt(line + space + old, 0, line.length, kind), replacement + space + current);
+			});
+			it(title + " exact", () => {
+				checkFound(targetAt(line + end, 0, line.length, kind), line + end, line);
+			});
+			it(title + " complete rename", () => {
+				checkFound(targetAt(line + end, 0, line.length, kind), replacement + end, replacement);
+			});
+			it(title + " duplicate", () => {
+				checkHeld(targetAt(line + end, 0, line.length, kind), (replacement + end).repeat(2));
+			});
+		}
+
+		for (const [start, fragment, missing, prose, join, old, current] of [
+			["1", "(Alpha.md)", "[Note]", "Source", "\nReview the work log.\n", "[Note](Alpha.md)", "[Note](Beta.md)"],
+			["x", "Alpha]]", "[[", "id", "\nRead the attached note.\n", "[[Alpha]]", "[[Beta]]"],
+		] as const) {
+			const title = "left offset: " + kind + " " + old;
+			const line = "See " + old, replacement = "See " + current;
+			const next = current + join + replacement + checkEnd;
+			const before = start + fragment + join;
+			it(title + " deletion at 33", () => {
+				expect(before.length).toBe(33);
+				const doc = before + line + checkEnd + "\n" + next;
+				checkHeld(targetAt(doc, 33, 33 + line.length, kind), next);
+			});
+			it(title + " unchanged literal", () => {
+				const target = targetAt(before + line + checkEnd, 33, 33 + line.length, kind);
+				checkFound(target, before + replacement + checkEnd, replacement);
+			});
+			it(title + " exact fit and indistinguishable prose", () => {
+				const prefix = missing + fragment + join, from = prefix.length;
+				expect(from).toBe(32 + missing.length);
+				const genuine = targetAt(prefix + line + checkEnd, from, from + line.length, kind);
+				const original = prefix + line + checkEnd;
+				const removed = prose + fragment + join + line + checkEnd + "\n";
+				const deleted = removed + next;
+				const survivor = deleted.slice(removed.length);
+				const renamedDoc = original.replaceAll("Alpha", "Beta");
+				const other = targetAt(deleted, from, from + line.length, kind);
+				expect(other).toEqual(genuine);
+				expect(survivor).toBe(renamedDoc);
+				expect(checkHeld(other, survivor)).toEqual(checkHeld(genuine, renamedDoc));
+			});
+		}
+
+		it("left offset: " + kind + " overlapping literal and changed matches", () => {
+			const line = "[[Work]] [[Work]]", prefix = "xork]]" + " ".repeat(27);
+			const target = targetAt(prefix + line, prefix.length, prefix.length + line.length, kind);
+			expect(target.before).toBe("ork]] ");
+			checkHeld(target, "ork]] [[Home]] [[Home]] [[Home]]");
+		});
+	}
+
+	it("C3a: [[Target]] renamed [[Target 2]]: the linked line is found at its new place", () => {
+		const doc = "Intro words here.\nI met [[Target]] at noon today.\nLast line of the note here.\n";
+		const t = lineTarget(doc, "I met [[Target]] at noon today.");
+		const next = doc.replace("[[Target]]", "[[Target 2]]");
+		expect(resolveTarget(t, next)).toEqual(movedTo(t, next, "I met [[Target 2]] at noon today."));
+	});
+
+	it("C3b: a markdown link [Target](Target.md) renamed [Target 2](Target%202.md): found", () => {
+		const doc = "Intro words here.\nI met [Target](Target.md) at noon today.\nLast line of the note here.\n";
+		const t = lineTarget(doc, "I met [Target](Target.md) at noon today.");
+		const next = doc.replace("[Target](Target.md)", "[Target 2](Target%202.md)");
+		expect(resolveTarget(t, next)).toEqual(movedTo(t, next, "I met [Target 2](Target%202.md) at noon today."));
+	});
+
+	it("C3c: a neighbour group whose context holds the renamed link, its own text none: needs reattachment", () => {
+		const doc = "Intro words here.\nRing [[Target]] back soon.\nLast line of the note here.\n";
+		const from = doc.indexOf("back"), t = targetAt(doc, from, from + 4, "range");
+		const next = doc.replace("[[Target]]", "[[Target 2]]");
+		expect(next.slice(from + 2, from + 6), "premise: the word moved by the rename, so the stored offsets miss").toBe("back");
+		expect(resolveTarget(t, next)).toBeNull();
+	});
+
+	it("C3d: an alias, [[Target|shown]] renamed [[Target 2|shown]]: found", () => {
+		const doc = "Intro words here.\nI met [[Target|shown]] at noon today.\nLast line of the note here.\n";
+		const t = lineTarget(doc, "I met [[Target|shown]] at noon today.");
+		const next = doc.replace("[[Target|shown]]", "[[Target 2|shown]]");
+		expect(resolveTarget(t, next)).toEqual(movedTo(t, next, "I met [[Target 2|shown]] at noon today."));
+	});
+
+	it("C3e: a changed left fragment cannot distinguish a rename from a deleted entry", () => {
+		const doc = "Meet [[Target]] and some more words here.\nRing [[Target]] back soon.\nLast line of the note here.\n";
+		const line = "Ring [[Target]] back soon.";
+		const next = doc.replaceAll("[[Target]]", "[[Target 2]]");
+		const removed = doc.replace("[[Target]]", "[[Budget]]") + "\n".repeat(3);
+		const deleted = removed + next, survivor = deleted.slice(100);
+		expect(removed.length).toBe(100);
+		expect(survivor).toBe(next);
+		expect(next.slice(44, 72)).toBe("Ring [[Target 2]] back soon.");
+		for (const kind of ["paragraph", "range"] as const) {
+			const genuine = targetAt(doc, 42, 68, kind), other = targetAt(deleted, 42, 68, kind);
+			expect(genuine.text).toBe(line);
+			expect(genuine.before).toBe("get]] and some more words here. ");
+			expect(other).toEqual(genuine);
+			expect(checkHeld(genuine, next)).toEqual(checkHeld(other, survivor));
+		}
+	});
+
+	for (const [old, replacement] of [["[[Target]]", "[[New Target]]"], ["[Target](Target.md)", "[New Target](New%20Target.md)"]] as const) {
+		it("literal left cut: " + old, () => {
+			const line = "Ring " + old + " back soon.";
+			const doc = "Meet " + old + " and some more words here.\n" + line + "\nLast line of the note here.\n";
+			const next = doc.replaceAll(old, replacement);
+			const target = lineTarget(doc, line);
+			expect(target.before).toBe(old.slice(-5) + " and some more words here. ");
+			expect(replacement.slice(-5)).toBe(old.slice(-5));
+			checkFound(target, next, "Ring " + replacement + " back soon.");
+		});
+	}
+
+	it("C3f: two paragraphs that differ only by their link, in the same surroundings, the target's link renamed: needs reattachment", () => {
+		const rule = `\n${"-".repeat(40)}\n`;
+		const doc = `${rule}Ring [[Target]] back soon.${rule}Ring [[Other]] back soon.${rule}`;
+		const t = lineTarget(doc, "Ring [[Target]] back soon.");
+		expect(resolveTarget(t, doc.replace("[[Target]]", "[[Target 2]]"))).toBeNull();
+	});
+
+	it("C3g: a target with no link, its text edited: needs reattachment", () => {
+		const t = lineTarget(DOC, "The word benzene sits in this line.");
+		expect(resolveTarget(t, DOC.replace("benzene", "toluene"))).toBeNull();
+	});
+
+	it("C3h: a word next to links in a list, its line deleted while the note was closed: needs reattachment", () => {
+		const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+		const doc = `# Week\n${days.map((d) => `- [[${d}]] gym\n`).join("")}Done\n`;
+		const from = doc.indexOf("[[Tue]] gym") + "[[Tue]] ".length, t = targetAt(doc, from, from + 3, "range");
+		expect(resolveTarget(t, doc.replace("- [[Tue]] gym\n", ""))).toBeNull();
+	});
+
+	it("C3i: a whole line in a list of links, deleted while the note was closed: needs reattachment, though the next line alone matches with links ignored", () => {
+		const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+		const doc = `${names.map((d) => `- gym [[${d} log]]\n`).join("")}Done\n`;
+		const t = lineTarget(doc, "- gym [[Wed log]]");
+		const next = doc.replace("- gym [[Wed log]]\n", "");
+		const mask = (s: string) => s.replace(/\[\[[^\]]*\]\]/g, "[[L]]").replace(/\[\[[^\]]*$/, "");
+		const masked = mask(next);
+		const anyLink = resolveTarget({ ...t, text: mask(t.text), before: mask(t.before).replace(/^[^[]*\]\]/, ""), after: mask(t.after) }, masked);
+		expect(anyLink && masked.slice(0, anyLink.from).split("\n").length, "premise: links ignored, one match, on the third line left").toBe(3);
+		expect(next.split("\n")[2], "premise: that line is Thu's").toBe("- gym [[Thu log]]");
+		expect(resolveTarget(t, next)).toBeNull();
+	});
+
+	it("C3j: an embed line, the picture renamed pic.png to pic-2.png while the note was closed: found", () => {
+		const doc = "Intro words here.\nPhoto of the day ![[pic.png]] by the lake.\nLast line of the note here.\n";
+		const t = lineTarget(doc, "Photo of the day ![[pic.png]] by the lake.");
+		const next = doc.replace("![[pic.png]]", "![[pic-2.png]]");
+		expect(resolveTarget(t, next)).toEqual(movedTo(t, next, "Photo of the day ![[pic-2.png]] by the lake."));
+	});
+
+	const lineOf = (doc: string, at: number) => doc.slice(doc.lastIndexOf("\n", at - 1) + 1, doc.indexOf("\n", at) === -1 ? doc.length : doc.indexOf("\n", at));
+
+	it("C3k: a contents list of heading links into one note, the Methods line deleted while the note was closed: needs reattachment, not the Results line", () => {
+		const doc = "# Plan notes\n\n## Contents\n- [[Plan#Intro]]\n- [[Plan#Methods]]\n- [[Plan#Results]]\n- [[Plan#Discussion]]\n- [[Plan#Summary]]\n\nBody text starts here.\n";
+		const t = lineTarget(doc, "- [[Plan#Methods]]");
+		const next = doc.replace("- [[Plan#Methods]]\n", "");
+		expect(next.includes(t.text), "premise: the stored text is gone").toBe(false);
+		const got = resolveTarget(t, next);
+		expect(got && lineOf(next, got.from), "the deleted line's ink needs reattachment").toBeNull();
+	});
+
+	it("C3n: that contents list, its note renamed Plan to Plan 2 and the Methods line deleted while the note was closed: needs reattachment, not the Results line", () => {
+		const doc = "# Plan notes\n\n## Contents\n- [[Plan#Intro]]\n- [[Plan#Methods]]\n- [[Plan#Results]]\n- [[Plan#Discussion]]\n- [[Plan#Summary]]\n\nBody text starts here.\n";
+		const t = lineTarget(doc, "- [[Plan#Methods]]");
+		const next = doc.replace("- [[Plan#Methods]]\n", "").replaceAll("[[Plan#", "[[Plan 2#");
+		expect(next.includes("[[Plan#"), "premise: every link renamed").toBe(false);
+		const got = resolveTarget(t, next);
+		expect(got && lineOf(next, got.from), "the deleted line's ink needs reattachment").toBeNull();
+	});
+
+	it("C3l: aliases into one note, the middle line deleted while the note was closed: needs reattachment", () => {
+		const doc = "Reading list\n- [[Book|Part one]]\n- [[Book|Part two]]\n- [[Book|Part three]]\n- [[Book|Part four]]\nEnd of list here.\n";
+		const t = lineTarget(doc, "- [[Book|Part two]]");
+		const next = doc.replace("- [[Book|Part two]]\n", "");
+		expect(next.includes(t.text), "premise: the stored text is gone").toBe(false);
+		const got = resolveTarget(t, next);
+		expect(got && lineOf(next, got.from), "the deleted line's ink needs reattachment").toBeNull();
+	});
+
+	it("C3m: beside C3k, a true rename on one line is still found", () => {
+		const doc = "Intro words here.\nI met [[Target]] at noon today.\nLast line of the note here.\n";
+		const t = lineTarget(doc, "I met [[Target]] at noon today.");
+		const next = doc.replace("[[Target]]", "[[Target 2]]");
+		const got = resolveTarget(t, next);
+		expect(got && lineOf(next, got.from), "the renamed line is found").toBe("I met [[Target 2]] at noon today.");
+	});
+
+	const rewritten = (link: string, now: string, left: string) => {
+		const doc = `Intro words here.\nAsk ${link} at noon.\nLast line of the note here.\n`, t = lineTarget(doc, `Ask ${link} at noon.`), next = `${doc.replace(link, now)}${left}\n`;
+		const got = resolveTarget(t, next);
+		return got && next.slice(got.from, got.to);
+	};
+
+	it.each([
+		"[[Jo]]", "[[Jo|him]]", "[[Jo#Notes]]", "[[Jo#Notes|him]]", "[[People/Jo]]", "[[People/Jo.md|him]]", "[Jo](Jo.md)", "[him](People/Jo.md#Notes)", "![[Jo]]", "[[jo]]", "[[PEOPLE/JO]]", "| [[Jo\\|him]] | noon |", "| [[People/Jo.md\\|him]] | noon |",
+	])("a row's link [[Jo]] is another one, and %s still stands in the text: needs reattachment", (left) => {
+		expect(rewritten("[[Jo]]", "[[Bo]]", left)).toBeNull();
+	});
+
+	it.each([
+		["with a path", "[[People/Jo]]", "[[People/Bo]]", "[[Jo]]"], ["in a table, with other words shown", "[[Jo\\|him]]", "[[Bo\\|him]]", "[[Jo]]"], ["as a markdown link", "[him](Jo.md)", "[him](Bo.md)", "[[Jo]]"],
+		["as a web address", "[map](https://a.org/1)", "[map](https://a.org/2)", "[map](https://a.org/1)"],
+		["with a path, to a note of the same name in another folder", "[[People/Jo]]", "[[Archive/Jo]]", "[[People/Jo]]"],
+	])("a row's link written %s is another one, and the old one still stands in the text: needs reattachment", (_how, link, now, left) => {
+		expect(rewritten(link, now, left)).toBeNull();
+	});
+
+	it.each([
+		["no link left", "[[Jo]]", "[[Joanna]]", "Jo is not in."], ["links to notes with a like name", "[[Jo]]", "[[Joanna]]", "[[Jo Smith]], [[Banjo]] and [[Jo/Plans]]"], ["in a table, with other words shown", "[[Jo\\|him]]", "[[Joanna\\|him]]", "[[Joanna]]"],
+		["in the case of its letters alone", "[[jo]]", "[[Jo]]", "[[Jo|him]]"], ["a web address that ends in its old name left", "[[Berlin]]", "[[Berlin 2027]]", "[Berlin](https://en.wikipedia.org/wiki/Berlin)"],
+		["its folder renamed, a note of the same name in another folder left", "[[House/Index]]", "[[Home/Index]]", "[[Boat/Index]]"],
+		["moved to another folder", "[[People/Jo]]", "[[Archive/Jo]]", "[[Archive/Jo|him]]"], ["moved to another folder, in a table", "[[People/Jo\\|him]]", "[[Archive/Jo\\|him]]", "[[Archive/Jo]] and ![[Archive/Jo.md]]"],
+	])("a true rename, %s: the row is found", (_what, link, now, left) => {
+		expect(rewritten(link, now, left)).toBe(`Ask ${now} at noon.`);
+	});
+
+	const vault = (...notes: string[]) => setLinkLookup((name) => notes.find((n) => `/${n}`.toLowerCase().endsWith(`/${name}`.toLowerCase())) ?? null);
+	afterEach(() => setLinkLookup(null));
+
+	it.each([
+		["both notes are there", "[[Jo]]", "[[Bo]]", ["Jo", "Bo"]], ["both notes are there, the links in a table with other words shown", "[[Jo\\|him]]", "[[Bo\\|him]]", ["Jo", "Bo"]],
+		["the two links lead to one note", "[[Jo]]", "[[People/Jo]]", ["People/Jo"]], ["the note of the new link is not there", "[[Jo]]", "[[Joanna]]", ["Banjo"]],
+		["the links are web addresses, the old one nowhere left", "[map](https://a.org/1)", "[map](https://a.org/2)", ["Jo", "Bo"]],
+	])("the row gone and a like row with another link in the text, %s: needs reattachment", (_what, link, now, notes) => {
+		vault(...notes);
+		expect(rewritten(link, now, "No link here.")).toBeNull();
+	});
+
+	it.each([
+		["the old note gone and the new one there", "[[Jo]]", "[[Joanna]]", ["Joanna"]], ["the same in a table, with other words shown", "[[Jo\\|him]]", "[[Joanna\\|him]]", ["Joanna"]],
+		["its capitals changed alone", "[[jo]]", "[[Jo]]", ["Jo"]], ["moved to another folder", "[[People/Jo]]", "[[Archive/Jo]]", ["Archive/Jo"]],
+	])("a true rename in the vault, %s: the row is found", (_what, link, now, notes) => {
+		vault(...notes);
+		expect(rewritten(link, now, "No link here.")).toBe(`Ask ${now} at noon.`);
+	});
+
+	it("C3o: links to one note in two forms, the first line deleted while the note was closed: needs reattachment, not the next line", () => {
+		const doc = "Reading list\n- [[Plan]]\n- [[Plan.md]]\n- [[Plan.md]]\n- [[Plan.md]]\n- [[Plan.md]]\nEnd of list here.\n";
+		const t = lineTarget(doc, "- [[Plan]]");
+		const next = doc.replace("- [[Plan]]\n", "");
+		expect(next.includes(t.text), "premise: the stored text is gone").toBe(false);
+		const got = resolveTarget(t, next);
+		expect(got && lineOf(next, got.from), "the deleted line's ink needs reattachment").toBeNull();
+	});
+});
+
+describe("targetsNote: a written .md names a note even when the name ends like a file", () => {
+	it.each([
+		["[[Dr.png.md]]", true],
+		["[Scan](Dr.png.md)", true],
+		["[[Dr.png]]", false],
+	])("a hand-tied range of exactly %j shows the link symbol: %s", (text, want) => {
+		const a: AttachmentRecord = {
+			v: 1, id: "g", strokeIds: ["s"],
+			target: { kind: "range", from: 10, to: 10 + text.length, text, before: "", after: "" },
+			ref: { x: 0, y: 0 }, layout: { width: 600, font: 16 }, probe: { id: "s", x: 0, y: 0 },
+		};
+		expect(targetsNote(a)).toBe(want);
 	});
 });

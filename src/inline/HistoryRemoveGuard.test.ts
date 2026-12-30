@@ -1,9 +1,3 @@
-/**
- * A draw's undo still takes the stroke after every change that is no edit of it: the page id write's ink hold, text typed
- * above, the 300 ms line anchor pass, a zoom, a pane resize, the canvas switched, an Attach and its undo. Rigs: a mounted
- * overlay with the editor's history (openMixRig); one source-mode editor whose update is the overlay's own (as in
- * PageIdWriteKeepsInk); the lasso Attach rig of InkOverlayAttachLasso.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Text, Transaction, type SelectionRange, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import { history, redo, undo } from "@codemirror/commands";
@@ -21,8 +15,6 @@ import { StrokeBuilder } from "../ink/StrokeBuilder";
 import { DEFAULT_PEN } from "../ink/PenStyle";
 import { emptyPage, type PageData, type ParseResult } from "../model/PageData";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
-
-// ---- a mounted overlay with the editor's history
 
 async function drawnOnMix(): Promise<MixRig> {
 	const rig = await openMixRig([]);
@@ -100,8 +92,6 @@ describe("a mounted overlay: the draw's undo after a change that is no edit of t
 	});
 });
 
-// ---- one source-mode editor whose update is the overlay's own
-
 const PATH = "history-remove-guard.md";
 const ROW = 24.26;
 const BOX = 100, VIEW_H = 800, VIEW_W = 1000, LEFT = 40;
@@ -127,7 +117,6 @@ function editorDom() {
 	return dom;
 }
 
-/** One open editor of the note, source mode, its history under the overlay: one row per line. */
 function pane() {
 	let state = EditorState.create({ doc: DOC, extensions: [history(), inkHistorySupport()] });
 	const screen = { scrollTop: 40 * ROW, updateState: 0 };
@@ -191,18 +180,15 @@ function pane() {
 		doc: () => state.doc,
 		undo: () => run(undo),
 		redo: () => run(redo),
-		/** The pen's lift: the stroke in the store, then its add step. */
 		draw(s: InkStroke) {
 			inlineInk.commit(PATH, s);
 			overlay.dispatchInk({ type: "add", path: PATH, strokes: [s] });
 		},
-		/** Obsidian's reload after the page id write, one range replaced from the start; not a step of this editor's history. */
 		writeLands(id: string) {
 			const old = state.doc.toString();
 			view.dispatch({ changes: { from: 0, to: old.length, insert: claimMarkdown(old, id).content }, userEvent: "set",
 				annotations: Transaction.addToHistory.of(false) });
 		},
-		/** A line typed at the top of the note, as one step of this editor's history. */
 		typeAbove(text: string) {
 			view.dispatch({ changes: { from: 0, insert: text + "\n" }, userEvent: "input.type" });
 		},
@@ -291,8 +277,6 @@ describe("one editor, its own update: the draw's undo after a change that is no 
 	});
 });
 
-// ---- the lasso Attach rig: an Attach that settles the drawn stroke, and the Attach's undo
-
 const ALINES = 40;
 const adoc = Text.of(Array.from({ length: ALINES }, (_, i) => `line ${i + 1} words`));
 const SIG = { width: 892, fontPx: 26, charWidth: 14 };
@@ -328,7 +312,6 @@ function attachRig(path: string) {
 			scaleY: 1,
 			state: { doc: adoc },
 			viewport: { from: 0, to: adoc.length },
-			// The line-anchor pass timer is never let fire here.
 			dom: { ownerDocument: { defaultView: { setTimeout: () => 1, clearTimeout() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {} } } },
 			lineBlockAt: () => ({ top: 80, bottom: 120 }),
 			lineBlockAtHeight: (h: number) => {
@@ -353,7 +336,6 @@ function attachRig(path: string) {
 		selection,
 	});
 	const ops = (spec: TransactionSpec): InkOp[] => [spec.effects ?? []].flat().map((e) => (e as { value: InkOp }).value);
-	/** Undo of the step `sent[i]`: its ops inverted, last first, as the history's inverse applies them. */
 	const undoStep = (i: number) => { for (const op of ops(sent[i]!).map(invertInkOp).reverse()) overlay.applyInkOp(op, false); };
 	return { overlay, sent, selection, undoStep, path };
 }

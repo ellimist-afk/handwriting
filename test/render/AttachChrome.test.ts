@@ -1,25 +1,3 @@
-/**
- * ATTACHED INK'S CHROME ON A CAMERA MOVE: WITHIN 0.3 MS, NO LAYOUT READ, DARK FIRST.
- *
- * What it looks like: a note with 20 attached groups, two needing reattachment, one selected; the page scrolls or zooms
- * and the outline, the "Attached" label and the two "Needs reattachment" tags move with the ink at once.
- *
- * One page, no editor: the real TailRenderer on a real canvas at backing 2, the real attachChromeOf and paintAttachChrome
- * over a surface object holding what the overlay holds (the note's list, the member lists, each group's correction, a
- * selection). Each of 400 camera moves runs the selection redraw's attach part, the cleared tail and the chrome drawn,
- * and is timed alone. THE CLAIMS: the chrome's p95 per move within 0.3 ms over the clear alone (the clear is
- * the redraw's own cost today), and no layout read during the moves: every Element and HTMLElement geometry getter and
- * getBoundingClientRect, getClientRects, scrollTop and the rest are counted, and the count is 0. The theme's colours
- * are read once, before the first move, from CSS variables (one getComputedStyle, a style read).
- * Dark first: the page wears a dark theme; the tag's pill is the theme's --background-primary and its words the
- * theme's --text-error, read back from the canvas.
- * Premises: every move drew 3 tags and 1 outline (counted through the tail); the selection box is not drawn here.
- *
- * Plants (HW_PLANT_ATTACH_CHROME): "layout" reads view.dom's rect per move; "colours" reads the theme on every move. Each
- * must turn its claim red. Timing claim: run under WALLTIME-LOCK.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/AttachChrome.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -36,7 +14,6 @@ import { computeBBox } from "../../src/ink/Stroke";
 const PLANT = ${JSON.stringify(PLANT)};
 const BACKING = 2, CSS_W = 900, CSS_H = 700;
 
-// Every layout read the chrome could make, counted while armed.
 let armed = false, layoutReads = 0, styleReads = 0;
 const count = (proto, name) => {
 	const d = Object.getOwnPropertyDescriptor(proto, name);
@@ -62,7 +39,6 @@ window.chrome = {
 		const ctx = canvas.getContext("2d", { willReadFrequently: true });
 		const tail = new TailRenderer(canvas);
 		ctx.setTransform(BACKING, 0, 0, BACKING, 0, 0);
-		// 20 groups of 5 strokes down the page, 60 px apart; g3 and g11 need reattachment; g0 is selected.
 		const strokes = [], list = [], members = new Map(), memberMap = new Map(), held = new Set(["g3", "g11"]);
 		for (let g = 0; g < 20; g++) {
 			const ms = [];
@@ -81,14 +57,12 @@ window.chrome = {
 			selection: { strokeIds: selected, revision: 1, isEmpty: false },
 			view: { dom, dispatch() {} },
 			refreshStrip() {},
-			// The held tags' set, kept for the committed layer: unchanged over the moves, so no damage after the first.
 			camera: { snapshot: { x: 0, y: 0, zoom: 1 } }, cssScale: 1, damage: { addRect() {} }, scheduleRepaint() {},
 		};
 		let outlines = 0, tags = [];
 		const box = tail.drawSelectionBox.bind(tail), tag = tail.drawGroupTag.bind(tail);
 		tail.drawSelectionBox = (...a) => { outlines++; return box(...a); };
 		tail.drawGroupTag = (...a) => { tags.push(a[2]); return tag(...a); };
-		// The colours, read once: one draw before the moves.
 		paintAttachChrome(surface, tail, { x: 0, y: 0, zoom: 1 }, attachChromeOf(surface, list, strokes), "#7f9cf5", 1);
 		const stylesBefore = styleReads;
 		const chrome = [], clear = [];
@@ -108,11 +82,9 @@ window.chrome = {
 			perMove.push(outlines + ":" + tags.length);
 		}
 		armed = false;
-		// Dark first: one last draw at zoom 1, then the pill's colour and the needs tag's words from the canvas.
 		tail.clearAll(CSS_W, CSS_H);
 		paintAttachChrome(surface, tail, { x: 0, y: 0, zoom: 1 }, attachChromeOf(surface, list, strokes), "#7f9cf5", 1);
 		const g3 = members.get("g3"), x3 = Math.min(...g3.map((s) => s.bbox.x)), y3 = Math.min(...g3.map((s) => s.bbox.y));
-		// The pill spans [x - 6, x - 6 + w + 8] by [y - 24, y - 8] css px; its first column holds no words.
 		const px = (x, y) => Array.from(ctx.getImageData(Math.round(x * BACKING), Math.round(y * BACKING), 1, 1).data);
 		const pill = px(x3 - 5, y3 - 22);
 		let words = null;

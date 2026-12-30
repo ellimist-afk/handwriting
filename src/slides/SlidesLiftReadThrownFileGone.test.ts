@@ -1,17 +1,3 @@
-/**
- * K675-1 (FOLLOWUPS 87a): a note and its copy carry the same page id, and only the copy is duplicate-locked. The copy's
- * presentation is open and drawn on while locked. The original is deleted, which lifts the copy's lock, and the lift's
- * read of the Slides ink file throws (a sync client mid-write). The sync client then removes the file, and one live
- * reload poll runs. Nothing is left to read, so the deck should do what the no-file rule does for a held first read:
- * lift the hold, give undo, redo and the clears back, and save the ink it holds once.
- *
- * Control: the same steps with the lift's read not throwing.
- *
- * The harness is SlidesClearLockKeepsNewerInk.test.ts's, copied and trimmed: the delete handler, the inline duplicate
- * lock, the production Slides host built by startSlidesInk, SlidesDeck input and persistence, and PageStore are real;
- * FakeAdapter, note metadata from an in-memory text map, and a reduced presentation DOM are synthetic. The poll is the
- * Slides leg of the live reload tick (PluginOnloadReload.ts:514-527), step for step. Not device acceptance.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -26,7 +12,6 @@ import { setPenToolsMode, resetPenToolsForTest } from "../inline/PenToolsMode";
 import { type InkPoint, type InkStroke, computeBBox } from "../ink/Stroke";
 import { emptyPage, parsePage, serializePage, type PageData } from "../model/PageData";
 
-// Every notice the production Slides host gives (it calls blockNotice).
 const noticeLog = vi.hoisted(() => [] as string[]);
 vi.mock("../view/Notices", async (original) => ({
 	...(await original<typeof import("../view/Notices")>()),
@@ -56,8 +41,6 @@ function onDisk(adapter: FakeAdapter, id: string): string[] | null {
 async function drainMicrotasks(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
-
-// ---- a minimal presentation DOM (copied from SlidesClearLockKeepsNewerInk.test.ts) ----
 
 interface Rect { left: number; top: number; width: number; height: number }
 
@@ -213,7 +196,6 @@ function deckModel(deck: SlidesDeck): InkStroke[] {
 	return [...(deck as unknown as { strokes: Map<number, InkStroke[]> }).strokes.values()].flat();
 }
 
-/** The deck's write hold: true while a read it could not finish holds its writes. */
 function writesHeld(deck: SlidesDeck): boolean {
 	return (deck as unknown as { reloadDamaged: boolean }).reloadDamaged;
 }
@@ -229,8 +211,6 @@ function liveDeck(): SlidesDeck {
 	if (!found) throw new Error("no live deck mounted: startSlidesInk found no presentation");
 	return found;
 }
-
-// ---- a vault with two notes and the real plugin methods (copied from SlidesClearLockKeepsNewerInk.test.ts) ----
 
 type Plugin = {
 	startSlidesInk(): void;
@@ -252,8 +232,6 @@ function vault(ids: Record<string, string>) {
 		const id = idOf(p);
 		return { frontmatter: id ? { "handwriting-page-id": id } : {}, sections: [{ type: "yaml" }, { type: "paragraph" }] };
 	};
-	// Obsidian's delete event fires while the metadata cache still holds the deleted note's frontmatter; the vault
-	// listing no longer has the file. A path in `unlisted` is that note: gone from the vault, still in the cache.
 	const unlisted = new Set<string>();
 	const file = (p: string) => (texts.has(p) && !unlisted.has(p) ? { path: p, extension: "md", basename: p.slice(0, -3) } : null);
 	let activeFile: string | null = null;
@@ -298,7 +276,6 @@ function vault(ids: Record<string, string>) {
 	} as unknown as InlineInkHost;
 	inlineInk.attachHost(inlineHost);
 	vi.spyOn(console, "info").mockImplementation(() => undefined);
-	/** A Slides page for `id` holding `strokes`, in the shape a deck writes. */
 	const slidesPage = (id: string, strokes: InkStroke[]): PageData => {
 		const sid = slidesSidecarId(id);
 		return {
@@ -309,7 +286,6 @@ function vault(ids: Record<string, string>) {
 	};
 	return {
 		adapter, store, texts, unlisted, plugin, slidesPage,
-		/** Present `note` through the production host and return the live deck. */
 		async present(note: string) {
 			const show = presentation(3);
 			vi.stubGlobal("document", show.doc);
@@ -341,9 +317,6 @@ afterEach(async () => {
 	vi.useRealTimers();
 });
 
-// ---- the steps (helpers as in SlidesClearLockKeepsNewerInk.test.ts) ----
-
-/** The copy alone is locked, its presentation is opened and drawn on once; nothing reaches the file while locked. */
 async function drawnWhileLocked(v: Vault, sid: string, loaded: string[]) {
 	inlineInk.markDuplicateLocked(COPY, ORIG);
 	expect(inlineInk.isDuplicateLocked(COPY), "precondition: the copy is locked").toBe(true);
@@ -359,7 +332,6 @@ async function drawnWhileLocked(v: Vault, sid: string, loaded: string[]) {
 	return { deck, show, held: held! };
 }
 
-/** From here on, the stroke ids of every page the open deck hands the store for its Slides ink file, in order. */
 function slidesSaves(v: Vault, sid: string): () => string[][] {
 	const asked: string[][] = [];
 	const note = (id: string, page: PageData): void => {
@@ -378,10 +350,6 @@ function slidesSaves(v: Vault, sid: string): () => string[][] {
 	return () => asked;
 }
 
-/**
- * Reads of the Slides ink file from here on: each throws while `on` is true (a sync client mid-write), else passes.
- * `count` is every read of that file, `thrown` the ones that threw.
- */
 function sidecarReads(v: Vault, sid: string, on: boolean): { on: boolean; count: number; thrown: number } {
 	const state = { on, count: 0, thrown: 0 };
 	const read = v.adapter.read.bind(v.adapter);
@@ -397,7 +365,6 @@ function sidecarReads(v: Vault, sid: string, on: boolean): { on: boolean; count:
 	return state;
 }
 
-/** The original is deleted through the plugin's delete handler, which clears the copy's lock; then the deck settles. */
 async function deleteOriginal(v: Vault): Promise<void> {
 	v.unlisted.add(ORIG);
 	await v.plugin.onFileDeleted(Object.assign(new TFile(), { path: ORIG, extension: "md", basename: "Deck" }));
@@ -409,7 +376,6 @@ async function deleteOriginal(v: Vault): Promise<void> {
 	await drainMicrotasks();
 }
 
-/** One live reload tick's Slides leg, as PluginOnloadReload.ts:514-527 runs it; then the store writes. */
 async function pollTick(v: Vault): Promise<{ asked: string | null; changed: boolean; reloaded: boolean }> {
 	let changed = false;
 	let reloaded = false;
@@ -424,10 +390,6 @@ async function pollTick(v: Vault): Promise<{ asked: string | null; changed: bool
 	return { asked, changed, reloaded };
 }
 
-/**
- * The copy's deck draws one stroke while locked; the original is deleted and the lock lifts, the lift's read throwing
- * or not (`liftThrows`); the sync client then removes the Slides ink file, and one poll runs.
- */
 async function liftThenFileGone(liftThrows: boolean) {
 	const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 	const sid = slidesSidecarId(SHARED);
@@ -445,7 +407,6 @@ async function liftThenFileGone(liftThrows: boolean) {
 		expect(saves(), "precondition: nothing saved at the lift's thrown read").toEqual([]);
 	}
 
-	// The sync client finishes by removing the file: nothing is left to read.
 	reads.on = false;
 	await v.adapter.remove(sidecarPath(sid));
 	expect(v.adapter.files.has(sidecarPath(sid)), "precondition: the Slides ink file is gone").toBe(false);
@@ -476,26 +437,17 @@ describe("a lift whose read threw, then the Slides ink file removed: one poll li
 	});
 });
 
-// ---- FOLLOWUPS 87 and checks K2, K4-K7 ----
-
-// The production words, copied (SlidesPersistence.ts TRANSIENT_NOTICE and TRANSIENT_GONE).
 const COULD_NOT_READ_YET = "Handwriting: this presentation's ink file could not be read yet. New ink on it is not saved until it loads.";
 const FILE_GONE = "Handwriting: this presentation's ink file is gone. The presentation starts fresh, and saving is back on.";
 
-/** The deck's dirty flag: true while it holds ink a save has not been handed. */
 function dirtyOf(deck: SlidesDeck): boolean {
 	return (deck as unknown as { dirty: boolean }).dirty;
 }
 
-/** The ids the deck holds that were not in `known`, in model order. */
 function drawnIds(deck: SlidesDeck, known: string[]): string[] {
 	return deckModel(deck).map((s) => s.id).filter((id) => !known.includes(id));
 }
 
-/**
- * K1's steps up to the lift's thrown read: the copy alone locked, its presentation opened, one stroke drawn while
- * locked or none (`draw`), the original deleted, the lift's read throwing. Notices are counted from the lift.
- */
 async function liftReadThrown(draw: boolean) {
 	const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 	const sid = slidesSidecarId(SHARED);
@@ -521,17 +473,12 @@ async function liftReadThrown(draw: boolean) {
 	return { v, sid, deck, show, held, saves, reads, notices: () => noticeLog.slice(mark) };
 }
 
-/** The sync client finishes by removing the Slides ink file; reads pass from here on. */
 async function fileGone(v: Vault, sid: string, reads: { on: boolean }): Promise<void> {
 	reads.on = false;
 	await v.adapter.remove(sidecarPath(sid));
 	expect(v.adapter.files.has(sidecarPath(sid)), "precondition: the Slides ink file is gone").toBe(false);
 }
 
-/**
- * Reads of the Slides ink file from here on: while `on`, the first `pass` reads go through and every later one throws
- * (a sync client mid-write). The poll's own change check reads the file before the reload reads it.
- */
 function sidecarReadsAfter(v: Vault, sid: string): { on: boolean; pass: number; count: number; thrown: number } {
 	const state = { on: false, pass: 0, count: 0, thrown: 0 };
 	const read = v.adapter.read.bind(v.adapter);
@@ -563,7 +510,6 @@ describe("a deck held by a thrown live reload, then its Slides ink file removed:
 		const saves = slidesSaves(v, sid);
 		const reads = sidecarReadsAfter(v, sid);
 
-		// Another device writes the file; the poll's change check reads it, and the reload's read throws.
 		for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(2_000);
 		v.adapter.externalWrite(sidecarPath(sid), serializePage(v.slidesPage(SHARED, [
 			stroke("orig-saved", 100, 100, pageOfSlide(0)), stroke("other-device", 200, 120, pageOfSlide(0)),
@@ -642,7 +588,6 @@ describe("K4-K7: the lift's thrown read, then the file removed", () => {
 	it("K6: the file goes and the presentation closes before any poll: the close's read finds no file, the drain writes once, the lift's word only", async () => {
 		const { v, sid, deck, held, saves, reads, notices } = await liftReadThrown(true);
 		await fileGone(v, sid, reads);
-		// A missing file is looked for, not read: count the store's loads of the Slides ink file at the close.
 		let closeLoads = 0;
 		const load = v.store.load.bind(v.store);
 		vi.spyOn(v.store, "load").mockImplementation((id, ...rest) => {
@@ -670,7 +615,6 @@ describe("K4-K7: the lift's thrown read, then the file removed", () => {
 	});
 });
 
-/** The presentation is closed; teardown and anything it waits on settle, and the store writes (SlidesClearLockKeepsNewerInk.test.ts). */
 async function closeDeck(v: Vault, deck: SlidesDeck): Promise<void> {
 	deck.dispose();
 	await Promise.all(deck.inFlightWork());

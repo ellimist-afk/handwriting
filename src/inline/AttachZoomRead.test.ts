@@ -1,9 +1,3 @@
-/**
- * Attach and the follow read at a resting zoom other than 1, as a reader with the editor zoomed has it.
- * At any resting zoom the words' place is still read: Attach makes its record, and a group pending after load is read and
- * shown after one measure. Each cell runs at 1 (the control) and at 1.5 (the zoomed case). The real followRefAt on a bare
- * overlay, a fake view whose coordsAtPos reports the words' place scaled by the zoom, as the zoomed editor shows it.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Text } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -34,10 +28,6 @@ function record(): AttachmentRecord {
 	return { v: 1, id: "att-1", strokeIds: ["s1"], target: targetAt(DOC, from, from + word.length, "range"), ref: { x: 0, y: 80 }, layout: { width: 892, font: 26 }, probe: { id: "s1", x: 10, y: 89 } };
 }
 
-/**
- * A bare overlay at a resting zoom `zoom`: the editor shows each line 40 world high from 0, its first character at world
- * x 0, and coordsAtPos reports that place in screen px, scaled by the zoom, as the zoomed column shows it.
- */
 function rig(path: string, zoom: number, attached: boolean, pinchPreview = false) {
 	const rec = inlineInk.record(path);
 	rec.pageId = `page-${path}`;
@@ -74,8 +64,6 @@ function rig(path: string, zoom: number, attached: boolean, pinchPreview = false
 		dispatch: (spec: unknown) => sent.push(spec),
 		hasFocus: true,
 		focus: noop,
-		// The overlay reaches its window through winRef, over the view's document: the ink load's box read asks it for a
-		// frame, which never comes here.
 		dom: { isConnected: true, ownerDocument: { defaultView: { requestAnimationFrame: () => 1, cancelAnimationFrame: noop } } },
 	};
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
@@ -114,8 +102,6 @@ function rig(path: string, zoom: number, attached: boolean, pinchPreview = false
 
 describe.each([1, 1.5])("Attach and the follow read at a resting zoom of %s", (zoom) => {
 	it("Attach on free ink makes its record after the measure", async () => {
-		// Defect: the words' place is refused at any resting zoom but 1, so the measure's write gets no point and
-		// Attach does nothing: no record, no step.
 		const path = `attach-zoom-${zoom}.md`;
 		const { overlay, selection } = rig(path, zoom, false);
 		selection.selectExactly(["free"]);
@@ -127,8 +113,6 @@ describe.each([1, 1.5])("Attach and the follow read at a resting zoom of %s", (z
 	});
 
 	it("a group pending after load is read and shown after one measure", () => {
-		// Defect: the follow read refuses at any resting zoom but 1, so a group pending after load is never read and
-		// its ink is never shown.
 		const path = `attach-zoom-load-${zoom}.md`;
 		const { overlay, anchors, reads } = rig(path, zoom, true);
 		overlay.lineAnchorInkLoaded(path);
@@ -139,8 +123,6 @@ describe.each([1, 1.5])("Attach and the follow read at a resting zoom of %s", (z
 
 describe("a live pinch preview still owns the viewport", () => {
 	it("at 1.5 with the preview live, Attach reads nothing and makes no record", async () => {
-		// Defect: the words' place read while the preview's transform is on the raster lands the record at a preview frame's
-		// layout, not the resting one.
 		const path = "attach-zoom-preview.md";
 		const { overlay, selection, reads } = rig(path, 1.5, false, true);
 		selection.selectExactly(["free"]);

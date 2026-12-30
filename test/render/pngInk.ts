@@ -1,13 +1,3 @@
-/**
- * Ink in a compositor screenshot: what the viewer sees, after every clip and
- * transform, as opposed to what a canvas's backing store holds. A backing
- * store can carry a stroke that an ancestor's overflow then hides, and a
- * rectangle can cover a point that nothing paints; the PNG the browser
- * composited is the only reading that answers "is the ink on the screen".
- *
- * The decoder is the one LagPinchD4 uses (the plugin's own inflate), kept here
- * so a test can sample small clips cheaply instead of decoding a whole pane.
- */
 import { inflate, unpredict } from "../../src/pdf/Flate";
 
 export interface Decoded { width: number; height: number; channels: number; px: Uint8Array }
@@ -34,7 +24,6 @@ export function decodePng(png: Uint8Array): Decoded {
 export type Ink = "red" | "green" | "blue";
 export const INK_CSS: Record<Ink, string> = { red: "#ff0000", green: "#00b400", blue: "#0000ff" };
 
-/** Loose colour test: the channel leads the other two by 40, so the whole anti-aliased footprint counts (see LagPinchVisibleInk). */
 export const isInkLoose = (d: Decoded, i: number, ink: Ink): boolean => {
 	const r = d.px[i]!, g = d.px[i + 1]!, b = d.px[i + 2]!;
 	if (ink === "red") return r > 150 && r > g + 40 && r > b + 40;
@@ -42,7 +31,6 @@ export const isInkLoose = (d: Decoded, i: number, ink: Ink): boolean => {
 	return b > 150 && b > r + 40 && b > g + 40;
 };
 
-/** Pixels of `ink` in a decoded clip, with the bbox in the clip's own device px. */
 export function countInk(d: Decoded, ink: Ink) {
 	let n = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
 	for (let py = 0; py < d.height; py++) for (let px = 0; px < d.width; px++) {

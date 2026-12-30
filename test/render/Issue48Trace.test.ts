@@ -3,9 +3,6 @@ import { build } from "esbuild";
 import { chromium, type Browser } from "playwright";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-// Trace rows for the issue 48 cell: no gate, rows only. Each arm runs the cell's note and
-// stroke, then the zoom, and records every settle-measure write and the geometry at the settle and after 60 quiet frames.
-// HW_ISSUE48_TRACE_OUT=<file> writes the rows. 1.4.24 and later only.
 declare const process: { env: Record<string, string | undefined> };
 const root=fileURLToPath(new URL("../../",import.meta.url));
 let browser:Browser, bundle:string;

@@ -1,17 +1,3 @@
-/**
- * A HELD SHAPE SNAP SURVIVES A REFRESH THAT CHANGES NOTHING IT WOULD COMMIT.
- *
- * The pen draws a rough line and holds still; the clean shape shows. Before
- * the pen lifts, something unrelated refreshes every overlay: a theme or
- * snippet change (css-change repaints every overlay), or another device's
- * settings syncing in (the sync applies every ink size again, unchanged).
- * The preview is only ever armed at pen-down, so a refresh that clears it
- * leaves the lift to commit the freehand stroke the person was correcting.
- *
- * The overlay here is built through the real constructor so it sits in the
- * module's overlay set, the set both fan-outs walk. Inline ink is switched
- * off around the construction so nothing mounts.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
 	InkOverlayPlugin, inlineInk, setShapeSnap, setInlineInkEnabled,
@@ -45,7 +31,6 @@ function rig() {
 	setInlineInkEnabled(false);
 	const v = new InkOverlayPlugin(view as never) as any;
 	built.push(v);
-	// Own property: destroy() runs unmount, and this overlay never mounted.
 	v.unmount = () => {};
 	const ops: InkOp[] = [];
 	const ctx = { beginPath(){}, moveTo(){}, lineTo(){}, closePath(){}, arc(){}, fill(){}, stroke(){}, save(){}, restore(){} };

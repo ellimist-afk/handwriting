@@ -1,4 +1,3 @@
-// Find orphaned ink after a closed note's id move: the old id's ink file left under its name is a row only while no note carries it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -24,7 +23,6 @@ const Y = "page-new-y";
 const INK = ["n1", "n2", "n3", "n4"];
 const DECK = ["d1"];
 
-// The id-move rig, copied from IdMoveKeepsOldFile.test.ts.
 function stroke(id: string, x = 10, page?: number): InkStroke {
 	return {
 		id,
@@ -82,7 +80,6 @@ type Vault = {
 
 const tfile = (path: string): TFile => Object.assign(new TFile(), { path, extension: "md", basename: path.slice(path.lastIndexOf("/") + 1, -3) });
 
-/** N carries X, with an ink file and, when `deck`, a Slides file; `liveY` gives Y a live ink file of another device's. */
 function vaultWith(deck: boolean, liveY = false): Vault {
 	const fake = new FakeAdapter();
 	fake.files.set(file(X), inlinePage(X, INK));
@@ -98,7 +95,6 @@ function cacheOf(vault: Vault, path: string) {
 	return frontmatter === undefined ? { sections } : { frontmatter, sections };
 }
 
-/** One app session over `vault`, with the settings the plugin starts with and no local storage. */
 function session(vault: Vault) {
 	const { fake, texts, files, listed: shown } = vault;
 	const store = new PageStore({ vault: { adapter: fake } });
@@ -164,13 +160,11 @@ async function settle(r: Rig): Promise<void> {
 	await r.store.flush();
 }
 
-/** A sync rewrites a closed note's id line and the index hears it: the copy-kind id move. */
 function setId(r: Rig, path: string, id: string): void {
 	r.texts.set(path, note(id));
 	r.plugin.checkPageIdentity(path);
 }
 
-/** A note arrives, listed and indexed at once. */
 function arrive(r: Rig, path: string, text: string): void {
 	r.texts.set(path, text);
 	r.files.set(path, tfile(path));
@@ -184,12 +178,10 @@ function idsIn(r: Rig, path: string, id: string): string[] | null {
 	return t === undefined ? null : parsePage(t, id).data.strokes.map((s) => s.id);
 }
 
-/** The rig's own disk as the vault adapter lists it (findHarness's ListingAdapter list and exists over the same files). */
 function listingView(fake: FakeAdapter): ListingAdapter {
 	return Object.assign(Object.create(fake) as ListingAdapter, { list: ListingAdapter.prototype.list, exists: ListingAdapter.prototype.exists });
 }
 
-/** The list over the rig's disk with the plugin's own lookups, as the command opens it. */
 async function find(r: Rig): Promise<FindInkResult> {
 	const result = await runFind(listingView(r.fake), r.store.inkFolders(), findInkLookups(r.plugin));
 	expect(result.ready, "precondition: the census has run").toBe(true);
@@ -197,7 +189,6 @@ async function find(r: Rig): Promise<FindInkResult> {
 	return result;
 }
 
-/** The id move ran as a copy: the old files under their names byte-same, the new id's live file a copy, the note off the old id. */
 function moved(r: Rig, was: Map<string, string>, deck: boolean): void {
 	for (const [path, text] of was) expect(r.fake.files.get(path), `precondition: ${path} stays under its name with its bytes`).toBe(text);
 	expect(r.fake.files.has(file(Y)), "precondition: the new id has a live ink file").toBe(true);
@@ -225,7 +216,6 @@ afterEach(() => {
 
 describe("Find orphaned ink after a closed note's id move", () => {
 	for (const deck of [true, false]) {
-		// Cell 1: no other note carries the old id, so its ink file is one row (and its Slides file one slides row when copied).
 		it(`FIND-IDMOVE-OLD-ROW (${deck ? "with a Slides file" : "no Slides file"}): the old id's ink file is exactly one row, live, Unknown note, Replace offered${deck ? "; its Slides file is one slides row" : "; no slides row"}`, async () => {
 			const mod = await requireFind();
 			const r = session(vaultWith(deck));
@@ -248,7 +238,6 @@ describe("Find orphaned ink after a closed note's id move", () => {
 		});
 	}
 
-	// Cell 2: another indexed note carries the old id after the move, so the old id's files are no row.
 	it("FIND-IDMOVE-OLD-CARRIED: the same move, then another indexed note carries the old id: no row for the old id's files", async () => {
 		const r = session(vaultWith(true));
 		const was = oldFiles(r, true);
@@ -265,7 +254,6 @@ describe("Find orphaned ink after a closed note's id move", () => {
 	});
 
 	for (const liveY of [false, true]) {
-		// Cell 3: the new id's live files are on their note's page, never a row.
 		it(`FIND-IDMOVE-NEW-NOT-ROW (${liveY ? "the new id already had a live page" : "the new id's page is the copy"}): the new id's live ink and Slides files are no row`, async () => {
 			const r = session(vaultWith(true, liveY));
 			const was = oldFiles(r, true);

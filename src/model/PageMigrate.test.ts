@@ -4,10 +4,6 @@ import { migratePageData as viaPageMigrate } from "./PageMigrate";
 import pageDataRaw from "./PageData.ts?raw";
 import pageMigrateRaw from "./PageMigrate.ts?raw";
 
-/**
- * The decode half of the sidecar (what a migration had to discard, and the tolerant migration itself) lives in
- * PageMigrate.ts; PageData.ts re-exports it so every importer keeps its path. Two cells hold that shape.
- */
 describe("PageMigrate.ts", () => {
 	it("is the one migration: PageData.ts hands out the same function", () => {
 		expect(viaPageData).toBe(viaPageMigrate);

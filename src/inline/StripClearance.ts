@@ -1,47 +1,6 @@
-/**
- * Keeping the floating strip off the pane's own "More options" button.
- *
- * THE DEFECT, on hardware (2026-09-05, on a Surface Pro): the current
- * chevron covered the 3 settings dots on a pdf page. Obsidian puts a
- * `.view-actions` row - the three-dots menu and whatever else the view
- * registers - at the top right of every pane's header, and the strip's
- * default corner is top-right.
- *
- * WHY THE PDF AND NOT THE NOTE, verified in the code rather than assumed.
- * The two surfaces mount their strip on different elements. The note overlay
- * uses `view.dom.parentElement` (InkOverlay's `chromeHost`), which is inside
- * `.view-content` and therefore BELOW the header - its coordinate space
- * starts under the actions row, and nothing it draws can reach them. The pdf
- * controller is handed `leaf.view.containerEl` (main.ts), which is the WHOLE
- * leaf, header included. So the pdf strip's top-right corner is the header's
- * top-right corner, and the two land on each other. The note is checked here
- * all the same, and gets no offset because it needs none: the rule below is
- * driven by a MEASUREMENT, not by a surface's name, so a note whose header
- * ever did overlap would be moved and a pdf whose header is hidden is not.
- *
- * WHY A MEASUREMENT AND NOT A CONSTANT. A blanket "sit 40px lower in a top
- * corner" would move the note's strip for a collision it does not have, and
- * would still be wrong for the pdf on any theme, font size or platform where
- * the header is not 40px. What the actions row occupies is knowable at
- * runtime and guessable at no other time.
- *
- * SIDEWAYS IF IT FITS, DOWN IF IT DOES NOT. The brief allows either, and
- * both are needed, which the first draft of this rule did not notice.
- * Sideways is the better move where there is room: the strip stays on the
- * line the "Toolbar corner" setting put it on, and the actions row is a few
- * buttons wide against a header's full height. But a full strip is most of a
- * phone wide, and there is no room beside a right-aligned actions row for
- * something that wide - shifting it anyway walked it off the far edge of the
- * pane, where it no longer overlapped the dots and was no longer reachable
- * either. So the sideways dodge is taken only when the strip lands back
- * inside the pane, and otherwise it drops below the header, which is the
- * brief's other option and the one a phone will almost always take.
- */
-
-import { isMiddleAnchor } from "./ToolbarCorner";
+import { DEFAULT_TOOLBAR_CORNER, isColumnPlacement, isMiddleAnchor } from "./ToolbarCorner";
 import type { ToolbarCorner } from "./ToolbarCorner";
 
-/** The parts of a DOMRect this rule reads. */
 export interface Box {
 	left: number;
 	right: number;
@@ -50,24 +9,15 @@ export interface Box {
 }
 
 export interface ClearanceInput {
-	/** Which corner the strip is parked in. */
 	corner: ToolbarCorner;
-	/** Where the strip sits with NO offset applied. */
 	strip: Box;
-	/** The pane's `.view-actions`, or null where the pane has none. */
 	actions: Box | null;
-	/**
-	 * The pane the strip must stay inside. A sideways dodge that puts the
-	 * strip outside this is refused in favour of dropping below the header -
-	 * a strip that no longer covers the dots because it is off the edge of
-	 * the pane is not a fix.
-	 */
 	pane: Box;
-	/** Clear space to leave between the two, in px. */
 	gap: number;
+	zoomBar?: Box | null;
+	bands?: (Box | null)[];
 }
 
-/** A `translate` in px. Both zero means "leave it exactly where it is". */
 export interface Clearance {
 	x: number;
 	y: number;
@@ -75,62 +25,129 @@ export interface Clearance {
 
 const NONE: Clearance = { x: 0, y: 0 };
 
-/**
- * How far to move the strip so it clears the actions row.
- *
- * Zero on both axes whenever they do not actually overlap, which is the
- * common case and every note: a rule that fired on "is a top corner" rather
- * than on "the boxes intersect" would move chrome that was never in the way.
- *
- * A translate rather than an adjusted inset, because the corner insets are
- * spelled out across a dozen stylesheet rules (safe-area, android's
- * notification shade, the pill's concentric offsets, mobile's larger targets)
- * and threading one more term through all of them is a dozen chances to miss
- * one.
- */
 export function stripClearance(input: ClearanceInput): Clearance {
+	const { corner, strip, actions, gap } = input;
+	const bands = input.bands ?? [];
+	if (isColumnPlacement(corner)) return belowClearance(strip, [actions, input.zoomBar ?? null, ...bands], gap);
+	const side = actionsClearance(input);
+	const moved = { left: strip.left + side.x, right: strip.right + side.x, top: strip.top + side.y, bottom: strip.bottom + side.y };
+	if (!bands.some((band) => hasArea(band) && overlaps(moved, band))) return side;
+	return belowClearance(strip, [actions, ...bands], gap);
+}
+
+function overlaps(a: Box, b: Box): boolean {
+	return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+function actionsClearance(input: ClearanceInput): Clearance {
 	const { corner, strip, actions, pane, gap } = input;
-	if (!actions) return NONE;
-	// A hidden or empty actions row is not in the way of anything. Obsidian
-	// leaves the element in the tree with a zero box in several states, and a
-	// zero-width box at the origin would otherwise read as overlapping a
-	// strip in a top-left corner.
+	if (isColumnPlacement(corner) || !actions) return NONE;
 	if (actions.right - actions.left <= 0 || actions.bottom - actions.top <= 0) return NONE;
-	// BOTH AXES. A bottom-corner strip shares the pane's right edge with the
-	// actions row and is nowhere near it vertically; testing only the
-	// horizontal span would shove it sideways for nothing.
 	const overlapsX = strip.left < actions.right && actions.left < strip.right;
 	const overlapsY = strip.top < actions.bottom && actions.top < strip.bottom;
 	if (!overlapsX || !overlapsY) return NONE;
-	// Away from the actions, by exactly enough. A right-corner strip goes
-	// left, past the actions' left edge; a left-corner strip goes right, past
-	// their right edge. The corner decides the DIRECTION rather than the
-	// amount, so a strip in the "wrong" corner for its pane still ends up
-	// clear rather than pushed further under.
-	// A MIDDLE has no side to reason from, so it reads the geometry instead:
-	// go away from whichever side the actions box actually sits on. The
-	// corners keep their name-based rule, which is the same answer and one
-	// they have been tested on since they shipped.
-	//
-	// Without this a middle fell into the "not right" branch and was treated
-	// as a left-hand strip, so a top-middle strip overlapping a top-RIGHT
-	// actions row dodged further right - INTO the dots it was avoiding.
 	const away = isMiddleAnchor(corner)
 		? actions.left + actions.right >= strip.left + strip.right
 		: corner.endsWith("right");
 	const dx = away
 		? -(strip.right - actions.left + gap)
 		: actions.right - strip.left + gap;
-	// Does it land back inside the pane? A full strip is most of a phone
-	// wide, so on a phone this is usually NO, and the answer that looked
-	// right on a desktop walked the strip off the glass. Checked with the
-	// pane's own edges rather than a width comparison, so a pane with the
-	// strip already near an edge is judged on where it actually ends up.
 	const fits =
 		strip.left + dx >= pane.left - 0.5 && strip.right + dx <= pane.right + 0.5;
 	if (fits) return { x: dx, y: 0 };
-	// Otherwise DOWN, clear of the whole actions row. Not of the header - the
-	// actions are what must stay reachable, and a header with a tall title
-	// above an inline row would push the strip further than it needs to go.
 	return { x: 0, y: actions.bottom - strip.top + gap };
+}
+
+export interface ColumnInput {
+	corner: ToolbarCorner;
+	strip: Box;
+	column: Box | null;
+	pane: Box;
+	gap: number;
+}
+
+export function columnClearance(input: ColumnInput): Clearance {
+	const { corner, strip, column, pane, gap } = input;
+	if (corner !== DEFAULT_TOOLBAR_CORNER || !column) return NONE;
+	if (column.right - column.left <= 0 || column.bottom - column.top <= 0) return NONE;
+	const overlapsX = strip.left < column.right && column.left - gap < strip.right;
+	const overlapsY = strip.top < column.bottom && column.top < strip.bottom;
+	if (!overlapsX || !overlapsY) return NONE;
+	const dx = column.left - gap - strip.right;
+	if (strip.left + dx >= pane.left - 0.5) return { x: dx, y: 0 };
+	const dy = column.bottom + gap - strip.top;
+	if (strip.bottom + dy <= pane.bottom + 0.5) return { x: 0, y: dy };
+	return NONE;
+}
+
+export interface BarInput {
+	corner: ToolbarCorner;
+	strip: Box;
+	bars: readonly (Box | null)[];
+	pane: Box;
+	gap: number;
+}
+
+export function barClearance(input: BarInput): Clearance {
+	const { corner, strip, pane, gap } = input;
+	if (corner === DEFAULT_TOOLBAR_CORNER || isColumnPlacement(corner)) return NONE;
+	const bars = input.bars.filter(hasArea);
+	const meets = (bar: Box, dy: number) =>
+		strip.left < bar.right && bar.left < strip.right && strip.top + dy < bar.bottom && bar.top < strip.bottom + dy;
+	if (!bars.some((bar) => meets(bar, 0))) return NONE;
+	const away = (up: boolean): number | null => {
+		let dy = 0;
+		for (const bar of [...bars].sort((a, b) => (up ? b.bottom - a.bottom : a.top - b.top))) {
+			if (meets(bar, dy)) dy = up ? bar.top - gap - strip.bottom : bar.bottom + gap - strip.top;
+		}
+		const inPane = strip.top + dy >= pane.top - 0.5 && strip.bottom + dy <= pane.bottom + 0.5;
+		return inPane && !bars.some((bar) => meets(bar, dy)) ? dy : null;
+	};
+	const moves = [away(true), away(false)].filter((dy): dy is number => dy !== null);
+	if (moves.length === 0) return NONE;
+	return { x: 0, y: moves.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a)) };
+}
+
+export function canvasClearance(input: BarInput): Clearance {
+	if (input.corner !== DEFAULT_TOOLBAR_CORNER) return barClearance(input);
+	const move = { x: 0, y: 0 };
+	for (const column of input.bars) {
+		const { strip } = input;
+		const at = { left: strip.left + move.x, right: strip.right + move.x, top: strip.top + move.y, bottom: strip.bottom + move.y };
+		const step = columnClearance({ corner: input.corner, strip: at, column, pane: input.pane, gap: input.gap });
+		move.x += step.x;
+		move.y += step.y;
+	}
+	return move;
+}
+
+export function topBars<T extends Box>(bars: readonly T[], pane: Box): T[] {
+	return bars.filter((bar) => hasArea(bar) && bar.top < (pane.top + pane.bottom) / 2);
+}
+
+function hasArea(box: Box | null): box is Box {
+	return box !== null && box.right - box.left > 0 && box.bottom - box.top > 0;
+}
+
+export function columnBudgetTop(strip: Box, pane: Box, obstacles: (Box | null)[], gap: number, inset: number): number {
+	let top = inset;
+	for (const box of obstacles) {
+		if (!hasArea(box)) continue;
+		if (!(strip.left < box.right && box.left < strip.right)) continue;
+		top = Math.max(top, box.bottom - pane.top + gap);
+	}
+	return top;
+}
+
+function belowClearance(strip: Box, obstacles: (Box | null)[], gap: number): Clearance {
+	let y = 0;
+	const inTheWay = obstacles.filter(hasArea).sort((a, b) => a.top - b.top);
+	for (const box of inTheWay) {
+		const top = strip.top + y;
+		const bottom = strip.bottom + y;
+		const overlapsX = strip.left < box.right && box.left < strip.right;
+		const overlapsY = top < box.bottom && box.top < bottom;
+		if (overlapsX && overlapsY) y = box.bottom - strip.top + gap;
+	}
+	return y === 0 ? NONE : { x: 0, y };
 }

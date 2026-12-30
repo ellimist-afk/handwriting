@@ -1,4 +1,3 @@
-// A OneDrive copy `<id>-<computer name>.json` is never a page of its own: the instance listing and Find ink count it as its live page's kept copy.
 import { describe, expect, it, vi } from "vitest";
 vi.mock("obsidian", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),

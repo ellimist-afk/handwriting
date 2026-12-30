@@ -1,28 +1,3 @@
-/**
- * A deck held on a damaged live reload, whose ink file then goes.
- *
- * Steps, the row page's: the deck loads a sound file; another device's write lands damaged and the live-reload poll
- * re-reads it (the deck holds and says so once); the file is removed; the poll ticks on; the reader draws.
- * Bound: the poll's own tick lifts the hold as the gone-file lift does
- * (SlidesPersistence.ts:1325-1333), and the stroke drawn is written by the normal save.
- * Red as named: reloadDamaged still true and nothing written; the poll answers "unchanged" for a gone file whose
- * failed read left a stamp (PageStore.ts:942).
- *
- * Control: the same steps with sound bytes landing in place of the removal. The poll says "changed", the hold lifts,
- * the stroke is written: this rig's poll, pen and save reach the disk.
- *
- * Real: SlidesDeck input and persistence, PageStore, and the production live-reload tick (installLiveReloadPoll runs
- * PluginOnloadReload.ts's own registration and stride). The Slides host is PluginLifecycle.ts:518-523's store wiring
- * without a writer. Synthetic: FakeAdapter, the fake DOM, and the poll's two Slides hooks bound to this deck (the
- * module's own hooks forward to its live deck, SlidesController.ts:158-167). No reload is called by hand.
- *
- * v2: the first load's remap save (SlidesPersistence.ts:636-637, the file carries no section hashes) is let land
- * before the damaged bytes arrive; in v1 it was still queued, the poll answered "unchanged", and the save put the
- * deck's page back over them. Evidence is logged before each premise.
- * v3: the files the rig writes are slides pages (surface "slides", coordSpace "slide-logical", as the deck's own
- * snapshot writes, SlidesPersistence.ts:1151-1152). In v2 the control's sound bytes had no surface, so the store's
- * pair step answered "unavailable" (PageStoreAdopt.ts:242, :245-262) on both steps and the reload held every poll.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
@@ -129,7 +104,6 @@ async function mount(bytes: string): Promise<Rig> {
 	);
 	for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(0);
 
-	// The production tick, its Slides leg bound to this deck.
 	let fireTick: () => void = () => {
 		throw new Error("the poll registered no interval");
 	};
@@ -159,7 +133,6 @@ async function mount(bytes: string): Promise<Rig> {
 		{ error: (...args: unknown[]) => pollErrors.push(args) },
 		() => () => true
 	);
-	/** One tick per simulated second, as the 1000 ms interval fires. */
 	async function pollFor(seconds: number): Promise<void> {
 		for (let i = 0; i < seconds; i++) {
 			await vi.advanceTimersByTimeAsync(1000);
@@ -172,7 +145,6 @@ async function mount(bytes: string): Promise<Rig> {
 }
 
 let time = 0;
-/** One pen stroke on slide 0: down, moves past the slop, lift. */
 function draw(rig: Rig): void {
 	for (const [type, x, y, b] of [
 		["pointerdown", 200, 200, 1], ["pointermove", 230, 220, 1], ["pointermove", 260, 260, 1], ["pointermove", 300, 300, 1],
@@ -193,7 +165,6 @@ function reloadDamaged(rig: Rig): boolean {
 	return (rig.deck as unknown as { reloadDamaged: boolean }).reloadDamaged;
 }
 
-/** What the live file holds, never asserting: stroke ids, "damaged", or null with no file. */
 function diskState(rig: Rig): string[] | "damaged" | null {
 	const text = rig.fake.files.get(LIVE);
 	if (text === undefined) return null;
@@ -201,7 +172,6 @@ function diskState(rig: Rig): string[] | "damaged" | null {
 	return parsed.damaged ? "damaged" : parsed.data.strokes.map((s) => s.id);
 }
 
-/** Stroke ids in the live file, or null with no file. */
 function onDisk(rig: Rig): string[] | null {
 	const state = diskState(rig);
 	expect(state, "the live file parses").not.toBe("damaged");
@@ -225,7 +195,6 @@ function evidence(name: string, rig: Rig, drawn?: string): void {
 	}));
 }
 
-/** The deck held on a damaged live reload, from a sound load: steps 1 and 2 of both cells. */
 async function heldOnDamagedReload(name: string): Promise<Rig> {
 	const rig = await mount(sound("s1"));
 	await rig.pollFor(10);

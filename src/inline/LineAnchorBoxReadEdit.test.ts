@@ -1,12 +1,3 @@
-/**
- * A keystroke drops the line box tops at and below the edited line (LineAnchors.edited), and the next measure reads those boxes
- * again (LineAnchors.boxesRead). A line whose dropped top reads back where the epoch already puts it has not moved: nothing is
- * read again, so typing above anchored ink costs no walk over it. A line whose box reads somewhere else moves its own ink, and
- * ink below a keystroke that wraps a line stays where it is drawn, then follows its own line's box.
- *
- * The layout is a stand-in for CodeMirror's height map at half an editor px per world unit, so a mix-up of world units and
- * editor px shows. The document and its changes are CodeMirror's own Text and ChangeSet.
- */
 import { describe, expect, it, vi } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -18,7 +9,6 @@ const PX = 0.5;
 const LINE_PX = 20;
 const LINES = 30;
 
-/** A layout over `doc` whose line n is `heights[n - 1]` editor px tall. */
 function layoutOf(doc: Text, heights: number[]): LineLayout {
 	const tops = [0];
 	for (const h of heights) tops.push(tops.at(-1)! + h);
@@ -30,17 +20,12 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** Each line's box top in world units as the measure reads it: the layout's top plus `gapPx(n)` editor px. */
 function boxTopsOf(layout: LineLayout, from: number, to: number, gapPx: (n: number) => number = () => 0): Map<number, number> {
 	const out = new Map<number, number>();
 	for (let n = from; n <= to; n++) out.set(n, (layout.lineTop(n) + gapPx(n)) / PX);
 	return out;
 }
 
-/**
- * A thirty-line note with three strokes anchored on each of lines 10 to 30, every line drawn and measured, and every anchored
- * line's box read once where the height map has it.
- */
 function surface() {
 	const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 	const heights = Array.from({ length: LINES }, () => LINE_PX);
@@ -59,10 +44,6 @@ function surface() {
 	return { doc, heights, state, a, src };
 }
 
-/**
- * One character typed inside line 5, as the overlay takes it: the change at the update (the changed line drawn, its height the
- * editor's estimate) and the measure loop's update after it, which reads the changed line under `measured` heights.
- */
 function typeOnLine5(s: ReturnType<typeof surface>, measured: number[]): Text {
 	const { doc, heights, state, a, src } = s;
 	const changes = ChangeSet.of({ from: doc.line(5).from + 3, insert: "x" }, doc.length);
@@ -114,17 +95,10 @@ describe("a box read after a keystroke reads ink again only for a line that move
 		for (const t of src) expect(a.dyOf(t), `${t.id}: typing moves no ink`).toBe(0);
 		expect(a.boxesRead(PATH, src, boxTopsOf(state.layout, 10, LINES), LINES - 9 + 2), "the boxes read where the wrap put the lines").toBe(false);
 		for (const t of src) expect(a.dyOf(t), `${t.id} after the box read`).toBe(0);
-		// The anchors took the wrap: a later 3 px move of line 20's box, against its line top after the wrap, moves only its ink.
 		expect(a.boxesRead(PATH, src, boxTopsOf(state.layout, 10, LINES, (n) => (n === 20 ? 3 : 0)), LINES - 9 + 2)).toBe(true);
 		for (const t of src) expect(a.dyOf(t), `${t.id}`).toBeCloseTo(t.lineAnchor!.line === 20 ? 3 / PX : 0, 6);
 		a.detached();
 	});
-	/**
-	 * Ink shown against boxes that sat 3 px off the height map (a zoom CodeMirror's scale lags), then a keystroke above in the
-	 * overlay's order: the change, the window measure's write (closeWindow), the box read. The keystroke dropped boxes that
-	 * answered, so the read takes every line it reads: boxes back on the height map put the ink back on its lines, boxes
-	 * still 3 px off keep it there.
-	 */
 	function shownOffTheMap(): ReturnType<typeof surface> {
 		const s = surface();
 		expect(s.a.boxesRead(PATH, s.src, boxTopsOf(s.state.layout, 10, LINES, () => 3), LINES - 9 + 2), "premise: boxes 3 px down move the ink").toBe(true);
@@ -152,7 +126,6 @@ describe("a box read after a keystroke reads ink again only for a line that move
 		const { a, src, state } = s;
 		a.boxesRead(PATH, src, boxTopsOf(state.layout, 10, LINES, () => 3), LINES - 9 + 2);
 		for (const t of src) expect(a.dyOf(t), `${t.id} stays with its box`).toBeCloseTo(3 / PX, 6);
-		// Read once, the boxes are back on record: the same boxes read again enter no layout change.
 		const layoutChanged = vi.spyOn(a, "layoutChanged");
 		expect(a.boxesRead(PATH, src, boxTopsOf(state.layout, 10, LINES, () => 3), LINES - 9 + 2), "the same boxes again move nothing").toBe(false);
 		expect(layoutChanged, "no layout change entered on the same boxes").not.toHaveBeenCalled();
@@ -161,8 +134,6 @@ describe("a box read after a keystroke reads ink again only for a line that move
 	it("a line grows above while the ink is off screen, a keystroke above, then the boxes read on the new map: every stroke on its line", () => {
 		const s = surface();
 		const { doc, heights, state, a, src } = s;
-		// Line 2 grows 10 px (an embed loads) while lines 10 to 30 are off screen: lines 1 to 9 are measured, and the layout
-		// change reads every correction again, the off-screen lines against the boxes last read, which now sit off the map.
 		const grown = heights.map((h, i) => (i === 1 ? h + 10 : h));
 		state.layout = layoutOf(doc, grown);
 		a.drawn(1, 9);

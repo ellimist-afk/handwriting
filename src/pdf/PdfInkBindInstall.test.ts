@@ -1,30 +1,3 @@
-/**
- * The pdf surface's binding and lifecycle methods - the empty-page notice key,
- * the Escape and text-selection checks, the focus release, binding to a
- * scroller, the end and abandon of a live stroke, the wet trail, the gesture
- * reset and the refresh - live in PdfInkBind.ts and are installed on
- * PdfInkController.prototype when PdfInkController.ts loads. Four things a type
- * check cannot see are held here, as the install tests of the other split files
- * hold them for theirs.
- *
- * LOAD ORDER. PdfInkController.ts imports the install function. The binding
- * file imports only a type back from the controller, so there is no cycle at
- * run time, but this file still imports the binding file first, so a value
- * import added back from the controller fails here, at load, in the order that
- * breaks.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when a
- * scroller was bound or a stroke was abandoned on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * binding file declares each once, so a half-finished move cannot pass with the
- * old copy still shadowing the new one.
- *
- * ONE DOOR. The binding file takes nothing but the controller type from the
- * controller file.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installPdfInkBind } from "./PdfInkBind";
@@ -46,13 +19,11 @@ const MOVED = [
 	"refresh",
 ] as const;
 
-/** Every name the binding file takes from the controller file, and nothing else. */
 const FROM_CONTROLLER = ["PdfInkController"];
 
 const controllerSrc = controllerRaw.replace(/\r\n/g, "\n");
 const fileSrc = fileRaw.replace(/\r\n/g, "\n");
 
-/** A controller built without its constructor: the prototype and the fields a method reads. */
 function bareController(fields: Record<string, unknown> = {}): PdfInkController {
 	const controller = Object.create(PdfInkController.prototype) as PdfInkController;
 	for (const [key, value] of Object.entries(fields)) {
@@ -64,11 +35,9 @@ function bareController(fields: Record<string, unknown> = {}): PdfInkController 
 describe("binding and lifecycle methods on the pdf controller prototype", () => {
 	it("load with the binding file imported first, and moved methods run on a bare controller", () => {
 		expect(typeof installPdfInkBind).toBe("function");
-		// An unidentified document has no key, so no page can claim the empty-page notice.
 		expect(bareController({ documentId: () => null }).emptyPageNoticeKey(3)).toBeNull();
 		expect(bareController({ documentId: () => "doc-1" }).emptyPageNoticeKey(3)).toBe("doc-1#3");
 
-		// Text selected in another pane does not count; only a live selection inside this root does.
 		const inside = {} as Node;
 		const root = { contains: (node: Node | null) => node === inside } as unknown as HTMLElement;
 		const winWith = (selection: unknown) => ({ getSelection: () => selection }) as unknown as Window;
@@ -78,7 +47,6 @@ describe("binding and lifecycle methods on the pdf controller prototype", () => 
 		expect(bareController({ win: winWith({ isCollapsed: false, anchorNode: {} }), root }).textSelectionLive()).toBe(false);
 		expect(bareController({ win: winWith({ isCollapsed: false, anchorNode: inside }), root }).textSelectionLive()).toBe(true);
 
-		// Ending a live stroke asks the router to finish it, keeping a mouse stroke when told to, and does nothing unbound.
 		const finishActiveStroke = vi.fn();
 		const bound = bareController({ router: { finishActiveStroke } });
 		bound.endLiveStroke(true);
@@ -130,7 +98,6 @@ describe("binding and lifecycle methods on the pdf controller prototype", () => 
 			.filter(Boolean)
 			.sort();
 		expect(names).toEqual([...FROM_CONTROLLER].sort());
-		// A type-only import leaves nothing behind at run time, so no cycle can form.
 		expect(/import\s+type\s+\{\s*PdfInkController\s*\}\s+from\s+"\.\/PdfInkController";/.test(fileSrc)).toBe(true);
 	});
 });

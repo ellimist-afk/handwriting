@@ -1,15 +1,4 @@
-/**
- * A note and its copy carry the same page id, and only the copy is duplicate-locked (a repair that failed). Both are
- * open. The original stays writable, so ink drawn on it reaches the shared file, while the locked copy keeps the page it
- * loaded. When the original is deleted, the delete handler finds the copy as the other carrier and clears its lock.
- *
- * The clear must not save the copy's old page over the file: after it and a flush the file holds every stroke and
- * attached group it held at the clear (a save still queued under the id included), with only the copy's own
- * locked-time changes on top, and the open copy shows that page. A copy with nothing of its own writes nothing.
- *
- * Real InlineInkStore (the plugin's), real PageStore over FakeAdapter, the real delete handler on a plugin built without
- * its constructor. The delete runs as Obsidian runs it: the plugin's handler first, then the inline store's.
- */
+import { copySaveHold } from "../persistence/PageIdentity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -55,11 +44,6 @@ function group(id: string, strokeIds: string[], shown?: { dx: number; dy: number
 	};
 }
 
-/**
- * Two notes on one id, the shared file holding p0 (and group g0 on it with `groups`). Saves are counted per page id as
- * the store is asked for them. `hold` keeps every file read waiting until `release`; `hold(true)` lets each read take
- * the file's bytes at once and answer them only at `release`, as a slow disk or a sync client does.
- */
 function rig(opts: { groups?: boolean } = {}) {
 	const fake = new FakeAdapter();
 	const store = new PageStore({ vault: { adapter: fake } } as never);
@@ -73,8 +57,6 @@ function rig(opts: { groups?: boolean } = {}) {
 	let open = (): void => undefined;
 	const files = new Map<string, TFile>();
 	for (const path of [N, C]) files.set(path, Object.assign(new TFile(), { path, extension: "md", basename: path.slice(0, -3) }));
-	// Obsidian's delete event fires while the metadata cache still holds the deleted note's frontmatter; the vault
-	// listing no longer has the file.
 	const listed = new Set([N, C]);
 	const cache = (path: string) => (files.has(path) ? { frontmatter: { "handwriting-page-id": X }, sections: [{ type: "yaml" }] } : null);
 	const notices: string[] = [];
@@ -142,7 +124,6 @@ function rig(opts: { groups?: boolean } = {}) {
 		gate = null;
 		open();
 	};
-	/** The original is deleted: the plugin's delete handler, then the inline store's, as Obsidian calls them. */
 	const deleteOriginal = async (): Promise<void> => {
 		listed.delete(N);
 		const handled = plugin.onFileDeleted(files.get(N));
@@ -157,7 +138,32 @@ function rig(opts: { groups?: boolean } = {}) {
 	return { plugin, store, fake, notices, saves, reads, onDisk, groupsOnDisk, hold, release, deleteOriginal, drain };
 }
 
-/** The copy locked alone, as a failed repair leaves it; both notes open on the shared page. */
+async function openBeforeLock(r: ReturnType<typeof rig>) {
+	await inlineInk.ensureLoaded(C);
+	await inlineInk.ensureLoaded(N);
+	expect(ids(inlineInk.strokes(C))).toEqual(["p0"]);
+	expect(ids(inlineInk.strokes(N))).toEqual(["p0"]);
+	expect(inlineInk.isDuplicateLocked(C)).toBe(false);
+	expect(inlineInk.isDuplicateLocked(N)).toBe(false);
+	expect(r.plugin.pageIdWatchReady).toBe(false);
+	inlineInk.host!.copySaveHold = (path, id, waiting) => path() === C ? copySaveHold(r.plugin, path, id, waiting) : null;
+}
+
+function refuseAfterAcceptance(r: ReturnType<typeof rig>, groups = false) {
+	delete inlineInk.host!.copySaveHold;
+	const rec = inlineInk.byPath.get(C)!;
+	const before = () => structuredClone({ strokes: rec.strokes, groups: rec.attachments,
+		edits: rec.mutationGeneration, saves: r.saves, bytes: r.fake.files.get(FILE), queued: r.store.latestUnlanded(X) });
+	const expected = before(), history = rec.historyIdentity;
+	inlineInk.markDuplicateLocked(C, N);
+	expect(inlineInk.isDuplicateLocked(C)).toBe(true);
+	expect(r.notices.some((n) => n.includes(`"${N}" carry the same handwriting-page-id`))).toBe(true);
+	inlineInk.commit(C, stroke("refused", 95));
+	if (groups) inlineInk.setAttachments(C, [group("rejected", ["p0"])], true);
+	expect(before()).toEqual(expected);
+	expect(rec.historyIdentity).toBe(history);
+}
+
 async function lockedCopyOpen(r: ReturnType<typeof rig>): Promise<void> {
 	inlineInk.markDuplicateLocked(C, N);
 	await inlineInk.ensureLoaded(C);
@@ -169,11 +175,9 @@ async function lockedCopyOpen(r: ReturnType<typeof rig>): Promise<void> {
 	expect(r.notices.some((n) => n.includes(`"${N}" carry the same handwriting-page-id`)), "precondition: the lock notice").toBe(true);
 }
 
-/** A real edit of group g0 (the group moved): it gains a shown offset. */
 const moveG0 = (list: readonly AttachmentData[]): AttachmentData[] =>
 	list.map((g) => (g.id === "g0" ? group("g0", ["p0"], { dx: 0, dy: 20 }) : g));
 
-/** The list only mapped through typing: seven characters typed above g0's target move its offsets, and nothing else. */
 const typeAboveG0 = (list: readonly AttachmentData[]): AttachmentData[] =>
 	list.map((g) => {
 		if (g.id !== "g0") return g;
@@ -216,9 +220,10 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("a stroke the copy drew while locked is saved on top of the original's later stroke", async () => {
 		const r = rig();
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		const before = r.saves.length;
 		inlineInk.commit(C, stroke("c1", 70));
+		refuseAfterAcceptance(r);
 		await r.drain();
 		expect(r.saves.length - before, "precondition: the lock refused the copy's save").toBe(0);
 		inlineInk.commit(N, stroke("s1", 40));
@@ -261,8 +266,9 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("the original's save still queued at the clear stays under the copy's own stroke", async () => {
 		const r = rig();
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		inlineInk.commit(C, stroke("c1", 70));
+		refuseAfterAcceptance(r);
 		inlineInk.commit(N, stroke("s1", 40));
 		expect(r.store.hasQueuedWrite(X), "precondition: the original's save is queued").toBe(true);
 		expect(r.onDisk(), "precondition: the original's save has not landed").toEqual(["p0"]);
@@ -276,9 +282,10 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("an erase the copy made while locked is saved, and the original's later stroke stays", async () => {
 		const r = rig();
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		const removed = inlineInk.applyRemove(C, ["p0"]);
 		expect(removed.map((x) => x.stroke.id), "precondition: the copy erased p0").toEqual(["p0"]);
+		refuseAfterAcceptance(r);
 		expect(ids(inlineInk.strokes(C)), "precondition: the copy holds no stroke").toEqual([]);
 		inlineInk.commit(N, stroke("s1", 40));
 		await r.drain();
@@ -293,8 +300,9 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("a file that cannot be read at the clear is not written, and the copy keeps its ink in memory", async () => {
 		const r = rig();
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		inlineInk.commit(C, stroke("c1", 70));
+		refuseAfterAcceptance(r);
 		await r.drain();
 		const unreadable = "{ not an ink file";
 		r.fake.files.set(FILE, unreadable);
@@ -328,7 +336,7 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("an attached group the original added stays in the file beside the copy's own edit of another group", async () => {
 		const r = rig({ groups: true });
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		expect(ids(inlineInk.attachments(C)), "precondition: the copy loaded the file's group").toEqual(["g0"]);
 		inlineInk.commit(N, stroke("s1", 40));
 		inlineInk.setAttachments(N, [...inlineInk.attachments(N), group("g1", ["s1"])], true);
@@ -337,6 +345,7 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 		const before = r.saves.length;
 		inlineInk.commit(C, stroke("c1", 70));
 		inlineInk.setAttachments(C, inlineInk.attachments(C).map((g) => (g.id === "g0" ? group("g0", ["p0"], { dx: 0, dy: 20 }) : g)), true);
+		refuseAfterAcceptance(r, true);
 		await r.drain();
 		expect(r.saves.length - before, "precondition: the lock refused the copy's saves").toBe(0);
 
@@ -389,8 +398,9 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("while the clear reads the file again the page still answers as locked, so no fork choice can write it first", async () => {
 		const r = rig();
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		inlineInk.commit(C, stroke("c1", 70));
+		refuseAfterAcceptance(r);
 		inlineInk.commit(N, stroke("s1", 40));
 		await r.drain();
 		expect(r.onDisk(), "precondition: the original's stroke reached the file").toEqual(["p0", "s1"]);
@@ -412,8 +422,9 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("locked again during the clear's read, then cleared again before that read lands: the page still answers locked until the read is over", async () => {
 		const r = rig();
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		inlineInk.commit(C, stroke("c1", 70));
+		refuseAfterAcceptance(r);
 		inlineInk.commit(N, stroke("s1", 40));
 		await r.drain();
 		expect(r.onDisk(), "precondition: the original's stroke reached the file").toEqual(["p0", "s1"]);
@@ -438,12 +449,12 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("locked again during the clear's read, the note it names saving to the file meanwhile, then cleared again: the file keeps that save and the copy's stroke", async () => {
 		const r = rig();
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		inlineInk.commit(C, stroke("c1", 70));
+		refuseAfterAcceptance(r);
 		inlineInk.commit(N, stroke("s1", 40));
 		await r.drain();
 		expect(r.onDisk(), "precondition: the original's stroke reached the file").toEqual(["p0", "s1"]);
-		// The clear's read takes the file's bytes now and answers them late.
 		r.hold(true);
 		const reads = r.reads.length;
 
@@ -451,7 +462,6 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 		await vi.advanceTimersByTimeAsync(10);
 		expect(r.reads.length - reads, "precondition: the clear's read is waiting").toBe(1);
 		inlineInk.markDuplicateLocked(C, "Original 2.md");
-		// The other note the lock names saves its page to the shared file, as any carrier's save goes, while the read waits.
 		const page = parsePage(r.fake.files.get(FILE)!, X).data;
 		r.store.schedule(X, { ...page, strokes: [...page.strokes, stroke("o2", 90)] });
 		await r.drain();
@@ -470,8 +480,9 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("locked again during the clear's read, then cleared twice: the file read once more after the read, one \"saves again\", one save", async () => {
 		const r = rig();
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		inlineInk.commit(C, stroke("c1", 70));
+		refuseAfterAcceptance(r);
 		inlineInk.commit(N, stroke("s1", 40));
 		await r.drain();
 		r.hold();
@@ -496,8 +507,9 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("the delete's clear tells the user once and reads the file once", async () => {
 		const r = rig();
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		inlineInk.commit(C, stroke("c1", 70));
+		refuseAfterAcceptance(r);
 		await r.drain();
 		r.hold();
 		const reads = r.reads.length;
@@ -533,7 +545,7 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("a group the copy moved while locked, with no stroke drawn or erased, is saved at the clear over the original's later ink", async () => {
 		const r = rig({ groups: true });
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		expect(ids(inlineInk.attachments(C)), "precondition: the copy loaded the file's group").toEqual(["g0"]);
 		inlineInk.commit(N, stroke("s1", 40));
 		inlineInk.setAttachments(N, [...inlineInk.attachments(N), group("g1", ["s1"])], true);
@@ -543,6 +555,7 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 		const theirs = groupOnDisk(r, "g1");
 		const before = r.saves.length;
 		inlineInk.setAttachments(C, moveG0(inlineInk.attachments(C)), true);
+		refuseAfterAcceptance(r, true);
 		await r.drain();
 		expect(r.saves.length - before, "precondition: the lock refused the copy's save").toBe(0);
 		expect(groupOnDisk(r, "g0")?.shown, "precondition: the copy's move has not reached the file").toBeUndefined();
@@ -561,11 +574,12 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("a group the copy moved while locked is kept through a lock taken again during the read, and saved at the next clear", async () => {
 		const r = rig({ groups: true });
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		inlineInk.commit(N, stroke("s1", 40));
 		await r.drain();
 		expect(r.onDisk(), "precondition: the original's stroke reached the file").toEqual(["p0", "s1"]);
 		inlineInk.setAttachments(C, moveG0(inlineInk.attachments(C)), true);
+		refuseAfterAcceptance(r, true);
 		r.hold();
 		const before = r.saves.length;
 
@@ -612,7 +626,7 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("a group the copy detached while locked is gone from the file after the clear, and the original's later group and stroke stay", async () => {
 		const r = rig({ groups: true });
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		inlineInk.commit(N, stroke("s1", 40));
 		inlineInk.setAttachments(N, [...inlineInk.attachments(N), group("g1", ["s1"])], true);
 		await r.drain();
@@ -620,6 +634,7 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 		const theirs = groupOnDisk(r, "g1");
 		const before = r.saves.length;
 		inlineInk.setAttachments(C, inlineInk.attachments(C).filter((g) => g.id !== "g0"), true);
+		refuseAfterAcceptance(r, true);
 		await r.drain();
 		expect(ids(inlineInk.attachments(C)), "precondition: the copy detached g0").toEqual([]);
 		expect(r.saves.length - before, "precondition: the lock refused the copy's save").toBe(0);
@@ -637,13 +652,14 @@ describe("a duplicate lock cleared on a copy never saves the copy's old page ove
 
 	it("a group the copy attached while locked is saved at the clear after the original's later stroke", async () => {
 		const r = rig();
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		inlineInk.commit(N, stroke("s1", 40));
 		await r.drain();
 		expect(r.onDisk(), "precondition: the original's stroke reached the file").toEqual(["p0", "s1"]);
 		expect(r.groupsOnDisk(), "precondition: the file holds no group").toEqual([]);
 		const before = r.saves.length;
 		inlineInk.setAttachments(C, [...inlineInk.attachments(C), group("g2", ["p0"])], true);
+		refuseAfterAcceptance(r, true);
 		await r.drain();
 		expect(r.saves.length - before, "precondition: the lock refused the copy's save").toBe(0);
 		expect(ids(inlineInk.strokes(C)), "precondition: the copy drew and erased nothing").toEqual(["p0"]);

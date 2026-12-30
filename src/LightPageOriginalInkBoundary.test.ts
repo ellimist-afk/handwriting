@@ -13,14 +13,6 @@ function rule(selector: string): string {
 	return css.slice(open + 1, close);
 }
 
-/*
- * The first case here asserted the canvas page's own light paper and its typed
- * text colour, from `.handwriting-box` and `.handwriting-box.is-editing`. Both
- * rules were deleted with the view, so the claim has no subject. The
- * BOUNDARY half - that the white sheet never reached the inline or PDF
- * surfaces - is the half that still has one, and it is the half that was worth
- * having: it is what a reader of the deleted rules could have broken.
- */
 describe("the light page stays inside the dedicated canvas boundary", () => {
 	it("does not turn inline notes or PDF overlays into white sheets", () => {
 		for (const selector of [

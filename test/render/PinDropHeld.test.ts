@@ -1,13 +1,3 @@
-/**
- * A pin dropped, or Attach tapped, right after a pinch past the 800% ceiling, while the zoom still eases back to it.
- * Infinite Canvas on so the note zooms; three attached groups, the drop on g-word's pin.
- *
- * Cells: A, at 100% a mouse drags the pin onto a word. B, four pinches past the ceiling, lift and 1.5 s each, then the
- * same drag with a mouse, a pen and a finger. C, the zoom bar's + to the ceiling, then the mouse drag. D, the fourth
- * pinch lifted and the pin pressed at once, inside the ease (pen, finger, mouse), its ease sampled against a run with no
- * drop; D2 the same drag 1.5 s later, the pin scrolled into the pane first. Attach: a loose stroke selected, Attach tapped at 100% and at once after the fourth
- * lift. PIN_DROP_OUT=<file> appends one JSON line per cell.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -30,7 +20,6 @@ const GROUPS = [
 	{ id: "g-para", target: targetAt(TEXT, at(P3), at(P3) + P3.length, "paragraph") },
 ];
 const WIDE = 900;
-/** Words a drop may aim at, first one in view wins; none is g-word's own word. */
 const CANDIDATES = ["here", "wrote", "chemist", "note", "line", "first", "Then", "beside"].map((w) => ({ w, from: at(w), to: at(w) + w.length }));
 
 const PAGE = `
@@ -113,7 +102,6 @@ function inPane(c, inset) {
 	const r = p.view.scrollDOM.getBoundingClientRect();
 	return c.x >= r.left + inset && c.x <= r.right - inset && c.y >= r.top + inset && c.y <= r.bottom - inset;
 }
-/** Every frame's zoom from now until the zoom has let go the page and five frames more. */
 function sampleEase() {
 	const o = p.overlay, samples = [];
 	let after = 0;
@@ -181,7 +169,6 @@ window.arm = {
 	},
 	attachments() { return inlineInk.attachments(path).map(a => ({ id: a.id, strokeIds: a.strokeIds.slice().sort(), target: a.target ? [a.target.from, a.target.to, a.target.kind] : null })); },
 	drops() { return drops.slice(); },
-	/** Read in one task right after a lift, no frame waited: the ease's sampling starts, then the pin, a word, the drag's end. */
 	pressPlan(id, input, cands, exclude, sample) {
 		if (sample) sampleEase();
 		const state = viewState(), pin = this.pinPoint(id, input);
@@ -189,7 +176,6 @@ window.arm = {
 		const end = pin.x === null || !word ? null : this.dragEnd({ x: pin.x, y: pin.y }, pin.at, { x: word.x, y: word.y });
 		return { state, pin, word, end, target: targetOf(id) };
 	},
-	/** A pin off the pane's edge brought back in by the reader's own scroll, whole note px, then the overlay's sync waited. */
 	async reveal(id, input) {
 		const o = p.overlay, s = p.view.scrollDOM, before = this.pinPoint(id, input), from = { left: s.scrollLeft, top: s.scrollTop };
 		const by = (v, lo, hi) => v < lo + 10 ? v - (lo + 40) : v > hi - 10 ? v - (hi - 40) : 0;
@@ -207,7 +193,6 @@ window.arm = {
 	},
 	easeStart() { sampleEase(); return viewState(); },
 	async easeSamples() { const s = ease ? await ease : null; ease = null; return s; },
-	/** The Attach button's tap, in one task: the state it found and what the tap answered. */
 	attachTap() { const state = viewState(); return { state, ret: toggleAttach(p.overlay, inlineInk.attachments(path)) }; },
 	async zoomBarToCeiling() {
 		const o = p.overlay, steps = [];
@@ -303,7 +288,6 @@ afterAll(async () => { await browser?.close(); });
 const call = (p: Page, method: string, ...args: unknown[]) => p.evaluate(([m, a]) => (window as any).arm[m](...a), [method, args] as const);
 const nextFrame = (p: Page) => call(p, "frame");
 
-/** Four strokes of group `gi` just right of its word's start. */
 function strokesOf(gi: number) {
 	const ref = prep.refs[gi]!, out: Array<{ id: string; tool: string; color: string; width: number; createdAt: number; pts: number[] }> = [];
 	for (let k = 0; k < 4; k++) {
@@ -313,7 +297,6 @@ function strokesOf(gi: number) {
 	}
 	return out;
 }
-/** Two loose strokes over "wrote", attached to nothing. */
 function looseStrokes() {
 	const ref = prep.refs[3]!, out: Array<{ id: string; tool: string; color: string; width: number; createdAt: number; pts: number[] }> = [];
 	for (let k = 0; k < 2; k++) {
@@ -335,7 +318,6 @@ function sidecarText(loose = false) {
 const WORD_IDS = () => strokesOf(0).map((s) => s.id);
 const ALL_IDS = () => GROUPS.flatMap((_, gi) => strokesOf(gi).map((s) => s.id)).sort();
 
-/** One two-finger pinch in, centred on c: spread s0 to s1 in 24 moves, a frame between, then the lift. */
 async function pinchIn(page: Page, cdp: CDPSession, c: Pt) {
 	const half = Math.max(20, Math.min(c.x - 25, 1200 - 25 - c.x, 280));
 	const s1 = 2 * half, s0 = s1 / 10;
@@ -352,7 +334,6 @@ async function pinchIn(page: Page, cdp: CDPSession, c: Pt) {
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] } as never);
 }
 
-/** Four pinches past the ceiling centred on g-word's reference; the first three each left 1.5 s, the fourth just lifted. */
 async function fourPinches(page: Page, cdp: CDPSession) {
 	for (let i = 0; i < 4; i++) {
 		const ref = (await call(page, "clientOf", prep.refs[0])) as Pt & { inPane: boolean };
@@ -379,7 +360,6 @@ async function drag(page: Page, cdp: CDPSession, input: Input, a: Pt, b: Pt) {
 	else await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] } as never);
 }
 
-/** g-word's target holds the word dropped on ("here." takes its period). */
 const hooks = (target: number[] | null, word: Word) => !!target && target[0] === word.range[0] && target[1]! >= word.range[1]! && target[1]! <= word.range[1]! + 1;
 
 function record(rec: Record<string, unknown>) {
@@ -387,7 +367,6 @@ function record(rec: Record<string, unknown>) {
 	if (OUT) appendFileSync(OUT, JSON.stringify(rec) + "\n");
 }
 
-/** One page: opened, errors and warnings kept, the cell run, its record written, the page closed. */
 async function onPage(name: string, input: Input, loose: boolean, run: (page: Page, cdp: CDPSession, rec: Record<string, unknown>) => Promise<void>) {
 	const { context, page } = await newPage(script);
 	const errors: string[] = [], warns: string[] = [];
@@ -411,7 +390,6 @@ async function onPage(name: string, input: Input, loose: boolean, run: (page: Pa
 	return rec;
 }
 
-/** A, B, C: the zoom made (none, four pinches, the zoom bar), the pin dragged at rest onto a word in view. */
 async function cellAtRest(name: string, zoom: "none" | "pinch4" | "bar", input: Input) {
 	const rec = await onPage(name, input, false, async (page, cdp, rec) => {
 		if (zoom === "pinch4") { await fourPinches(page, cdp); await page.waitForTimeout(1500); }
@@ -438,7 +416,6 @@ async function cellAtRest(name: string, zoom: "none" | "pinch4" | "bar", input: 
 
 type Drag = { plan: { state: State; pin: Pin; word: Word | null; end: Pt | null }; after: { state: State; target: number[] | null; ids: string[]; notices: string[] } };
 
-/** One D drag: planned in one task (the ease's sampling started first when `sample`), pressed at once, lifted, settled. */
 async function dDrag(page: Page, cdp: CDPSession, input: Input, exclude: number[] | null, sample: boolean): Promise<Drag> {
 	const plan = (await call(page, "pressPlan", "g-word", input, [...CANDIDATES, { w: "benzene", from: at("benzene"), to: at("benzene") + 7 }], exclude, sample)) as Drag["plan"];
 	if (plan.pin.x === null || plan.pin.y === null || !plan.word || !plan.end) throw new Error(`no pin or no word in view: ${JSON.stringify(plan)}`);
@@ -448,7 +425,6 @@ async function dDrag(page: Page, cdp: CDPSession, input: Input, exclude: number[
 	return { plan, after: (await call(page, "snap", "g-word")) as Drag["after"] };
 }
 
-/** The ease after the fourth lift with nothing pressed: its samples and where the page came to rest. Run once. */
 let noDrop: Promise<{ samples: Sample[]; rest: State; notices: string[] }> | null = null;
 function noDropEase() {
 	noDrop ??= (async () => {
@@ -468,7 +444,6 @@ function noDropEase() {
 	return noDrop;
 }
 
-/** The ease's samples as a path from the lift onto the ceiling: never up, never under the ceiling or over the lift. */
 function easePath(samples: Sample[], cap: number, lift: number) {
 	const scales = samples.map((s) => s.scale);
 	const up = scales.findIndex((s, i) => i > 0 && s > scales[i - 1]! + 1e-9);
@@ -476,7 +451,6 @@ function easePath(samples: Sample[], cap: number, lift: number) {
 	return { up, out, last: scales[scales.length - 1] ?? null };
 }
 
-/** D: the fourth pinch lifted and the pin pressed at once, inside the ease; D2 the same drag 1.5 s later, the pin scrolled into the pane first. */
 async function cellD(name: string, input: Input) {
 	const none = await noDropEase();
 	const rec = await onPage(name, input, false, async (page, cdp, rec) => {
@@ -510,7 +484,6 @@ async function cellD(name: string, input: Input) {
 
 type Attached = { id: string; strokeIds: string[]; target: [number, number, string] | null };
 
-/** Attach: the loose strokes selected; tapped at 100%, or at once after the fourth lift, inside the ease. */
 async function cellAttach(name: string, held: boolean) {
 	const LOOSE = looseStrokes().map((s) => s.id).sort();
 	const rec = await onPage(name, "mouse", true, async (page, cdp, rec) => {

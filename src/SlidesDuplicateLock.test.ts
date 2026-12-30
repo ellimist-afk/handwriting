@@ -1,15 +1,3 @@
-/**
- * A note and its copy that share one page id, with no remembered owner, are
- * read-only for inline ink. Slides on either note must be read-only too, or a
- * stroke drawn on the copy lands in the original's slides ink file.
- *
- * Real pieces: the startup census and duplicate repair (PageIdentity), the
- * inline duplicate lock (inlineInk), the production Slides host built by
- * startSlidesInk, SlidesDeck input and persistence, and PageStore. Synthetic:
- * FakeAdapter, note metadata derived from an in-memory text map, and a reduced
- * presentation DOM (trimmed from SlidesRejectedRead.test.ts). Not device
- * acceptance.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "./main";
 import { inlineInk } from "./inline/InkOverlay";
@@ -23,7 +11,6 @@ import { setPenToolsMode, resetPenToolsForTest } from "./inline/PenToolsMode";
 import { type InkPoint, type InkStroke, computeBBox } from "./ink/Stroke";
 import { emptyPage, parsePage, serializePage } from "./model/PageData";
 
-// Every notice the production Slides host gives (it calls blockNotice).
 const noticeLog = vi.hoisted(() => [] as string[]);
 vi.mock("./view/Notices", async (original) => ({
 	...(await original<typeof import("./view/Notices")>()),
@@ -53,8 +40,6 @@ function onDisk(adapter: FakeAdapter, id: string): string[] | null {
 async function drainMicrotasks(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
-
-// ---- a minimal presentation DOM (trimmed from SlidesRejectedRead.test.ts) ----
 
 interface Rect { left: number; top: number; width: number; height: number }
 
@@ -223,8 +208,6 @@ function liveDeck(): SlidesDeck {
 	return found;
 }
 
-// ---- a vault with two notes and the real plugin methods ----
-
 type Plugin = {
 	startSlidesInk(): void;
 	finishPersistence(): Promise<void>;
@@ -304,7 +287,6 @@ function vault(ids: Record<string, string>) {
 	vi.spyOn(console, "info").mockImplementation(() => undefined);
 	return {
 		adapter, store, texts, plugin, notices, inlineNotices, idOf,
-		/** Seed a slides ink file for `id` with one saved stroke on slide 0. */
 		seedSlides(id: string, strokeId: string): string {
 			const sid = slidesSidecarId(id);
 			const bytes = serializePage({
@@ -315,7 +297,6 @@ function vault(ids: Record<string, string>) {
 			adapter.externalWrite(sidecarPath(sid), bytes);
 			return bytes;
 		},
-		/** Present `note` through the production host and return the live deck. */
 		async present(note: string) {
 			const show = presentation(3);
 			vi.stubGlobal("document", show.doc);
@@ -397,7 +378,6 @@ describe("Slides on a note whose copy shares its page id", () => {
 		for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(2_000);
 		expect(v.adapter.files.get(sidecarPath(slidesSidecarId(SHARED))), "precondition: nothing written while locked").toBe(before);
 
-		// The original is deleted: the copy is the only carrier left and owns the id.
 		v.texts.delete(ORIG);
 		v.plugin.recheckCollision(SHARED);
 		expect(inlineInk.isDuplicateLocked(COPY), "precondition: the lock cleared").toBe(false);

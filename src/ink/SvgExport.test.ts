@@ -1,10 +1,3 @@
-/**
- * The export is judged by structure: real viewBox from the ink's bounds,
- * ribbon path + discs per stroke, highlighter under the pen inside one
- * opacity group. Geometry itself is the committed renderer's, already
- * covered by the ribbon suites.
- */
-
 import { afterEach, describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "./Stroke";
 import { setInkShaping } from "./InkShape";
@@ -43,11 +36,6 @@ describe("strokeToSvg", () => {
 });
 
 describe("export shaping (§5n: SVG export is always shaped)", () => {
-	// Same decision as InkPdf.test.ts's block of this name: StrokeOutline's
-	// ribbonOf stopped reading inkShapingEnabled() for exports (Alan,
-	// 2026-09-02), so the exported SVG is now byte-identical whichever way
-	// the toggle sits for a pen stroke, and a mouse/highlighter stroke - never
-	// shaped - was already unaffected by it.
 	afterEach(() => setInkShaping(true));
 
 	it("a pen stroke's svg is unaffected by the ink-shaping toggle", () => {
@@ -107,7 +95,6 @@ describe("inkSvgLayers (what the reading view builds elements from)", () => {
 			stroke("pen", [0, 10], 40),
 		]);
 		expect(layers.highlighter).toHaveLength(1);
-		// both pen strokes share a colour, so they merge into one path
 		expect(layers.pen).toHaveLength(1);
 		expect(layers.pen[0]!.d.length).toBeGreaterThan(0);
 	});
@@ -117,8 +104,6 @@ describe("inkSvgLayers (what the reading view builds elements from)", () => {
 		const b = { ...stroke("pen", [0, 10], 20), color: "#e74c3c" };
 		const c = stroke("pen", [0, 10], 40);
 		const layers = inkSvgLayers([a, b, c]);
-		// three runs, in the order drawn - collapsing by colour would lift
-		// the first stroke above the red one drawn over it
 		expect(layers.pen).toHaveLength(3);
 		expect(layers.pen[1]!.color).toBe("#e74c3c");
 	});
@@ -130,8 +115,6 @@ describe("inkSvgLayers (what the reading view builds elements from)", () => {
 	});
 
 	it("the runs and the file export still describe the same paths", () => {
-		// the .svg download keeps the string builder; this pins the two
-		// forms together so the refactor cannot drift them apart
 		const strokes = [stroke("highlighter", [0, 10], 0), stroke("pen", [0, 10], 20)];
 		const body = inkSvgBody(strokes);
 		const layers = inkSvgLayers(strokes);
@@ -143,8 +126,6 @@ describe("inkSvgLayers (what the reading view builds elements from)", () => {
 });
 
 describe("inkSvgLayers for print: one path per pen stroke", () => {
-	// A run of one colour printed as one <path> becomes one PDF fill holding every stroke, and a PDF reader draws that
-	// in seconds on a heavy note. The print layer asks for each pen stroke on its own; the highlighter keeps its wash.
 	const strokes = [
 		stroke("highlighter", [0, 10], 0),
 		stroke("highlighter", [0, 10], 10),
@@ -171,7 +152,6 @@ describe("inkSvgLayers for print: one path per pen stroke", () => {
 	});
 
 	it("the drawing-only SVG export file is byte-equal to 355ff932's", async () => {
-		// Pinned at the base: the .svg download keeps the fold (Alan 2026-10-16, drawing-only exports untouched).
 		const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inkToSvg(strokes)));
 		const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 		expect(hex).toBe(SVG_AT_BASE);

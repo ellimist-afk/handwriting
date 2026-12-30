@@ -1,23 +1,3 @@
-/**
- * The highlighter's two canvases get a backing only when a note needs them.
- *
- * Every mounted note blended four full-size canvases per frame: committed ink,
- * the committed highlight layer, the wet layer and the wet highlight layer. On
- * a note with no highlighter ink the highlight pair is blank on every frame and
- * still costs a full-size layer each. The pair now stays at 0x0 (no layer, no
- * GPU resource) until the note needs it: a highlighter stroke to paint, or a
- * highlighter pen-down. Once given a backing it keeps one for the life of the
- * mount and is sized with the others. Nothing is hidden: a canvas that is drawn
- * while hidden makes Chromium block the main thread on the GPU every frame.
- *
- * The first block drives the real constructor and mount() up to the canvas
- * stack (InlinePenRouter's constructor throws a sentinel, as in
- * HighlighterTipWash.test.ts), then the real penDown(), penRaw(), penUp() and
- * paintCommittedWork(). That rig has no layout, so where a cell needs a sized
- * committed canvas it sets the committed backing the way handleResize leaves
- * it. The second block runs the real handleResize (the rig of
- * UnmountReleasesBackings.test.ts).
- */
 import { describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -41,14 +21,12 @@ const PATH = "lazy-highlight-pair.md";
 interface Paint {
 	op: "fill" | "stroke";
 	color: string;
-	/** The backing of the canvas the paint landed on, at the moment of the paint. */
 	backing: string;
 }
 
 class RecCtx {
 	paints: Paint[] = [];
 	draws = 0;
-	/** Every method called on this context, by name, except the getContextAttributes query. */
 	calls: string[] = [];
 	private state: Record<string, unknown> = { globalAlpha: 1, fillStyle: "#000000", strokeStyle: "#000000" };
 	private stack: Record<string, unknown>[] = [];
@@ -90,14 +68,12 @@ class RecCtx {
 			case "canvas":
 				return undefined;
 			case "drawImage":
-				// As in the browser: a source with a zero dimension throws InvalidStateError.
 				return (src: { width: number; height: number }) => {
 					if (!(src.width > 0) || !(src.height > 0)) throw new Error("InvalidStateError: drawImage source is 0x0");
 					this.draws++;
 				};
 		}
 		if (prop in this.state) return this.state[prop];
-		// Every other member is a drawing method (beginPath, arc, moveTo, clearRect, ...).
 		return () => undefined;
 	}
 }
@@ -140,7 +116,6 @@ class El {
 	scrollLeft = 0;
 	scrollTop = 0;
 	rec: RecCtx | null = null;
-	// A new canvas element starts at 300x150, as in the browser.
 	width = 300;
 	height = 150;
 	constructor(
@@ -214,7 +189,6 @@ type O = Record<string, unknown> & {
 
 let built = 0;
 function build(): O {
-	// One note path per overlay: overlayForPath would otherwise return an earlier cell's overlay.
 	const path = `${built++}-${PATH}`;
 	const doc = new FakeDocument();
 	const root = new El("div", doc, "markdown-source-view cm-editor");
@@ -239,14 +213,12 @@ function build(): O {
 	expect(o).not.toBeNull();
 	o.syncCamera = () => {};
 	o.ensurePenTools = () => {};
-	// The page class and metadata toggles read a DOM this rig does not have; they size no canvas.
 	o.updateHandwritingPageClass = () => {};
 	return o;
 }
 
 const BAND = "3192x2472";
 
-/** The committed and wet backings handleResize leaves for a 1596x1236 css px band at dpr 2. */
 function sizeAsResize(o: O): void {
 	for (const c of [o.committedCanvas, o.wetCanvas] as unknown as El[]) {
 		c.width = 3192;
@@ -381,7 +353,6 @@ describe("the highlighter pair gets a backing only when the note needs it", () =
 		o.indexDirty = true;
 		const layer = rec(o.highlightCanvas);
 		const before = layer.paints.length;
-		// The stroke came back (undo, paste, sync): its box is the damage.
 		o.paintCommittedWork(cam0, [{ x: 90, y: 80, width: 80, height: 40 }], [stroke("pen", "p1", 300), stroke("highlighter", "h1")]);
 		expect(pair(o), "the pair after the damage repaint").toBe(`highlight ${BAND}, highlight wet ${BAND}`);
 		const drawn = layer.paints.slice(before);
@@ -395,7 +366,6 @@ describe("the highlighter pair gets a backing only when the note needs it", () =
 		sizeAsResize(o);
 		o.band = { left: 0, top: 0, width: 1596, height: 1236 };
 		const hl = rec(o.highlightCanvas), hw = rec(o.highlightWetCanvas);
-		// The calls made since the last read, then cleared: each phase reports its own, and every phase reports.
 		const calls = () => {
 			const seen = [...hl.calls.map((c) => `highlight ${c}`), ...hw.calls.map((c) => `highlight wet ${c}`)];
 			hl.calls.length = 0;
@@ -420,8 +390,6 @@ describe("the highlighter pair gets a backing only when the note needs it", () =
 		} finally {
 			setInlineTool(prev);
 		}
-		// At rest after a fling: the settled pan is not in the raster yet, so repaint() bakes it (the
-		// rasterPanNeedsBake branch clears both wet layers). The band is where it was.
 		o.viewportPan = { x: -40, y: 0 };
 		o.syncBand = () => "none";
 		expect((o.rasterPanNeedsBake as () => boolean)(), "premise: a settled pan waits to be baked").toBe(true);
@@ -431,11 +399,6 @@ describe("the highlighter pair gets a backing only when the note needs it", () =
 		expect(pair(o), "the pair is still 0x0").toBe("highlight 0x0, highlight wet 0x0");
 	});
 });
-
-// ---- real handleResize ------------------------------------------------------------------------------
-// The rig below is UnmountReleasesBackings.test.ts's: the real handleResize, syncBand and backing
-// allocation, with recording canvases. Its overlay is built without mount(), so the cell puts the pair
-// in the state mount() leaves it: 0x0, no backing given yet.
 
 type Fields = Record<string, unknown>;
 
@@ -467,7 +430,6 @@ function makeResizeRig(dpr: number) {
 		devicePixelRatio: dpr,
 		getComputedStyle: () => ({ fontSize: "16px", paddingTop: undefined, position: "relative" }),
 		cancelAnimationFrame: noop,
-		// Inert: the idle index rebuild never fires here, so a paint that leaves the index dirty has it rebuilt at the next read.
 		setTimeout: () => 0,
 		clearTimeout: noop,
 		requestAnimationFrame: (fn: () => void) => {
@@ -498,7 +460,6 @@ function makeResizeRig(dpr: number) {
 		scaleX: 1,
 		scaleY: 1,
 		documentTop: 0,
-		// `mount()` stays inert on undefined (the constructor's mount bails here).
 		state: { field: () => undefined },
 	};
 
@@ -571,8 +532,6 @@ function makeResizeRig(dpr: number) {
 	o.mobileTools = null;
 	o.router = null;
 
-	// Shadowed exactly as FirstPaintEmptyBand.test.ts does: editor state,
-	// DOM class toggles, the spacer, other panes. None of them sizes a canvas.
 	o.filePath = () => "probe.md";
 	o.updateHandwritingPageClass = noop;
 	o.updateExtent = noop;
@@ -595,7 +554,6 @@ function makeResizeRig(dpr: number) {
 describe("a band reallocation and the highlighter pair", () => {
 	it("4. the real handleResize leaves a pair with no backing at 0x0, and a pair that has one follows the new band size", () => {
 		const rig = makeResizeRig(2);
-		// What mount() leaves: the pair at 0x0, no backing given.
 		rig.overlay.highlightPairDeferred = true;
 		for (const n of ["highlight", "highlightWet"] as const) {
 			rig.canvases[n].width = 0;
@@ -605,7 +563,6 @@ describe("a band reallocation and the highlighter pair", () => {
 		rig.hostResized();
 		const first = rig.sizes().join(", ");
 		const band = `${rig.canvases.committed.width as number}x${rig.canvases.committed.height as number}`;
-		// Premise: the pen layers got a full backing.
 		for (const n of ["committed", "wet"] as const) {
 			expect(rig.canvases[n].width as number, `${n} allocated; ${first}`).toBeGreaterThan(300);
 			expect(`${rig.canvases[n].width as number}x${rig.canvases[n].height as number}`, first).toBe(band);
@@ -613,7 +570,6 @@ describe("a band reallocation and the highlighter pair", () => {
 		for (const n of ["highlight", "highlightWet"] as const) {
 			expect(`${n} ${rig.canvases[n].width as number}x${rig.canvases[n].height as number}`, first).toBe(`${n} 0x0`);
 		}
-		// The note needed the highlighter: the pair has its backing. The band then changes size.
 		(rig.overlay.allocateHighlightPair as (() => void) | undefined)?.call(rig.overlay);
 		expect(`${rig.canvases.highlight.width as number}x${rig.canvases.highlight.height as number}`, "premise: the pair has the band backing").toBe(band);
 		rig.layout(1200, 900);

@@ -1,10 +1,3 @@
-/**
- * Ink ops as CodeMirror history citizens — proven against the REAL
- * @codemirror/commands history plugin, headless. This is the mechanism that
- * makes unmodified Ctrl+Z / Redo cover ink: if these pass, the editor's own undo
- * emits our inverted effects in chronological order, interleaved with text.
- */
-
 import { describe, expect, it } from "vitest";
 import { EditorState, StateCommand, TransactionSpec } from "@codemirror/state";
 import { history, redo, undo } from "@codemirror/commands";
@@ -44,7 +37,7 @@ describe("invertInkOp", () => {
 		expect(back.type).toBe("add");
 		if (back.type === "add") {
 			expect(back.strokes.map((s) => s.id)).toEqual(["a", "b"]);
-			expect(back.indices).toEqual([0, 3]); // z-order restored on un-erase
+			expect(back.indices).toEqual([0, 3]);
 		}
 	});
 
@@ -55,10 +48,8 @@ describe("invertInkOp", () => {
 	});
 });
 
-/** A tiny headless editor: real EditorState, real history plugin. */
 class Harness {
 	state: EditorState;
-	/** Ink ops emitted by transactions NOT marked inkApplied (i.e. history's). */
 	applied: InkOp[] = [];
 
 	constructor(doc: string) {
@@ -68,7 +59,6 @@ class Harness {
 		});
 	}
 
-	/** What the overlay does for a finished gesture. */
 	gesture(op: InkOp): void {
 		this.dispatchSpec({
 			effects: inkEffect.of(op),
@@ -157,23 +147,20 @@ describe("unmodified undo/redo over the real history plugin", () => {
 
 	it("history is chronological: text and ink interleave in order", () => {
 		const h = new Harness("hello");
-		h.gesture({ type: "add", path: "n.md", strokes: [stroke("s1")] }); // 1: ink
-		h.type(5, " world"); // 2: text
+		h.gesture({ type: "add", path: "n.md", strokes: [stroke("s1")] });
+		h.type(5, " world");
 
-		// Undo #1: the text edit, no ink op.
 		expect(h.run(undo)).toBe(true);
 		expect(h.doc).toBe("hello");
 		expect(h.applied).toHaveLength(0);
 
-		// Undo #2: the ink add → inverse remove.
 		expect(h.run(undo)).toBe(true);
 		expect(h.applied).toHaveLength(1);
 		expect(h.applied[0]!.type).toBe("remove");
 
-		// Redo walks forward in the same order.
-		expect(h.run(redo)).toBe(true); // ink back
+		expect(h.run(redo)).toBe(true);
 		expect(h.applied[1]!.type).toBe("add");
-		expect(h.run(redo)).toBe(true); // text back
+		expect(h.run(redo)).toBe(true);
 		expect(h.doc).toBe("hello world");
 	});
 
@@ -183,7 +170,7 @@ describe("unmodified undo/redo over the real history plugin", () => {
 		h.gesture({ type: "add", path: "n.md", strokes: [stroke("s2")] });
 
 		expect(h.run(undo)).toBe(true);
-		expect(h.applied).toHaveLength(1); // only s2's inverse
+		expect(h.applied).toHaveLength(1);
 		const first = h.applied[0]!;
 		if (first.type === "remove") expect(first.strokes[0]!.id).toBe("s2");
 
@@ -207,7 +194,6 @@ describe("unmodified undo/redo over the real history plugin", () => {
 	it("ops carry their note: the path survives undo across a file switch", () => {
 		const h = new Harness("x");
 		h.gesture({ type: "add", path: "original-note.md", strokes: [stroke("s1")] });
-		// (the pane may show a different file by the time undo is pressed)
 		expect(h.run(undo)).toBe(true);
 		expect(h.applied[0]!.path).toBe("original-note.md");
 	});
@@ -304,8 +290,6 @@ describe("snapHistoryOps (shape snap leaves two undo steps)", () => {
 	});
 
 	it("the second undo removes the freehand the first one restored", () => {
-		// The bug this exists for: with only the replace published, there was
-		// no second step, so the un-snapped stroke could not be undone away.
 		const gone = invertInkOp(ops[0]!);
 		expect(gone.type).toBe("remove");
 		if (gone.type !== "remove") throw new Error("unreachable");

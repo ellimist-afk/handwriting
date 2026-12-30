@@ -70,8 +70,6 @@ describe("normalizeInkPresets — data.json is never trusted", () => {
 			{ tool: "pen", hex: "#A1B2C3", size: 1 },
 			{ tool: "pen", hex: "tomato", size: 1 },
 		]);
-		// Any six-digit hex survives, lowercased (custom colors);
-		// nonsense falls back to the tool's default rather than throwing.
 		expect(keep!.hex).toBe("#a1b2c3");
 		expect(fix!.hex).toBe(PEN_COLORS[0]!.hex);
 	});
@@ -111,7 +109,6 @@ describe("addPreset — first empty slot, then the last one", () => {
 		list = addPreset(list, pen("#a1b2c3"));
 		const after = presetsFor(list, "pen").map((p) => p.hex);
 		expect(after).toHaveLength(MAX_PRESETS_PER_TOOL);
-		// Slot 1 - the one most likely to be on a hotkey - is untouched.
 		expect(after[0]).toBe(before[0]);
 		expect(after.at(-1)).toBe("#a1b2c3");
 	});
@@ -166,8 +163,6 @@ describe("presetLabel", () => {
 	});
 
 	it("names an in-between width with the nearest step, ties to the finer", () => {
-		// The sliders are continuous, so most starred pens land between two
-		// steps. 0.8 is exactly between fine (0.6) and medium (1).
 		expect(sizeWordFor(0.65)).toBe("fine");
 		expect(sizeWordFor(0.8)).toBe("fine");
 		expect(sizeWordFor(1.4)).toBe("medium");
@@ -177,7 +172,6 @@ describe("presetLabel", () => {
 	it("reads a highlighter's word from the highlighter's own palette", () => {
 		const pink = HIGHLIGHTER_COLORS.find((c) => c.name === "pink")!.hex;
 		expect(colorNameFor("highlighter", pink)).toBe("pink");
-		// The same hex means nothing on the pen's palette, so it stays a hex.
 		expect(colorNameFor("pen", pink)).toBe(pink);
 	});
 });
@@ -223,12 +217,6 @@ describe("session state and the action hook", () => {
 	});
 });
 
-/**
- * The row's model, decided without a DOM. Every question the builder in
- * MobileTools.ts asks - which chips exist, how big each dot is, which one is
- * the pen in hand - is answered here, so the DOM test downstream only has to
- * prove the buttons follow this.
- */
 describe("presetChips — the row a nib's pop draws", () => {
 	const BLUE = PEN_COLORS[0]!.hex;
 
@@ -249,9 +237,6 @@ describe("presetChips — the row a nib's pop draws", () => {
 	});
 
 	it("rings nothing when the colour matches but the width does not", () => {
-		// The whole reason a preset is a PAIR: a red bold and a red fine are
-		// two different pens, and a ring on colour alone would say the user
-		// is holding one they are not.
 		const chips = presetChips([pen(RED, 1.8)], RED, 0.6);
 		expect(chips[0]!.current).toBe(false);
 	});
@@ -267,10 +252,6 @@ describe("presetChips — the row a nib's pop draws", () => {
 	});
 
 	it("forgives the last decimal of a px round trip, but not a real difference", () => {
-		// The sliders work in PIXELS, so a starred multiplier makes a
-		// multiplier -> px -> multiplier trip before it is compared, and the
-		// ring must not be lost to arithmetic. A size the user can actually
-		// see the difference of still loses it.
 		expect(presetChips([pen(RED, 1)], RED, 1 + 4e-4)[0]!.current).toBe(true);
 		expect(presetChips([pen(RED, 1)], RED, 1.05)[0]!.current).toBe(false);
 	});
@@ -287,8 +268,6 @@ describe("presetDotPx — the dot's diameter, in the slider's own vocabulary", (
 	});
 
 	it("clamps outside the steps rather than drawing off the chip", () => {
-		// The sliders run wider than the three named steps (the pen to 3x),
-		// and a dot bigger than its 22px cell would overlap its neighbour.
 		expect(presetDotPx(0.05)).toBe(PRESET_DOT_MIN_PX);
 		expect(presetDotPx(3)).toBe(PRESET_DOT_MAX_PX);
 	});
@@ -304,8 +283,6 @@ describe("starReplaces — what the star will do when it is pressed", () => {
 		expect(starReplaces([])).toBe(false);
 		expect(starReplaces(full.slice(0, MAX_PRESETS_PER_TOOL - 1))).toBe(false);
 		expect(starReplaces(full)).toBe(true);
-		// And the star still WORKS when full - `addPreset` replaces the last,
-		// so this is a label, never a disabled button.
 		expect(addPreset(full, pen(PEN_COLORS[0]!.hex, 0.6))).toHaveLength(MAX_PRESETS_PER_TOOL);
 	});
 });

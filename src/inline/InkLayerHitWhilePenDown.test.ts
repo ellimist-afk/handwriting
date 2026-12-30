@@ -1,7 +1,3 @@
-/**
- * The ink layer takes the hit test only while a claimed pen stroke is live: on after the pen's onPenDown, off at
- * every end. The layer is modelled by the onPenClaim callback; the overlay's own line is in InkLayerClaimOverlay.test.ts.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { InlinePenRouter } from "./InlinePenRouter";
 import { setMouseInk } from "./MouseInk";
@@ -25,7 +21,6 @@ afterEach(() => {
 		try {
 			r.dispose();
 		} catch {
-			// a cell's throwing callback
 		}
 	}
 	setMouseInk(false);
@@ -36,7 +31,6 @@ const PEN = 7;
 const FINGER = 21;
 
 interface RigOpts {
-	/** false: the callbacks carry no onPenClaim, as before the layer line. */
 	claim?: boolean;
 	fingerInk?: boolean;
 	onPenDown?: (r: InlinePenRouter) => void;
@@ -248,7 +242,6 @@ describe("the layer is on only between the pen's onPenDown and the stroke's end"
 		try {
 			h.penUp();
 		} catch {
-			// the callback's own throw
 		}
 		expect(h.layer()).toBe("none");
 	});
@@ -262,13 +255,11 @@ describe("the layer is on only between the pen's onPenDown and the stroke's end"
 		try {
 			h.penDown();
 		} catch {
-			// the callback's own throw
 		}
 		expect(h.layer()).toBe("none");
 		try {
 			h.penUp();
 		} catch {
-			// nothing expected
 		}
 		expect(h.layer()).toBe("none");
 		expect(h.claims.includes(true)).toBe(false);

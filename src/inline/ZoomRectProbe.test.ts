@@ -1,17 +1,9 @@
-/**
- * The engine check behind the CSS zoom path: two hidden boxes of one width,
- * at zoom 2 and zoom 1, compared by rect width. Scaled rects (ratio near 2)
- * keep the zoom path; unscaled rects (ratio near 1, WebKit before Safari
- * 26.4) take the transform path; no answer keeps today's choice and is asked
- * again. A real answer is asked once per window.
- */
 import { describe, expect, it } from "vitest";
 import * as ZoomScale from "./ZoomScale";
 
 type Probe = (win: Window | undefined) => boolean | null;
 const probe = (ZoomScale as unknown as { zoomScalesClientRects?: Probe }).zoomScalesClientRects;
 
-/** A window whose boxes report `width(zoom)` for their rect width; counts every box made. */
 function fakeWindow(width: (zoom: number) => number | "throw") {
 	let made = 0, live = 0;
 	const body = { appendChild: () => { live++; } };

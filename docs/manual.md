@@ -94,8 +94,7 @@ a single key.
 Markdown reflows wherever it wants. Your ink stays where you put it. Only the
 insert space tool moves it, by design. Ink scrolls with the note and scales with
 Obsidian's zoom (Ctrl +/-, Ctrl-scroll quick font size, pinch). Ctrl+Z undoes
-ink and text edits in the order they happened. Draw below the last line or far
-off to the right and the note grows scroll room to reach it.
+ink and text edits in the order they happened.
 
 Ink prediction draws a little ahead of the pen to hide display latency. It
 is on by default; turn it off in settings if the line runs ahead of the nib
@@ -104,13 +103,6 @@ or flicks past sharp corners.
 To wipe a note, run `Delete all ink on this note`. It asks first, copies the
 ink to the trash described in [storage.md](storage.md), and one undo brings
 everything back.
-
-<!-- IN FLIGHT, two slices land sentences in this paragraph:
-     - mouse-toast-ink: turning mouse drawing on now toasts the literal
-       "Handwriting: ink" rather than naming the tool the mouse picked up,
-       because after the switch whatever touches the glass inks.
-     - pen-button-is-the-truth: on a device with no pen the mouse acts as the
-       lit tool, and the first real pen contact lights the pen. -->
 
 By default, only the pen draws. Touch and mouse keep working the way they do
 everywhere else in Obsidian, with a few exceptions that exist to keep the pen
@@ -250,7 +242,7 @@ Properties panel. Rename or move the note and nothing changes, because the id
 travels with the file and the sidecar is keyed to it.
 
 Everything Handwriting writes stays inside your vault, plus its own settings
-file, `data.json`, in the plugin folder. Nothing is sent anywhere.
+file, `data.json`, in the plugin folder. None of this is sent anywhere.
 
 [storage.md](storage.md) has the format, the save timing and every recovery
 path in detail. The short version:
@@ -386,10 +378,6 @@ back on.
 
 ## limitations
 
-<!-- IN FLIGHT, slice ipad-ink-purge-repaint: a line about ink that vanishes
-     on iPad after switching apps or under memory pressure, and repaints when
-     the app comes back, goes here when that slice merges. -->
-
 Ink draws in the Markdown editor, in Live Preview and source mode, and shows
 in Reading View, embeds, and print.
 
@@ -419,7 +407,7 @@ were active) if you want to look at it.
 
 Upload sends the trace to the developer's server; the id it returns appears
 in the modal with a Copy ID button, so you can put it in your issue instead of the
-whole trace. It's the only thing Handwriting sends over the network, and
+whole trace. It's the only data Handwriting sends over the network, and
 only on that press - Copy and Save to vault stay offline. The trace is pen
 coordinates, timing and device info, never your note's text.
 

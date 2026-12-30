@@ -1,19 +1,3 @@
-/**
- * The page for ReadingDrift.test.ts. A measurement rig: it changes nothing.
- *
- * One note's text and sidecar, shown two ways in one page each: the real CodeMirror editor with the real ink overlay
- * (mounted as scrollColumnAnchorPage.ts mount() does, cut to the minimum), and the ReadingViewJump rig's Reading view
- * (readingViewJumpPage.ts readingViewOf, copied). For each view the page reports, for chosen strokes, where the stroke's
- * box lands on screen, as px from the first body text line's top-left and as px inside the scroller's viewport.
- *
- * Editor transform: the overlay's own camera. visual = container rect + worldToScreen(camera, world) * cssScale
- * (src/camera/coordinates.ts worldToScreen; src/inline/InkOverlayCamera.ts syncCamera reads `this.container` rect at
- * :31 and sets the camera at :180; the composition is the one src/camera/FontZoomTransform.test.ts:17 spells out).
- * Reading view transform: the ink's world origin in client px = the view root's padding box, less its scroll, plus
- * embedInkAnchor(root) (src/inline/EmbedInkRoot.ts:269), the anchor EmbedInk.ts anchorLayer (:358) places the layer
- * from; a stroke is drawn at origin + world * inkZoomOf (EmbedInk.ts:661).
- * Both are checked against painted pixels of the stroke's own colour in single-stroke mounts.
- */
 import { EditorState, RangeSetBuilder, StateField } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import { inlineInk, inkOverlayExtension, overlayForPath, setScrollExpansionEnabled } from "../../src/inline/InkOverlay";
@@ -52,7 +36,6 @@ let FONT_REF = 17;
 type Box = { x: number; y: number; width: number; height: number };
 type Pt = { x: number; y: number };
 
-/** The sidecar with only `keep` strokes, and no paper (so painted pixels are ink alone). */
 function sidecarWith(sidecar: string, keep: string[] | null): string {
 	if (!keep) return sidecar;
 	const j = JSON.parse(sidecar);
@@ -70,7 +53,6 @@ w.driftLoad = (sidecar: string) => {
 	const purple = STROKES.filter((s) => s.color.toLowerCase() === "#7a4bbd").sort((a, b) => a.bbox.x + a.bbox.y - (b.bbox.x + b.bbox.y));
 	const far = [...STROKES].sort((a, b) => b.bbox.x + b.bbox.width + b.bbox.y + b.bbox.height - (a.bbox.x + a.bbox.width + a.bbox.y + a.bbox.height))[0]!;
 	const p0 = purple[0]!;
-	// The purple strokes near the first one (the written words "Vault test"): within 250 world of its box.
 	const cluster = purple.filter((s) => Math.abs(s.bbox.x - p0.bbox.x) < 250 && Math.abs(s.bbox.y - p0.bbox.y) < 120);
 	const union = cluster.reduce((u, s) => ({ x0: Math.min(u.x0, s.bbox.x), y0: Math.min(u.y0, s.bbox.y), x1: Math.max(u.x1, s.bbox.x + s.bbox.width), y1: Math.max(u.y1, s.bbox.y + s.bbox.height) }), { x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9 });
 	let ext = { x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9 };
@@ -85,7 +67,6 @@ w.driftLoad = (sidecar: string) => {
 
 const byId = (id: string) => STROKES.find((s) => s.id === id)!;
 
-/** Painted pixels near `rgb` on every 2d canvas under `container`, as a client-px box, or null. */
 function paintedBox(container: HTMLElement, hex: string | null, near?: { x0: number; y0: number; x1: number; y1: number }) {
 	const rgb = hex ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) : null;
 	let sample: number[] | null = null;
@@ -95,7 +76,6 @@ function paintedBox(container: HTMLElement, hex: string | null, near?: { x0: num
 		const ctx = c.getContext("2d");
 		if (!ctx) continue;
 		const r = c.getBoundingClientRect();
-		// The content box: a Reading view tile carries transparent borders out to the ink box's far edges.
 		const sx = c.clientWidth / c.width, sy = c.clientHeight / c.height;
 		const bl = r.left + c.clientLeft, bt = r.top + c.clientTop;
 		const d = ctx.getImageData(0, 0, c.width, c.height).data;
@@ -113,7 +93,6 @@ function paintedBox(container: HTMLElement, hex: string | null, near?: { x0: num
 	return n === 0 ? null : { x0: r2(x0), y0: r2(y0), x1: r2(x1), y1: r2(y1), cx: r2((x0 + x1) / 2), cy: r2((y0 + y1) / 2), n, rgba: sample };
 }
 
-/** The first character's client rect of `text` inside `el` (the first body text line's top-left). */
 function firstTextAt(el: HTMLElement, text: string): Pt | null {
 	const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
 	for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -128,7 +107,6 @@ function firstTextAt(el: HTMLElement, text: string): Pt | null {
 	return null;
 }
 
-/** One row per stroke: screen box (client px), offset of its top-left from the text line, place in the viewport. */
 function rowsFor(idsWanted: string[], toClient: (x: number, y: number) => Pt, text: Pt, vp: DOMRect, shownOf: (id: string) => InkStroke = byId) {
 	return idsWanted.map((id) => {
 		const s = shownOf(id);
@@ -143,15 +121,12 @@ function rowsFor(idsWanted: string[], toClient: (x: number, y: number) => Pt, te
 	});
 }
 
-// ---------------------------------------------------------------- the editor
-
 const EDITOR_CSS = (font: number, lh: number) => `
 body { margin: 0; }
 .markdown-source-view.mod-cm6 .cm-content { font-size: ${font}px; line-height: ${lh}; font-family: sans-serif; }
 .markdown-source-view.mod-cm6 .cm-scroller { padding: 0 32px; }
 `;
 
-/** The frontmatter lines hidden as Alan's editor shows them (the sidecar's anchors put line 4's top at world y 0). */
 function hideFrontmatter(doc: string) {
 	const lines = doc.split("\n");
 	let end = -1;
@@ -187,7 +162,6 @@ w.driftEditorMount = async (o: { text: string; sidecar: string; keep: string[] |
 		inkOverlayExtension() as any[],
 		EditorView.theme({ "&": { width: `${o.paneW}px`, height: `${o.paneH}px` }, ".cm-scroller": { overflowY: "auto", overflowX: "hidden" } }),
 	] }) });
-	// Obsidian's .cm-sizer wrapper (scrollColumnAnchorPage.ts installSizer).
 	const content = view.contentDOM;
 	const sizer = document.createElement("div");
 	sizer.className = "cm-sizer";
@@ -249,7 +223,6 @@ w.driftEditorZoom = async (next: number) => {
 	return { accepted: ok, ...editorState() };
 };
 
-/** Scroll so the stroke's centre sits at the viewport's centre (clamped by the scroller). */
 w.driftEditorScrollTo = async (id: string) => {
 	const s = byId(id);
 	for (let i = 0; i < 4; i++) {
@@ -262,8 +235,6 @@ w.driftEditorScrollTo = async (id: string) => {
 	}
 	return editorState();
 };
-
-// ---------------------------------------------------------------- Reading view (readingViewJumpPage.ts, copied)
 
 const VIEW_CSS = (font: number, lh: number, paneW: number, paneH: number) => `
 body { margin: 0; font-family: sans-serif; }
@@ -331,8 +302,6 @@ w.driftReadingRead = async (o: { ids: string[]; pixels?: boolean }) => {
 	const text = firstTextAt(root.querySelector(".el-p p") as HTMLElement, "d");
 	if (!text) return { error: "no first text line" };
 	const vp = root.getBoundingClientRect();
-	// Where the view shows each stroke: its stored box moved by its line anchor's correction, as the paint path places it
-	// (EmbedInk.ts placeStrokes :875, no editor open, so the newest anchored stroke's signature decides).
 	const placed = placeStrokes(root, MOUNTED, undefined, inkZoomOf(root, PATH), PATH).strokes;
 	const shownById = new Map(placed.map((s) => [s.id, s] as const));
 	const rows = rowsFor(o.ids, readingToClient(), text, vp, (id) => shownById.get(id)!);
@@ -358,8 +327,6 @@ w.driftReadingScrollTo = async (id: string) => {
 		const c = readingToClient()(s.bbox.x + s.bbox.width / 2, s.bbox.y + s.bbox.height / 2);
 		const vp = root.getBoundingClientRect();
 		const want = { left: root.scrollLeft + c.x - (vp.left + vp.width / 2), top: root.scrollTop + c.y - (vp.top + vp.height / 2) };
-		// In 30 steps, one per frame, as a scroll gesture moves: one jump of thousands of px came back to 0 in this rig
-		// (driftReadingTrace records it).
 		const l0 = root.scrollLeft, t0 = root.scrollTop;
 		for (let k = 1; k <= 30; k++) {
 			root.scrollLeft = l0 + ((want.left - l0) * k) / 30;
@@ -373,7 +340,6 @@ w.driftReadingScrollTo = async (id: string) => {
 	return { scrollLeft: r2(root.scrollLeft), scrollTop: r2(root.scrollTop), scrollWidth: root.scrollWidth, scrollHeight: root.scrollHeight, clientWidth: root.clientWidth, clientHeight: root.clientHeight, overflow: getComputedStyle(root).overflow, cls: root.className, trace };
 };
 
-/** Scroll the view to (left, top) in one jump or in `steps` equal steps, one per frame; every frame's scroll and layer. */
 w.driftReadingTrace = async (o: { left: number; top: number; steps: number; after: number }) => {
 	const root = RV!;
 	const layer = () => root.querySelector<HTMLCanvasElement>(":scope > canvas.handwriting-embed-ink");
@@ -394,9 +360,6 @@ w.driftReadingTrace = async (o: { left: number; top: number; steps: number; afte
 	return rows;
 };
 
-// ---------------------------------------------------------------- both views in one page (ReadingExtent.test.ts)
-
-/** Hide the editor as Reading view hides it (display none), so a Reading view mounted after it is the one on screen. */
 w.driftEditorHide = async () => {
 	const pane = EV!.dom.closest(".markdown-source-view") as HTMLElement;
 	pane.style.display = "none";
@@ -404,7 +367,6 @@ w.driftEditorHide = async () => {
 	return true;
 };
 
-/** Scroll a view to the end of its range in `steps` steps, one per frame; the range and where it stopped. */
 w.driftScrollMax = async (o: { view: "editor" | "reading"; steps: number }) => {
 	const el = o.view === "editor" ? EV!.scrollDOM : RV!;
 	for (let k = 1; k <= o.steps; k++) {
@@ -416,24 +378,17 @@ w.driftScrollMax = async (o: { view: "editor" | "reading"; steps: number }) => {
 	return { scrollLeft: r2(el.scrollLeft), scrollTop: r2(el.scrollTop), scrollWidth: el.scrollWidth, scrollHeight: el.scrollHeight, clientWidth: el.clientWidth, clientHeight: el.clientHeight };
 };
 
-/** The Reading view's extent spacer, if any: its style box. */
 w.driftReadingSpacer = () => {
 	const s = RV?.querySelector<HTMLElement>(":scope > .handwriting-reading-extent") ?? null;
 	return s ? { left: s.style.left, top: s.style.top, visibility: s.style.visibility, position: s.style.position } : null;
 };
 
-/** The plugin's teardown of every Reading view root (plugin unload), then the spacer and the range. */
 w.driftTeardown = async () => {
 	teardownEmbedInk();
 	await settle(2);
 	return { spacer: (w.driftReadingSpacer as () => unknown)(), scrollHeight: RV!.scrollHeight, scrollWidth: RV!.scrollWidth };
 };
 
-/**
- * The Reading view's tab opens another note (the same root, re-keyed as Obsidian's file-open does): `path` with no ink
- * (`ink` false) or with this note's ink (`ink` true). No editor has laid `path` out, so it holds no grant. Then the
- * spacer and the range.
- */
 w.driftReadingSwitch = async (o: { path: string; ink: boolean }) => {
 	const theirs = o.ink ? MOUNTED : [];
 	initEmbedInkRefresh((p) => (p === o.path ? theirs : MOUNTED));
@@ -442,5 +397,4 @@ w.driftReadingSwitch = async (o: { path: string; ink: boolean }) => {
 	return { spacer: (w.driftReadingSpacer as () => unknown)(), scrollHeight: RV!.scrollHeight, scrollWidth: RV!.scrollWidth };
 };
 
-/** Infinite Canvas off (the setting; no per-note choice in this rig): the note is not a canvas note. */
 w.driftCanvasSetting = (on: boolean) => { setScrollExpansionEnabled(on); return on; };

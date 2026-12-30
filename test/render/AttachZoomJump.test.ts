@@ -1,58 +1,3 @@
-/**
- * ATTACHED INK THROUGH A ZOOM BY THE ZOOM BAR, 100 TO 800 PERCENT AND BACK: IT STAYS WITH ITS WORD, AS FREE INK STAYS PUT
- * (repro only, test only).
- *
- * What Alan saw, his words: attached ink "teleports" with zoom, "lasso attach does it too". His pictures: at 118 percent
- * a pen word attached over a line of text; at 800 percent the same ink lies over a line further down, across the words
- * there, while the free ink beside it has not moved.
- *
- * The contract: attached ink follows its word; free ink never follows text. A zoom moves no text in the note's own units,
- * so through a zoom neither ink moves: attached minus free stays the same.
- *
- * The page: real CodeMirror with the plugin's overlay and history, Obsidian's readable-width rules and Live Preview's
- * picture (div.internal-embed.media-embed.image-embed.is-loaded > img, inline in its line, 320 by 200, decoded before
- * mount), lines wrapped. The note: a title line, a long paragraph, the picture, two more long paragraphs (each wraps to
- * several rows), the target line, then forty short lines so the note scrolls. Infinite Canvas on. Chromium 1400 by 900,
- * the pane 1000 by 600.
- *
- * Two strokes, real pen input (cdpPen): one zigzag over the target line's word nearest the pane's centre, one over the
- * word two to its right. The first is lassoed with the pen (the tip in lasso mode, a loop round it) and attached by a pen
- * tap on the round Attach button: lasso attach as the user does it. The second stays free.
- *
- * The zoom: the zoom bar's own call, zoomNoteBy(next / current) (NoteZoomControls), at the levels 100, 118, 200, 400, 800
- * and back through 400, 200, 118, 100. The bar's + and - land on its 1.25 grid, which skips 118, 200 and 400, so the
- * call is made with the levels above; each zooms about the pane's centre, as a tap does.
- * Arms, by where the target word stands when the zoom starts at 100 (the zoom then carries it):
- *   word-on-screen     its row's centre at the pane's centre: at 800 the word is still on the pane.
- *   word-above-pane    its row's centre 70 px above the pane's centre: at 800 its row is above the pane.
- *   line-typed-above   as word-above-pane; at 800 a line is typed straight above the target line (one change, the
- *                      editor's own dispatch, no scroll), then the zoom goes back.
- *
- * Recorded at each step, at rest (the zoom at rest at k, then the same read on three frames running): both strokes'
- * shown boxes in world units (the line anchors' shownOne: what the overlay paints), the group's offset, whether this
- * layout read the word (the group's follow is of the current layout epoch) or a kept correction answered (the last read,
- * or a height-map move from a text change), the editor's drawn range and whether the target is in it, and the target
- * line's top in world units by the height map (lineBlockAt) and by its box (coordsAtPos; null when not drawn). For the
- * typed line, each docChanged call's px per world unit and the group's reference before and after it.
- *
- * PREMISES: Infinite Canvas on; the lasso holds the first stroke alone; the tap makes one record holding it alone, on a
- * word of the target line; the second stroke is in no group; every zoom step is taken and comes to rest at its level; in
- * word-on-screen the word's first letter is on the pane at 800; in the two others its row is above the pane at 800; the
- * typed line lands above the target and the record's target keeps its text.
- * THE CLAIM: attached minus free (box left and top) is the same as at the start within 1 world unit at every step and
- * after the return. After the typed line the attached ink has moved with its word, by the word's own move (its box top at
- * 100 after the return less at the start, both drawn): that move is added to the start's difference.
- * Also asserted, the contract's other half: the free stroke's box is where it started within 1 world unit at every step.
- * Logged per arm: ATTACH-ZOOM-JUMP and one JSON line; HW_ATTACH_ZOOM_JUMP_OUT=<path> appends it to that file.
- * HW_ATTACH_ZOOM_UPDATE_PROBE=1 adds, in these three arms, the update probe (updateProbe: every editor update, epoch bump,
- * height pass and group read from the zoom to 800 to that step's read) under updateProbe in the line. Off, nothing changes.
- *
- * Four more arms, by real pinch and by the bar to the pinch's end points, are described above them (PINCH AND BAR ARMS).
- * Two more, Z6 (wrapped paragraphs, margin ink, by pinch and by the bar's +), are described above them (ARM Z6).
- *
- * Plants: none (test only). check:no-sleep runs.
- * Run: npx vitest run --config vitest.render.mts test/render/AttachZoomJump.test.ts
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { appendFileSync } from "node:fs";
@@ -64,7 +9,6 @@ import { penPress, penRelease, penStroke } from "./cdpPen";
 
 declare const process: { env: Record<string, string | undefined> };
 
-/** The printed record, cut to 4000 characters with its full length named; the out file keeps it whole. */
 const PRINT_MAX = 4000;
 const printed = (line: string): string => {
 	if (line.length <= PRINT_MAX) return line;
@@ -86,7 +30,6 @@ const TYPED = "A line typed above the target.";
 const PANE = { w: 1000, h: 600 };
 const LEVELS = [1, 1.18, 2, 4, 8, 4, 2, 1.18, 1];
 const TOL = 1;
-/** The update probe's switch (updateProbe on the page): off unless HW_ATTACH_ZOOM_UPDATE_PROBE is set. */
 const UPDATE_PROBE = !!process.env.HW_ATTACH_ZOOM_UPDATE_PROBE;
 
 const PAGE = `
@@ -121,7 +64,6 @@ const restOf = (overlay, view) => ({ pinchScaleNow: overlay.pinchScaleNow, cssSc
 	pinchPreview: overlay.pinchPreview, settleHold: overlay.panAnchorHold ? overlay.panAnchorHold.outcome : null, repaintQueued: overlay.repaintQueued,
 	scroll: [view.scrollDOM.scrollLeft, view.scrollDOM.scrollTop], cameraScroll: [overlay.lastSyncScrollLeft, overlay.lastSyncScrollTop],
 	stroking: overlay.router?.isStroking ?? false, builder: overlay.builder !== null, frameLocked: overlay.frame.locked });
-/** Wait for a state, read once a frame: done when it holds on two frames running; at the cap it throws, naming it. */
 const until = async (state, ready, read, cap = 240) => {
 	let held = 0;
 	for (let i = 0; i <= cap; i++) {
@@ -133,7 +75,6 @@ const until = async (state, ready, read, cap = 240) => {
 };
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 
-/** The picture as Live Preview builds it: div.internal-embed.media-embed.image-embed.is-loaded > img, inline in its line. */
 class Pic extends WidgetType {
 	constructor(src, name) { super(); this.src = src; this.name = name; }
 	eq(o) { return o.src === this.src && o.name === this.name; }
@@ -160,31 +101,22 @@ async function pictureSrc(w, h) {
 	const src = c.toDataURL("image/png"), img = new Image(); img.src = src; await img.decode(); return src;
 }
 
-/** World point to screen px: the inverse of the pen's mapping (the overlay's rect, its input pan, its scale, the camera). */
 function toScreen(w) {
 	const { overlay } = rig, edge = overlay.container.getBoundingClientRect(), k = overlay.cssScale, s = overlay.camera.worldToScreen(w.x, w.y);
 	return { x: edge.left + overlay.inkInputPanX() + noteToVisual(s.x, k), y: edge.top + overlay.inkInputPanY() + noteToVisual(s.y, k) };
 }
-/** Screen px to a world point, as the pen maps it. */
 function toWorld(p) {
 	const { overlay } = rig, edge = overlay.container.getBoundingClientRect(), k = overlay.cssScale;
 	return overlay.camera.screenToWorld(visualToNote(p.x - edge.left - overlay.inkInputPanX(), k), visualToNote(p.y - edge.top - overlay.inkInputPanY(), k));
 }
 const boxOf = s => (s ? { x: r2(s.bbox.x), y: r2(s.bbox.y), w: r2(s.bbox.width), h: r2(s.bbox.height) } : null);
 
-/** The scroll at rest: the scroller at its place, the camera synced to it, no repaint owed, no settle hold. */
 async function scrollSettled() {
 	const { view, overlay } = rig;
 	await until("the scroll at rest", () => overlay.lastSyncScrollLeft === view.scrollDOM.scrollLeft && overlay.lastSyncScrollTop === view.scrollDOM.scrollTop &&
 		!overlay.repaintQueued && overlay.panAnchorHold === null, () => restOf(overlay, view));
 }
 
-/**
- * One frame's state for the pinch and bar arms, read inside the plugin's own calls (after a follow read, after a paint), so
- * pure reads only: no coordsAtPos (it would run a pending editor measure early) and no shown() (it keeps move books). The
- * word's box is a DOM range over its first letter; the attached box is its stored box plus the group's offset; the free
- * box is its stored box plus its line anchor's correction.
- */
 function frameRead(tag, extra) {
 	const { overlay, view, path } = rig, o = rig.probe.o, la = overlay.lineAnchors, follow = la.follow;
 	const all = inlineInk.strokes(path), sA = all.find(s => s.id === o.attached), sF = all.find(s => s.id === o.free);
@@ -244,7 +176,6 @@ window.attachZoomJump = {
 		return { canvas: overlay.canvasModeOn(), zoom: overlay.getNoteViewportState().zoom, cssScale: overlay.cssScale, scaleY: view.scaleY, fontZoom: overlay.fontZoom,
 			picture: img ? rectOf(img.getBoundingClientRect()) : null, pane: rectOf(view.scrollDOM.getBoundingClientRect()) };
 	},
-	/** Line n's words on the screen: each word's letters' rect, from the editor as it shows them. */
 	words(n) {
 		const { view } = rig, line = view.state.doc.line(n), out = [];
 		for (const m of line.text.matchAll(/\\S+/g)) {
@@ -253,9 +184,7 @@ window.attachZoomJump = {
 		}
 		return { words: out, pane: rectOf(view.scrollDOM.getBoundingClientRect()) };
 	},
-	/** Scroll so line n's first row has its centre \`above\` px over the pane's centre (at 100 percent, screen px = scroll px). */
 	async scrollRow(n, above) { return this.scrollAt(rig.view.state.doc.line(n).from, above); },
-	/** As scrollRow, for the row holding document position \`from\`. */
 	async scrollAt(from, above) {
 		const { view } = rig;
 		for (let pass = 0; pass < 3; pass++) {
@@ -278,7 +207,6 @@ window.attachZoomJump = {
 			!(overlay.router?.isStroking ?? false) && overlay.builder === null && !overlay.frame.locked && !overlay.repaintQueued,
 			() => ({ strokes: inlineInk.strokes(path).length, before: n, ...restOf(overlay, view) }), 120);
 	},
-	/** A stroke's box on the screen, as shown now. */
 	screenBox(id) {
 		const { overlay, path } = rig, s = inlineInk.strokes(path).find(x => x.id === id);
 		if (!s) return null;
@@ -286,13 +214,11 @@ window.attachZoomJump = {
 		return { left: a.x, top: a.y, right: c.x, bottom: c.y };
 	},
 	setTip(m) { setTipMode(m); },
-	/** The selection now: its ids and the round Attach button's centre on the screen. */
 	selectionNow() {
 		const { overlay } = rig, b = overlay.selectionBounds();
 		return { ids: overlay.selection.strokeIds.slice(), shown: overlay.attachButtonShownHere(),
 			button: b ? toScreen(attachButtonPoint(b, overlay.camera.snapshot.zoom, overlay.cssScale)) : null };
 	},
-	/** After the tap: the record holding the stroke, waited for; then the selection let go, as a tap away does. */
 	async attached(id) {
 		const { overlay, path } = rig;
 		for (let i = 0; i < 120 && !inlineInk.attachments(path).some(a => (a.strokeIds ?? []).includes(id)); i++) await frame();
@@ -304,7 +230,6 @@ window.attachZoomJump = {
 			target: rec ? { kind: rec.target.kind, text: rec.target.text, from: rec.target.from, to: rec.target.to } : null };
 	},
 	groupOf(id) { return rig.overlay.lineAnchors.follow.groupOf(id) ?? null; },
-	/** Every docChanged call on this pane's follow: its px per world unit and the group's reference before and after. */
 	spyDocChanged(group) {
 		const { overlay, view } = rig, follow = overlay.lineAnchors.follow, orig = follow.docChanged;
 		follow.docChanged = function (...args) {
@@ -315,7 +240,6 @@ window.attachZoomJump = {
 			return out;
 		};
 	},
-	/** The zoom bar's call to land at k from where the note is; then the zoom at rest at k. */
 	async zoomTo(k) {
 		const { overlay, view } = rig, from = overlay.pinchScaleNow;
 		const up = rig.up && rig.up.on ? rig.up : null, was = up ? up.ctx : null;
@@ -323,14 +247,9 @@ window.attachZoomJump = {
 		let stepped;
 		try { stepped = from === k ? true : overlay.zoomNoteBy(k / from); } finally { if (up) up.ctx = was; }
 		await until("the zoom at rest at " + k, () => Math.abs(overlay.pinchScaleNow - k) < 1e-9 && overlay.panAnchorHold === null && !overlay.pinchPreview &&
-			// The editor's scaleY is measured from its rect over its offset height: 1.99998 at 2, so it is read to 0.1 percent.
 			!overlay.repaintQueued && near(overlay.cssScale, k) && Math.abs(view.scaleY / k - 1) < 1e-3, () => restOf(overlay, view));
 		return { from, stepped };
 	},
-	/**
-	 * One press of the zoom bar's + (dir 1) or - (dir -1), as its button runs it (NoteZoomControls: the next level on its
-	 * grid from the note's zoom, then zoomNoteBy to it); then the zoom at rest there.
-	 */
 	async zoomStep(dir) {
 		const { overlay, view } = rig, zoom = overlay.getNoteViewportState().zoom, from = overlay.pinchScaleNow;
 		const next = nextZoomStep(zoom, dir, MIN_PINCH_SCALE, MAX_PINCH_SCALE);
@@ -340,13 +259,11 @@ window.attachZoomJump = {
 			!overlay.repaintQueued && Math.abs(overlay.cssScale / overlay.pinchScaleNow - 1) < 1e-6 && Math.abs(view.scaleY / overlay.pinchScaleNow - 1) < 1e-3, () => restOf(overlay, view));
 		return { from, to: overlay.pinchScaleNow, next, stepped };
 	},
-	/** A line typed straight above line n: one change, the editor's own dispatch, no scroll asked. */
 	typeAbove(n, text) {
 		const { view } = rig, from = view.state.doc.line(n).from;
 		view.dispatch({ changes: { from, insert: text + "\\n" }, userEvent: "input.type" });
 		return { at: from, length: text.length + 1 };
 	},
-	/** One step's record, read when the same read holds on three frames running (cap 240: then settled is false). */
 	async step(o) {
 		let last = null, settled = true;
 		const sig = () => JSON.stringify(this.read(o));
@@ -355,7 +272,6 @@ window.attachZoomJump = {
 		} catch (e) { settled = false; }
 		return { ...this.read(o), settled, measured: rig.overlay.lineAnchors.follow.counts.groupsMeasured };
 	},
-	/** The read below; under the update probe, what it runs (a pending editor measure its coordsAtPos runs) is tagged test read. */
 	read(o) {
 		const up = rig.up && rig.up.on ? rig.up : null, was = up ? up.ctx : null;
 		if (up) up.ctx = "test read";
@@ -371,7 +287,6 @@ window.attachZoomJump = {
 		const freeAt = o.freeAt != null ? view.coordsAtPos(o.freeAt, 1) : null, freeBlock = o.freeAt != null ? view.lineBlockAt(o.freeAt) : null;
 		const cr = view.contentDOM.getBoundingClientRect(), padTop = parseFloat(getComputedStyle(view.contentDOM).paddingTop) || 0;
 		const hmScreen = block ? cr.top + (padTop + block.top) * view.scaleY : null;
-		// The height map is in drawn pixels (a line's top 608 at 100, 4864.02 at 800, 1719.68 at 283): only the padding scales.
 		const freeHmScreen = freeBlock ? cr.top + padTop * view.scaleY + freeBlock.top : null;
 		const off = follow.groupOffset(o.group);
 		return {
@@ -386,9 +301,6 @@ window.attachZoomJump = {
 			targetScreen: coords ? rectOf(coords) : null,
 			topByBox: coords ? r2(toWorld({ x: coords.left, y: coords.top }).y) : null,
 			leftByBox: coords ? r2(toWorld({ x: coords.left, y: coords.top }).x) : null,
-			// The free stroke's line: the row start at o.freeAt (a line typed above lands at that offset: the free ink's row then),
-			// read by its document place (the editor's height map), the same way at every step. A box read needs the row drawn,
-			// and at 800 with the row above the pane it is not; the free stroke follows its line by the height map anyway.
 			freeLineTop: freeHmScreen != null ? r2(toWorld({ x: cr.left, y: freeHmScreen }).y) : null,
 			freeLineTopByBox: freeAt ? r2(toWorld({ x: freeAt.left, y: freeAt.top }).y) : null,
 			heightMapTopPx: block ? r2(block.top) : null,
@@ -397,10 +309,6 @@ window.attachZoomJump = {
 		};
 	},
 	docLog() { return rig.docLog.slice(); },
-	/**
-	 * The pinch and bar arms' probe: a frame read after every follow read (tagged pinch end when it ran inside the pinch's
-	 * end, else measure) and after the first repaint that follows each read. Kept until probeTake, at most 400.
-	 */
 	probe(o) {
 		const { overlay } = rig, follow = overlay.lineAnchors.follow;
 		const pr = rig.probe = { log: [], paintOwed: false, inPinchEnd: false, o };
@@ -411,7 +319,6 @@ window.attachZoomJump = {
 			pr.paintOwed = true;
 			return r;
 		};
-		// Not in every build: an older one has no read at the pinch's end.
 		const ended = overlay.followPinchEnded;
 		if (typeof ended === "function") overlay.followPinchEnded = function (...a) { pr.inPinchEnd = true; try { return ended.apply(this, a); } finally { pr.inPinchEnd = false; } };
 		pr.pinchEndRead = typeof ended === "function";
@@ -424,14 +331,6 @@ window.attachZoomJump = {
 		return { pinchEndRead: pr.pinchEndRead };
 	},
 	probeTake() { const l = rig.probe.log; rig.probe.log = []; return l; },
-	/**
-	 * The update probe (HW_ATTACH_ZOOM_UPDATE_PROBE): from the zoom to 800 to its step's read, every editor update the
-	 * overlay takes (its flags, the layout epoch before and after), every follow epoch bump, every height pass of the
-	 * editor's measure loop (its flags; the target line's height-map top before and after), every group read (the reference
-	 * and block top it read, the target's rect, the scroll as the DOM, the editor and the camera hold it), every follow ask,
-	 * scroll event and paint, each with a frame count and what ran it. Pure reads: in an update, height-map and kept values
-	 * only; layout only where the editor's measure, a read or a scroll event reads it already. At most 4000 entries.
-	 */
 	updateProbe(o) {
 		const { overlay, view, path } = rig, follow = overlay.lineAnchors.follow, vs = view.viewState;
 		const up = rig.up = { log: [], frame: 0, on: true, ctx: "frame", o };
@@ -450,7 +349,6 @@ window.attachZoomJump = {
 				try { return orig.apply(this, a); } finally { up.ctx = was; if (after) after(a, was); }
 			};
 		};
-		// The editor's measure loop: in at its start, out at its end (the scroll as the DOM holds it read only once it is out).
 		const loop = view.measure;
 		view.measure = function (...a) {
 			const was = up.ctx;
@@ -461,7 +359,6 @@ window.attachZoomJump = {
 				push({ e: "loop<", st: r2(view.scrollDOM.scrollTop), vsTop: r2(vs.scrollTop), hm: hm(), ep: follow.layoutEpoch, f: fol() });
 			}
 		};
-		// Each pass of the loop's height read (viewState.measure): its flags (2 height, 4 viewport, 16 geometry).
 		const vsm = vs.measure;
 		vs.measure = function (...a) {
 			const h0 = hm(), st0 = r2(vs.scrollTop);
@@ -470,7 +367,6 @@ window.attachZoomJump = {
 				scaleY: r2(vs.scaleY * 1e4) / 1e4, ep: follow.layoutEpoch });
 			return ch;
 		};
-		// Every update the overlay takes.
 		const upd = overlay.update;
 		overlay.update = function (u) {
 			const ep0 = follow.layoutEpoch, was = up.ctx;
@@ -483,7 +379,6 @@ window.attachZoomJump = {
 		};
 		const lc = follow.layoutChanged;
 		follow.layoutChanged = function (...a) { const r = lc.apply(this, a); push({ e: "bump", in: up.ctx, ep: this.layoutEpoch, f: fol() }); return r; };
-		// Every group read: what the target's reads returned, the target's rect, the scroll three ways, the container's top.
 		const fm = follow.measure;
 		follow.measure = function (fv, cap) {
 			const p = from(), before = fol(), reads = [];
@@ -532,9 +427,7 @@ const frames = async (p: Page, n: number) => { for (let i = 0; i < n; i++) await
 
 type Word = { word: string; from: number; left: number; right: number; top: number; bottom: number };
 
-/** A zigzag across a word's letters: 13 points, inside its rect by 2 px each side. */
 const zigzag = (w: Word) => Array.from({ length: 13 }, (_, i) => ({ x: w.left + 2 + (w.right - w.left - 4) * i / 12, y: i % 2 ? w.bottom - 3 : w.top + 3 }));
-/** A closed pen loop round a screen box, `m` px outside it, 37 points. */
 const loopRound = (b: { left: number; right: number; top: number; bottom: number }, m: number) => {
 	const cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2, rx = (b.right - b.left) / 2 + m, ry = (b.bottom - b.top) / 2 + m;
 	return Array.from({ length: 37 }, (_, i) => ({ x: cx + rx * Math.cos(2 * Math.PI * i / 36), y: cy + ry * Math.sin(2 * Math.PI * i / 36) }));
@@ -549,10 +442,6 @@ async function draw(cdp: CDPSession, page: Page, points: { x: number; y: number 
 	return fresh[0]!;
 }
 
-/**
- * The note mounted, the two strokes drawn with the target row at the pane's centre, the first lasso-attached (pen loop, pen
- * tap on the round Attach button), the premises on the record checked. Every arm starts here.
- */
 async function attachSetup(page: Page, cdp: CDPSession, rows: Record<string, unknown>) {
 	const m = await call(page, "mount", LINES, PANE);
 	rows.mount = m;
@@ -567,17 +456,10 @@ async function attachSetup(page: Page, cdp: CDPSession, rows: Record<string, unk
 	const free = await draw(cdp, page, zigzag(fw));
 	const rec = await lassoAttach(page, cdp, attached, free, rows);
 	expect(rec.target && TARGET.includes(rec.target.text), `premise: the record's target is on the target line (${JSON.stringify(rec.target)})`).toBe(true);
-	// The free stroke's row: its first word's offset (the target line is one row; a line typed above lands at this offset).
 	const freeAt = Math.min(...g.words.filter(w => Math.abs(w.top - fw.top) < 2).map(w => w.from));
 	return { attached, free, rec, freeAt };
 }
 
-/**
- * The bound at one rest, against the first: the group's reference on its word's box within 1 world unit
- * (when the word is drawn), and the free stroke's top less its line's top the same within 1. The line's top is its box
- * where the row is drawn at this rest and at the first; where it is not drawn at either, both are read by the line's
- * document place (the height map), so the two rests are always read the same way. freeBy names which.
- */
 function restChecks(s: any, s0: any) {
 	const round2 = (v: number) => Math.round(v * 100) / 100;
 	const refErr = s.drawn && s.followRef && s.leftByBox != null && s.topByBox != null
@@ -591,11 +473,6 @@ function restChecks(s: any, s0: any) {
 		freeBy, freeRel: freeRel == null ? null : round2(freeRel), freeErr, freeOk: freeErr != null && Math.abs(freeErr) <= TOL };
 }
 
-/**
- * The first stroke lassoed with the pen (the tip in lasso mode, a loop round it) and attached by a pen tap on the round
- * Attach button; the record waited for; premises: the lasso holds it alone, one record holds it alone, the other stroke is
- * in no group.
- */
 async function lassoAttach(page: Page, cdp: CDPSession, attached: string, free: string, rows: Record<string, unknown>) {
 	await call(page, "setTip", "lasso");
 	const sb = await call(page, "screenBox", attached);
@@ -643,7 +520,6 @@ for (const arm of ARMS) it(`${arm.name}: lasso-attached ink and free ink beside 
 		const cdp = await page.context().newCDPSession(page);
 		const { attached, free, rec, freeAt } = await attachSetup(page, cdp, rows);
 		await call(page, "spyDocChanged", rec.id);
-		// Where the zoom starts: the target row's centre at the pane's centre, or 70 px above it.
 		rows.start = await call(page, "scrollRow", TARGET_LINE, arm.above);
 		const ids = { attached, free, group: rec.id, freeAt };
 		const steps: Record<string, unknown>[] = [];
@@ -652,7 +528,6 @@ for (const arm of ARMS) it(`${arm.name}: lasso-attached ink and free ink beside 
 		let typed: Record<string, unknown> | null = null;
 		for (let i = 1; i < LEVELS.length; i++) {
 			const k = LEVELS[i]!;
-			// The update probe, on its switch only: from the zoom to 800 to that step's read (and the typed line's, in that arm).
 			const probing = UPDATE_PROBE && k === 8;
 			if (probing) {
 				rows.updateProbeArmed = await call(page, "updateProbe", ids);
@@ -680,7 +555,6 @@ for (const arm of ARMS) it(`${arm.name}: lasso-attached ink and free ink beside 
 			if (probing) rows.updateProbe = await call(page, "updateProbeTake");
 		}
 		const first = steps[0] as any, last = steps[steps.length - 1] as any;
-		// The word's own move, world units: its box top at 100 after the return less at the start, both drawn.
 		const move = arm.typed && first.topByBox != null && last.topByBox != null ? last.topByBox - first.topByBox : 0;
 		const d0 = first.A && first.F ? { dx: first.A.x - first.F.x, dy: first.A.y - first.F.y } : null;
 		const typedAt = steps.findIndex((x: any) => x.label === "800 typed");
@@ -697,11 +571,8 @@ for (const arm of ARMS) it(`${arm.name}: lasso-attached ink and free ink beside 
 		out({ typed, move, d0, judged, docLog, steps });
 		expect(errors, "page errors").toEqual([]);
 		expect(steps.every((s: any) => s.settled), "premise: every step's read came to rest").toBe(true);
-		// THE CLAIM: attached minus free the same within 1 world unit at every step and after the return.
 		expect.soft(judged.filter(j => !j.ok).map(j => ({ step: j.label, err: j.err, source: j.source, drawn: j.drawn })), "attached minus free off by more than 1 world unit").toEqual([]);
-		// AT REST: the group's reference on its word's box within 1 world unit.
 		expect.soft(judged.filter(j => !j.refOk).map(j => ({ step: j.label, refErr: j.refErr, source: j.source })), "the group's reference off its word's box by more than 1 world unit").toEqual([]);
-		// FREE INK UNTOUCHED: its top less its line's top the same at every step.
 		expect.soft(judged.filter(j => !j.freeOk).map(j => ({ step: j.label, freeBy: j.freeBy, freeRel: j.freeRel, freeErr: j.freeErr })), "the free stroke's top less its line's top changed by more than 1 world unit").toEqual([]);
 	} catch (e) {
 		out({ failedAt: String(e).slice(0, 600) });
@@ -711,26 +582,11 @@ for (const arm of ARMS) it(`${arm.name}: lasso-attached ink and free ink beside 
 	}
 }, 240_000);
 
-/*
- * PINCH AND BAR ARMS. The zoom bar never reaches the read at a pinch's end (it reads inside the editor's measure), so the
- * on-screen and above-pane arms are run again with a real two-finger pinch: four pinches in, each spreading the fingers
- * ten times (the first lands at the ceiling, 800 percent, the next three at it), then two pinches out, each closing them by
- * 2.83 (to about 283 and 100 percent), the pinch centred on the pane's centre, 1.5 s at rest after each lift (Chromium's
- * touch input through the protocol, a frame between moves, as the pin-drop cells pinch). The bar arms go to the same end
- * points through the bar's call: the levels the pinch arm with the same start landed at, or 8, 8, 8, 8, 2.83, 1 when it did
- * not run. Judged at rest after each lift as above: attached minus free within 1 world unit of the start. Logged per lift:
- * the read at rest, and a frame read after every follow read and after the first paint after each (frameRead).
- */
 const PINCH_IN = 10, PINCH_OUT = 1 / (2 * Math.SQRT2);
 const PINCH_PLAN = [PINCH_IN, PINCH_IN, PINCH_IN, PINCH_IN, PINCH_OUT, PINCH_OUT];
 const BAR_FALLBACK = [8, 8, 8, 8, 8 * PINCH_OUT, 1];
 const pinchEnds: Record<number, number[]> = {};
 
-/**
- * One two-finger pinch centred on c: the spread multiplied by `ratio` in 24 moves, a frame between, then the lift. The
- * fingers side by side (axis x), or one above the other (axis y: both kept on the pane, for a pinch over the margin).
- * `halfAt` sets the wide spread's half (the start of a pinch out, the end of a pinch in) instead of the largest that fits.
- */
 async function pinch(page: Page, cdp: CDPSession, c: { x: number; y: number }, ratio: number, axis: "x" | "y" = "x", halfAt?: number) {
 	const half = halfAt ?? (axis === "x" ? Math.max(20, Math.min(c.x - 25, 1400 - 25 - c.x, 280)) : Math.max(20, Math.min(c.y - 40 - 15, 40 + PANE.h - 15 - c.y, 280))), big = 2 * half;
 	const s0 = ratio >= 1 ? big / ratio : big, s1 = ratio >= 1 ? big : big * ratio;
@@ -807,9 +663,7 @@ for (const arm of ZOOM_ARMS) it(`${arm.name}: lasso-attached ink and free ink be
 		if (arm.above === 0) expect(top.targetScreen && top.targetScreen.left >= top.pane.left && top.targetScreen.right <= top.pane.right && top.targetScreen.top >= top.pane.top &&
 			top.targetScreen.bottom <= top.pane.bottom, `premise: the word's first letter is on the pane at the ceiling (${JSON.stringify(top.targetScreen)} in ${JSON.stringify(top.pane)})`).toBe(true);
 		else expect(!top.targetScreen || top.targetScreen.bottom < top.pane.top, `premise: the target row is above the pane at the ceiling (${JSON.stringify(top.targetScreen)} over ${JSON.stringify(top.pane)})`).toBe(true);
-		// THE CLAIM: attached minus free the same within 1 world unit after every lift and after the return.
 		expect.soft(judged.filter(j => !j.ok).map(j => ({ step: j.label, k: j.k, err: j.err, source: j.source, drawn: j.drawn })), "attached minus free off by more than 1 world unit").toEqual([]);
-		// AT REST, AND FREE INK UNTOUCHED: the group's reference on its word's box; the free stroke's top less its line's top held.
 		expect.soft(judged.filter(j => !j.refOk).map(j => ({ step: j.label, k: j.k, refErr: j.refErr, source: j.source })), "the group's reference off its word's box by more than 1 world unit").toEqual([]);
 		expect.soft(judged.filter(j => !j.freeOk).map(j => ({ step: j.label, k: j.k, freeBy: j.freeBy, freeRel: j.freeRel, freeErr: j.freeErr })), "the free stroke's top less its line's top changed by more than 1 world unit").toEqual([]);
 	} catch (e) {
@@ -820,19 +674,6 @@ for (const arm of ZOOM_ARMS) it(`${arm.name}: lasso-attached ink and free ink be
 	}
 }, 240_000);
 
-/*
- * ARM Z6, the way in from the user's shots. A note of wrapped paragraphs only, about 900 words. At 100
- * percent, two strokes in the margin right of the column: one beside the fourth row of the fifth paragraph, lasso-attached
- * (to the word Attach picks), one beside its sixth row, free. The bar's call to 118 percent, the attached word's row put
- * 70 px above the pane's centre; then to the ceiling and back by one of two entries:
- *   pinch  one pinch in over the ink (the fingers one above the other in the margin, the ink between them, centred at the
- *          pane's centre height), to the ceiling, 1.5 s at rest; then one pinch out to about 118, 1.5 s at rest.
- *   plus   the bar's + pressed to the ceiling, at rest after each press; then - to 125 and the bar's call to 118.
- * At the ceiling the word's row is above the pane (premise). Judged as the other arms: attached minus free within 1
- * world unit of the start at every rest and after the return; at rest, the group's reference equals its word's box (the
- * word's first letter as the editor lays it out) within 1 world unit wherever the word is drawn. Green before a fix is
- * reported as green. Logged as the arms above (ATTACH-ZOOM-JUMP, one JSON line).
- */
 const Z6_SENTENCES = [
 	"Handwriting sits beside the typed words and has to stay exactly where it was put while the note moves.",
 	"A zoom changes how big everything looks on the screen, but it never changes where the words sit.",
@@ -845,12 +686,10 @@ const Z6_SENTENCES = [
 ];
 const Z6_PARAS = Array.from({ length: 7 }, (_, p) => Array.from({ length: 7 }, (_, i) => Z6_SENTENCES[(p + i) % Z6_SENTENCES.length]!).join(" "));
 const Z6_LINES = Z6_PARAS.flatMap((t, i) => (i === 0 ? [t] : ["", t]));
-/** The fifth paragraph's line, 1-based; the attached ink beside its fourth row, the free ink beside its sixth. */
 const Z6_TARGET_LINE = 2 * 4 + 1;
 const Z6_ROW = 3, Z6_FREE_ROW = 5;
 const Z6_START = 1.18;
 
-/** A line's words grouped into its screen rows, top to bottom. */
 function rowsOf(words: Word[]): Word[][] {
 	const rows: Word[][] = [];
 	for (const w of [...words].sort((a, b) => a.top - b.top || a.left - b.left)) {
@@ -889,7 +728,6 @@ for (const arm of Z6_ARMS) it(`${arm.name}: wrapped paragraphs, ink in the right
 		rows.mount = m;
 		rows.wordCount = Z6_LINES.join(" ").split(/\s+/).filter(Boolean).length;
 		expect(m.canvas, "premise: Infinite Canvas on").toBe(true);
-		// The fourth row at the pane's centre, its words read again where they now show; the margin right of the column.
 		let g = await call(page, "words", Z6_TARGET_LINE) as { words: Word[]; pane: { left: number; right: number; top: number; bottom: number } };
 		let lines = rowsOf(g.words);
 		expect(lines.length, "premise: the fifth paragraph wraps to at least seven rows").toBeGreaterThanOrEqual(7);
@@ -908,7 +746,6 @@ for (const arm of Z6_ARMS) it(`${arm.name}: wrapped paragraphs, ink in the right
 		expect(rec.target && rec.target.from >= t0 && rec.target.to <= t1, `premise: the record's target is a word of the fifth paragraph (${JSON.stringify(rec.target)})`).toBe(true);
 		const z = await call(page, "zoomTo", Z6_START);
 		expect(z.stepped, "premise: the bar's call to 118 percent was taken").toBe(true);
-		// The word's row 70 px above the pane's centre: at the ceiling it is above the pane.
 		rows.start = await call(page, "scrollAt", rec.target.from, 70);
 		const ids = { attached, free, group: rec.id, freeAt: lines[Z6_FREE_ROW]![0]!.from };
 		const rests: Record<string, any>[] = [{ label: "118 start", k: Z6_START, rest: await call(page, "step", ids), frames: [] }];
@@ -925,9 +762,6 @@ for (const arm of Z6_ARMS) it(`${arm.name}: wrapped paragraphs, ink in the right
 			await pinch(page, cdp, c, PINCH_IN, "y");
 			await page.waitForTimeout(1500);
 			let k = (await rest("pinch in")).cssScale as number;
-			// Back to 118 by pinches no narrower than the cells' own (one pinch by 1.18 / 8 did not take), judged after each.
-			// The fingers start 150 px either side of the centre: at the widest spread (280) the top one starts at y 60, on the
-			// corner tool bar's button, outside the scroller, so only the bottom finger reaches the page and pans by one finger.
 			for (let i = 1; i <= 4 && k > Z6_START * 1.02; i++) {
 				await pinch(page, cdp, c, Math.max(PINCH_OUT, Z6_START / k), "y", 150);
 				await page.waitForTimeout(1500);
@@ -963,8 +797,6 @@ for (const arm of Z6_ARMS) it(`${arm.name}: wrapped paragraphs, ink in the right
 		expect(top.cssScale, "premise: the zoom reached the ceiling, 800 percent").toBeCloseTo(8, 3);
 		if (arm.by === "pinch") expect(rows.pinchBack, "premise: the pinches came back to about 118 percent").toBeLessThan(Z6_START * 1.1);
 		expect(!top.targetScreen || top.targetScreen.bottom < top.pane.top, `premise: the word's row is above the pane at the ceiling (${JSON.stringify(top.targetScreen)} over ${JSON.stringify(top.pane)})`).toBe(true);
-		// THE CLAIM: attached minus free the same within 1 world unit at every rest and after the return; at rest the
-		// group's reference on its word's box within 1 world unit.
 		expect.soft(judged.filter(j => !j.ok).map(j => ({ step: j.label, k: j.k, err: j.err, source: j.source, drawn: j.drawn })), "attached minus free off by more than 1 world unit").toEqual([]);
 		expect.soft(judged.filter(j => !j.refOk).map(j => ({ step: j.label, k: j.k, refErr: j.refErr, source: j.source })), "the group's reference off its word's box by more than 1 world unit").toEqual([]);
 		expect.soft(judged.filter(j => !j.freeOk).map(j => ({ step: j.label, k: j.k, freeBy: j.freeBy, freeRel: j.freeRel, freeErr: j.freeErr })), "the free stroke's top less its line's top changed by more than 1 world unit").toEqual([]);
@@ -976,7 +808,6 @@ for (const arm of Z6_ARMS) it(`${arm.name}: wrapped paragraphs, ink in the right
 	}
 }, 240_000);
 
-/** The 1-based line holding document offset `pos` in the note as first mounted (the typed arm types before any other edit). */
 function lineOf(pos: number): number {
 	let at = 0;
 	for (let i = 0; i < LINES.length; i++) {

@@ -1,19 +1,3 @@
-/**
- * Insert space whose text edit cannot be applied puts the ink back.
- *
- * The drag moves the ink and the same lift edits the text in one transaction.
- * When the dispatch throws, the ink shift had already been saved and the
- * failure was only logged: the ink stayed offset from the lines it belongs to,
- * on disk too, with no word to the user.
- *
- * The rule: the ink goes back exactly where the drag began (as the rollback
- * for an abandoned gesture does), the restored state is saved, and one notice
- * says the space was not made.
- *
- * Rig: the same body-line editor stand-in as the heading-rows cells, with the
- * real spaceDown / spaceMove / spaceUp and the real inlineInk store over a host
- * that records every write.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => ({ messages: [] as string[] }));
@@ -35,7 +19,7 @@ import type { InlineInkHost } from "./InlineInkStore";
 import { emptyPage, type PageData } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
 
-const BODY = 24; // 16 px * 1.5
+const BODY = 24;
 const H1 = 1.2 * 1.618 * 16;
 const HEADING_PAD = 16;
 
@@ -66,7 +50,6 @@ function stroke(id: string, y: number): InkStroke {
 interface Row { n: number; from: number; to: number; top: number; pad: number; lh: number; height: number; textTop: number; kind: "h1" | "body"; el: FakeLine }
 interface FakeLine { nodeType: 1; kind: "h1" | "body"; top: number; closest(sel: string): FakeLine | null; getBoundingClientRect(): { top: number; left: number } }
 
-/** Browser stand-in: stacks one visual row per line with Obsidian's CSS. */
 function layout(state: EditorState): Row[] {
 	const doc = state.doc;
 	const rows: Row[] = [];
@@ -79,7 +62,7 @@ function layout(state: EditorState): Row[] {
 		const prev2 = n > 2 ? doc.line(n - 2).text : null;
 		let pad = 0;
 		if (isH1) pad = prev !== null && prev.trim() === "" && prev2 !== null && /^#{1,6} /.test(prev2) ? 0 : HEADING_PAD;
-		else if (!blank && prev !== null && /^#{1,6} /.test(prev)) pad = 0; // --p-spacing-empty: 0rem
+		else if (!blank && prev !== null && /^#{1,6} /.test(prev)) pad = 0;
 		const lh = isH1 ? H1 : BODY;
 		const kind = isH1 ? "h1" : "body";
 		const el: FakeLine = {
@@ -152,7 +135,6 @@ async function rig(text: string) {
 		get state() { return state; },
 		rows: () => layout(state),
 		inkY: (id: string) => inlineInk.strokes(path).find(s => s.id === id)!.points[0]!.y,
-		/** Pen-down at y, drag by `drag` in small steps, lift: the real tool path. */
 		gesture(y: number, drag: number) {
 			overlay.spaceDown({ x: 300, y, pressure: 0.5, t: 0 }, {} as PointerEvent);
 			const plan = overlay.spacePlan;
@@ -174,7 +156,7 @@ describe("insert space whose text edit fails", () => {
 
 	async function dragWithFailingEdit() {
 		const r = await rig(text);
-		const thirdTop = r.rows()[2]!.textTop; // 48
+		const thirdTop = r.rows()[2]!.textTop;
 		inlineInk.applyAddLive(r.path, [stroke("above", 4), stroke("beside", thirdTop + 4)]);
 		const start = r.inkY("beside");
 		r.failNextEdit();

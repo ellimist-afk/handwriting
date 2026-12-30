@@ -1,17 +1,3 @@
-/**
- * Flatten and Delete all on a PDF whose ink is not ready refuse, and write nothing.
- *
- * The pane has the PDF's id before its ink file is read. Until a sound read lands, the store's list for that id is only
- * what was drawn this session: empty while the read is in flight, and under a damaged file's lock only the strokes
- * drawn since. Flatten counted that list and painted it, so it said "no ink" on a PDF that has ink, or wrote a copy
- * holding one stroke and said "exported". Delete all counted the same list, so it said "no ink" or asked to delete a
- * count that is not the PDF's ink. Each now says the ink is not ready, in the words already shipped for it, and
- * neither starts its write or opens its dialog. Ready again after a sound read, each goes ahead as before.
- *
- * Real code: the two commands as registerExportSelectionCommands registers them, on a plugin built without its
- * constructor, over a real PdfInkStore whose host answers each read as a damaged file, a newer version's file or a
- * sound one. The flatten and the delete themselves are recorded, not run: what they would write is theirs.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TFile } from "obsidian";
 
@@ -42,7 +28,7 @@ vi.mock("../ink/DeleteAllInk", async (importOriginal) => {
 });
 
 import deleteAllSource from "../ink/DeleteAllInk.ts?raw";
-import penPathSource from "../pdf/PdfInkPenPath.ts?raw";
+import notReadySource from "../pdf/PdfInkNotReady.ts?raw";
 import { HandwritingPlugin } from "../main";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
 import { emptyPage, type PageData, type ParseResult } from "../model/PageData";
@@ -51,7 +37,6 @@ import { PdfInkStore } from "../pdf/PdfInkStore";
 const ID = "pdf-a";
 const FILE = { path: "papers/a.pdf", extension: "pdf", basename: "a", name: "a.pdf" } as unknown as TFile;
 
-/** The shipped words: the pen's refusal on a PDF whose ink is not ready, and Delete all's own. */
 const FLATTEN_NOT_READY = "Handwriting: this PDF's ink is not ready - try again in a moment";
 const DELETE_NOT_READY = "Handwriting: this PDF's ink storage is not ready. nothing was deleted.";
 const FLATTEN_NO_INK = "Handwriting: no ink on this PDF to flatten";
@@ -68,14 +53,12 @@ function stroke(id: string, page = 1): InkStroke {
 	return { id, tool: "pen", color: "#000000", width: 2, points, bbox: computeBBox(points, 2), createdAt: 0, page };
 }
 
-/** Let queued promise callbacks run: twenty microtask turns, no timer. */
 const drain = async (): Promise<void> => {
 	for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
 const releases: (() => void)[] = [];
 
-/** A store over one ink file holding `fileStrokes`. Each read takes the next answer (sound once they run out). */
 function storeOver(fileStrokes: InkStroke[], ...answers: Answer[]) {
 	const disk: PageData = { ...emptyPage(ID), surface: "pdf", strokes: fileStrokes };
 	const saved: PageData[] = [];
@@ -98,7 +81,6 @@ function storeOver(fileStrokes: InkStroke[], ...answers: Answer[]) {
 	return {
 		store,
 		saved,
-		/** The next read waits until the cell ends. */
 		hold(): void {
 			gate = new Promise<void>((resolve) => releases.push(resolve));
 		},
@@ -107,7 +89,6 @@ function storeOver(fileStrokes: InkStroke[], ...answers: Answer[]) {
 
 type Command = { id: string; checkCallback: (checking: boolean) => boolean };
 
-/** The two commands on a bare plugin, the PDF active, its id known (or not), the flatten and the delete recorded. */
 function commandsOn(store: PdfInkStore, id: string | null = ID) {
 	const commands = new Map<string, Command>();
 	const flattened: string[][] = [];
@@ -145,7 +126,6 @@ afterEach(async () => {
 	seen.dialogs.length = 0;
 });
 
-/** The PDF's states in which its ink is not ready, each with what the store's list holds then. */
 const notReady: { name: string; make: () => Promise<PdfInkStore>; listed: string[] }[] = [
 	{
 		name: "its ink file still being read",
@@ -277,7 +257,7 @@ describe("a PDF whose ink is ready, or not yet identified: as before", () => {
 
 	it("control: the cells' not-ready words are the shipped lines", () => {
 		const crlf = (s: string): string => s.replace(/\r\n/g, "\n");
-		expect(crlf(penPathSource)).toContain(`this.notify(tl(${JSON.stringify(FLATTEN_NOT_READY)}));`);
+		expect(crlf(notReadySource)).toContain(`export const pdfInkNotReady = (): string => tl(${JSON.stringify(FLATTEN_NOT_READY)});`);
 		expect(crlf(deleteAllSource)).toContain(`const PDF_INK_NOT_READY = tl(${JSON.stringify(DELETE_NOT_READY)});`);
 	});
 });

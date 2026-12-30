@@ -1,12 +1,3 @@
-/**
- * The 1.5.0 notes stay on screen until tapped. That one release opens its notice with no timeout, closes it on a tap
- * or click, and records the version on that tap, not at launch: someone who quits without tapping sees it again on the
- * next launch, and on every launch after, until they tap it. Every other release keeps the timed toast, recorded at
- * launch.
- *
- * Runs the real loadSettings and showWhatsNewIfDue on a bare plugin. The `obsidian` package ships no runtime, so the
- * Notice below records what the plugin asked for and lets a test tap it.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Tap = () => void;
@@ -76,7 +67,6 @@ const proto = HandwritingPlugin.prototype as unknown as {
 
 type Plugin = { settings: Record<string, unknown>; saved: Record<string, unknown> | null };
 
-/** Wait for the plugin's own settings write chain (persistSettings keeps it in settingsWriting) to finish, not a timer. */
 async function settingsWritten(plugin: Record<string, unknown>): Promise<void> {
 	while (plugin.settingsWriting) await (plugin.settingsWriting as Promise<void>);
 }
@@ -86,7 +76,6 @@ function ensureDocument(): void {
 	g.document ??= { body: { classList: { add: () => {}, toggle: () => {}, contains: () => false } } };
 }
 
-/** One launch landing on `version`, with a notes table that has an entry for it. */
 async function launched(raw: unknown, version: string): Promise<Plugin> {
 	ensureDocument();
 	const plugin = Object.create(HandwritingPlugin.prototype) as Record<string, unknown>;
@@ -114,12 +103,10 @@ async function launched(raw: unknown, version: string): Promise<Plugin> {
 	} finally {
 		override.notes = null;
 	}
-	// Let the detached saves land.
 	await settingsWritten(plugin);
 	return plugin as unknown as Plugin;
 }
 
-/** The settings the next launch reads: what was saved, else what was there. */
 const next = (raw: Record<string, unknown>, p: Plugin): Record<string, unknown> => ({ ...raw, ...(p.saved ?? {}) });
 
 const FROM = { lastSeenVersion: "1.4.24", pressureSensitivity: true, pressureChoice: true, legacyInkPressure: true };
@@ -193,11 +180,6 @@ describe("CONTROL: any other release keeps the timed toast, recorded at launch",
 	});
 });
 
-/**
- * The real onunload on the same bare plugin. Only what this harness never built is filled in: the timer maps, the PDF
- * store's cancel, the paper (applyPaper walks every leaf of a workspace that is not here) and the detached persistence
- * finish, which settles stores this plugin does not have. The settings write a tap would start is the plugin's own.
- */
 function unloaded(plugin: Record<string, unknown>): void {
 	const body = (globalThis as unknown as { document: { body: { classList: Record<string, unknown> } } }).document.body;
 	body.classList.remove ??= () => {};

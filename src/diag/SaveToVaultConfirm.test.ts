@@ -1,4 +1,3 @@
-// Save to vault in the bug report window names the new note in a box first; only Create writes it.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +6,6 @@ const ui = vi.hoisted(() => ({ notices: [] as string[], opened: [] as unknown[],
 
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
-	/** A stand-in element: keeps children, text, classes and click listeners. Nothing is drawn. */
 	class FEl {
 		children: FEl[] = [];
 		text = "";
@@ -86,7 +84,6 @@ vi.mock("obsidian", async (importOriginal) => {
 				ui.notices.push(message);
 			}
 		},
-		// The phone layout: no select-on-open timer, so the window opens without a DOM.
 		Platform: { ...(actual.Platform as object), isMobileApp: true, isDesktopApp: false, isMobile: true, isDesktop: false },
 	};
 });
@@ -116,7 +113,6 @@ function vaultOf(files: Record<string, string>) {
 	};
 }
 
-/** Lets the save's queued turn and its awaits finish: all promise steps, no timer. */
 async function settle(): Promise<void> {
 	for (let i = 0; i < 50; i++) await Promise.resolve();
 }
@@ -132,7 +128,6 @@ function openReport(files: Record<string, string> = {}) {
 		if (!b) throw new Error(`no ${label} button in the report window`);
 		return b;
 	};
-	/** The modals opened after the report window. */
 	const boxes = () => ui.opened.filter((m) => m !== report) as ModalLike[];
 	return { host, report: r, button, boxes, delivered: () => delivered };
 }
@@ -163,7 +158,6 @@ describe("Save to vault asks before it makes a note", () => {
 		const box = s.boxes()[0]!;
 		expect(box.titleEl.text).toBe(`Create a new note: ${NAME}?`);
 		expect(boxButtons(box).map((b) => b.text)).toEqual(["Create", "Cancel"]);
-		// Title only: no body line, nothing in the box but the two buttons and their row.
 		expect(box.contentEl.all().filter((e) => e.tag !== "button" && e.text !== "")).toEqual([]);
 		expect(ui.notices).toEqual([]);
 	});
@@ -200,7 +194,6 @@ describe("Save to vault asks before it makes a note", () => {
 		s.button("Save to vault").click();
 		const box = s.boxes()[0];
 		expect(box, "a box opens").toBeDefined();
-		// The clock moves on while the box is up; the note made is still the one it named.
 		vi.setSystemTime(new Date(2026, 11, 4, 17, 15, 52));
 		boxButtons(box!).find((b) => b.text === "Create")!.click();
 		await settle();
@@ -243,7 +236,6 @@ describe("every way into the write goes through the box", () => {
 	it("the write is called from one place, the box's Create, and the button only opens the box", () => {
 		const calls = [...modal.matchAll(/this\.saveToVault\(/g)];
 		expect(calls).toHaveLength(1);
-		// The one call is the Create callback handed to the box.
 		expect(modal).toMatch(/new ConfirmNewNoteModal\([^;]*\(\) => void this\.saveToVault\(base, text\)\)/);
 		const button = /createEl\("button", \{ text: tl\("Save to vault"\) \}\);\n\t\tsave\.addEventListener\("click", \(\) => \{\n([^}]*)\}\);/.exec(modal);
 		expect(button, "the Save to vault button and its click").not.toBeNull();

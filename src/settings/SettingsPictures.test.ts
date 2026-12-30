@@ -1,4 +1,3 @@
-/** What each picture is given: four paper tiles or nine placement spots in reading order, the menu's read and save, and the keys a radio group answers. */
 import { describe, expect, it, vi } from "vitest";
 
 const rec = vi.hoisted(() => ({ calls: [] as { setting: unknown; opts: unknown }[] }));
@@ -28,7 +27,6 @@ function tab(stored: Record<string, unknown>): Tab {
 
 const flatten = (rows: Row[]): Row[] => rows.flatMap((r) => (r.items ? flatten(r.items) : r.type ? [] : [r]));
 
-/** The options the row's drawing hands renderPicture. */
 function pictureOf(t: Tab, name: string): PictureOptions {
 	const row = flatten(t.getSettingDefinitions()).find((r) => r.name === name);
 	expect(row?.render, `${name} draws a picture`).toBeTypeOf("function");
@@ -56,7 +54,9 @@ describe.each(CASES)("the $name picture", (c) => {
 		const p = pictureOf(tab({ [c.key]: c.stored }), c.name);
 		expect(p.kind).toBe(c.kind);
 		expect(p.columns).toBe(c.columns);
-		expect(p.choices.map((ch) => [ch.value, ch.label])).toEqual(c.order);
+		const expected = c.kind === "placement" ? [...c.order, ["left-edge", "Left vertical"], ["right-edge", "Right vertical"]] : c.order;
+		expect(new Set(p.choices.map((ch) => ch.value)).size).toBe(expected.length);
+		expect(p.choices.map((ch) => [ch.value, ch.label])).toEqual(expected);
 	});
 
 	it("shows the stored value through the menu's own read", () => {
@@ -87,5 +87,36 @@ describe("keys on a picture, as a radio group answers them", () => {
 		expect([keys("ArrowRight", 4), keys("ArrowLeft", 4), keys("ArrowUp", 4), keys("ArrowDown", 4)]).toEqual([5, 3, 1, 7]);
 		expect([keys("ArrowRight", 2), keys("ArrowLeft", 3), keys("ArrowUp", 1), keys("ArrowDown", 7)]).toEqual([2, 3, 1, 7]);
 		expect([keys("Home", 5), keys("End", 0), keys("Enter", 4)]).toEqual([0, 8, null]);
+	});
+});
+
+describe("B edge selection in Settings", () => {
+	for (const [edge, label] of [["left-edge", "Left vertical"], ["right-edge", "Right vertical"]] as const) {
+		it(edge + " is available by its exact spoken name and saved under the existing key", async () => {
+			const t = tab({ toolbarCorner: edge, paperStyle: "grid" });
+			const p = pictureOf(t, "Toolbar placement");
+			expect(p.read()).toBe(edge);
+			expect(p.choices.filter(c => c.value === edge)).toEqual([{ value: edge, label }]);
+			const { EN } = await import("../i18n/en");
+			const { tl } = await import("../i18n/tl");
+			expect(EN.filter(key => String(key) === label)).toHaveLength(1);
+			expect((tl as (key: string) => string)(label)).toBe(label);
+			const save = vi.fn();
+			t.setControlValue = save;
+			p.save(edge);
+			expect(save.mock.calls).toEqual([["toolbarCorner", edge]]);
+			expect(pictureOf(t, "Paper background").read()).toBe("grid");
+		});
+	}
+
+	it("retains the nine grid choices in order and their save key", () => {
+		const t = tab({ toolbarCorner: "top-right" });
+		const p = pictureOf(t, "Toolbar placement");
+		const grid = p.choices.filter(c => !c.value.endsWith("-edge"));
+		expect(grid.map(c => [c.value, c.label])).toEqual(CASES[1]!.order);
+		const save = vi.fn();
+		t.setControlValue = save;
+		for (const c of grid) p.save(c.value);
+		expect(save.mock.calls).toEqual(grid.map(c => ["toolbarCorner", c.value]));
 	});
 });

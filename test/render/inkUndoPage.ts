@@ -7,8 +7,6 @@ import { installObsidianDom } from "./obsidianDom";
 
 installObsidianDom();
 
-// Real CM state/view/commands. Only requestAnimationFrame is controlled, so
-// deferred measurement can be delivered explicitly without timing sleeps.
 let frames = new Map<number, FrameRequestCallback>();
 let frameId = 0;
 window.requestAnimationFrame = callback => { frames.set(++frameId, callback); return frameId; };
@@ -38,11 +36,10 @@ function setup(caret: number, kind: "ink" | "text" | "mixed", operation: InkOp["
  const op: InkOp = operation === "add" ? {type:"add",path:"n.md",strokes:[stroke]} : operation === "remove" ? {type:"remove",path:"n.md",strokes:[stroke],indices:[0]} : operation === "move" ? {type:"move",path:"n.md",strokeIds:["s"],dx:2,dy:4} : {type:"replace",path:"n.md",removed:[stroke],removedAt:[0],inserted:[],insertedAt:[]};
  view.dispatch({changes:kind==="ink"?undefined:{from:0,insert:"X"},effects:kind==="text"?undefined:inkEffect.of(op),annotations:[inkApplied.of(true),isolateHistory.of("full")]});
  measure();
- // A real later selection must survive ink history too.
  if(kind==="ink")view.dispatch({selection:EditorSelection.range(caret+1,caret+3)});
  const overlay = Object.assign(Object.create(InkOverlayPlugin.prototype), {
   view, frame:{locked:false}, cssScale:1, fontZoom:1, container:null, pinchAnchor:{scrollTop:0,scrollLeft:0,offsetX:0,offsetY:0},
-  pinchRefScale:1,pinchScaleNow:1,pinchRasterScale:1,
+  pinchRefScale:1,pinchScaleNow:1,pinchRasterScale:1,paperSnapResidual:{x:0,y:0},
  });
  overlay.applyPinchScale(scale,true);
  measure();

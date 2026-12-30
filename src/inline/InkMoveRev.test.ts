@@ -1,17 +1,3 @@
-/**
- * A move has to announce itself.
- *
- * `moveStrokes` translates the points of the objects the store already holds
- * rather than replacing them, so anything that remembers geometry against a
- * stroke's identity - StrokeRenderer's ribbon cache - would keep drawing the
- * ink at the position it was dragged FROM. The revision registry is the
- * announcement; these pin that it fires for the strokes that moved and for
- * nobody else, on the surviving funnel into `translateStroke`: the inline
- * store's `moveStrokes` (lasso drag, insert-space drag, and the undo/redo of
- * either). The second funnel was `ObjectOps.moveObjects`, which belonged to
- * the canvas page view and went with it.
- */
-
 import { beforeEach, describe, expect, it } from "vitest";
 import { InkStroke } from "../ink/Stroke";
 import { strokeRev } from "../ink/StrokeRev";

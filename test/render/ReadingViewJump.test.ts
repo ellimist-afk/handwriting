@@ -1,23 +1,3 @@
-/**
- * HOW FAR INK MOVES WHEN A CANVAS NOTE GOES FROM THE EDITOR TO READING VIEW. A measurement cell: it changes nothing.
- *
- * Alan's note "Untitled 1" (a canvas note, 14 lines: three of frontmatter, eleven of text, ten led by a tab, one
- * paragraph of hard breaks) holds 5,795 strokes, 1,249 of them carrying a line anchor. The ReadingViewInk rig's
- * Reading view is mounted with that note's text and ink, read from a copy of the vault's two files, and the plugin's
- * own code reads it: the header delta, whether `rowTopIn` gives exact rows for the text's lines, and each stroke's
- * correction with the guard that held it back. Painted pixels confirm a sample of strokes, and two screenshots show the
- * editor (a model) and Reading view.
- *
- * The guard cells: Reading view honours an anchor only as the editor would, under one signature (an open editor's, else
- * the newest anchored stroke's). At the editor's 9946 width, none of the 918 strokes anchored under eleven older widths
- * moves, the 9946 group moves as it did, and the 47 strokes anchored on a frontmatter line stay put.
- *
- * Input: HW_JUMP_DIR holds `Untitled 1.md` and `sidecar.json`. Output: HW_JUMP_OUT (results.json, per-stroke.csv, two
- * pngs). Run: npm run test:render -- ReadingViewJump.
- *
- * The stability cell needs no input: a small note (a nested list, a quote, a table, blank lines between), a stroke anchored
- * on each line, and the correction each is shown with while each section in turn leaves the sizer and comes back.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -31,7 +11,6 @@ const OUT = process.env.HW_JUMP_OUT ?? "";
 const HAVE = IN !== "" && OUT !== "" && existsSync(`${IN}/Untitled 1.md`) && existsSync(`${IN}/sidecar.json`);
 const TEXT = HAVE ? readFileSync(`${IN}/Untitled 1.md`, "utf8") : "";
 const SIDECAR = HAVE ? readFileSync(`${IN}/sidecar.json`, "utf8") : "";
-/** The editor's line tops (world units) as the sidecar's anchors recorded them for lines 4 to 14. */
 const EDITOR_TOPS: Record<number, number> = { 4: 0, 5: 25.058, 6: 53.302, 7: 81.547, 8: 109.792, 9: 138.037, 10: 166.282, 11: 194.527, 12: 222.771, 13: 251.016, 14: 279.261 };
 
 let browser: Browser;
@@ -89,7 +68,6 @@ for (const v of VARIANTS) {
 
 it.skipIf(!HAVE)("painted pixels confirm the corrections of a sample", async () => {
 	const per = readFileSync(`${OUT}/per-stroke.csv`, "utf8").split("\n").slice(1).map((l) => l.split(","));
-	// One moved stroke per anchored line, one held back per reason, and unanchored strokes at four heights.
 	const sample: Array<{ id: string; kind: string; dyPx: number }> = [];
 	const seenLine = new Set<string>(), seenWhy = new Set<string>();
 	let free = 0;
@@ -123,7 +101,6 @@ it.skipIf(!HAVE)("screenshots: the editor (a model) and Reading view", async () 
 	expect(errors).toEqual([]);
 });
 
-/** The signature Alan's editor wrote the 331 newest anchors under. */
 const SIG_9946 = { width: 9946, fontPx: 12, charWidth: 7.2 };
 
 it.skipIf(!HAVE)("guard: an open editor at 9946 keeps the 918 older-width strokes where drawn, the 9946 group as it was", async () => {
@@ -166,7 +143,6 @@ it("stability: a stroke on a nested list, quote, table or blank line keeps its c
 	}
 	console.log("READING-VIEW-JUMP stable arms", JSON.stringify(r.arms.map((a: any) => ({ section: a.section, othersMoved: a.othersMoved, blocksKept: a.blocksKept }))));
 	expect(errors).toEqual([]);
-	// Premises: the fixture exercises the mechanism and every arm measured what it says.
 	expect(r.zoom, "premise: the note is drawn at zoom 1").toBe(1);
 	expect(r.strokes, "premise: one stroke on each line from 4 to 20").toBe(17);
 	expect(r.blocks, "premise: the view gives five blocks").toBe(5);

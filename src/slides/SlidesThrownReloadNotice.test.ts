@@ -1,9 +1,3 @@
-/**
- * A deck held by a live reload whose read threw (N3-R3-01): while the deck is open it stays silent for 60 s of
- * thrown reads, then tells the reader once if ink is drawn under the hold; a hold with nothing drawn says nothing; a
- * told hold that heals gives the back-on word; at the close the deck reads once more, writing on a landed read and
- * never over the unread file.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
@@ -208,7 +202,6 @@ function diskState(rig: Rig): string[] | "damaged" | null {
 	return parsed.damaged ? "damaged" : parsed.data.strokes.map((s) => s.id);
 }
 
-/** Writes of the live file or its temp file since `from` (an index into the adapter's write list). */
 function liveWritesSince(rig: Rig, from: number): string[] {
 	return rig.fake.writes().slice(from).filter((w) => w.includes(`${SIDECAR}.json`));
 }
@@ -224,7 +217,6 @@ function evidence(name: string, rig: Rig): void {
 	}));
 }
 
-/** A sound load; another device's change lands; the change check reads it, then every later read throws. */
 async function held(): Promise<{ rig: Rig; writesAtArm: number }> {
 	const rig = await mount(sound("s1"));
 	await rig.pollFor(10);

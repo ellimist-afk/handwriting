@@ -1,20 +1,3 @@
-/**
- * A note highlighter's live tip wears the same wash as its trail.
- *
- * The pen-down dot, the live head and the predicted tail are painted on the
- * tail canvas, the topmost layer; only the highlight canvases carried
- * HIGHLIGHTER_ALPHA, so the tip of a live highlighter stroke was an opaque
- * disc over the text until the pen lifted. The PDF and slide surfaces already
- * dress their head canvas this way.
- *
- * Drives the real InkOverlayPlugin constructor and mount() up to and
- * including the canvas stack, the real wet and tail renderers, then the real
- * setInlineTool("highlighter"), penDown() and penRaw(). InlinePenRouter's
- * constructor throws a sentinel so mount() stops right after the canvases are
- * built; syncCamera and ensurePenTools are no-ops (no layout here). Canvases
- * carry a recording 2d context that snapshots fillStyle, strokeStyle and
- * globalAlpha at each fill() and stroke().
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -64,7 +47,6 @@ class RecCtx {
 							if (s) self.state = s;
 						};
 					case "fill":
-						// An erase (destination-out, the cut out of the strip's end disc) takes alpha away and paints nothing.
 						if (self.state.globalCompositeOperation === "destination-out") return () => undefined;
 						return () =>
 							void self.paints.push({
@@ -83,7 +65,6 @@ class RecCtx {
 						return undefined;
 				}
 				if (prop in self.state) return self.state[prop];
-				// Every other member is a drawing method (beginPath, arc, moveTo, clearRect, ...).
 				return () => undefined;
 			},
 			set(_t, prop, value) {
@@ -193,7 +174,6 @@ class El {
 	}
 }
 
-/** Alpha carried by the colour string itself (rgba()/hsla()/#rrggbbaa); 1 for an opaque colour. */
 function colorAlpha(c: string): number {
 	const s = c.trim().toLowerCase();
 	if (/^#[0-9a-f]{8}$/.test(s)) return parseInt(s.slice(7, 9), 16) / 255;
@@ -236,11 +216,9 @@ function build(): { o: O; layer: El } {
 	} catch (e) {
 		thrown = e;
 	}
-	// mount() ran for real up to the router: the only permitted stop is our sentinel.
 	expect((thrown as Error | null)?.message).toBe(SENTINEL);
 	const o = overlayForPath(PATH) as unknown as O;
 	expect(o).not.toBeNull();
-	// No layout here: these two read DOM geometry / build chrome, neither paints ink.
 	o.syncCamera = () => {};
 	o.ensurePenTools = () => {};
 	const container = scrollDOM.children.find((c) => c.classes.has("handwriting-ink-overlay"))!;
@@ -269,11 +247,9 @@ describe("note highlighter tip wears the same wash as its trail", () => {
 		const wetCanvas = o.wetCanvas as unknown as El;
 		const tailCanvas = o.tailCanvas as unknown as El;
 
-		// Precondition: the real stack, in DOM order (later sibling paints on top; no z-index on any).
 		const wetTileCanvas = o.wetTileCanvas as unknown as El;
 		expect(canvases).toEqual([highlightCanvas, highlightWetCanvas, (o.attachedLayer as unknown as { hl: El }).hl, committedCanvas, (o.attachedLayer as unknown as { pen: El }).pen, wetCanvas, wetTileCanvas, tailCanvas]);
 		for (const c of canvases) expect(c.style.zIndex).toBeUndefined();
-		// Precondition: the trail layer carries the highlighter wash.
 		expect(cssOpacity(highlightWetCanvas)).toBeCloseTo(HIGHLIGHTER_ALPHA, 6);
 
 		setInlineTool("highlighter");
@@ -284,17 +260,14 @@ describe("note highlighter tip wears the same wash as its trail", () => {
 		expect(tailRec).toBeTruthy();
 		expect(trailRec).toBeTruthy();
 
-		// Pen down.
 		o.penDown({ x: 100, y: 100, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 }, penEv(0));
 		expect(o.mode).toBe("ink");
 		expect(o.activeWet).toBe(o.highlightWet);
 		const hiColor = getInkColorHex("highlighter");
 		expect((o.activeStyle as { color: string }).color).toBe(hiColor);
 		const dotPaints = tailRec.paints.slice();
-		// Precondition: the contact dot really went to the tip layer.
 		expect(dotPaints.length).toBeGreaterThan(0);
 
-		// Pen moves: a quick straight run, the shape the wet layer and the tip both paint.
 		const samples = Array.from({ length: 10 }, (_, i) => ({
 			x: 100 + (i + 1) * 6,
 			y: 100,
@@ -307,9 +280,7 @@ describe("note highlighter tip wears the same wash as its trail", () => {
 		o.penRaw(samples.slice(5), penEv(40));
 
 		const movePaints = tailRec.paints.slice(dotPaints.length);
-		// Precondition: the live head / predicted tail really went to the tip layer.
 		expect(movePaints.length).toBeGreaterThan(0);
-		// Precondition: the trail was painted, on the highlight wet layer.
 		expect(trailRec.paints.length).toBeGreaterThan(0);
 
 		const trailAlpha = Math.max(
@@ -321,7 +292,6 @@ describe("note highlighter tip wears the same wash as its trail", () => {
 			...p,
 			effective: p.globalAlpha * colorAlpha(p.color) * cssOpacity(tailCanvas),
 		}));
-		// Every tip paint is the highlighter's own colour (the claim is about alpha, not hue).
 		for (const p of tipPaints) expect(p.color.toLowerCase()).toBe(hiColor.toLowerCase());
 
 		const maxTip = Math.max(...tipPaints.map((p) => p.effective));
@@ -329,7 +299,6 @@ describe("note highlighter tip wears the same wash as its trail", () => {
 			`ops=${[...new Set(tipPaints.map((p) => p.op))].join("+")} color=${tipPaints[0]!.color} ` +
 			`ctxAlpha=${tipPaints[0]!.globalAlpha} tailCanvasOpacity=${cssOpacity(tailCanvas)} ` +
 			`maxTipEffective=${maxTip} trailEffective=${trailAlpha}`;
-		// CORRECT BEHAVIOUR: the tip is no more opaque than its trail.
 		expect(maxTip, summary).toBeLessThanOrEqual(trailAlpha + 1e-6);
 	});
 
@@ -339,11 +308,9 @@ describe("note highlighter tip wears the same wash as its trail", () => {
 		setInlineTool("highlighter");
 		o.penDown({ x: 100, y: 100, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 }, penEv(0));
 		expect(cssOpacity(tailCanvas)).toBeCloseTo(HIGHLIGHTER_ALPHA, 6);
-		// The stroke is over (no builder): the next chrome repaint draws UI, not ink.
 		(o as Record<string, unknown>).builder = null;
 		(o as unknown as { redrawSelectionUI(): void }).redrawSelectionUI();
 		expect(cssOpacity(tailCanvas), "chrome after a highlighter stroke").toBe(1);
-		// A pen stroke after a highlighter stroke paints its tip at full strength.
 		o.penDown({ x: 100, y: 100, pressure: 0.5, timestamp: 50, tiltX: 0, tiltY: 0 }, penEv(50));
 		(o as Record<string, unknown>).builder = null;
 		setInlineTool("pen");

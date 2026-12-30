@@ -1,19 +1,3 @@
-/**
- * Ink line anchors: the drawn-line record runs from the mount whether or not the note's ink has loaded, and it never starts
- * from nothing.
- *
- * Before this, the overlay recorded drawn lines only once
- * the note had strokes, so a note opened at its top whose ink loaded after the first draw started its measured prefix at
- * the first scroll step instead, which begins below line 1 and so never joins it. Old ink below the first screen was not
- * anchored until line 1 was drawn again. Here the real updateLineAnchors, lineAnchorInkLoaded and lineSignatureMeasured
- * (the signature measure's write) run on a bare overlay instance over a CodeMirror Text and a viewport the test sets; the store holds the ink through
- * its host. A line drawn in one update joins the prefix at the measure loop's update after it, which reads it. Asserted: lines
- * drawn before the ink loads start the prefix; ink landing on measured lines, or on lines shown that the next measure reads,
- * arms the old-ink pass; a scroll down from there extends the prefix; another note's record starts from the first update that
- * brings no document change; a new signature starts the record again from the lines shown in that same measure. Also: the
- * record keeps each line's measured height, and a line break typed while the note has no anchored ink moves the heights
- * below it with their lines instead of dropping them.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
@@ -39,7 +23,6 @@ function stroke(id: string, y: number): InkStroke {
 	};
 }
 
-/** A note of `lines` lines and `strokes` strokes whose ink loads only when `load` is called; the overlay's view shows `doc`. */
 function rig(lines: number, strokes: number) {
 	const path = `drawn-before-ink-${++serial}.md`, pageId = `drawn-before-ink-id-${serial}`;
 	paths.add(path);
@@ -59,32 +42,24 @@ function rig(lines: number, strokes: number) {
 	const doc = Text.of(Array.from({ length: lines }, (_, i) => `line ${i + 1}`));
 	const timers: number[] = [];
 	let file = path;
-	// The overlay reaches its window through winRef, a prototype getter over the view's document: the pass's timer lands here,
-	// and the ink load's box read asks it for a frame, which never comes.
 	const win = { setTimeout: vi.fn((_f: () => void, ms: number) => { timers.push(ms); return timers.length; }), clearTimeout: () => undefined,
 		requestAnimationFrame: () => 1, cancelAnimationFrame: () => undefined };
 	const view = { viewport: { from: 0, to: 0 }, defaultLineHeight: LINE_PX, defaultCharacterWidth: 9, state: { doc }, requestMeasure: () => undefined,
 		dom: { ownerDocument: { defaultView: win } } };
-	// Every line LINE_PX tall, over the document the view shows now.
 	const anchors = new LineAnchors(() => ({ lines: view.state.doc.lines, lineText: (n) => view.state.doc.line(n).text, lineTop: (n) => (n - 1) * LINE_PX,
 		pxPerWorld: 1 }));
 	anchors.setSignature(SIG);
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const overlay = Object.create(InkOverlayPlugin.prototype) as any;
-	// Object.create skips the field initialisers; the zoom hold reads pinchScaleNow, 1 at rest.
 	overlay.pinchScaleNow = 1;
 	Object.assign(overlay, { filePath: () => file, view, lineAnchorState: anchors, lineAnchorPassTimer: 0, lineDrawnAt: 0 });
-	/** The viewport over lines `a` to `b`, 1-based. */
 	const show = (a: number, b: number): void => {
 		view.viewport = { from: view.state.doc.line(a).from, to: view.state.doc.line(b).to };
 	};
-	/** An editor update with no document change, from the measure loop (no transaction) unless `transaction`. */
 	const update = (flags: { viewportChanged?: boolean; geometryChanged?: boolean; heightChanged?: boolean; transaction?: boolean }): void =>
 		overlay.updateLineAnchors({ docChanged: false, viewportChanged: false, geometryChanged: false, ...flags, transactions: flags.transaction ? [{}] : [],
 			state: view.state, startState: view.state });
-	/** The measure after an update that drew lines: it reads them, and the height it finds moves the line's. */
 	const measured = (): void => update({ heightChanged: true });
-	/** A line break typed at the end of line `n`, as the editor's update brings it: a document change and nothing else. */
 	const enter = (n: number): void => {
 		const startState = view.state, changes = ChangeSet.of({ from: startState.doc.line(n).to, insert: "\n" }, startState.doc.length);
 		view.state = { doc: changes.apply(startState.doc) };

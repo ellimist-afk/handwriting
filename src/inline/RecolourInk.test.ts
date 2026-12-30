@@ -1,4 +1,3 @@
-// A recolour on a note: the production store, the overlay's call and replay, CodeMirror history; host I/O in memory.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Text, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import { history, redo, undo, undoDepth } from "@codemirror/commands";
@@ -58,7 +57,6 @@ async function rig(strokes: InkStroke[], extra: Partial<PageData> = {}) {
 	let changedOnDisk = false;
 	const written: PageData[] = [];
 	const landed = new Set<PageData>();
-	/** Other notes in the vault, by path: their id and file. */
 	const others = new Map<string, { id: string; data: PageData }>();
 	inlineInk.attachHost({
 		readPageId: (p: string) => (p === path ? pageId : others.get(p)?.id ?? null),
@@ -74,7 +72,6 @@ async function rig(strokes: InkStroke[], extra: Partial<PageData> = {}) {
 	await inlineInk.ensureLoaded(path);
 	const told: string[] = [];
 	offs.push(onInkChanged((p) => told.push(p)));
-	/** One editor pane on the note: its own state and history, the production overlay's methods. */
 	const pane = () => {
 		let state = EditorState.create({ doc: "note", extensions: [history(), inkHistorySupport()] });
 		const repainted: string[] = [];
@@ -111,15 +108,12 @@ async function rig(strokes: InkStroke[], extra: Partial<PageData> = {}) {
 		},
 		fileNowHolds(s: InkStroke[]) { disk = page(s); },
 		async otherDeviceWrote(s: InkStroke[]) { incoming = page(s); return inlineInk.adoptExternal(path, () => true); },
-		/** The note's file was written while the note was closed: a reopen asks, is told it changed, and adopts this. */
 		fileChangedOnDisk(s: InkStroke[]) { incoming = page(s); changedOnDisk = true; },
-		/** The merge after a read of the note's file. */
 		async read(s: InkStroke[]) {
 			disk = page(s);
 			await (inlineInk as unknown as { adoptSidecar(r: object, id: string): Promise<boolean> }).adoptSidecar(rec(), pageId);
 			return inlineInk.strokes(path).map((k) => k.id);
 		},
-		/** The newest save handed is seen to land, and a save after it takes that in. */
 		landNewest() { landed.add(written.at(-1)!); inlineInk.save(path); },
 	};
 }
@@ -172,7 +166,6 @@ describe("the saved file after a recolour", () => {
 		const byId = (page: { strokes: Array<{ id: string; color: string }> }, id: string) => page.strokes.find((s) => s.id === id)!;
 		expect([byId(after, "p1").color, byId(after, "p2").color, byId(after, "h1").color]).toEqual([RED, RED, YELLOW]);
 		expect(JSON.stringify(byId(after, "h1")), "the untouched stroke's record, byte for byte").toBe(JSON.stringify(byId(before, "h1")));
-		// The new file with the two old colours written back is the old file, byte for byte.
 		byId(after, "p1").color = BLACK;
 		byId(after, "p2").color = BLUE;
 		expect(JSON.stringify(after)).toBe(JSON.stringify(before));
@@ -302,7 +295,6 @@ describe("every open pane after a recolour", () => {
 		expect(panes.map((p) => p.shownOf(s).points), "nor any shown copy").toEqual(shown);
 	});
 	it("an attached group shown moved, and an embed of the note, show the recoloured members in the new colour; undo the old", async () => {
-		// The attached layer's sprite is kept while each member's revision matches, so the revision rise above rebuilds it.
 		const lines = Array.from({ length: 40 }, (_, i) => `line ${i + 1} words`), text = lines.join("\n");
 		const r = await rig([pen("s1", BLACK, 10, 85), embedded("e1", 60, 4, splitLines(text))]);
 		const [s1, e1] = r.strokes() as InkStroke[];
@@ -336,7 +328,6 @@ const spansOf = (lines: readonly string[]): LineSpans => ({
 	skip: [],
 });
 
-/** A stroke at x, y with the line anchor the editor takes for it, as an embed of the note reads it. */
 function embedded(id: string, x: number, y: number, lines: readonly string[]): InkStroke {
 	const line = Math.floor(y / EMBED_LINE) + 1;
 	const above = aboveOf(newAboveRun(), line, (k) => lineKey(lines[k - 1]!));
@@ -345,12 +336,10 @@ function embedded(id: string, x: number, y: number, lines: readonly string[]): I
 		lineAnchor: { line, top: (line - 1) * EMBED_LINE, y, key: lineKey(lines[line - 1]!), width: 668, fontPx: 16, above } } as InkStroke;
 }
 
-/** A stroke of 21 samples, so the eraser's pieces of it hold inner samples. */
 function longPen(id: string, color: string): InkStroke {
 	const points = Array.from({ length: 21 }, (_, i) => ({ x: 10 + i * 3, y: 45 + (i % 3), pressure: 0.5, t: i * 4 }));
 	return { id, tool: "pen", color, width: 2, points, bbox: computeBBox(points, 2), createdAt: 7 };
 }
-/** A piece the eraser cut from `s` as it stands now: samples `from` to `to`, a new id. */
 function cut(s: InkStroke, id: string, from: number, to: number): InkStroke {
 	const points = s.points.slice(from, to + 1).map((p) => ({ ...p }));
 	return { ...s, id, points, bbox: computeBBox(points, 2) };

@@ -1,12 +1,3 @@
-/**
- * The pinch measures from the pair down NOW. A third finger lands on a pinch
- * that is armed but not yet engaged, the pair's fingers move while three are
- * down (the pinch ignores moves with three contacts), then one finger of the
- * first pair lifts. The two left are a new pair; their first move must not
- * engage at the ratio of the new spread against the first pair's spread.
- * Companion to TouchThirdFingerPinch.test.ts, which covers the same lift with
- * the pinch already live.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
@@ -83,12 +74,12 @@ describe("a pinch armed but not engaged, a third finger, then one of the first p
 	it("the new pair's first move does not zoom by its spread against the old pair's", () => {
 		const h = rig();
 		h.down(1, 100);
-		h.down(2, 200); // armed, start spread 100, nothing engaged yet
+		h.down(2, 200);
 		h.down(3, 600);
-		h.pointer("pointermove", 2, 260); // three down: the pinch ignores it
+		h.pointer("pointermove", 2, 260);
 		expect(h.pinches, "precondition: nothing engaged before the lift").toEqual([]);
-		h.up(1, 100); // fingers 2 (x=260) and 3 (x=600) remain: spread 340
-		h.pointer("pointermove", 2, 262); // two px
+		h.up(1, 100);
+		h.pointer("pointermove", 2, 262);
 		const ratios = h.pinches.filter((p) => p.phase === "move").map((p) => p.ratio);
 		for (const r of ratios) expect(r, "the new pair zoomed by 338/100").toBeCloseTo(1, 1);
 	});
@@ -100,7 +91,7 @@ describe("a pinch armed but not engaged, a third finger, then one of the first p
 		h.down(3, 600);
 		h.pointer("pointermove", 2, 260);
 		h.up(1, 100);
-		h.pointer("pointermove", 2, 160); // spread 340 -> 440
+		h.pointer("pointermove", 2, 160);
 		const last = h.pinches.filter((p) => p.phase === "move").at(-1);
 		expect(last?.ratio).toBeCloseTo(440 / 340, 6);
 	});

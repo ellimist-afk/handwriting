@@ -1,14 +1,3 @@
-/**
- * A large move must keep the strokes as they stood without a copy of the points it moves, wherever such a copy would be
- * held: in a version's own fields, in a private field, in a list beside it. So this cell does not look at what a version
- * holds. It wraps every live point of the note and notes each point read past its x and y while the moves and the saves
- * run. A copy of a point reads its other fields (a spread reads its keys, a field copy its pressure and time, a structured
- * clone cannot take the wrapper at all), and a move only reads and writes x and y. A version may build its points on its
- * first read; the versions are read after the noting stops.
- *
- * Real InlineInkStore (the plugin's). The host hands every save to a list, lands one only when the cell says so, and
- * writes nothing; the file is read through PageStore over FakeAdapter, as in MoveKeepsVersionsAsStood.test.ts.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inlineInk } from "./InkOverlay";
 import type { InlineInkHost } from "./InlineInkStore";
@@ -21,12 +10,10 @@ import type { InkPoint, InkStroke } from "../ink/Stroke";
 const N = "NoPointCopy.md";
 const PID = "no-point-copy-page";
 const FILE = `.handwriting/${PID}.json`;
-/** Within this a rebuilt x or y after one move is the number it stood at. */
 const EXACT = 1e-9;
 const STROKES = 200;
 const SAMPLES = 101;
 
-/** A stroke of 101 samples at uneven, non-integer places. */
 function stroke(id: string, createdAt: number, x0: number, y0: number): InkStroke {
 	const points: InkPoint[] = [];
 	for (let i = 0; i < SAMPLES; i++) points.push({ x: x0 + i * 2.07, y: y0 + (i % 5) * 0.13, pressure: 0.25 + (i % 3) * 0.25, t: i * 4 });
@@ -35,7 +22,6 @@ function stroke(id: string, createdAt: number, x0: number, y0: number): InkStrok
 	return { id, tool: "pen", color: "#1f2a44", width: 2, points, bbox, createdAt };
 }
 
-/** What the stroke is now, as plain data, read field by field (so it is taken only while nothing is noted). */
 function copyOf(s: InkStroke): InkStroke {
 	return { ...s, points: s.points.map((p) => ({ x: p.x, y: p.y, pressure: p.pressure, t: p.t })), bbox: { ...s.bbox } };
 }
@@ -78,8 +64,6 @@ describe("a large move keeps no copy of the points it moves", () => {
 		const ids = live.map((s) => s.id);
 		const rec = (): never => (inlineInk as unknown as { record(path: string): never }).record(N);
 
-		// Every live point behind a wrapper that notes a read of anything but x and y while `noting` is on. Writes go
-		// straight to the point, so a move's `p.x += dx` reads x, writes x, and is never noted.
 		let noting = false;
 		const read = new Set<object>();
 		const wrapped = new WeakSet<object>();

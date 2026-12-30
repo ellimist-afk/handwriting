@@ -1,17 +1,3 @@
-/**
- * Audit 116: in a popout, the mouse snap hold check mixed clocks, so every fittable mouse stroke got a Snap offer.
- *
- * The hold is "time since the pointer last moved". The last move is stamped from the samples, which carry the
- * event's timeStamp in the clock of the window the note is in; the lift read the main window's performance.now().
- * In a popout the two clocks have different origins, so the hold came out as the gap between the windows' start
- * times and was always long.
- *
- * Rig: a bare overlay (Object.create) over the real endPenGesture, a real StrokeBuilder holding a straight mouse
- * dash, and the real inlineInk store. The note's window (view.dom.ownerDocument.defaultView) has its own
- * performance clock; the main window's performance.now() is held far ahead of it, as a popout opened later would
- * see. The offer is counted at offerSnapChip. Asserted: a release 10 ms after the last move makes no offer; the
- * control, a release a full hold after the last move in the same clock, still makes one.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
 import { SnapChip } from "./SnapChip";
@@ -27,7 +13,6 @@ function fakeCtx(): CanvasRenderingContext2D {
 	return new Proxy({}, { get: () => () => undefined, set: () => true }) as unknown as CanvasRenderingContext2D;
 }
 
-/** A bare overlay in a note window whose clock reads `noteNow()`. */
 function makeOverlay(noteNow: () => number): { view: Record<string, unknown>; offers: () => number } {
 	let offers = 0;
 	const view = Object.create(InkOverlayPlugin.prototype) as Record<string, unknown>;
@@ -100,7 +85,6 @@ function makeOverlay(noteNow: () => number): { view: Record<string, unknown>; of
 	return { view, offers: () => offers };
 }
 
-/** A straight mouse dash whose last sample is at `lastT` in the note window's clock. */
 function straightDash(lastT: number): StrokeBuilder {
 	const builder = new StrokeBuilder("pen", DEFAULT_PEN.color, DEFAULT_PEN.baseWidth, undefined, "mouse");
 	builder.start(lastT - 120);
@@ -113,7 +97,6 @@ const liftAt = (t: number) => ({ type: "pointerup", pointerType: "mouse", pointe
 describe("audit 116: the snap hold is timed in the note window's own clock", () => {
 	beforeEach(() => {
 		inlineInk.applyRemove(PATH, inlineInk.strokes(PATH).map((s) => s.id));
-		// The main window has been open far longer than the popout the note is in.
 		vi.spyOn(performance, "now").mockReturnValue(1_000_000);
 	});
 	afterEach(() => {

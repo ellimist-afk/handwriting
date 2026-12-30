@@ -1,36 +1,3 @@
-/**
- * A STROKE STARTED JUST AFTER A WHEEL OR TOUCHPAD ZOOM STARTS AT THE NIB.
- *
- * A ctrl+wheel or touchpad zoom has no lift: its run ends on a quiet timer, or when a contact lands first. The router's
- * claim ends it through the pre-down hook, and that end commits the zoom, which can write the scroll and move the
- * overlay band. The first point of the stroke is mapped through the band's place on screen. Read before the hook, that
- * place is the one from before the commit, and every later sample is mapped through the place after it, so the stroke
- * is saved with a straight line from the old place into the real one.
- *
- * Every contact here is a script-made PointerEvent dispatched at the element under the point, through the real router
- * on a real CodeMirror note with the real overlay, Infinite Canvas on, and every wheel event a real WheelEvent with
- * ctrlKey on the scroller, one per frame, the last one under the quiet time when the contact lands. The page records,
- * without changing what it records: whether the run was live at the contact; the scroll, the band's place and the
- * router's cached rect on both sides of the hook; what syncBand returned inside the hook; the sample the surface was
- * handed; and, right after the surface took it, the world point under each client point through the band's place as
- * it stands then. The stored points are read off the saved stroke.
- *
- *   C1: pen down at P inside the run's quiet time, one move by d. The commit writes the scroll and its last band step
- *       leaves the band where its first step put it, so nothing in the hook re-reads the router's rect. The first
- *       stored point is P through the place after the commit, and the last minus the first is d over the scale.
- *   C2: the same with a zoom whose commit moves the band (syncBand inside the hook). Green before the fix: the band's
- *       move re-reads the rect.
- *   C3: no run. The first point is today's mapping, and the band's rect is read as many times across the claim as
- *       today (READS_NO_RUN).
- *   C4: iPhone finger ink, the same as C1 with a finger.
- *
- * Each premise is its own expect, so a throw or a missing row cannot pass a cell. HW_FIRST_POINT_OUT=<file> writes
- * every row as JSON. HW_FIRST_POINT_PROBE=1 runs only the probes: the sweep that sized C1 and C2, and a finger on a
- * selection with the run live (it lands and waits on the tap limit while the run starts, or lands while the run is
- * live), which records the sample the surface is handed against the world point under the landing point. Not a cell.
- *
- * Run: npm run test:render. Not in `npx vitest run`.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -72,7 +39,6 @@ const ev = (type, pointerType, id, x, y, buttons) => {
 	const touch = pointerType === "touch";
 	const e = new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerType, pointerId: id, isPrimary: true,
 		clientX: x, clientY: y, buttons, button: type === "pointermove" ? -1 : 0, pressure: buttons ? 0.5 : 0, width: touch ? 8 : 1, height: touch ? 8 : 1 });
-	// Same-task events can share a quantized stamp, and the feed drops a sample stamped at or before the down.
 	stamp = Math.max(e.timeStamp, stamp + 1);
 	Object.defineProperty(e, "timeStamp", { value: stamp });
 	return e;
@@ -87,7 +53,6 @@ const wheel = (dy, x, y) => {
 	rig.view.scrollDOM.dispatchEvent(e);
 	return e.defaultPrevented;
 };
-/** One wheel event per frame, the last one a frame before the contact: well inside the quiet time. */
 const wheelRun = (dy, steps, x, y, prevented, i = 0) =>
 	i >= steps ? Promise.resolve() : (prevented.push(wheel(dy / steps, x, y)), frame().then(() => wheelRun(dy, steps, x, y, prevented, i + 1)));
 const pt = (p) => ({ x: p.x, y: p.y });
@@ -97,7 +62,6 @@ function instrument() {
 	const proto = Object.getPrototypeOf(o);
 	const st = (rig.st = { reads: 0, hook: null, syncs: null, down: null, want: [] });
 	const box = () => { const r = realRect.call(band); return { left: r.left, top: r.top, width: r.width, height: r.height }; };
-	// Counts the band's layout reads; the recorder's own reads go through realRect and are not counted.
 	band.getBoundingClientRect = function () { st.reads++; return realRect.call(this); };
 	o.syncBand = function (...a) { const r = proto.syncBand.apply(this, a); if (st.syncs) st.syncs.push(r); return r; };
 	o.beforePenDown = function () {
@@ -110,11 +74,8 @@ function instrument() {
 	};
 	const cb = router.cb, realDown = cb.onPenDown;
 	cb.onPenDown = function (s, e) {
-		// Whether the pen tools strip stood before the surface took the contact, and after: one built inside the down is
-		// built after the first point was mapped, and the expected points below are read through the band's place after it.
 		const stripBefore = !!o.mobileTools;
 		const r = realDown.call(this, s, e);
-		// The world point under a client point through the band's place as it stands now, by the router's own mapping.
 		const at = (x, y) => {
 			const saved = router.rect;
 			router.rect = realRect.call(band);
@@ -150,7 +111,6 @@ window.firstPoint = {
 		return { pane: { left: r.left, top: r.top, width: r.width, height: r.height }, canvasMode: overlay.canvasMode, k: overlay.router.scaleProvider() };
 	},
 
-	/** A wheel run (none when steps is 0), then one contact at p, one move by d, and the lift. */
 	async stroke({ dy, steps, cx, cy, px, py, dx, dyy, finger, scrollTop = 0 }) {
 		const o = rig.overlay, st = rig.st;
 		if (scrollTop) { rig.view.scrollDOM.scrollTop = scrollTop; await frames(8); }
@@ -175,7 +135,6 @@ window.firstPoint = {
 		return { k0, prevented, fingerInk, liveAtDown, readsDown, hook: st.hook, down: st.down, added, pts };
 	},
 
-	/** A stroke selected, a wheel run about a point on it, a finger landing there and passing the tap limit. */
 	async selectionFinger({ dy, steps, ax, ay, dx, dyy, order = "land-then-run" }) {
 		const o = rig.overlay, st = rig.st, router = o.router;
 		send(ev("pointerdown", "pen", 41, ax - 60, ay, 1));
@@ -187,7 +146,6 @@ window.firstPoint = {
 		const stroke = all[all.length - 1];
 		o.selection.selectExactly([stroke.id]);
 		o.redrawSelectionUI?.();
-		// The pen stays away: the palm gate's tails after the pen are taken as past, as a real wait past them would leave them.
 		router.gate.lastPenContactEnd = -Infinity;
 		router.gate.lastPenHover = -Infinity;
 		await frames(2);
@@ -196,11 +154,8 @@ window.firstPoint = {
 		const selected = o.selection.size;
 		const k0 = router.scaleProvider();
 		const prevented = [];
-		// "run-then-land": the run is live when the finger lands. "land-then-run": the finger lands and waits on the tap
-		// limit, the run starts with the other hand, the finger passes the limit inside the quiet time.
 		if (order === "run-then-land") await wheelRun(dy, steps, ax, ay, prevented);
 		st.hook = null; st.down = null; st.want = [[ax, ay]];
-		// What the router's own landing test will answer, through a fresh rect as it takes one, without keeping it.
 		const saved = router.rect;
 		router.rect = realRect.call(router.rectEl);
 		const landSample = pt(router.sampleFrom({ clientX: ax, clientY: ay, pointerType: "touch", pressure: 0.5, tiltX: 0, tiltY: 0, timeStamp: performance.now() }));
@@ -223,9 +178,7 @@ window.firstPoint = {
 
 const OUT = process.env.HW_FIRST_POINT_OUT;
 const PROBE = process.env.HW_FIRST_POINT_PROBE === "1";
-/** Layout reads of the band across a pen claim with no run, measured at the base. */
-const READS_NO_RUN = 3;
-/** World px. Stored points are rounded to hundredths. */
+const READS_NO_RUN = 4;
 const TOL = 0.02;
 
 let browser: Browser;
@@ -272,16 +225,9 @@ function log(cell: string, row: unknown): void {
 }
 
 const scrolled = (h: Hook) => Math.max(Math.abs(h.scroll1[0]! - h.scroll0[0]!), Math.abs(h.scroll1[1]! - h.scroll0[1]!));
-/** The band's last step in the commit moved it (syncBand inside the hook). */
 const bandMoved = (h: Hook) => h.syncs.includes("moved");
-/** How far the router's cached rect stands off the band's real place when the hook returns, client px. */
 const staleBy = (h: Hook) => Math.max(Math.abs(h.cached1[0]! - h.band1.left), Math.abs(h.cached1[1]! - h.band1.top));
 
-/**
- * The stroke's first and last stored points against the post-commit mapping of P and P + d. The stroke keeps a point
- * between the two that the pipeline places itself (measured at the base), so the move's own sample is the last stored
- * point here, and the lift is at the same place.
- */
 function expectStartsAtNib(row: StrokeRow, label: string): void {
 	expect(row.added, `premise (${label}): one stroke saved`).toBe(1);
 	expect(row.pts.length, `premise (${label}): two points stored`).toBeGreaterThanOrEqual(2);
@@ -296,12 +242,9 @@ function expectStartsAtNib(row: StrokeRow, label: string): void {
 	expect(Math.abs(last.y - first.y - D.dyy / row.down!.k), `${label}: last minus first y is d over the scale`).toBeLessThanOrEqual(TOL);
 }
 
-// P sits well right of and below the page's top-left, so a zoom held about it scrolls the page under the band.
 const at = (m: Mount, fx: number, fy: number) => ({ x: m.pane.left + m.pane.width * fx, y: m.pane.top + m.pane.height * fy });
 const D = { dx: 40, dyy: 24 };
 
-// Sized by the probe at the base: a small zoom in writes about 34 px of scroll and leaves the band where the commit's
-// first step put it; a larger one scrolls past the band's margin and the band moves.
 const C1 = { dy: -10, steps: 3, fx: 0.7, fy: 0.68 };
 const C2 = { dy: -90, steps: 3, fx: 0.7, fy: 0.68 };
 
@@ -316,8 +259,6 @@ it.skipIf(PROBE)("C1: a pen down inside a wheel run's quiet time starts the stro
 		expect(scrolled(row.hook!), "premise: the commit wrote the scroll").toBeGreaterThan(0.5);
 		expect(bandMoved(row.hook!), "premise: the band's last step left it in place").toBe(false);
 		expect(staleBy(row.hook!), "premise: the hook left the router's rect off the band's place").toBeGreaterThan(0.5);
-		// The first pen contact builds the pen tools strip inside the down, after the first point is mapped; the
-		// expected points are read after it, so the strip moving the band would fail the first point (pin).
 		expect(row.down?.strip, "premise: the strip is built inside the pen down").toEqual([false, true]);
 		expectStartsAtNib(row, "C1");
 	});

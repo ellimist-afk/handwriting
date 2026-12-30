@@ -1,8 +1,3 @@
-/**
- * One editor pane, canvas off, narrowed and widened (or a font size change and back): free ink corrected on line 5 should
- * still sit on line 5's words once the pane is back at its first width, with or without a save and reload between.
- * Rig: the one-pane rig of LineAnchorPeerHold.test.ts (fake view, one store list), copied here unchanged in what it does.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { BlockType, type ViewUpdate } from "@codemirror/view";
@@ -22,11 +17,9 @@ declare const process: { env: Record<string, string | undefined> };
 const CW = 14, LH = 40, FH = 26, COLS = 30, NARROW = 20, WRAP = 15;
 const DOC = ["a first line at the top", "the quick brown fox jumps", "a second plain line", "third line here", "fifth line down here", "a sixth line", "the seventh line"];
 const WORDS = DOC[4]!;
-/** DOC with line 5's words on line 4 too. */
 const TWIN = [...DOC.slice(0, 3), WORDS, ...DOC.slice(4)];
 const LEVER = process.env.HW_ONE_PANE_LEVER ?? "none";
 
-/** The rows of one line wrapped at `cols`: [start, end) offsets, a row's trailing spaces kept on it. */
 function rowsOf(text: string, cols: number): { start: number; end: number }[] {
 	const rows: { start: number; end: number }[] = [];
 	let start = 0;
@@ -41,16 +34,13 @@ function rowsOf(text: string, cols: number): { start: number; end: number }[] {
 	return rows;
 }
 
-/** A stroke through the given points, its box computed. */
 function strokeOf(id: string, pts: [number, number][]): InkStroke {
 	const points = pts.map(([x, y], i) => ({ x, y, pressure: 0.5, t: i }));
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** World x of column `c`. */
 const X = (c: number) => c * CW;
 
-/** The store's record for `path`, emptied and given `strokes`. */
 function freshNote(path: string, strokes: InkStroke[]): void {
 	const rec = inlineInk.record(path);
 	rec.pageId = `page-${path}`;
@@ -62,7 +52,6 @@ function freshNote(path: string, strokes: InkStroke[]): void {
 
 type Pane = ReturnType<typeof pane>;
 
-/** One pane on `path`: its own document copy, anchors, follow and measure queue; the store shared. */
 function pane(path: string, lines: readonly string[], focused = true) {
 	const state = { doc: Text.of([...lines]) };
 	let cols = COLS;
@@ -143,12 +132,10 @@ function pane(path: string, lines: readonly string[], focused = true) {
 		refreshStrip: noop,
 	});
 	Object.assign(overlay, { lineWindowMeasure: { key: {}, read: () => null, write: () => overlay.lineWindowMeasured() } });
-	/** One measure cycle: every read made before any write. */
 	const cycle = () => {
 		const now = queue.splice(0), reads = now.map((q) => q.read());
 		now.forEach((q, i) => q.write(reads[i]));
 	};
-	/** The editor's update for one change: the anchors hear it, then the follow; the changed lines are drawn. */
 	const hear = (changes: ChangeSet) => {
 		const startState = { doc: state.doc };
 		state.doc = changes.apply(state.doc);
@@ -163,26 +150,21 @@ function pane(path: string, lines: readonly string[], focused = true) {
 		const changed = anchors.changedLines, first = Math.max(1, changed.from), last = Math.min(state.doc.lines, changed.to);
 		if (first <= last) anchors.drawn(first, last, false);
 	};
-	/** The measure loop's update: every line read and marked. */
 	const settle = () => anchors.drawn(1, state.doc.lines, true, true);
-	/** The editor quiet: every line drawn and measured, then the old-ink pass. */
 	const quiet = () => {
 		anchors.drawn(1, state.doc.lines);
 		anchors.drawn(1, state.doc.lines, true, true);
 		return anchors.anchorMeasured(path, inlineInk.strokes(path));
 	};
-	/** The words wrap at `n` columns and the content's resize observer reads the groups. */
 	const widen = (n: number) => {
 		cols = n;
 		overlay.followMeasureNow();
 	};
-	/** The pane resized to `n` columns: a new width read as a new signature. */
 	const resize = (n: number, fontPx = 26) => {
 		widen(n);
 		anchors.setSignature({ width: n * CW, fontPx, charWidth: CW });
 		anchors.layoutChanged(path, inlineInk.strokes(path), "signature");
 	};
-	/** The follow takes the store's list and reads the groups in view: a pane that has just opened the note. */
 	const open = () => {
 		anchors.tracks(path, inlineInk.strokes(path));
 		anchors.follow.setList(inlineInk.attachments(path));
@@ -190,16 +172,13 @@ function pane(path: string, lines: readonly string[], focused = true) {
 		cycle();
 		settle();
 	};
-	/** The pane closed (the overlay unmounts). */
 	const close = () => anchors.detached();
 	const text = () => state.doc.toString();
 	return { anchors, overlay, hear, cycle, settle, quiet, widen, resize, open, close, text };
 }
 
-/** The fields of a stroke's anchor a cell compares. */
 const anchorOf = (s: InkStroke) => s.lineAnchor ? { line: s.lineAnchor.line, top: s.lineAnchor.top, width: s.lineAnchor.width, fontPx: s.lineAnchor.fontPx } : null;
 
-/** The row top of the line holding `words` in the pane (its last such line when `last`), and where the stroke shows (first point y plus dy). */
 function whereIs(p: Pane, path: string, words = WORDS, last = false) {
 	const s = inlineInk.strokes(path).find((x) => x.id === "f5")!;
 	const lines = p.text().split("\n"), n = (last ? lines.lastIndexOf(words) : lines.indexOf(words)) + 1;
@@ -208,12 +187,10 @@ function whereIs(p: Pane, path: string, words = WORDS, last = false) {
 	return { n, top, dy, y, on: y >= top && y < bottom, anchor: anchorOf(s) };
 }
 
-/** Up to `n` old-ink passes in the pane. */
 const passes = (p: Pane, n = 4) => {
 	for (let i = 0; i < n; i++) p.quiet();
 };
 
-/** Free ink anchored at 420 while the lines above were taller, so it shows on line 5's words at -2 LH. */
 function corrected(path: string, lines: readonly string[] = DOC, last = false) {
 	freshNote(path, [strokeOf("f5", [[X(2), 6 * LH + 12], [X(9), 6 * LH + 24]])]);
 	const list = () => inlineInk.strokes(path);
@@ -235,7 +212,6 @@ function corrected(path: string, lines: readonly string[] = DOC, last = false) {
 const log = (what: string, o: Record<string, unknown>) =>
 	console.log(`[one-pane ${LEVER}] ${what}: ${Object.entries(o).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(" ")}`);
 
-/** Where base (1c08a6a9, no kept anchors) shows the ink and which anchor it holds, recorded from its run. */
 const BASE = {
 	narrow: { n: 5, top: 240, dy: 0, y: 252, on: true, anchor: { line: 5, top: 240, width: 280, fontPx: 26 } },
 	big: { n: 5, top: 160, dy: 0, y: 252, on: false, anchor: { line: 7, top: 240, width: 420, fontPx: 30 } },
@@ -244,7 +220,6 @@ const BASE = {
 	editBack: { n: 6, top: 200, dy: 0, y: 252, on: false, anchor: { line: 7, top: 240, width: 420, fontPx: 26 } },
 };
 
-/** Back at 420 the ink is on line 5's words with its correction. */
 function backOnWords(back: ReturnType<typeof whereIs>, what: string) {
 	expect(back.on, `${what}: back at 420 the ink sits on line 5's words ${JSON.stringify(back)}`).toBe(true);
 	expect(back.dy, `${what}: the correction is -2 LH again ${JSON.stringify(back)}`).toBe(-2 * LH);
@@ -418,14 +393,11 @@ describe("records: one pane, canvas off", () => {
 		passes(p1);
 		const back = whereIs(p1, path);
 		log("typed above before the pass", { edited, kept, back });
-		// The typed line is one row at 420, so line 5's words moved down one row: on them the correction is -LH. Refused, the
-		// pane shows what base shows. Never a third place.
 		if (back.on) expect(back.dy, `on its words, the correction is -LH ${JSON.stringify(back)}`).toBe(-LH);
 		else expect(back, "off its words: what base shows").toEqual(BASE.editBack);
 	});
 });
 
-/** Narrowed to 280 and a pass, then an empty line added above line 2 while narrow and the passes: where the ink is at each. */
 function editAboveNarrow(p1: Pane, path: string, last = false) {
 	p1.resize(NARROW);
 	passes(p1);
@@ -477,7 +449,6 @@ describe("a kept 420 anchor refused after an edit above made narrow: one pane, c
 	});
 });
 
-/** Offset of the end of line 5 in DOC. */
 const END5 = DOC.slice(0, 5).join("\n").length;
 
 describe("a letter typed on the ink's own line made narrow, then back to 420 before any measure: one pane, canvas off", () => {
@@ -503,7 +474,6 @@ describe("a letter typed on the ink's own line made narrow, then back to 420 bef
 	});
 });
 
-/** The empty line editAboveNarrow added above line 2, taken out again: the user's undo of it. */
 function undoEditAbove(p1: Pane) {
 	const at = DOC[0]!.length + 1;
 	p1.hear(ChangeSet.of([{ from: at, to: at + 1 }], p1.text().length));
@@ -512,7 +482,6 @@ function undoEditAbove(p1: Pane) {
 	passes(p1);
 }
 
-/** Where base (1c08a6a9) shows the ink at each step of the cell below, recorded from its run. */
 const BASE_UNDO = {
 	refused: { n: 6, top: 200, dy: 0, y: 252, on: false },
 	undone: { n: 5, top: 160, dy: 0, y: 252, on: false },
@@ -520,7 +489,6 @@ const BASE_UNDO = {
 	back: { n: 5, top: 160, dy: 0, y: 252, on: false },
 };
 
-/** Where the ink shows, without the anchor that puts it there. */
 const shown = ({ n, top, dy, y, on }: ReturnType<typeof whereIs>) => ({ n, top, dy, y, on });
 
 describe("a kept 420 entry refused, then the edit undone: one pane, canvas off (record)", () => {
@@ -575,7 +543,6 @@ describe("two panes at two widths: the anchor at the second pane's width, an ent
 	});
 });
 
-/** Where base (1c08a6a9) shows the ink at each step of the cell below, recorded from its run. */
 const BASE_MERGE = {
 	refused: { n: 6, top: 200, dy: 0, y: 252, on: false },
 	read: { n: 6, top: 200, dy: 0, y: 252, on: false },
@@ -583,7 +550,6 @@ const BASE_MERGE = {
 	back: { n: 6, top: 200, dy: 0, y: 252, on: false },
 };
 
-/** A piece the other side's eraser cut from f5 as the file last held it: two points on its one segment, its time, tool, colour and width. */
 function pieceOfF5(id: string, t0: number, t1: number): InkStroke {
 	const a = { x: X(2), y: 6 * LH + 12 }, b = { x: X(9), y: 6 * LH + 24 };
 	const at = (t: number): [number, number] => [a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t];

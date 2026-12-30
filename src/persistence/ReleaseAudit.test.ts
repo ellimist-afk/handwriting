@@ -24,8 +24,8 @@ it.each([".handwriting", "handwriting"])("recovers an interrupted write stored i
   a.failRenameWhen = (from) => from.endsWith(".tmp");
   await store.saveNow("audit-page", page("new"));
   expect(a.files.has(`${home}/audit-page.json`)).toBe(false);
-  expect(a.files.has(`${home}/audit-page.json.tmp`)).toBe(true);
-  vi.clearAllTimers(); // Simulated process termination before retry.
+  expect(a.files.has(`${home}/audit-page+save-local.json.tmp`)).toBe(true);
+  vi.clearAllTimers();
   const restarted = new PageStore({ vault: { adapter: a } }, ".handwriting");
   expect((await restarted.load("audit-page"))?.data.strokes[0]?.id).toBe("new");
 });

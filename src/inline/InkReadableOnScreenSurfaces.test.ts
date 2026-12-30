@@ -1,4 +1,3 @@
-// The readable-ink switch on the editor's committed repaint, in the main window and in a popout window.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as InkTheme from "../ink/InkTheme";
 import { resetInkTheme } from "../ink/InkTheme";
@@ -16,7 +15,6 @@ const BLACK = "#000000";
 const LIGHT_INK = "#E6E6E6";
 const HOOKS = { onCommittedDraw: () => undefined, onPostDraw: () => undefined };
 
-/** A body whose theme class follows `dark`, the way Obsidian flips it. */
 let dark = false;
 const body = () => ({ classList: { contains: (c: string) => c === (dark ? "theme-dark" : "theme-light") } });
 
@@ -35,7 +33,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** One full repaint of the committed layer; the colour of every fill and stroke it made, in order. */
 function repaintColours(rig: RepaintRig): string[] {
 	const seen = rig.canvases!.committed.styles;
 	const from = seen.length;
@@ -51,7 +48,6 @@ function expectEvery(colours: string[], want: string, label: string): void {
 	for (const c of colours) expect(c, label).toBe(want);
 }
 
-/** The overlay's view moved into a second window: its own document, whose body Obsidian keeps on the same theme. */
 function inPopout(rig: RepaintRig): void {
 	const view = rig.overlay.view as { dom: { ownerDocument: Record<string, unknown> } };
 	const win = view.dom.ownerDocument.defaultView;

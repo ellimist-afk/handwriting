@@ -1,24 +1,3 @@
-/**
- * Flatten of a dynamic XFA form, and the words its refusals are shown in.
- *
- * Obsidian's viewer has XFA on. pdf.js then takes a document's pages from its
- * XFA form, not its page tree, when the catalog says `/NeedsRendering true`,
- * the form's `/XFA` holds data and the form has no fields of its own. The page
- * tree of such a file holds only a stand-in page the viewer never shows. Ink
- * flattened into it is ink nobody sees in the copy, and ink on the form's later
- * pages is left out with a reason that is not true ("pages this PDF no longer
- * has"). So Flatten refuses the file, as it refuses an encrypted one.
- *
- * A form with fields of its own is shown from its page tree, and still
- * flattens. So does an XFA form that does not ask to be rendered from XFA.
- *
- * The notices: an encrypted file and an XFA form are each refused with a line
- * that reads "because"; every other reason keeps the dash it has always had.
- *
- * Real code: appendInkToPdf and the reader under it, and the real flattenPdf on
- * a plugin built without its constructor. Fakes: the PDF's bytes (built by
- * test/pdf-fixture.ts), the vault's readBinary and createBinary, the notices.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const seen = vi.hoisted(() => ({ notices: [] as string[] }));
@@ -48,11 +27,6 @@ const bytesOf = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0) &
 const XDP = '<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><template/></xdp:xdp>';
 const WAIT = "BT /F1 12 Tf 72 720 Td (Please wait...) Tj ET";
 
-/**
- * A one-page file: the catalog, its page tree, the one stand-in page, the
- * form. `catalog` adds to the catalog, `form` is the form dictionary as
- * written, `fields` the objects its /Fields can point at (numbered from 7).
- */
 function xfaFile(catalog: string, form: string, page = "", fields: readonly string[] = []): string {
 	return assemble([
 		`<< /Type /Catalog /Pages 2 0 R ${catalog}/AcroForm 4 0 R >>`,
@@ -65,7 +39,6 @@ function xfaFile(catalog: string, form: string, page = "", fields: readonly stri
 	]);
 }
 
-/** A dynamic form: rendered from XFA, no fields of its own. */
 const dynamicForm = () => xfaFile("/NeedsRendering true ", "<< /Fields [] /XFA 5 0 R >>");
 
 const INK = [stroke(1), stroke(2)];
@@ -116,7 +89,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The real flattenPdf on a plugin built without its constructor, over a vault holding one PDF. */
 async function flatten(text: string): Promise<{ notices: string[]; writes: string[] }> {
 	const writes: string[] = [];
 	const exists = new Set<string>();

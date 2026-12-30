@@ -1,27 +1,3 @@
-/**
- * Fork decisions judged by what the strokes ARE, not only by their ids, and
- * forks found in every folder a page can be served from.
- *
- * Driven through the real PageStore, the real InlineInkStore, the real main.ts
- * poll block, the real fork register and the real ForkResolutionModal, with its
- * buttons clicked. What is asserted is what the screen lists and what is on
- * disk afterwards.
- *
- * Three gaps, each reachable on a real device:
- * - The other device lasso-moves a stroke. Preservation keeps this device's
- *   version (same id, different place), but the list asked only "is one of my
- *   ids missing", so the command said there was nothing to fix.
- * - "Take the other" after a lasso move of the other device's stroke: the ids
- *   still matched, so nothing was written and the fork was closed, with the
- *   moved ink left live. A failed write read back the same way.
- * - A page found in both folders with different ink is preserved beside the
- *   synced copy, and the command looked only in the configured folder.
- *
- * Controls: a pair where the other device only added, a byte-identical pair,
- * and a pair that differs only below the saved precision are not listed; a
- * decision whose revision is already live writes nothing; this device's
- * unrounded capture reads back as its own rounded write.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => [] as string[]);
@@ -115,7 +91,6 @@ async function drain(): Promise<void> {
 	for (let i = 0; i < 60; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** One tick of the REAL main.ts poll block, as the adoption suite runs it. */
 function pollBridge(d: Device): { tick: () => Promise<void> } {
 	let fire!: () => void;
 	let pending = Promise.resolve();
@@ -158,14 +133,12 @@ function pollBridge(d: Device): { tick: () => Promise<void> } {
 	};
 }
 
-/** The fork host main.ts builds for the command (forkHostFor), over the same adapter. */
 function forkHost(d: Device): ForkHost {
 	return forkHostFor({
 		adapter: {
 			read: (p) => fake.read(p),
 			stat: (p) => fake.stat(p),
 			rename: (from, to) => fake.rename(from, to),
-			// Obsidian's adapter.list(folder).files: vault-relative paths.
 			list: async (folder) => ({ files: [...fake.files.keys()].filter((k) => k.startsWith(`${folder}/`)) }),
 		},
 		store: d.store,
@@ -197,7 +170,6 @@ function findButton(el: FakeEl, label: string): FakeEl | null {
 	return null;
 }
 
-/** What the resolve-ink-fork command does: scan the store's ink folders, then open the modal. */
 async function runFixInkDesync(d: Device): Promise<Opened> {
 	const host = forkHost(d);
 	for (const folder of d.store.inkFolders()) await refreshForks(host, folder);
@@ -215,7 +187,6 @@ async function click(opened: Opened, label: string): Promise<void> {
 	await drain();
 }
 
-/** Every unresolved pair on disk for the page, in any folder. */
 function pairs(): Array<{ outgoing: string; incoming: string }> {
 	const out = new Map<string, { outgoing?: string; incoming?: string }>();
 	for (const k of fake.files.keys()) {
@@ -253,13 +224,9 @@ afterEach(() => {
 });
 
 const LIVE = `${HIDDEN}/p1.json`;
+const SAVE_TMP = `${HIDDEN}/p1+save-local.json.tmp`;
 
 describe("a same-id change the other device made is put to the user", () => {
-	/**
-	 * This device holds [a, s] on disk. The other device lasso-moved s and its
-	 * revision arrives. Preservation keeps this device's s (the same id in a
-	 * different place), so there is a pair, and the list must offer it.
-	 */
 	it("a stroke the other device moved is listed, live and after a restart's scan", async () => {
 		fake.files.set(LIVE, bytes([stroke("a"), stroke("s")]));
 		fake.mtimes.set(LIVE, ++fake.clock);
@@ -283,7 +250,6 @@ describe("a same-id change the other device made is put to the user", () => {
 		expect(again.texts(), "a restart finds it by scanning").toContain(COPY.headline);
 	});
 
-	/** Pairs written before preservation became selective sit on disk forever. */
 	function seedPair(outgoing: string, incoming: string): void {
 		fake.files.set(LIVE, incoming);
 		fake.mtimes.set(LIVE, ++fake.clock);
@@ -293,7 +259,6 @@ describe("a same-id change the other device made is put to the user", () => {
 		fake.mtimes.set(`${HIDDEN}/p1.conflict-external-0a0a-incoming.json`, ++fake.clock);
 	}
 
-	/** An outgoing leg as the store writes it: the page, plus its unrounded capture nested. */
 	function outgoingLeg(page: PageData): string {
 		return serializePage({ ...page, unknownTop: { ...page.unknownTop, [EXACT_OUTGOING_KEY]: page } });
 	}
@@ -314,10 +279,6 @@ describe("a same-id change the other device made is put to the user", () => {
 	}
 });
 
-/**
- * A listed fork: this device drew "local" that the other never had, the other
- * drew b1. After the adoption, [a, b1] is live and the pair is on disk.
- */
 async function realFork(): Promise<{ d: Device; poll: { tick: () => Promise<void> }; incoming: string }> {
 	fake.files.set(LIVE, bytes([stroke("a")]));
 	fake.mtimes.set(LIVE, ++fake.clock);
@@ -371,12 +332,10 @@ describe("'Take the other' checks the strokes, not only their ids", () => {
 		await drain();
 		const moved = strokesAt(LIVE);
 
-		// The restore's write to the live file (its .tmp, renamed into place)
-		// fails; the copy aside succeeds.
 		const write = fake.write.bind(fake);
 		let failLive = true;
 		fake.write = async (p: string, data: string) => {
-			if (failLive && (p === LIVE || p === `${LIVE}.tmp`)) {
+			if (failLive && (p === LIVE || p === SAVE_TMP)) {
 				failLive = false;
 				throw new Error("EIO injected");
 			}
@@ -417,17 +376,11 @@ describe("'Take the other' checks the strokes, not only their ids", () => {
 		await click(first, COPY.keepMine);
 		expect(notices, "no refusal").toEqual([]);
 		expect(idsAt(LIVE)).toEqual(["a", "local"]);
-		expect(first.texts()).toEqual([COPY.empty]);
+		expect(first.texts()).toEqual([]);
 	});
 });
 
 describe("a fork made at load from a page in both folders is found", () => {
-	/**
-	 * .handwriting is configured; the page is in both folders and neither copy
-	 * holds the other. The synced copy is served and the pair is written beside
-	 * it, in handwriting/. The command must find it there, and again after a
-	 * restart, when nothing is registered.
-	 */
 	it("with .handwriting configured, the pair beside handwriting/ is listed, and again after a restart", async () => {
 		fake.files.set(`${HIDDEN}/p1.json`, bytes([stroke("a"), stroke("mine")]));
 		fake.mtimes.set(`${HIDDEN}/p1.json`, 42);

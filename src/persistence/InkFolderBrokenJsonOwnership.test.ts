@@ -1,10 +1,3 @@
-/**
- * Persistence ownership over synthetic bytes.
- * Both user folder changes and startup preservation run real migration over
- * synthetic bytes. Broken JSON needs a minted name, or text that opens with a
- * brace and holds both page keys as the serializer writes them.
- * Disk contents, rename calls and counts are separate soft assertions.
- */
 import { describe, expect, it } from "vitest";
 import { changeFolder, migrateInkFolder, type MigrationAdapter } from "./InkFolder";
 import { FakeAdapter } from "./FakeAdapter";

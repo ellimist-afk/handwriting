@@ -6,25 +6,6 @@ import { flattenStroke } from "./Ribbon";
 import { computeBBox, InkPoint, InkStroke } from "./Stroke";
 import { drawStroke, resetRibbonCacheStats, ribbonCacheStats } from "./StrokeRenderer";
 
-/**
- * "Ink smoothing off" has to mean the centerline too.
- *
- * The setting only ever switched the WIDTH law (InkShape). Smoothing.ts's
- * midpoint-quadratic ran on every committed stroke with no switch, so a Boox
- * user who turned smoothing, prediction and pressure all off still
- * photographed rounded corners (r/Onyx_Boox, batendalyn, 2026-09-02). Two
- * things are asserted here and they pull in opposite directions on purpose:
- * with the setting OFF the committed centerline is the samples themselves,
- * and with it ON the geometry is byte-for-byte what it was before the change.
- *
- * The ON fixtures below were produced by running the pre-change flattens on
- * the corner stroke, so they are a record of the old behaviour rather than a
- * restatement of the new code. If a future edit to Smoothing.ts or to the
- * flatness rule moves them, that is the point: it would move every committed
- * stroke in every vault, and it should have to be decided rather than
- * noticed.
- */
-
 const STYLE: PenStyle = {
 	color: "#000000",
 	baseWidth: 3,
@@ -35,25 +16,18 @@ const STYLE: PenStyle = {
 };
 const CAM: CameraState = { x: 0, y: 0, zoom: 1 };
 
-/** A right-angle corner: the shape the report was about. */
 const CORNER: InkPoint[] = [
 	{ x: 0, y: 0, pressure: 0.4, t: 0 },
 	{ x: 10, y: 0, pressure: 0.6, t: 10 },
 	{ x: 10, y: 10, pressure: 0.5, t: 20 },
 ];
 
-/**
- * Quads the smoothed corner draws at zoom 1 (six ribbon points). One fewer
- * than the pinned fixture, which is flattened at zoom 2 where the bend earns
- * an extra subdivision - the flatness rule doing its job, not a discrepancy.
- */
 const SMOOTH_QUADS = 5;
 
 const round = (n: number): number => Number(n.toFixed(6));
 const triples = (pts: ReadonlyArray<{ x: number; y: number; hw: number }>): number[][] =>
 	pts.map((p) => [round(p.x), round(p.y), round(p.hw)]);
 
-/** Pinned from the pre-change code at pxPerWorld 2. */
 const SMOOTH_FIXTURE: number[][] = [
 	[0, 0, 1.104738],
 	[5, 0, 1.104738],
@@ -64,7 +38,6 @@ const SMOOTH_FIXTURE: number[][] = [
 	[10, 10, 1.104738],
 ];
 
-/** The same stroke through the shaped path, frozen from 1.4.12. */
 const SHAPED_FIXTURE: number[][] = [
 	[0, 0, 0.121848],
 	[5, 0, 1.023476],
@@ -123,8 +96,6 @@ describe("the smoothed centerline is unchanged", () => {
 	});
 
 	it("never passes through the corner sample itself while smoothing", () => {
-		// The defect, stated as geometry: (10, 0) is a control point, so the
-		// drawn line rounds past it and the corner the user wrote is gone.
 		const xs = flattenStroke(CORNER, STYLE, 2);
 		expect(xs.some((p) => p.x === 10 && p.y === 0)).toBe(false);
 	});
@@ -141,15 +112,12 @@ describe("the raw centerline", () => {
 	});
 
 	it("keeps one ribbon point per sample at any zoom", () => {
-		// No subdivision and no smoothing means the point count cannot move
-		// with the camera, which is what makes the commit equal the wet line.
 		expect(flattenStroke(CORNER, STYLE, 0.25, false)).toHaveLength(3);
 		expect(flattenStroke(CORNER, STYLE, 64, false)).toHaveLength(3);
 	});
 
 	it("widths each sample by its own pressure", () => {
 		const raw = flattenStroke(CORNER, STYLE, 2, false);
-		// Rising then falling pressure, so the half-widths do the same.
 		expect(raw[1]!.hw).toBeGreaterThan(raw[0]!.hw);
 		expect(raw[2]!.hw).toBeLessThan(raw[1]!.hw);
 	});
@@ -185,27 +153,10 @@ describe("drawStroke routes to the raw flatten", () => {
 	});
 	afterEach(() => setInkShaping(true));
 
-	/**
-	 * What drawStroke actually laid down, read off the context it drew on.
-	 *
-	 * fillRibbon emits one closed quad per ribbon SEGMENT (moveTo plus three
-	 * lineTo plus closePath), so the corners it moved to are the offset sides
-	 * of the centerline it was handed, and there is one quad fewer than there
-	 * are ribbon points. Measuring the draw rather than re-deriving it is the
-	 * point: a test that recomputed the expected flatten would agree with a
-	 * drawStroke that routed to the wrong one.
-	 */
 	function drawnQuads(s: InkStroke): number {
 		let quads = 0;
 		let vertices = 0;
 		const ctx = fakeCtx();
-		// A QUAD IS A FOUR-VERTEX SUBPATH, counted from the stream's own shape.
-		// This counted `closePath` calls until the per-quad close came out of
-		// fillRibbon - it cost 3332 ms of one pinch-end task on Alan's device and
-		// changed no pixel, since `fill` closes subpaths implicitly. A subpath
-		// ends where the next `moveTo` begins or at the `fill`; a disc is a
-		// `moveTo` plus an `arc`, one vertex, so it is not a quad and is not
-		// counted, exactly as before. The expected counts below are unchanged.
 		const endSubpath = () => {
 			if (vertices === 4) quads++;
 			vertices = 0;
@@ -218,7 +169,6 @@ describe("drawStroke routes to the raw flatten", () => {
 		});
 		const before = ribbonCacheStats().flattens;
 		drawStroke(ctx, CAM, s, undefined, true, false);
-		// cacheRibbon false, so this draw flattened rather than replaying.
 		expect(ribbonCacheStats().flattens).toBe(before + 1);
 		return quads;
 	}
@@ -226,16 +176,12 @@ describe("drawStroke routes to the raw flatten", () => {
 	it("draws a pen stroke raw with the setting off and smooth with it on", () => {
 		const s = strokeOf();
 		setInkShaping(false);
-		// Three samples, so two quads: the polyline itself and nothing added.
 		expect(drawnQuads(s)).toBe(CORNER.length - 1);
 		setInkShaping(true);
 		expect(drawnQuads(s)).toBe(SMOOTH_QUADS);
 	});
 
 	it("gives a mouse stroke the raw centerline only when the setting is off", () => {
-		// Mouse ink is never SHAPED, so shaping alone cannot describe it: with
-		// the setting on it is unshaped and smoothed, with it off, unshaped
-		// and raw. That is why the cache key had to carry the centerline too.
 		const s = strokeOf({ device: "mouse" } as Partial<InkStroke>);
 		setInkShaping(true);
 		expect(drawnQuads(s)).toBe(SMOOTH_QUADS);

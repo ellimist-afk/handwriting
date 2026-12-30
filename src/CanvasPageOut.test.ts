@@ -1,46 +1,9 @@
-/**
- * THE CANVAS PAGE IS OUT, EXECUTED.
- *
- * "Canvas page" throughout means the old whiteboard pane, removed -
- * never Infinite Canvas, the per-note setting on ordinary notes, which is a
- * different thing and is untouched.
- *
- * Part 1 deleted the view, its commands and its frontmatter routing. Two
- * claims survive that deletion and are worth running rather than reading:
- *
- * 1. THE PALETTE AND THE VIEW REGISTRY ARE CLEAN. A real `onload()` runs here
- *    against a stub host, and what it hands to `addCommand` and
- *    `registerView` is collected. The six retired ids and the
- *    `handwriting-page` view type must be absent - and the collection must be
- *    non-empty, or "absent" would be free.
- *
- * 2. THE TWO CARRIED KEYS STILL ROUND-TRIP. `settings.savedViews` and
- *    `settings.cameras` belonged to the canvas page and are deliberately NOT
- *    deleted: a vault that used the canvas page still has them in data.json,
- *    and a build that dropped them would erase another build's settings on
- *    the first save (loadSettings' own note). So a load-then-save pair must
- *    return both exactly as they arrived.
- *
- * WHAT RUNS FOR REAL: `HandwritingPlugin.prototype.onload`, `loadSettings`
- * and `persistSettings` on an `Object.create` instance. The host is stubbed -
- * Obsidian's App, vault, workspace and metadata cache are not constructible
- * here - and every stub is a sink that records or answers empty, never a
- * decision. The assertions are over what production code handed the host.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import { installFakeWindow } from "../test/routerHarness";
 import { PageStore } from "./persistence/PageStore";
 
 installFakeWindow();
 
-/**
- * The host DOM `onload` touches, as sinks.
- *
- * `loadSettings` puts the paper class on `document.body` and the live-reload
- * poll arms an interval. Neither decides anything these cases read; a missing
- * one just stops the load.
- */
 const classSink = { add: () => {}, remove: () => {}, contains: () => false, toggle: () => false };
 (globalThis as Record<string, unknown>).document = {
 	body: { classList: classSink, querySelector: () => null, querySelectorAll: () => [], appendChild: () => {} },
@@ -69,7 +32,6 @@ Object.assign(window, {
 
 import HandwritingPlugin from "./main";
 
-/** The ids the canvas page owned, from the deleted commands at e020d475. */
 const RETIRED_COMMAND_IDS = [
 	"new-page",
 	"open-as-canvas",
@@ -86,17 +48,9 @@ interface Registered {
 	viewTypes: string[];
 }
 
-/**
- * A plugin instance with Obsidian's side stubbed, loaded for real.
- *
- * Every member below is either a RECORDER (addCommand, registerView) or an
- * empty answer (a vault with no files, a workspace with no leaves). None of
- * them decides anything the assertions read.
- */
 const noop = () => {};
 const emptyEventRef = {};
 
-/** An empty vault: no files, no leaves, nothing cached. */
 function stubApp() {
 	return {
 		loadLocalStorage: () => null,
@@ -146,11 +100,6 @@ async function loadPlugin(data: unknown = {}): Promise<Registered> {
 	const viewTypes: string[] = [];
 	const app = stubApp();
 
-	// CONSTRUCTED, not `Object.create`d: every class FIELD - the PDF store,
-	// the page-id index, the timer maps - is an initializer that only a real
-	// construction runs, and `onload` reads them. Obsidian's `Plugin` base is
-	// the empty stub (test/obsidian-stub.ts), so the constructor is the field
-	// initializers and nothing else.
 	const plugin = new (HandwritingPlugin as unknown as new (
 		app: unknown,
 		manifest: unknown
@@ -184,8 +133,6 @@ async function loadPlugin(data: unknown = {}): Promise<Registered> {
 
 describe("the retired canvas page registers nothing", () => {
 	it("the harness holds: a real load registers commands and views", async () => {
-		// The anti-vacuity half, first and on its own. Every "is absent"
-		// assertion below is satisfied for free by a load that did nothing.
 		const { commandIds, viewTypes } = await loadPlugin();
 
 		expect(commandIds.length).toBeGreaterThan(10);
@@ -206,7 +153,6 @@ describe("the retired canvas page registers nothing", () => {
 });
 
 describe("the canvas page's settings keys are carried, not interpreted", () => {
-	/** `loadSettings` and `persistSettings` are private; this file drives them. */
 	function settingsRig(data: unknown) {
 		const saved: unknown[] = [];
 		const plugin = new (HandwritingPlugin as unknown as new (
@@ -229,8 +175,6 @@ describe("the canvas page's settings keys are carried, not interpreted", () => {
 		};
 		Object.assign(plugin, {
 			app: stubApp(),
-			// `loadSettings` hands the chosen ink folder to the store, which
-			// onload would have built. The real store over an empty adapter.
 			store: new PageStore({ vault: { adapter } } as never),
 			loadData: async () => data,
 			saveData: vi.fn(async (written: unknown) => {
@@ -263,8 +207,6 @@ describe("the canvas page's settings keys are carried, not interpreted", () => {
 	});
 
 	it("a vault that never had them still loads, with both empty", async () => {
-		// The control: the defaults are the empty shapes, so the round trip
-		// above is carrying real data rather than reporting its own default.
 		const { plugin, saved } = settingsRig({});
 
 		await plugin.loadSettings();

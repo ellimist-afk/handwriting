@@ -1,13 +1,3 @@
-/**
- * The store's locks are the file. Everything else is a Map.
- *
- * Each test below stands for a way ink gets destroyed rather than a way the
- * code is shaped: a save landing mid-read, a placeholder overwriting a file it
- * could not parse, a newer format being rewritten by an older build. None of
- * them announce themselves - the ink is simply gone next time - so they are
- * asserted directly.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import { InkStroke, computeBBox } from "../ink/Stroke";
 import { PageData, ParseResult, emptyPage } from "../model/PageData";
@@ -83,14 +73,11 @@ describe("loading", () => {
 		const { store } = harness(sidecar("pdf-a", [stroke("s1", 3)]));
 		expect(await store.ensureLoaded("pdf-a")).toBe(true);
 		expect(store.strokesOnPage("pdf-a", 3).map((s) => s.id)).toEqual(["s1"]);
-		// A second call is a no-op, not a second merge.
 		expect(await store.ensureLoaded("pdf-a")).toBe(false);
 		expect(store.strokes("pdf-a").length).toBe(1);
 	});
 
 	it("ignores stored strokes with no page", async () => {
-		// A note-surface stroke in a pdf sidecar has no page and no meaning
-		// here; rendering it would put it on page 1 by accident.
 		const orphan = { ...stroke("s1", 1) };
 		delete (orphan as { page?: number }).page;
 		const { store } = harness(sidecar("pdf-a", [orphan]));
@@ -101,9 +88,6 @@ describe("loading", () => {
 
 describe("the locks", () => {
 	it("never lets a save mid-read replace what is on disk", async () => {
-		// The one that eats a whole document. A stroke drawn while the sidecar
-		// is still being read must not cause a snapshot of ONLY that stroke to
-		// be written over the file.
 		let release = (): void => {};
 		const gate = new Promise<void>((r) => {
 			release = r;
@@ -111,7 +95,7 @@ describe("the locks", () => {
 		const { store, saved } = harness(sidecar("pdf-a", [stroke("old", 1)]), gate);
 		const loading = store.ensureLoaded("pdf-a");
 		store.commit("pdf-a", stroke("new", 2));
-		expect(saved).toEqual([]); // nothing written while the read is open
+		expect(saved).toEqual([]);
 		release();
 		await loading;
 		await vi.waitFor(() => expect(saved.length).toBeGreaterThan(0));
@@ -119,8 +103,6 @@ describe("the locks", () => {
 	});
 
 	it("refuses to write over a sidecar it could not parse", async () => {
-		// `data` is a placeholder in this case, not the user's ink. Writing it
-		// would replace a recoverable file with an empty one.
 		const { store, saved, notices } = harness(
 			sidecar("pdf-a", [], { damaged: true, problem: "bad json" })
 		);
@@ -206,9 +188,6 @@ describe("the locks", () => {
 
 describe("writing", () => {
 	it("stamps the surface, so the note store can never adopt it", () => {
-		// InlineInkStore legacy-locks any surface that is not "inline". That
-		// guard is what keeps these two coordinate worlds apart, and it only
-		// works if this is written every time.
 		const { store, saved } = harness();
 		store.commit("pdf-a", stroke("s1", 1));
 		expect(saved[0]!.surface).toBe("pdf");
@@ -222,8 +201,6 @@ describe("writing", () => {
 	});
 
 	it("preserves keys it did not write", async () => {
-		// A sidecar from a newer build may carry fields this version does not
-		// know. Round-tripping them is what makes a downgrade non-destructive.
 		const withExtra = sidecar("pdf-a", [stroke("s1", 1)]);
 		withExtra.data.unknownTop = { somethingNew: 42 };
 		const { store, saved } = harness(withExtra);
@@ -246,7 +223,6 @@ describe("writing", () => {
 	});
 });
 
-/** Two reads with different answers: the first lands, the second fails. */
 function twoReads(first: ParseResult | null, second: ParseResult | null) {
 	const saved: PageData[] = [];
 	let call = 0;
@@ -264,9 +240,6 @@ function twoReads(first: ParseResult | null, second: ParseResult | null) {
 }
 
 describe("a re-read that fails", () => {
-	// The poll fires BECAUSE the file just changed, which is exactly when a
-	// sync client is most likely to be part-way through writing it. Clearing
-	// the session before the re-read lands is only safe if the re-read lands.
 	it("keeps what was on screen when the sidecar comes back unreadable", async () => {
 		const damaged: ParseResult = { data: emptyPage("pdf-a"), recovered: true, damaged: true };
 		const { store } = twoReads(sidecar("pdf-a", [stroke("s1", 1)]), damaged);
@@ -274,7 +247,6 @@ describe("a re-read that fails", () => {
 		expect(store.strokes("pdf-a")).toHaveLength(1);
 
 		expect(await store.reloadExternal("pdf-a")).toBe(false);
-		// Still on screen, and the lock means nothing will overwrite the file.
 		expect(store.strokes("pdf-a").map((s) => s.id)).toEqual(["s1"]);
 	});
 
@@ -283,7 +255,6 @@ describe("a re-read that fails", () => {
 		await store.ensureLoaded("pdf-a");
 
 		await store.reloadExternal("pdf-a");
-		// The session copy is now the only copy in existence.
 		expect(store.strokes("pdf-a").map((s) => s.id)).toEqual(["s1"]);
 	});
 });
@@ -293,11 +264,9 @@ describe("strokes the read cannot place", () => {
 		const orphan = { ...stroke("orphan", 1), page: undefined } as unknown as InkStroke;
 		const { store, saved } = harness(sidecar("pdf-a", [orphan, stroke("s1", 1)]));
 		await store.ensureLoaded("pdf-a");
-		// Not drawn: a stroke with no page cannot be put on one.
 		expect(store.strokes("pdf-a").map((s) => s.id)).toEqual(["s1"]);
 
 		store.commit("pdf-a", stroke("s2", 2));
-		// But still in the file. Filtering is not deleting.
 		expect(saved.at(-1)!.strokes.map((s) => s.id)).toEqual(["orphan", "s1", "s2"]);
 	});
 });
@@ -306,7 +275,7 @@ describe("path claims (instance identity)", () => {
 	it("a fresh instance claims lazily: opening writes nothing, the first stroke writes the claim", () => {
 		const { store, saved } = harness();
 		store.claimPath("pdf-a", "copy.pdf");
-		expect(saved).toHaveLength(0); // merely opening a pdf never creates a sidecar
+		expect(saved).toHaveLength(0);
 		store.commit("pdf-a", stroke("s1", 1));
 		expect(saved).toHaveLength(1);
 		expect(saved[0]!.pdfPaths).toEqual(["copy.pdf"]);
@@ -318,7 +287,6 @@ describe("path claims (instance identity)", () => {
 		store.claimPath("pdf-a", "renamed.pdf");
 		expect(saved).toHaveLength(1);
 		expect(saved[0]!.pdfPaths).toEqual(["renamed.pdf"]);
-		// And a repeat claim is a no-op, not a second write.
 		store.claimPath("pdf-a", "renamed.pdf");
 		expect(saved).toHaveLength(1);
 	});
@@ -346,7 +314,6 @@ describe("path claims (instance identity)", () => {
 		const { store, saved } = harness(sidecar("pdf-a", [stroke("old", 1)]));
 		await store.ensureLoaded("pdf-a");
 		store.commit("pdf-a", stroke("s1", 1));
-		// Pre-instance data round-trips without inventing a pdfPaths field.
 		expect(saved.at(-1)!.pdfPaths).toEqual([]);
 	});
 });
@@ -356,13 +323,11 @@ describe("a live erase on one page", () => {
 		const store = new PdfInkStore();
 		const a = stroke("a", 1), x = stroke("x", 2), b = stroke("b", 1), y = stroke("y", 2);
 		store.replaceAll("doc", [a, x, b, y]);
-		// Split b into two pieces, indexed against page 1's list [a, b].
 		const b1 = stroke("b1", 1), b2 = stroke("b2", 1);
 		store.applyLivePage("doc", { type: "replace", path: "doc", removed: [b], removedAt: [1], inserted: [b1, b2], insertedAt: [1, 2] });
 		expect(store.strokesOnPage("doc", 1).map((s) => s.id), "the page as the gesture left it").toEqual(["a", "b1", "b2"]);
 		expect(store.strokesOnPage("doc", 2).map((s) => s.id), "other pages untouched").toEqual(["x", "y"]);
 		expect(store.hasInk("doc")).toBe(true);
-		// A whole-document read folds the page back: page order kept, the extra piece after the page's last slot.
 		expect(store.strokes("doc").map((s) => s.id)).toEqual(["a", "x", "b1", "b2", "y"]);
 		expect(store.stats().strokes).toBe(5);
 	});

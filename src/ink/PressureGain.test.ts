@@ -18,7 +18,6 @@ describe("PressureGain", () => {
 	it("an iPad-range max (0.24) earns the boost that reaches the reference", () => {
 		observeStrokeMax(0.24);
 		expect(strokeGain()).toBeCloseTo(0.55 / 0.24, 5);
-		// and the boosted ceiling lands on the reference itself
 		expect(0.24 * strokeGain()).toBeCloseTo(0.55, 5);
 	});
 
@@ -59,8 +58,6 @@ describe("PressureGain", () => {
 	});
 
 	it("a learned max round trips through the host store", () => {
-		// The swap off the localStorage global (scorecard, 2026-08-27) is
-		// only correct if what one session writes, the next session reads.
 		const kv = new Map<string, string>();
 		setPressureStore({
 			load: (k) => kv.get(k) ?? null,
@@ -70,7 +67,6 @@ describe("PressureGain", () => {
 		observeStrokeMax(0.275);
 		expect(kv.size).toBe(1);
 
-		// A fresh session: nothing in memory, everything from the store.
 		resetPressureGainForTest(0);
 		initPressureGain();
 		expect(strokeGain()).toBeCloseTo(2, 5);
@@ -120,14 +116,14 @@ describe("PressureGain", () => {
 	it("a learned max beats the assumption, even a smaller one", () => {
 		resetPressureGainForTest(0, 0.24);
 		observeStrokeMax(0.15);
-		expect(strokeGain()).toBe(3); // 0.55/0.15 capped
+		expect(strokeGain()).toBe(3);
 		observeStrokeMax(0.3);
 		expect(strokeGain()).toBeCloseTo(0.55 / 0.3, 5);
 	});
 
 	it("recalibrate forgets the learned max and keeps the assumption", () => {
 		resetPressureGainForTest(0, 0.24);
-		observeStrokeMax(0.9); // freak spike pins gain at 1
+		observeStrokeMax(0.9);
 		expect(strokeGain()).toBe(1);
 		resetPressureCalibration();
 		expect(strokeGain()).toBeCloseTo(0.55 / 0.24, 5);

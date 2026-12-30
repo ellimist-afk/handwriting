@@ -1,14 +1,3 @@
-/**
- * The side button in the air, as the device settings shape it: the on/off
- * switch (Android, on by default, kept on this device) and the one-time note
- * shown the first time Android takes a touch made with the button held.
- *
- * The note's moment is the held touch: the pen hovered with the button down
- * and then left the page without a contact arriving (a pen pointerleave in the
- * middle of a press). A pointerdown in the middle of a press is a real contact
- * and shows nothing. The note is shown once per device, and never while the
- * switch is off.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => [] as string[]);
@@ -50,7 +39,6 @@ function rows(...buttons: number[]): void {
 	for (const b of buttons) sideButtonAirHover("pen", b, 0, (clock += 10));
 }
 
-/** Press in the air, then the held touch: the pen leaves with the button still down. */
 function heldTouch(): void {
 	rows(0, 1);
 	sideButtonAirInterrupt(true);

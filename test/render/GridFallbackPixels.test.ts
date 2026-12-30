@@ -1,39 +1,3 @@
-/**
- * The small live canvases at a device ratio with no whole 1/64 px grid, in
- * Chromium, and no shift between the tile and the full canvas.
- *
- * A 200% display at a 91.3% page zoom reports devicePixelRatio
- * 1.8257418870925903. With no exact grid the wet tile was 1 x 1 and the tail a
- * full-size layer. Grid 1 now holds when the box is not transform-scaled and a
- * backing px is a displayed device px. The same applies at a free pinch zoom
- * (0.518, 0.8734) at ratio 2; Fit at 0.08 is read beside them. The pen arms
- * are 1.8257 at 100% and 0.8734 at ratio 2, with ratio 2 at 100% (an exact
- * grid) as the control; at 0.518 and Fit the tile moves on before the read
- * window, so those are read on the renderer pages only.
- *
- * Per arm, on the real overlay:
- * - TILES: the wet tile is on at 256 css px rounded up to whole backing px,
- *   and the tail has a grid and a compact tile.
- * - PLACEMENT: while the pen is down the tile's on-screen rect, in device px
- *   from the wet canvas's rect, is its origin in backing px, and its size is
- *   its backing size (a backing px is a device px).
- * - ZERO SNAP: one real pen stroke, screenshotted pen down and after the lift,
- *   once with the tile and once on the full-canvas arm (tile off, tail full):
- *   the start, top and bottom edges match between pen down and lift in each
- *   arm, and between the arms; the stroke's ink centre row moves at the lift by
- *   no more on the tile arm than on the full arm.
- * - COST: draws into the full wet canvas per pen event and penRaw time, printed.
- *
- * Device ratio regime: every page runs in a browser launched with the real
- * --force-device-scale-factor flag and no viewport (window-size only), never
- * Playwright's deviceScaleFactor emulation, which does not place layers on
- * device px the way the real flag does.
- *
- * And per configuration on the renderer pages, no overlay:
- * - WET TILE PIXELS: a stroke drawn tile on and tile off, compared per backing px.
- * - TAIL AND CARRY: the compact tail against the full-size tail on screen,
- *   before and after a band carry under a live head.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -45,7 +9,6 @@ declare const process: { env: Record<string, string | undefined> };
 const root = fileURLToPath(new URL("../../", import.meta.url));
 let overlayBundle: string, tailBundle: string, wetBundle: string;
 const browsers = new Map<number, Browser>();
-/** A page in a browser launched with the real device scale factor flag, viewport from the window. */
 async function pageAt(dsf: number): Promise<Page> {
 	let b = browsers.get(dsf);
 	if (!b) {
@@ -58,14 +21,13 @@ async function pageAt(dsf: number): Promise<Page> {
 
 const ODD_DPR = 1.8257418870925903;
 
-/** HW_GFP_LOOP=N adds the loop cell at the end of this file; unset, nothing here changes. */
 const LOOP = Math.max(1, Math.floor(Number(process.env.HW_GFP_LOOP ?? 1)) || 1);
 
 beforeAll(async () => {
 	const bundle = async (entry: string) => (await build({
 		entryPoints: [root + entry], bundle: true, write: false, format: "iife", platform: "browser", target: "es2022",
 		nodePaths: process.env.HW_TAIL_TEST_NODE_MODULES ? [process.env.HW_TAIL_TEST_NODE_MODULES] : undefined,
-		alias: { obsidian: root + "test/render/iphoneObsidianStub.ts" },
+		alias: { obsidian: root + "test/render/androidObsidianStub.ts" },
 	})).outputFiles[0]!.text;
 	overlayBundle = await bundle("test/render/gridFallbackPage.ts");
 	tailBundle = await bundle("test/render/tailBackingPage.ts");
@@ -77,18 +39,15 @@ type Arm = { name: string; dsf: number; pinch: number; fit?: number };
 const ARMS: Arm[] = [
 	{ name: `ratio ${ODD_DPR}, 100%`, dsf: ODD_DPR, pinch: 1 },
 	{ name: "ratio 2, pinch 0.8734", dsf: 2, pinch: 0.8734 },
-	// Control: an exact grid, the tile on before this change.
 	{ name: "ratio 2, 100% (exact grid)", dsf: 2, pinch: 1 },
 ];
 const pane = { w: 945, h: 834 };
 
-/** Ink edges in a clip, in device px: first ink column; first and last ink row in the start region; ink-weighted centre row there. */
 function edges(d: Decoded, startCols: number) {
 	let left = Infinity, top = Infinity, bottom = -Infinity, n = 0, wy = 0, w = 0;
 	for (let py = 0; py < d.height; py++) for (let px = 0; px < d.width; px++) {
 		const i = (py * d.width + px) * d.channels;
 		if (px < startCols) {
-			// Blue ink coverage: how far blue leads red and green (black or grey text adds nothing).
 			const cover = Math.max(0, d.px[i + 2]! - Math.max(d.px[i]!, d.px[i + 1]!)) / 255;
 			wy += cover * py; w += cover;
 		}
@@ -102,12 +61,6 @@ function edges(d: Decoded, startCols: number) {
 
 type Ink = { field: string; w: number; cx: number; cy: number };
 
-/**
- * Blue ink on a whole-viewport shot over an absolute device px window: the sum
- * of coverage (blue's lead over red and green, as in edges()) and its centroid,
- * at pixel centres. Over white, coverage equals the layer's alpha when the
- * compositor copies the bitmap 1:1, so this sum equals the bitmap's alpha sum.
- */
 function screenInk(d: Decoded, win: { x0: number; x1: number; y0: number; y1: number }) {
 	let w = 0, wx = 0, wy = 0;
 	for (let py = Math.max(0, Math.floor(win.y0)); py < Math.min(d.height, Math.ceil(win.y1)); py++) {
@@ -135,7 +88,6 @@ type CommitCam = { x: number; y: number; zoom: number } | null;
 type CommitSource = { flushes: number; strips: number; stripsOnTile: number;
 	draws: { kind: "lift" | "repaint"; backing: number; cam: CommitCam; lastPaintCam: CommitCam; paintCam: CommitCam }[] };
 
-/** Mount the arm, optionally switch to the full-canvas arm, draw one stroke, read layers, geometry, cost and screenshots. */
 async function strokeArm(arm: Arm, full: boolean, capture: boolean | "late" = false) {
 	const page = await pageAt(arm.dsf);
 	try {
@@ -145,7 +97,6 @@ async function strokeArm(arm: Arm, full: boolean, capture: boolean | "late" = fa
 		const layers = await page.evaluate(() => (window as any).gridFallback.layers()) as Layers;
 		const fullArm = full ? await page.evaluate(() => (window as any).gridFallback.fullCanvasArm()) as { wetTile: boolean; tailTileW: number } : null;
 		const r = read.rects.pane as { l: number; t: number; w: number; h: number };
-		// A short stroke, so it stays inside one wet tile at 100%: its strips are on the tile when the pen-down shot is taken.
 		const y = Math.round(r.t + r.h * 0.3), x0 = Math.round(r.l + 120), x1 = x0 + 90;
 		const clip = { x: x0 - 40, y: y - 40, width: 200, height: 80 };
 		const cdp = await page.context().newCDPSession(page);
@@ -156,7 +107,6 @@ async function strokeArm(arm: Arm, full: boolean, capture: boolean | "late" = fa
 		let wet: Decoded;
 		let meter: Meter;
 		let tileInk: number | null = null;
-		// The start region in absolute device px: the read window for the bitmap and screen ink sums.
 		const win = { x0: clip.x * arm.dsf, x1: clip.x * arm.dsf + Math.round(arm.dsf * 60), y0: clip.y * arm.dsf, y1: (clip.y + clip.height) * arm.dsf };
 		let down: { bitmap: Ink; screen: ReturnType<typeof screenInk> };
 		try {
@@ -165,7 +115,6 @@ async function strokeArm(arm: Arm, full: boolean, capture: boolean | "late" = fa
 			wet = decodePng(await page.screenshot({ clip }));
 			const downShot = decodePng(await page.screenshot());
 			meter = await page.evaluate(() => (window as any).gridFallback.meterRead()) as Meter;
-			// Read after the shots. On the tile arm the tile itself must hold the start region's ink (it moves on at low zoom).
 			const bitmap = await page.evaluate(([f, w]) => (window as any).gridFallback.canvasInk(f, w), [full ? "wetCanvas" : "wetTileCanvas", win] as const) as Ink;
 			down = { bitmap, screen: screenInk(downShot, win) };
 			tileInk = full ? null : bitmap.w;
@@ -187,7 +136,6 @@ async function strokeArm(arm: Arm, full: boolean, capture: boolean | "late" = fa
 	}
 }
 
-/** One long stroke for the cost read: many pen events across the pane. */
 async function costArm(arm: Arm) {
 	const page = await pageAt(arm.dsf);
 	try {
@@ -241,7 +189,6 @@ for (const arm of ARMS) it(`${arm.name}: tile and compact tail on, tile placed o
 	expect(L.tail.grid, "the tail has no grid: it stays a full-size layer").not.toBeNull();
 	expect(L.tail.tileW, "the tail has no compact tile").toBeGreaterThan(0);
 
-	// Placement while the pen was down: device px from the wet canvas's rect equal the tile's backing px.
 	const g = tile.meter.tileGeom;
 	expect(g?.origin ?? null, "the wet tile was never placed during the stroke").not.toBeNull();
 	expect(Math.abs(g!.device.x - g!.origin!.x), `tile x on screen ${g!.device.x} against origin ${g!.origin!.x} device px`).toBeLessThanOrEqual(0.05);
@@ -250,7 +197,6 @@ for (const arm of ARMS) it(`${arm.name}: tile and compact tail on, tile placed o
 	expect(Math.abs(g!.device.h - g!.backing.h), "tile height on screen is not its backing height").toBeLessThanOrEqual(0.05);
 
 	expect(tile.tileInk ?? 0, "the tile held no ink in the read window at pen down: this arm does not test the tile").toBeGreaterThan(0);
-	// The full-canvas arm really drew without the tile and with a full tail.
 	expect(full.fullArm, "the full-canvas arm kept the tile or the compact tail").toEqual({ wetTile: false, tailTileW: 0 });
 
 	for (const [name, s] of [["tile arm", tile], ["full arm", full]] as const) {
@@ -305,7 +251,6 @@ const TAIL_CASES: { name: string; dsf: number; config: TailConfig }[] = [
 const little = { from: { x: 50, y: 50 }, to: { x: 66, y: 61 }, hw: 4 };
 const longPrediction = { fromX: 66, fromY: 61, points: [{ x: 135, y: 82 }, { x: 220, y: 90 }], width: 8 };
 
-/** Both arms at the same page origin, so their device px phase is the same; each shot with the other hidden. */
 async function stackArms(page: Page): Promise<void> {
 	await page.evaluate(() => {
 		document.body.style.display = "block";
@@ -333,7 +278,6 @@ async function armMismatch(page: Page): Promise<number> {
 	}
 	return mismatch;
 }
-/** Where the two arms differ on screen, and how each arm's canvases sit, for the note zoom rows' log. */
 async function armMismatchDetail(page: Page): Promise<string> {
 	const a = await armShot(page, "full");
 	const b = await armShot(page, "compact");
@@ -383,15 +327,6 @@ for (const tc of TAIL_CASES) it(`tail and carry, ${tc.name}: the compact tail eq
 	}
 }, 120_000);
 
-/**
- * The compact tail against the full-size tail above 200 percent note zoom, where the backing is large. The band is
- * ZOOM_TAIL_BAND backing px at every row, wider than the compact tile on both axes, so the tile is on where its size law
- * lets it be. The head and prediction are the cases above scaled by 2 / zoom, so on screen they span what they span
- * at 200 percent and fit the tile there. Each arm carries the note zoom as a CSS zoom, as the host applies it, so the
- * screen shot is at one device px per backing px. Same contract as the cases above: mismatch 0, in the backing and
- * on screen.
- */
-/** Backing px. With the host zoom on, the arm is this many device px, so it must fit the 1300 x 900 window. */
 const ZOOM_TAIL_BAND = [1800, 1400] as const;
 const ZOOM_TAIL_ROWS: { dsf: number; zoom: number }[] = [
 	{ dsf: 2, zoom: 2.5 }, { dsf: 2, zoom: 6 }, { dsf: 2, zoom: 8 }, { dsf: ODD_DPR, zoom: 8 },
@@ -408,8 +343,6 @@ for (const row of ZOOM_TAIL_ROWS) it(`tail and carry, ratio ${row.dsf}, note zoo
 		await page.setContent("<!doctype html><html><body style='margin:0'></body></html>");
 		await page.addScriptTag({ content: tailBundle });
 		await call("setup", config);
-		// The host zoom the overlay reports above 100% (hostZoom true, backing = ratio x zoom): the page applies it
-		// only below 100%, so the rows apply it here, and a backing px shows as one device px, as in the app.
 		await page.evaluate(z => { for (const el of document.querySelectorAll("[data-arm]")) (el as HTMLElement).style.zoom = String(z); }, row.zoom);
 		await stackArms(page);
 		await call("event", head, prediction);
@@ -434,14 +367,6 @@ for (const row of ZOOM_TAIL_ROWS) it(`tail and carry, ratio ${row.dsf}, note zoo
 	}
 }, 120_000);
 
-/**
- * The ratio ODD_DPR, 100% arm, LOOP times inside the run it is part of (the package gate's whole render): each time one
- * stroke on the tile arm and one on the full-canvas arm, each on a fresh page. A committed stroke once came out thinner
- * than the wet one in a loaded whole render (once in 14), so this asks that many times under load, and logs per stroke
- * where the committed ink came from: the draw at the lift (markCommittedPaint outside a repaint, its camera, backing and
- * floor) and any repaint before the read. The lift-move bound here is the snap bound, 0.5 device px: a real jump reds,
- * resampling noise does not. The 0.05 bound stays in the single cells above.
- */
 const camEq = (a: CommitCam, b: CommitCam) => !!a && !!b && a.x === b.x && a.y === b.y && a.zoom === b.zoom;
 if (LOOP > 1) it(`loop, ratio ${ODD_DPR}, 100%, ${LOOP} times, tile and full arms: committed ink keeps the wet ink and its edges, no lift move of half a device px, one lift draw at the last paint's camera and the arm's backing, strips on the tile, no repaint before the read`, async () => {
 	const arm = ARMS.find(a => a.dsf === ODD_DPR && a.pinch === 1 && !a.fit)!;

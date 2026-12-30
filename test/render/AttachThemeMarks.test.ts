@@ -1,8 +1,3 @@
-/**
- * Attach marks take the theme's colours: after a light/dark switch the link icon and the needs tag repaint in the new theme.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/AttachThemeMarks.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -81,7 +76,6 @@ function pixelsIn(p, d) {
 	const x = Math.max(0, d.x), y = Math.max(0, d.y), w = Math.min(c.width - x, d.w), h = Math.min(c.height - y, d.h);
 	return w <= 0 || h <= 0 ? null : g.getImageData(x, y, w, h).data;
 }
-/** Opaque pixels (alpha over 200) within 24 per channel of each colour. */
 function countIn(p, d, cols) {
 	const img = pixelsIn(p, d), n = cols.map(() => 0);
 	if (!img) return n;
@@ -91,7 +85,6 @@ function countIn(p, d, cols) {
 	}
 	return n;
 }
-/** Painted pixels (alpha over 40) and the strongest one's colour. */
 function paintedIn(p, d) {
 	const img = pixelsIn(p, d);
 	let n = 0, best = null;
@@ -107,7 +100,6 @@ function iconAt(p, box) {
 	const o = p.overlay;
 	return paintedIn(p, devRect(p, linkIconRect(box, o.camera.snapshot.zoom, o.cssScale)));
 }
-/** The needs tag's rect for a box (the committed layer's bound for a tag): light and dark background pixels in it. */
 function tagAt(p, box, light, dark) {
 	const o = p.overlay, k = 1 / (o.camera.snapshot.zoom * o.cssScale);
 	const r = { x: box.x - 7 * k, y: box.y - 25 * k, width: (ATTACH_STRINGS.needs.length * 9 + 16) * k, height: 20 * k };
@@ -123,7 +115,6 @@ function colours(p) {
 	const th = themeColours(p.overlay.view.dom);
 	return { muted: rgbOf(th.muted), background: rgbOf(th.background) };
 }
-/** A theme switch as the app's css-change handler meets it: the body class changes, then every overlay repaints. */
 async function switchTo(p, cls) {
 	document.body.classList.remove("theme-dark", "theme-light");
 	document.body.classList.add(cls);
@@ -149,13 +140,11 @@ window.atm = {
 		const dark = colours(p), open = shownBox(p, rec.strokeIds), follows0 = follow.followsText(rec.id), icon0 = iconAt(p, open.box);
 		await switchTo(p, "theme-light");
 		const light = colours(p), icon1 = iconAt(p, shownBox(p, rec.strokeIds).box);
-		// The target's words deleted under the light theme: the group is held and shows its tag.
 		const text0 = p.view.state.doc.toString(), from = text0.indexOf(rec.target.text);
 		p.view.dispatch({ changes: { from, to: from + rec.target.text.length }, userEvent: "delete.backward" });
 		await quiet(p.view);
 		const held = shownBox(p, rec.strokeIds), follows1 = follow.followsText(rec.id);
 		const tag1 = tagAt(p, held.box, light.background, dark.background);
-		// The way back to dark with the tag showing.
 		await switchTo(p, "theme-dark");
 		const back = colours(p), tag2 = tagAt(p, shownBox(p, rec.strokeIds).box, light.background, dark.background);
 		return { selected, list, members: [open.members, held.members], follows0, follows1, dark, light, back, icon0, icon1, tag1, tag2 };
@@ -186,7 +175,6 @@ async function openPage() {
 	return page;
 }
 
-/** Six short strokes 30 world units right of the target's first character and 8 below its top. */
 function strokesNear(ref: { x: number; y: number } | null) {
 	const at = ref ?? { x: 100, y: 100 }, out: Array<{ id: string; tool: string; color: string; width: number; createdAt: number; pts: number[] }> = [];
 	for (let k = 0; k < 6; k++) {
@@ -218,11 +206,8 @@ it("attach marks repaint in the new theme's colours after a light/dark switch", 
 		expect([r.list, r.selected, r.members, r.follows0, r.follows1], `premise: one group, nothing selected, six members shown, it followed its text, then not${brief}`).toEqual([["atm-group"], false, [6, 6], true, false]);
 		expect([far(r.dark.muted, r.light.muted) > 24, far(r.dark.background, r.light.background) > 24, far(r.back.background, r.dark.background)], `premise: the two themes' muted and background colours differ; back to dark reads dark again${brief}`).toEqual([true, true, 0]);
 		expect([r.icon0.pixels > 0, far(r.icon0.colour?.slice(0, 3) ?? null, r.dark.muted) <= 8], `premise: the link icon is painted in the dark theme's muted colour at open${brief}`).toEqual([true, true]);
-		// The link icon after the switch to light.
 		expect([r.icon1.pixels > 0, far(r.icon1.colour?.slice(0, 3) ?? null, r.light.muted) <= 8], `[icon painted, icon in the light theme's muted colour] after the switch${brief}`).toEqual([true, true]);
-		// The needs tag drawn under the light theme.
 		expect([r.tag1.light > 0, r.tag1.dark], `[light background pixels, dark background pixels] in the tag's rect under the light theme${brief}`).toEqual([true, 0]);
-		// The way back: the tag showing repaints in the dark theme.
 		expect([r.tag2.dark > 0, r.tag2.light], `[dark background pixels, light background pixels] in the tag's rect back under the dark theme${brief}`).toEqual([true, 0]);
 	} finally { await page.close(); }
 }, 120_000);

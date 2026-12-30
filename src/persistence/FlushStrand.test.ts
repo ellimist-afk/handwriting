@@ -1,26 +1,3 @@
-/**
- * A flush that outlasts the save bound stranded a batch scheduled during it.
- *
- * flush takes its page list once and then awaits the writes. A batch scheduled
- * during that await is not in the list. Its quiet timer fires with a pen down
- * and holds it for the pen; its bound timer fires with the pen still down and
- * holds it past the bound under a cap. flush then ends with unwatchPens, which
- * drops the pen listeners, both holds and the cap. The page sat in `pending`
- * with no timer at all, written only by the next schedule, a later flush, a
- * backgrounding or the unload: a crash before then lost it, and until then the
- * page took no ink from the other device.
- *
- * The contract: when flush returns, every page still in
- * `pending` has a live quiet or bound timer. One queue state is left out, by
- * design: a page whose retries are spent and whose user has been told waits
- * for the next schedule or flush, so a flush does not restart a retry loop
- * the budget already ended. The other state with no timer, a recycle that
- * failed after its note was deleted, is never in `pending`
- * (PageStoreRemove.ts, recycleFailedWrite), so the contract does not reach it.
- *
- * A real store over FakeAdapter, the flush held open with its write gate, and
- * the pen watch on an EventTarget standing in for the window's listeners.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -70,7 +47,6 @@ function pen(type: "pointerdown" | "pointerup", pointerId = 1): Event {
 	return Object.assign(new Event(type), { pointerType: "pen", pointerId });
 }
 
-/** A live sidecar for this page, not a temporary or a conflict copy. */
 function written(id: string): boolean {
 	return [...fake.files.keys()].some((k) => k.includes(id) && k.endsWith(".json") && !k.includes(".conflict-"));
 }
@@ -101,7 +77,6 @@ describe("a flush that outlasts the save bound", () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(fake.writeAttempts, "precondition: the flush's write is held in the gate").toBeGreaterThan(0);
 
-		// A pen goes down and a stroke is scheduled on another page while the flush waits.
 		pens.dispatchEvent(pen("pointerdown"));
 		store.schedule("page-b", pageWithInk("page-b", "s2"));
 		await vi.advanceTimersByTimeAsync(MAX_DIRTY_MS + 100);
@@ -117,7 +92,6 @@ describe("a flush that outlasts the save bound", () => {
 			"flush returned with the batch queued and no quiet or bound timer"
 		).toBe(true);
 
-		// No further schedule, no lift the store can hear: the timer alone writes it.
 		await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 1);
 		expect(inner.pending.has("page-b"), "the stranded batch was never written").toBe(false);
 		expect(written("page-b"), JSON.stringify([...fake.files.keys()])).toBe(true);

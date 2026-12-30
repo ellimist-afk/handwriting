@@ -1,4 +1,3 @@
-/** A save on a note that never merged its ink file on disk keeps that file's strokes: the real store over FakeAdapter. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inlineInk } from "./InkOverlay";
 import type { InlineInkHost } from "./InlineInkStore";
@@ -29,7 +28,6 @@ function stroke(id: string, x = 10): InkStroke {
 
 const ids = (list: readonly { id: string }[]): string[] => list.map((s) => s.id);
 
-/** The ink file: an inline page of three strokes and a paper choice. */
 function fileBytes(): string {
 	const page = emptyPage(X);
 	page.surface = "inline";
@@ -38,14 +36,12 @@ function fileBytes(): string {
 	return serializePage(page);
 }
 
-/** The note's record, read for preconditions only. */
 function baseOf(): PageData | null | undefined {
 	return (inlineInk as unknown as { byPath: Map<string, { basePage: PageData | null }> }).byPath.get(N)?.basePage;
 }
 
 let unlisten = (): void => undefined;
 
-/** One note on page X; `idAtOpen` false is a note whose id line the open does not see. */
 function rig(idAtOpen: boolean) {
 	const fake = new FakeAdapter();
 	const store = new PageStore({ vault: { adapter: fake } });
@@ -72,17 +68,14 @@ function rig(idAtOpen: boolean) {
 		thrown++;
 		throw new Error("planted listener throw");
 	});
-	/** The live file's stroke ids, or null with no live file. */
 	const live = (): string[] | null => {
 		const t = fake.files.get(FILE);
 		return t === undefined ? null : ids(parsePage(t, X).data.strokes);
 	};
-	/** The live file's paper choice. */
 	const paper = (): string | undefined => {
 		const t = fake.files.get(FILE);
 		return t === undefined ? undefined : parsePage(t, X).data.notePaper;
 	};
-	/** Every stroke id in page X's files on disk: the live file and every copy beside it. */
 	const anywhere = (): string[] => {
 		const all = new Set<string>();
 		for (const [path, text] of fake.files) {
@@ -97,7 +90,6 @@ function rig(idAtOpen: boolean) {
 		await store.flush();
 		for (let i = 0; i < 2; i++) await vi.advanceTimersByTimeAsync(2000);
 	};
-	/** The next choice listener call throws. */
 	const throwOnce = (): void => {
 		throws = 1;
 	};
@@ -106,7 +98,6 @@ function rig(idAtOpen: boolean) {
 
 beforeEach(() => {
 	vi.useFakeTimers();
-	// The store calls window's timers: the fake ones.
 	vi.stubGlobal("window", { setTimeout, clearTimeout });
 });
 
@@ -135,7 +126,6 @@ describe("a save on a note that never merged the ink file on disk keeps that fil
 		expect(r.anywhere(), "the file's strokes left the disk").toEqual(expect.arrayContaining(OLD));
 		expect({ file: r.live(), page: ids(inlineInk.strokes(N)) }).toEqual({ file: ["s1"], page: ["s1"] });
 
-		// The fork list reads the ink folder, so the fake gets the listing a vault adapter has.
 		const folder = ".handwriting";
 		const listing = Object.assign(r.fake, {
 			list: async (path: string) => ({

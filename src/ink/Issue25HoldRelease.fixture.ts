@@ -1,4 +1,3 @@
-/** Constructed Android side-button contact fixture; captured facts remain in the separate ledger. */
 export const ISSUE25_FIXTURE = {
   "status": "Android contact-intent fixture; runtime validation pending",
   "destination": "src/ink/Issue25HoldRelease.fixture.ts",

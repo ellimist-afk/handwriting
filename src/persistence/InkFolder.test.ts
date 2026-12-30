@@ -6,6 +6,7 @@ import {
 	SYNCED_INK_FOLDER,
 	adoptInkFolder,
 	changeFolder,
+	deviceNamePart,
 	ensureFolder,
 	baseName,
 	inkFolderSyncs,
@@ -13,6 +14,8 @@ import {
 	isSidecarFile,
 	migrateInkFolder,
 	normalizeInkFolder,
+	parseSaveTmpName,
+	saveTmpFileName,
 } from "./InkFolder";
 
 describe("normalizeInkFolder", () => {
@@ -30,9 +33,6 @@ describe("normalizeInkFolder", () => {
 	});
 
 	it("refuses anything that could write outside the vault", () => {
-		// The only thing between a typo and ink landing somewhere it should
-		// never be. Unsafe input becomes the default, not an error, because
-		// refusing outright would leave the plugin unable to save at all.
 		expect(normalizeInkFolder("../../secrets")).toBe(DEFAULT_INK_FOLDER);
 		expect(normalizeInkFolder("ink/../../..")).toBe(DEFAULT_INK_FOLDER);
 		expect(normalizeInkFolder("C:/Windows")).toBe(DEFAULT_INK_FOLDER);
@@ -49,8 +49,6 @@ describe("normalizeInkFolder", () => {
 
 describe("inkFolderSyncs", () => {
 	it("knows a dot-folder will not reach another device", () => {
-		// The bug that created this setting: Obsidian Sync skips dot-folders,
-		// so ink drawn on a tablet never arrived on the desktop.
 		expect(inkFolderSyncs(".handwriting")).toBe(false);
 		expect(inkFolderSyncs("assets/.ink")).toBe(false);
 	});
@@ -65,13 +63,6 @@ describe("isSidecarFile / baseName", () => {
 	it("claims pages, interrupted writes and the recovery copies", () => {
 		expect(isSidecarFile("abc.json")).toBe(true);
 		expect(isSidecarFile("abc.json.tmp")).toBe(true);
-		// Recovery copies travel with the pages: they are what someone
-		// reaches for after an accident, and orphaning them in a hidden
-		// folder the user thinks they moved out of is how they get lost.
-		// These are the three REAL shapes PageStore.ts ever writes
-		// (freeDamagedPath, freeConflictPath) - always ending in ".json",
-		// which is why isSidecarFile needs no clause beyond the plain one
-		// (audit-fixes-design.md 5i I3).
 		expect(isSidecarFile("abc.damaged-1700000000.json")).toBe(true);
 		expect(isSidecarFile("abc.conflict-1700000000.json")).toBe(true);
 		expect(isSidecarFile("abc.conflict-1700000000-2.json")).toBe(true);
@@ -90,10 +81,6 @@ describe("isSidecarFile / baseName", () => {
 });
 
 describe("isLiveSidecarName - a page, not the residue of an accident", () => {
-	// Deliberately NARROWER than isSidecarFile, and the difference is the
-	// point: a folder change MOVES the recovery copies (they are what someone
-	// reaches for after an accident), but a folder holding only recovery copies
-	// holds no pages, and must not be adopted as this vault's ink folder.
 	it("claims page files", () => {
 		expect(isLiveSidecarName("abc.json")).toBe(true);
 		expect(isLiveSidecarName("pdf-9f86d081-2.json")).toBe(true);
@@ -104,7 +91,6 @@ describe("isLiveSidecarName - a page, not the residue of an accident", () => {
 		expect(isLiveSidecarName("abc.conflict-1700000000-2.json")).toBe(false);
 		expect(isLiveSidecarName("abc.damaged-1700000000.json")).toBe(false);
 		expect(isLiveSidecarName("abc.json.tmp")).toBe(false);
-		// The background flush's carrier and the two copies its recovery keeps.
 		expect(isLiveSidecarName("abc.json.flush")).toBe(false);
 		expect(isLiveSidecarName("abc.superseded-1700000000.json")).toBe(false);
 		expect(isLiveSidecarName("abc.flush-conflict-1700000000-2.json")).toBe(false);
@@ -191,8 +177,6 @@ describe("migrateInkFolder", () => {
 	});
 
 	it("never overwrites a name already at the destination", async () => {
-		// Two files claiming one page id is something to look at, not to
-		// resolve by silently destroying one of them.
 		const { adapter, renames } = fakeAdapter(
 			[".handwriting/a.json", ".handwriting/b.json"],
 			["handwriting/a.json"]
@@ -203,9 +187,6 @@ describe("migrateInkFolder", () => {
 	});
 
 	it("leaves files it does not own alone, and takes the ones it does", async () => {
-		// old.damaged-99.json: the real shape PageStore.ts writes
-		// (freeDamagedPath) - see the isSidecarFile tests above for why
-		// there is no shape without the ".json" (5i I3).
 		const { adapter, renames } = fakeAdapter([
 			".handwriting/a.json",
 			".handwriting/README.md",
@@ -222,9 +203,6 @@ describe("migrateInkFolder", () => {
 	});
 
 	it("leaves a bare .json that is not one of our pages alone, when it can read to check", async () => {
-		// A fresh install adopting an existing "handwriting" folder full of
-		// someone's own .json files (audit 127): a name-only test cannot
-		// tell those from a real page, so this is the one place that reads.
 		const { adapter, renames } = fakeAdapter([".handwriting/a.json", ".handwriting/notes.json"], [], {
 			".handwriting/a.json": JSON.stringify({ schemaVersion: 3, pageId: "a", strokes: [] }),
 			".handwriting/notes.json": JSON.stringify({ title: "shopping list", items: ["eggs"] }),
@@ -236,9 +214,6 @@ describe("migrateInkFolder", () => {
 	});
 
 	it("moves a truncated page that kept its bare name, and still leaves parseable non-pages alone", async () => {
-		// PageStore renames a damaged file to `.damaged-<mtime>` only when an
-		// interrupted save sits beside it; otherwise load locks the note and
-		// the truncated file keeps its bare name. It must travel with the rest.
 		const full = JSON.stringify({ schemaVersion: 3, pageId: "t", strokes: [{ id: "s" }] });
 		const { adapter, renames } = fakeAdapter(
 			[".handwriting/t.json", ".handwriting/notes.json"],
@@ -262,15 +237,12 @@ describe("migrateInkFolder", () => {
 	});
 
 	it("creates a nested destination one segment at a time", async () => {
-		// A single mkdir of `assets/ink` fails when `assets` is absent, which
-		// would leave every later sidecar write failing.
 		const { adapter, made } = fakeAdapter([".handwriting/a.json"]);
 		await migrateInkFolder(adapter, ".handwriting", "assets/ink");
 		expect(made).toEqual(["assets", "assets/ink"]);
 	});
 
 	it("creates the destination even with nothing to move", async () => {
-		// The notice tells the user the folder is now theirs; it should exist.
 		const { adapter, made } = fakeAdapter([]);
 		const r = await migrateInkFolder(adapter, ".handwriting", "handwriting");
 		expect(r.moved).toBe(0);
@@ -336,9 +308,6 @@ describe("changeFolder (the ordering IS the safety story)", () => {
 	});
 
 	it("holds writes across the move AND the repoint, and releases after", async () => {
-		// Settling drains the queue once; the move that follows spans a list
-		// plus a rename per file, so a pen landing there could still recreate
-		// the sidecar in the folder being emptied.
 		const { steps, order } = recordingSteps({
 			holdWrites: () => order.push("hold"),
 			releaseWrites: () => order.push("release"),
@@ -348,7 +317,6 @@ describe("changeFolder (the ordering IS the safety story)", () => {
 	});
 
 	it("releases the hold when the migration throws", async () => {
-		// Otherwise a failed folder change leaves the plugin unable to save.
 		const { steps, order } = recordingSteps({
 			holdWrites: () => order.push("hold"),
 			releaseWrites: () => order.push("release"),
@@ -383,8 +351,6 @@ describe("changeFolder (the ordering IS the safety story)", () => {
 	});
 
 	it("never moves a file while writes are still in flight", async () => {
-		// A pending write can land in the folder being emptied, stranding the
-		// newest strokes there.
 		const { steps, order } = recordingSteps();
 		steps.settle = () => {
 			order.push("settle");
@@ -395,7 +361,6 @@ describe("changeFolder (the ordering IS the safety story)", () => {
 	});
 
 	it("does not repoint when the vault cannot enumerate", async () => {
-		// Repointing without moving would send reads at an empty folder.
 		const { steps, order } = recordingSteps({
 			migrate: () => {
 				order.push("migrate");
@@ -422,10 +387,6 @@ describe("changeFolder (the ordering IS the safety story)", () => {
 
 describe("ensureFolder raced by a concurrent creator", () => {
 	it("treats a lost mkdir race as success when the folder exists after all", async () => {
-		// Per-page write chains run different pages' FIRST writes
-		// concurrently, so two ensureFolders can both see "missing" and both
-		// mkdir; real adapters throw for the loser. Losing the race to
-		// CREATE the folder is winning: it exists.
 		const dirs = new Set<string>();
 		const adapter = {
 			exists: async (p: string) => dirs.has(p),
@@ -439,8 +400,6 @@ describe("ensureFolder raced by a concurrent creator", () => {
 			remove: async () => {},
 			stat: async () => null,
 		};
-		// Both start with the folder absent; interleave so both pass the
-		// exists check before either mkdirs.
 		let releaseExists!: () => void;
 		const hold = new Promise<void>((r) => (releaseExists = r));
 		const gated = {
@@ -460,10 +419,6 @@ describe("ensureFolder raced by a concurrent creator", () => {
 });
 
 describe("adoptInkFolder (no data.json to ask)", () => {
-	// The folder choice lives only in data.json, which Obsidian Sync does
-	// not carry unless plugin settings are on. Without this, the second
-	// device in a compatibility vault starts on .handwriting, reads none of
-	// the ink sitting in handwriting/, and forks a second sidecar per page.
 	const fs = (...present: string[]) => ({
 		exists: async (p: string) => present.includes(p),
 	});
@@ -481,14 +436,11 @@ describe("adoptInkFolder (no data.json to ask)", () => {
 	});
 
 	it("takes the default when both exist, and leaves the choice to the user", async () => {
-		// Two populated folders is a state somebody has to look at. The read
-		// fallback means neither folder's ink is hidden while they do.
 		expect(await adoptInkFolder(fs(DEFAULT_INK_FOLDER, SYNCED_INK_FOLDER))).toBe(
 			DEFAULT_INK_FOLDER
 		);
 	});
 
-	/** A vault where the folders can be looked inside, not just counted. */
 	const withFiles = (contents: Record<string, string[]>) => ({
 		exists: async (p: string) => p in contents,
 		list: async (p: string) => {
@@ -499,9 +451,6 @@ describe("adoptInkFolder (no data.json to ask)", () => {
 	});
 
 	it("ignores an EMPTY .handwriting beside a populated handwriting/", async () => {
-		// Anything can create the dot-folder - the local OCR model downloads
-		// into it - and an empty one used to win on existence alone, sending
-		// this device's writes away from the ink and re-arming the fork.
 		expect(
 			await adoptInkFolder(
 				withFiles({ [DEFAULT_INK_FOLDER]: [], [SYNCED_INK_FOLDER]: ["page-1.json"] })
@@ -521,11 +470,6 @@ describe("adoptInkFolder (no data.json to ask)", () => {
 	});
 
 	it("ignores a .handwriting holding only the wreckage of an earlier fork", async () => {
-		// A `.conflict-<mtime>.json` is EXACTLY what the shipped 1.4.9-1.4.11
-		// fork and the external-revision guard leave in the dot-folder. Counted
-		// as a page, it re-armed the fork on the population this release is
-		// for: the device adopted `.handwriting`, and every NEW page id then
-		// went to the folder Obsidian Sync cannot see.
 		expect(
 			await adoptInkFolder(
 				withFiles({
@@ -563,7 +507,6 @@ describe("adoptInkFolder (no data.json to ask)", () => {
 	});
 
 	it("a real page beside the wreckage still counts", async () => {
-		// The filter must not go the other way: residue does not hide a page.
 		expect(
 			await adoptInkFolder(
 				withFiles({
@@ -592,5 +535,23 @@ describe("adoptInkFolder (no data.json to ask)", () => {
 		expect(await adoptInkFolder(withFiles({ [SYNCED_INK_FOLDER]: [] }))).toBe(
 			SYNCED_INK_FOLDER
 		);
+	});
+});
+
+describe("deviceNamePart - the device part of a save's scratch name", () => {
+	it("two fallback install ids minted in the same second give two parts", () => {
+		const a = deviceNamePart("page-1797151234567-k3x9q2");
+		const b = deviceNamePart("page-1797151234890-p0w1za");
+		expect(a, "two installs, two scratch names").not.toBe(b);
+	});
+
+	it("one id gives one part every time, letters and digits only; no id gives local", () => {
+		for (const id of ["a1b2c3d4-0000-4000-8000-000000000001", "page-1797151234567-k3x9q2"]) {
+			expect(deviceNamePart(id)).toBe(deviceNamePart(id));
+			expect(deviceNamePart(id)).toMatch(/^[A-Za-z0-9]{1,16}$/);
+			expect(parseSaveTmpName(saveTmpFileName({ pageId: "p1", device: deviceNamePart(id) }))?.device).toBe(deviceNamePart(id));
+		}
+		expect(deviceNamePart(null)).toBe("local");
+		expect(deviceNamePart("")).toBe("local");
 	});
 });

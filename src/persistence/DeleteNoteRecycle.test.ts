@@ -1,14 +1,3 @@
-/**
- * DELETING A NOTE: WHAT ITS INK FILES BECOME.
- *
- * A delete that fails partway never brings the deleted note back as a live file: once the queued page is in the trash,
- * or was judged empty, a later failure puts nothing back to be saved.
- *
- * A note deleted without being opened, then restored, opens the same ink as a note opened and then deleted: a background
- * flush's carrier beside the page is judged as load judges it, against the live bytes the delete moved to the trash.
- *
- * In-memory adapter with a folder listing, fake timers, the real PageStore.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore, contentStamp } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
@@ -34,7 +23,6 @@ function pageOf(...labels: string[]): PageData {
 	return p;
 }
 
-/** The vault, with the folder listing a restore needs; one rename can be made to fail. */
 class VaultAdapter extends FakeAdapter {
 	failRename: ((from: string, to: string) => boolean) | null = null;
 
@@ -58,7 +46,6 @@ function freshStore(fake: FakeAdapter): PageStore {
 	return new PageStore({ vault: { adapter: fake } } as never, ".handwriting", () => 5000);
 }
 
-/** Stroke ids of every plain trash generation of X, `<id>-<stamp>[-<n>].json`. */
 function plainGenerations(fake: FakeAdapter): string[][] {
 	return [...fake.files]
 		.filter(([p]) => p.startsWith(TRASH) && /\/X-\d+(-\d+)?\.json$/.test(p))
@@ -91,8 +78,6 @@ describe("a delete that fails after the queued page was let go of", () => {
 		await store.saveNow("X", pageOf(...queued));
 		expect(store.hasQueuedWrite("X"), "precondition: the failed save left the page queued").toBe(true);
 
-		// The delete fails at the move of the live file into the trash, after the queued page was written there or
-		// judged empty. The live file it could not move stays where it was.
 		fake.failRename = (from, to) => from === LIVE && to.endsWith("-external.json");
 		await store.remove("X").catch(() => undefined);
 		expect(fake.failRename, "precondition: the rename of the live file failed").toBeNull();
@@ -112,12 +97,10 @@ describe("a delete that fails after the queued page was let go of", () => {
 	});
 });
 
-/** A background flush's carrier: the page, the bytes it was built on, and the saves in flight when it was written. */
 function carrierText(page: PageData, base: string | null, inFlight: Array<string | null>): string {
 	return JSON.stringify({ flushBase: base, flushInFlight: inFlight, page: JSON.parse(serializePage(page)) as unknown });
 }
 
-/** A vault holding `live` (or no live file) and `carrier` beside it; the note is deleted, opened first or not; then a fresh store opens it. */
 async function restoredAfterDelete(live: string | null, carrier: string, openFirst: boolean): Promise<string[]> {
 	fake = new VaultAdapter();
 	fake.dirs.add(".handwriting");

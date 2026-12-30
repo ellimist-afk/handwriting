@@ -1,10 +1,3 @@
-/**
- * The move-feeds-ink latch is per stroke (battery: the raw listener is bound
- * only while a stroke is in flight, so a stroke's raw may start late). A raw
- * seen in one stroke says nothing about the next one's first milliseconds:
- * moves feed each stroke until that stroke's own first raw.
- */
-
 import { describe, expect, it } from "vitest";
 import { InkFeedArbiter } from "./InkFeed";
 

@@ -1,21 +1,3 @@
-/**
- * AN OPEN PRESENTATION ON A NOTE THAT NAMES A PDF'S ID, ITS ID LINE EDITED OFF IT.
- *
- * A note whose page-id line names a PDF's ink id (a copied property, a template, a hand edit) and draws in its
- * presentation saves that deck page under the PDF id's Slides name; no PDF ever has a Slides file. When the note's id
- * line changes to another id with the presentation open, the deck page follows the note, as it does off any other id
- * (SlidesHeldInk.test.ts, "a note's edited id is followed by its Slides ink"): with no Slides file under the new id the
- * page becomes that id's file and the deck keeps its strokes on screen; with one, the page is set beside it as a copy
- * fix ink de-sync lists and the deck drops the old strokes. Nothing is left under the PDF's id, and the PDF's own ink
- * file stays as it was.
- *
- * Real pieces and synthetic pieces are SlidesHeldInk.test.ts's, whose harness this file copies, trimmed: the census and
- * the id follow (PageIdentity), inline ink, the production Slides host built by startSlidesInk, SlidesDeck input and
- * persistence, and PageStore are real; FakeAdapter, note metadata from an in-memory text map, and a reduced presentation
- * DOM are synthetic. Not device acceptance.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -37,7 +19,6 @@ vi.mock("../view/Notices", async (original) => ({
 }));
 
 const NOTE = "Deck.md";
-/** A PDF's ink id, which the note's id line names. */
 const P = "pdf-3fa9c0de";
 const EDITED = "edited-deck-id";
 const PDF_PATH = "Doc.pdf";
@@ -61,8 +42,6 @@ function onDisk(adapter: FakeAdapter, id: string): string[] | null {
 async function drainMicrotasks(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
-
-// ---- a minimal presentation DOM (SlidesHeldInk.test.ts's) ----
 
 interface Rect { left: number; top: number; width: number; height: number }
 
@@ -232,8 +211,6 @@ function liveDeck(): SlidesDeck {
 	return found;
 }
 
-// ---- a vault with one note and the real plugin methods ----
-
 type Plugin = {
 	startSlidesInk(): void;
 	finishPersistence(): Promise<void>;
@@ -305,7 +282,6 @@ function vault(ids: Record<string, string>) {
 	vi.spyOn(console, "info").mockImplementation(() => undefined);
 	return {
 		adapter, store, texts, plugin,
-		/** Seed a Slides ink file for `id` with one saved stroke on slide 0. */
 		seedSlides(id: string, strokeId: string): string {
 			const sid = slidesSidecarId(id);
 			const bytes = serializePage({
@@ -316,7 +292,6 @@ function vault(ids: Record<string, string>) {
 			adapter.externalWrite(sidecarPath(sid), bytes);
 			return bytes;
 		},
-		/** Present `note` through the production host and return the live deck. */
 		async present(note: string) {
 			const show = presentation(3);
 			vi.stubGlobal("document", show.doc);
@@ -338,7 +313,6 @@ function vault(ids: Record<string, string>) {
 
 type Vault = ReturnType<typeof vault>;
 
-/** FakeAdapter has no folder listing; the fork scan needs one. */
 function listing(fake: FakeAdapter): FakeAdapter {
 	return Object.assign(Object.create(fake) as FakeAdapter, {
 		async list(dir: string): Promise<{ files: string[]; folders: string[] }> {
@@ -348,7 +322,6 @@ function listing(fake: FakeAdapter): FakeAdapter {
 	});
 }
 
-/** Every stroke id in the copies fix ink de-sync lists beside `id`'s live file. */
 async function listedBeside(v: Vault, id: string): Promise<string[]> {
 	await v.store.flush();
 	const host = forkHostFor({ adapter: listing(v.adapter), store: v.store } as never);
@@ -359,7 +332,6 @@ async function listedBeside(v: Vault, id: string): Promise<string[]> {
 		.flatMap((f) => parsePage(v.adapter.files.get(f.incomingPath)!, id).data.strokes.map((s) => s.id));
 }
 
-/** The note's id value is changed to `id`, and the identity check and its grace have run. */
 async function editId(v: Vault, path: string, id: string): Promise<void> {
 	v.texts.set(path, `---\nhandwriting-page-id: ${id}\n---\n${DECK_SOURCE}\n`);
 	v.plugin.checkPageIdentity(path);
@@ -367,7 +339,6 @@ async function editId(v: Vault, path: string, id: string): Promise<void> {
 	await drainMicrotasks();
 }
 
-/** One note whose line names the PDF's id: the PDF's ink page, and the note's own deck page under the id's Slides name. */
 async function noteOnPdfId(): Promise<{ v: Vault; pdf: string }> {
 	const v = vault({ [NOTE]: P });
 	const pdf = serializePage({ ...emptyPage(P), surface: "pdf", coordSpace: "page-css@1", pdfPaths: [PDF_PATH], strokes: [stroke("p1", 30, 30, 1)] } as PageData);

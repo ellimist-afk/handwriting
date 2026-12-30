@@ -1,14 +1,3 @@
-/**
- * What the note surface's registry does to every open overlay, held by behaviour.
- *
- * The registry fans each switch and sweep out over `instances`, the editors' overlays, and over the
- * extra strip surfaces. A one-line slip in a fan-out (a loop that stops mounting, a call that drops
- * its argument, a sweep that skips an overlay) left every other test green, because no test drove a
- * fan-out with an overlay in the set. These cells put plain stand-in overlays in `instances` (the
- * registry reads the overlay class as a type only, and the unit environment has no document) and
- * assert the calls each stand-in receives. The two pure helpers at the end (the committed floor and
- * the gutter pan mode) are asserted on their answers.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -25,7 +14,6 @@ import {
 } from "./InkOverlay";
 import { surfaceExtents } from "./SurfaceExtent";
 
-/** A stand-in for one mounted overlay: every method the fan-outs under test call, as a spy. */
 function standIn() {
 	return {
 		mount: vi.fn(),
@@ -91,7 +79,7 @@ describe("setScrollExpansionEnabled off undoes what the mode granted", () => {
 		surfaceExtents.settleShrinkX(path);
 	});
 
-	it("ends a wheel zoom run in flight on each open overlay, only when switched off", () => {
+	it("lets each pane decide whether its wheel zoom can continue", () => {
 		const a = open();
 		const b = open();
 
@@ -100,10 +88,10 @@ describe("setScrollExpansionEnabled off undoes what the mode granted", () => {
 		expect(b.endWheelZoomRun).not.toHaveBeenCalled();
 
 		setScrollExpansionEnabled(false);
-		expect(a.endWheelZoomRun).toHaveBeenCalledTimes(1);
-		expect(b.endWheelZoomRun).toHaveBeenCalledTimes(1);
-		// The run ends before the overlay re-reads its own canvas answer.
-		expect(a.endWheelZoomRun.mock.invocationCallOrder[0]).toBeLessThan(a.applyCanvasMode.mock.invocationCallOrder.at(-1)!);
+		for (const pane of [a, b]) {
+			expect(pane.applyCanvasMode).toHaveBeenCalledTimes(2);
+			expect(pane.endWheelZoomRun).not.toHaveBeenCalled();
+		}
 	});
 });
 
@@ -171,7 +159,6 @@ describe("gutterPanMode", () => {
 	it("does not ride when the gutters sit inside the sizer", () => {
 		const gutters = {} as HTMLElement;
 		const inside = { contains: (el: unknown) => el === gutters } as unknown as HTMLElement;
-		// No view and no computed style in the unit environment: the answer is the in-flow one.
 		expect(gutterPanMode(inside, gutters, undefined)).toEqual({ kind: "none" });
 	});
 });

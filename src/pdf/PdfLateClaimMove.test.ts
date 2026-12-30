@@ -1,26 +1,3 @@
-/**
- * A PDF renamed while its pane is identified: the open moves its claim itself once its ink file is loaded (resolvePdfId's
- * claim step, `file.path !== started`). A deletion waiting at the old name by then that was not waiting there when the
- * rename was heard is a later file's (a PDF made at the old name inside the load, inked and deleted): it goes on to its
- * grace, the same deletion. A deletion that was waiting there at the rename (the file deleted and made again at its name,
- * as a sync tool's delete then create, then renamed in the grace) ends as before.
- *
- * Two orders. The rename in the head read, before the pane has its id: the rename handler moves nothing for the pane, and
- * the claim step is the rename's only move. The rename in the load, the id set: the handler moves the claim, and the claim
- * step moves it again (the load can merge the old name back). When the handler has moved the id off the old name, the
- * repeat ends no deletion: the handler did what the rename owed the deletion there. So a PDF renamed onto a deleted name
- * in its grace, opened there and renamed on in the load leaves the deleted PDF's deletion waiting, and its ink goes to the
- * trash at the grace.
- *
- * What the rename found is the first rename's, off the name the pane opened on: two renames before the id, or one before
- * and one in the load, still end a deletion that waited at that name at the first rename. "At the rename", not "at the
- * open": a deletion made after the pane opened and before the rename ends as before too.
- *
- * Through the plugin and the real stores, with an in-memory vault: the harness of PdfOwedLeaveLaterDeletion.test.ts, cut
- * down (its helpers are not exported, and that file is not edited here), with one change: a pane's file is one TFile that
- * the rename moves in place, as Obsidian does (PdfRenameDuringIdentifyKeepsOldClaim.test.ts), so the open reads the new
- * name after the rename.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -39,7 +16,6 @@ import { PdfInkStore } from "./PdfInkStore";
 import { parsePage } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
 
-// The production host registration, including its load options, rather than a copy of that adapter here.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -64,7 +40,6 @@ function stroke(x: number, id: string): InkStroke {
 	};
 }
 
-/** Every session a cell made: its deletions' grace timers are stopped after the cell. */
 const sessions: { pdfStore: PdfInkStore }[] = [];
 
 beforeEach(() => {
@@ -77,10 +52,8 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** Another document's bytes: another content family. */
 const otherBytes = new TextEncoder().encode("%PDF-1.4\n1 0 obj << /Type /Catalog /Other true >> endobj\n" + "y".repeat(6000) + "\n%%EOF\n");
 
-/** One vault (disk + file list) shared by any number of plugin sessions. */
 function vault() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -91,19 +64,16 @@ function vault() {
 		);
 		return { files, folders: [] };
 	};
-	// Every PDF here holds the same bytes, unless bytesAt names others for its path.
 	const pdfBytes = new TextEncoder().encode(
 		"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n" + "x".repeat(5000) + "\n%%EOF\n"
 	);
 	const bytesAt = new Map<string, Uint8Array>();
 	const files = new Set<string>();
-	/** This device's local storage, which outlives a plugin session. */
 	const local = new Map<string, unknown>();
 	function sidecar(id: string) {
 		const bytes = adapter.files.get(`.handwriting/${id}.json`);
 		return bytes === undefined ? undefined : parsePage(bytes, id).data;
 	}
-	/** The strokes of every ink file in the trash, one list per file. */
 	function trashInk(): string[][] {
 		return [...adapter.files.entries()]
 			.filter(([p]) => p.includes("/trash/"))
@@ -127,7 +97,6 @@ function pdfFile(path: string): TFile {
 	return Object.assign(new TFile(), fileFields(path));
 }
 
-/** A hold on one await: `reached` settles when it is reached, and it lasts until `release`. */
 function hold() {
 	const gate = { held: false, release: (): void => {}, reach: (): void => {} };
 	const reached = new Promise<void>((done) => (gate.reach = done));
@@ -135,18 +104,12 @@ function hold() {
 	return { gate, reached, released };
 }
 
-/**
- * A plugin session (fresh memory) over the shared vault. Its vault events are the plugin's own registrations. A pane's
- * file is one TFile; a rename moves it in place.
- */
 function session(v: Vault) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const pdfStore = new PdfInkStore();
 	sessions.push({ pdfStore });
 	const vaultOn = new Map<string, ((...a: unknown[]) => unknown)[]>();
-	/** The open PDF panes, as the workspace lists them. */
 	const leaves: { view: { file: TFile; containerEl: HTMLElement } }[] = [];
-	/** The head read of one file, held once (start's `holdHead`). */
 	const heads = new Map<TFile, ReturnType<typeof hold>>();
 	const app = {
 		vault: {
@@ -185,8 +148,6 @@ function session(v: Vault) {
 		registerEvent: () => {},
 		register: () => {},
 	});
-	// The rename handler starts the no-pane claim move in the background. The move itself runs unchanged; it is only
-	// counted and kept here, so a rename can be waited for.
 	const moves: Promise<void>[] = [];
 	const noPaneMoves: string[] = [];
 	const moveClaim = HandwritingPlugin.prototype.movePdfClaimOnRename;
@@ -198,7 +159,6 @@ function session(v: Vault) {
 	};
 	installPdfHost.call(plugin, Notice, (m: string) => new Notice(m));
 	plugin.onloadVaultEvents();
-	/** A pane opened on `path`, its identification started and not awaited. `holdHead`: its head read is held. */
 	function start(path: string, opts: { holdHead?: boolean } = {}) {
 		expect(v.files.has(path), `precondition: ${path} exists in the vault`).toBe(true);
 		const file = pdfFile(path);
@@ -218,7 +178,6 @@ function session(v: Vault) {
 		await pane.done;
 		return { root: pane.root, id: plugin.pdfIds.get(pane.root) as string };
 	}
-	/** The pane's own ink file load (the store's load of the id the pane chose), held once from now on. */
 	function holdPaneLoad(root: HTMLElement) {
 		const h = hold();
 		const load = store.load.bind(store);
@@ -243,20 +202,14 @@ function session(v: Vault) {
 	function draw(id: string, s: InkStroke) {
 		pdfStore.replaceAll(id, [...pdfStore.strokes(id), s]);
 	}
-	/** The vault removes the file, then the plugin's real delete handler runs. */
 	async function deleteFile(path: string) {
 		v.files.delete(path);
 		await plugin.onFileDeleted(pdfFile(path));
 	}
-	/** The vault adds the file, then every create handler the plugin registered runs. */
 	async function createFile(path: string) {
 		v.files.add(path);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(path));
 	}
-	/**
-	 * The vault moves the file (and its bytes); the TFile a pane shows moves in place and is the one the event carries.
-	 * Then every rename handler the plugin registered runs, and any claim move it started.
-	 */
 	async function renameFile(from: string, to: string) {
 		expect(v.files.has(from), `precondition: ${from} exists before the rename`).toBe(true);
 		expect(vaultOn.get("rename")?.length, "precondition: the plugin listens for renames").toBeGreaterThan(0);
@@ -271,7 +224,6 @@ function session(v: Vault) {
 		for (const handler of vaultOn.get("rename") ?? []) await handler(file, from);
 		await Promise.all(moves.splice(0));
 	}
-	/** Every claim move the store makes for `id`, as [from, to], in order (renamePath, which runs unchanged). */
 	function claimMovesOf(id: string): [string, string][] {
 		const seen: [string, string][] = [];
 		const renamePath = pdfStore.renamePath.bind(pdfStore);
@@ -293,12 +245,9 @@ type Session = ReturnType<typeof session>;
 
 const OLD = "Notes/Lecture.pdf";
 const NEW = "Notes/Lecture annotated.pdf";
-/** A name between the old and the new, for two renames. */
 const MID = "Notes/Lecture draft.pdf";
-/** Another document's name, deleted before the PDF is renamed onto it. */
 const ONTO = "Archive/Handout.pdf";
 
-/** OLD inked in an earlier session and closed: its ink file claims OLD. */
 async function inkedAtOld() {
 	const v = vault();
 	v.files.add(OLD);
@@ -311,10 +260,6 @@ async function inkedAtOld() {
 	return { v, x: o.id };
 }
 
-/**
- * A PDF of other bytes made at `path`, opened, drawn on, closed and let go, then deleted: its deletion waits.
- * `beforeDelete`: run just before the delete (a cell that fakes the clock for the grace).
- */
 async function madeInkedDeleted(v: Vault, s: Session, path: string, beforeDelete?: () => void) {
 	v.bytesAt.set(path, otherBytes);
 	await s.createFile(path);
@@ -332,7 +277,6 @@ async function madeInkedDeleted(v: Vault, s: Session, path: string, beforeDelete
 	return { made, token };
 }
 
-/** The deletion at OLD waiting when the rename comes: OLD deleted, then made again at its name with its bytes. */
 async function deletedAndBack(s: Session) {
 	await s.deleteFile(OLD);
 	const token = s.pdfStore.deletionAt(OLD);
@@ -342,14 +286,12 @@ async function deletedAndBack(s: Session) {
 	return token;
 }
 
-/** Waits for a hold, failing at once if the open ends first. */
 async function reach(h: { reached: Promise<void> }, done: Promise<void>, what: string) {
 	let ended = false;
 	await Promise.race([h.reached, done.then(() => (ended = true))]);
 	expect(ended, `precondition: the open ended before ${what}`).toBe(false);
 }
 
-/** On a faked clock: run every grace out and let each retirement finish. */
 async function settleGrace(s: Session) {
 	await vi.advanceTimersByTimeAsync(10_001);
 	await vi.waitFor(() => expect(s.pdfStore.pendingClaims().size).toBe(0));
@@ -578,8 +520,6 @@ describe("a PDF renamed while its pane's ink file loads (the id set): the rename
 	it("a PDF renamed onto a deleted PDF's name in its grace, opened there, renamed again while its ink file loads: the deleted PDF's deletion waits on, the same one, and its ink goes to the trash at its grace", async () => {
 		const { v, x } = await inkedAtOld();
 		const s = session(v);
-		// Another document at ONTO, inked and deleted, the PDF at the old name standing at its delete. The clock is faked
-		// from the delete, so its grace can be run out.
 		const { made: gone, token } = await madeInkedDeleted(v, s, ONTO, () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
 		expect(gone.id, "precondition: the deleted PDF has its own ink").not.toBe(x);
 		await s.renameFile(OLD, ONTO);

@@ -1,23 +1,3 @@
-/**
- * 128 cases: does the wet layer's box clear leave anything behind?
- *
- * The grid is every way `appendPoint` can paint - all four of its branches,
- * four path shapes, both camera zooms the surfaces use, both device pixel
- * ratios, and both pens' width laws. For each: draw the stroke, call
- * `clearStroke`, and count EVERY pixel of the backing store.
- *
- * Read `wetClearPage.ts`'s header first. Two things there are the whole
- * design: the count is exhaustive (the repo's own `countPaintedPixels` is
- * strided and returns a false zero over a one-pixel rim), and every case is
- * paired with a control that MUST leave ink, so a blind readback cannot pass
- * as a clean clear.
- *
- * Not in the gate: this file is under `test/measure/`, which neither
- * `vitest.config.mts` (`src/` + '**' + '/*.test.ts') nor `vitest.render.mts`
- * (`test/render/` + '**' + '/*.test.ts') includes. Run it with
- * `npx vitest run --config test/measure/vitest.measure.mts`.
- */
-
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium, type Browser } from "playwright";
@@ -76,8 +56,6 @@ it("clearStroke leaves nothing, on all 128 wet geometries", async () => {
 	expect(cases.length).toBe(128);
 	const script = await bundlePage();
 	const results: WetResult[] = [];
-	// dpr is a page-level setting, so one page per dpr; the cases are run in
-	// small batches so 256 canvases are not alive at once.
 	for (const dpr of DPRS) {
 		const page = await browser.newPage({
 			viewport: { width: 900, height: 700 },
@@ -95,8 +73,6 @@ it("clearStroke leaves nothing, on all 128 wet geometries", async () => {
 
 	expect(results.length).toBe(128);
 
-	// A case whose LABEL and whose actual branch disagree measures something
-	// other than what it says it does, so it is a failure, not a footnote.
 	const mislabelled = results
 		.filter((r) => !r.name.startsWith(`${r.branchTaken}/`))
 		.map((r) => `${r.name} took ${r.branchTaken}`);
@@ -106,9 +82,6 @@ it("clearStroke leaves nothing, on all 128 wet geometries", async () => {
 	const blind = results
 		.filter((r) => r.control === 0 || r.controlDegenerate)
 		.map((r) => `${r.name} control ${r.control}${r.controlDegenerate ? " (degenerate)" : ""}`);
-	// How many cases had a box too thin to inset on both axes. Not a failure -
-	// a one-axis inset still leaves a one-CSS-px rim - but it is part of what
-	// the control proved and so is stated rather than hidden.
 	const oneAxis = results.filter((r) => r.insetAxes.length === 1).length;
 
 	const controls = results.map((r) => r.control).filter((n) => n > 0);
@@ -117,8 +90,6 @@ it("clearStroke leaves nothing, on all 128 wet geometries", async () => {
 	const drawnLo = Math.min(...results.map((r) => r.drawn));
 	const drawnHi = Math.max(...results.map((r) => r.drawn));
 
-	// One assertion carrying every number, so a green run REPORTS the proof
-	// and a red one prints exactly which cases and by how much.
 	const summary = [
 		`cases 128`,
 		`clean ${128 - dirty.length}`,

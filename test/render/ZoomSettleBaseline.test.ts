@@ -1,21 +1,3 @@
-/**
- * ZOOM SETTLE BASELINE (measurement, no bar): what one zoom settle costs on a real note.
- *
- * Before any change to the settle, measure it on a real note (one of Alan's own notes):
- * whole repaints per zoom commit, by-path settle ms, the longest task, and the swap placement with the stand-in forced on.
- *
- * Arms, each from 25 percent with the whole raster held (the state Alan's trace started in):
- *   - pinch: a two-finger pinch to 10 percent over 12 frames, then the lift (the settle Alan's trace shows).
- *   - bar: a zoom commit to 10 percent as the zoom bar makes it (zoomAroundCenter).
- * HW_ZSB_STANDIN=1 bundles the overlay with ZOOM_STAND_IN_ENABLED true (a rewrite of the bundle's copy of the constant; the source
- * is untouched) and adds the placement read: the soft frame's ink against the path draw at its camera, with the pieces held.
- *
- * Inputs: HW_ZSB_SIDECAR=<path to the ink copy>, HW_ZSB_PAGE=<its page id>, HW_ZSB_OUT=<json path>. Without the sidecar the cell skips.
- * The cell asserts premises (the note loaded, the zoom committed) and, with the stand-in on, the pinch arm's lift:
- * the stand-in held at the settle, its ink within 0.1 device px of the path draw, no whole paint by path in the lift's task. The rest is recorded.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/ZoomSettleBaseline.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build, type Plugin } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -29,11 +11,8 @@ const SIDECAR = process.env.HW_ZSB_SIDECAR ?? "";
 const PAGE_ID = process.env.HW_ZSB_PAGE ?? "51d26371-71e5-4107-a62e-f621ce8c080d";
 const OUT = process.env.HW_ZSB_OUT ?? "";
 const STANDIN = process.env.HW_ZSB_STANDIN === "1";
-// The stand-in is on in the source since commit 2 (75780d1c); the forced bundle is then the same build, and the readouts run either way.
 const SOURCE_ON = readFileSync(fileURLToPath(new URL("../../src/inline/InkOverlayConstants.ts", import.meta.url)), "utf8").includes("export const ZOOM_STAND_IN_ENABLED: boolean = true;");
 const STANDIN_ON = STANDIN || SOURCE_ON;
-// HW_ZSB_TIMING=1: time the settle as the app runs it. The recorder's per-copy check is off, the pieces are not held, and the
-// placement read and the pinch asserts that need it are skipped.
 const TIMING = process.env.HW_ZSB_TIMING === "1";
 const READ = STANDIN_ON && !TIMING;
 const MINIMAL_CSS = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
@@ -41,7 +20,6 @@ const PANE = { w: 1184, h: 824 };
 const DSF = 2;
 const FROM = 0.25, TO = 0.10, STEPS = 12;
 
-/** The stand-in switch turned on in the bundle's copy of InkOverlayConstants.ts, for the forced arm only. */
 const standInOn: Plugin = {
 	name: "zsb-stand-in-on",
 	setup(b) {
@@ -101,14 +79,12 @@ for (const arm of ["pinch", "bar"] as const) it.skipIf(!SIDECAR)(`${arm}: a zoom
 		if (READ) {
 			await sleep(300);
 			held = await call(page, "panBake", "standIn");
-			// At 10 percent the note's ink is a small patch: the window is the layer less the read's 3 px reach and a margin, not the default 600 px.
 			const size = await call<{ w: number; h: number }>(page, "zsb", "layerSize"), n = Math.max(0, Math.min(size.w, size.h) - 16);
 			place = (held as any)?.held ? await call(page, "panBake", "placeVsPath", n) : null;
 			await call(page, "panBake", "holdPieces", false);
 		}
 		const s = await call<any>(page, "zsb", "settled", g.t0);
 		const reallocs = await call(page, "zsb", "reallocs");
-		// The recorder's own whole rows after the gesture: copies from the raster, copies it refused and why, stand-in copies, path points.
 		const copyRows = (await call<any[]>(page, "panBake", "rows")).filter(r => r.t >= g.t0 - 1 && r.painted && r.work === "all")
 			.map(r => ({ at: Math.round(r.t - g.t0), pts: r.pts, copies: r.copies ?? 0, copyMiss: r.copyMiss ?? 0, missWhy: r.copyMiss ? r.missWhy : undefined, stand: r.standCopies ?? 0, ext: r.ext }));
 		await call(page, "zsb", "unwatch");
@@ -131,8 +107,6 @@ for (const arm of ["pinch", "bar"] as const) it.skipIf(!SIDECAR)(`${arm}: a zoom
 		console.log(`ZSB ${JSON.stringify(row)}`);
 		report.push(row);
 		expect(g.scale, "premise: the zoom settled at the target").toBeCloseTo(TO, 3);
-		// In timing mode the pinch's crisp layer is whole under 1000 ms, its live frames write no
-		// backing, no whole paint goes by path, at most one piece runs between two consecutive bounce frames, and every piece is under 5 ms.
 		if (TIMING && STANDIN_ON && arm === "pinch") {
 			expect(s.sawBounce, "premise: a bounce played after the lift").toBe(true);
 			expect(s.sharpAt >= 0 && s.sharpAt < 1000, `pinch: crisp under 1000 ms (${s.sharpAt} ms)`).toBe(true);
@@ -143,8 +117,6 @@ for (const arm of ["pinch", "bar"] as const) it.skipIf(!SIDECAR)(`${arm}: a zoom
 			expect(slow, "pinch: every piece under 5 ms").toEqual([]);
 			expect(s.paints.filter((p: any) => p.pts > 0).length, "pinch: no whole paint by path").toBe(0);
 		}
-		// The pinch's lift takes the stand-in as the bar does. Held at the settle, placed at the path draw,
-		// and the lift's own task paints nothing by path.
 		if (READ && arm === "pinch") {
 			const st = held as any, pl = place as any;
 			expect(st?.held, `pinch: the stand-in held at the settle (${JSON.stringify(st)})`).toBe(true);

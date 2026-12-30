@@ -1,16 +1,3 @@
-/**
- * A NOTE REOPENED AT A SAVED ZOOM HOLDS ITS LINE SIGNATURE.
- *
- * Mount asks CodeMirror for two measures in this order: the camera restore, then the line signature. CodeMirror runs
- * every measure's read before any write, so the signature is read at 100 percent; the restore's write then commits the
- * saved zoom, and the signature's write ran its zoom check against that saved zoom and refused. With no signature held,
- * no ink took its line's correction until the note was back at 100 percent. The check now tests the zoom the read was
- * taken at.
- *
- * The overlay is a real InkOverlayPlugin with mount stubbed; the two requests are the real armNoteCameraRestore and
- * requestLineSignature in mount's order, and the flush runs reads then writes as CodeMirror does. The camera commit is
- * stubbed to write the zoom: what it does to the box is not what is tested here. Node only; no DOM.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -27,9 +14,7 @@ interface Measure {
 
 interface Rig {
 	overlay: InkOverlayPlugin & Record<string, unknown>;
-	/** One CodeMirror measure cycle over everything asked for: every read first, then every write, in request order. */
 	flush(): void;
-	/** The signature the line anchors hold, or null. */
 	held(): LineSignature | null;
 }
 
@@ -78,7 +63,6 @@ function rig(savedZoom: number | null): Rig {
 		lineAnchorsMoved: () => {},
 		lineAnchorsDrawn: () => {},
 		unmount: () => {},
-		// The camera commit, reduced to the zoom it writes.
 		commitCameraScale(next: number): boolean {
 			overlay.pinchScaleNow = next;
 			return true;
@@ -86,7 +70,6 @@ function rig(savedZoom: number | null): Rig {
 	});
 	teardown.push(() => (overlay as unknown as { destroy(): void }).destroy());
 	const methods = overlay as unknown as { armNoteCameraRestore(path: string | null): void; requestLineSignature(): void };
-	// Mount's order (InkOverlayLifecycle mount): the camera restore is armed, then the signature asked for.
 	methods.armNoteCameraRestore(PATH);
 	methods.requestLineSignature();
 	return {

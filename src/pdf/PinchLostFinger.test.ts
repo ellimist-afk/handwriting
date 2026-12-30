@@ -1,10 +1,7 @@
-/** A pdf pinch keeps following fingers whose elements left the page, and their lift lands the size it showed. */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PdfViewerStub, type StubTimers } from "../testUtils/PdfViewerStub";
 import { PinchBridge } from "./PinchBridge";
 
-// Node has neither WheelEvent nor HTMLElement; the bridge builds wheels and the stub's elements need a prototype.
 const g = globalThis as unknown as Record<string, unknown>;
 g["WheelEvent"] ??= class {
 	constructor(type: string, init: Record<string, unknown>) {
@@ -35,9 +32,7 @@ interface Sent {
 	stopImmediatePropagation(): void;
 }
 
-/** Where touch events arrive: the pane, or an element a finger landed on. It keeps listeners as a browser does. */
 class Spot {
-	/** false once the viewer has taken this element off the page. */
 	onPage = true;
 	added = 0;
 	removed = 0;
@@ -60,7 +55,6 @@ class Spot {
 		this.removed++;
 	};
 
-	/** Listeners on it now, every type. */
 	count(): number {
 		let n = 0;
 		for (const list of this.listeners.values()) n += list.length;
@@ -78,7 +72,6 @@ class Spot {
 const CX = 400;
 const CY = 300;
 
-/** Finger 1 sits left of the centre and finger 2 right of it, each `apart` times its starting 50 px away. */
 const finger = (id: 1 | 2, apart: number, target?: unknown): Finger => ({
 	identifier: id,
 	clientX: CX + (id === 1 ? -50 : 50) * apart,
@@ -90,11 +83,8 @@ interface Rig {
 	v: PdfViewerStub;
 	pane: Spot;
 	bridge: PinchBridge;
-	/** One touch event, sent where a browser sends it: to the pane first while `to` is on the page, then to `to`. */
 	send(to: Spot | HTMLElement, type: string, touches: Finger[], changed: Finger[]): void;
-	/** The size the preview shows, as a multiple of the size the pinch began at. */
 	shown(): number;
-	/** Both fingers down 100 px apart, the first on `a` and the second on `b`. */
 	down(a: Spot | HTMLElement, b: Spot | HTMLElement): void;
 }
 
@@ -134,7 +124,6 @@ function buildRig(swallowed: (id: number) => boolean = () => false): Rig {
 	return { v, pane, bridge, send, shown, down };
 }
 
-/** How far the landed size is from `times` the 300% every rig starts at. */
 const off = (r: Rig, times: number): number => Math.abs(r.v.scale / (3 * times) - 1);
 
 describe("a pdf pinch whose fingers' elements left the page", () => {
@@ -239,7 +228,6 @@ describe("control: a pdf pinch that ends with a finger gone and no lift seen lan
 		rigs.push(r);
 		return r;
 	};
-	/** A pinch held at x1.5 on two elements still on the page. */
 	const held = (r: Rig): [Spot, Spot] => {
 		const [a, b] = [new Spot(), new Spot()];
 		r.down(a, b);
@@ -322,7 +310,6 @@ describe("control: every other end of a pdf pinch stays as it was", () => {
 		rigs.push(r);
 		return r;
 	};
-	/** A pinch held at x1.5 on two elements still on the page. */
 	const held = (r: Rig): [Spot, Spot] => {
 		const [a, b] = [new Spot(), new Spot()];
 		r.down(a, b);
@@ -330,7 +317,6 @@ describe("control: every other end of a pdf pinch stays as it was", () => {
 		expect(r.shown(), "precondition: held at x1.5").toBe(1.5);
 		return [a, b];
 	};
-	/** Nothing landed: no wheel went out, the size is the 300% it began at, and the preview is off. */
 	const nothingLanded = (r: Rig): void => {
 		vi.advanceTimersByTime(500);
 		expect(r.v.wheels).toHaveLength(0);

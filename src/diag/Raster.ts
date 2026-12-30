@@ -1,24 +1,3 @@
-/**
- * Raster diagnostics: is ink actually being rasterized at the display's
- * resolution, or is a bitmap being scaled up somewhere?
- *
- * Three separate things can silently degrade canvas ink, and they look alike:
- *
- * 1. Backing store / CSS size mismatch. If the backing store is
- *    `round(cssPx × dpr)` while the CSS box stays fractional, the ratio is not
- *    exactly dpr and the compositor resamples the whole canvas every frame.
- *    Thin, high-contrast strokes show it first.
- * 2. Stale devicePixelRatio. Electron changes `devicePixelRatio` when the app
- *    zoom level changes or the window moves to a different-DPI monitor. A
- *    canvas sized once at load is then under-rasterized and upscaled.
- * 3. An ancestor CSS transform. If any ancestor is scaled, Chromium may
- *    rasterize the layer at its untransformed size and scale the result:
- *    genuine bitmap magnification, no matter how correct the canvas is.
- *
- * None of these are visible by reading the drawing code, which is why this
- * reports what is actually true at runtime.
- */
-
 export interface CanvasSize {
 	backingW: number;
 	backingH: number;
@@ -26,11 +5,6 @@ export interface CanvasSize {
 	cssH: number;
 }
 
-/**
- * Size a canvas so the backing store maps to CSS pixels at exactly `dpr`:
- * one backing pixel per device pixel, no resampling. The CSS size is derived
- * back from the rounded backing store rather than kept fractional.
- */
 export function computeCanvasSize(
 	cssWidth: number,
 	cssHeight: number,
@@ -41,18 +15,11 @@ export function computeCanvasSize(
 	return {
 		backingW,
 		backingH,
-		// Exact inverse: backingW / dpr * dpr === backingW.
 		cssW: backingW / dpr,
 		cssH: backingH / dpr,
 	};
 }
 
-/**
- * Count non-transparent pixels in a CSS-px rectangle of a canvas whose
- * context transform is `backing`-scaled. Ground truth for "did that draw
- * call actually paint anything". Culling, clipping, and compositing lies
- * all end at the backing store. Strided so a large sample stays ~1e5 reads.
- */
 export function countPaintedPixels(
 	ctx: CanvasRenderingContext2D,
 	xCss: number,
@@ -70,7 +37,7 @@ export function countPaintedPixels(
 	try {
 		data = ctx.getImageData(x, y, w, h).data;
 	} catch {
-		return -1; // readback refused (tainted/failed): report, don't throw
+		return -1;
 	}
 	const stride = Math.max(1, Math.floor(Math.sqrt((w * h) / 100_000)));
 	let painted = 0;
@@ -80,7 +47,6 @@ export function countPaintedPixels(
 			if (data[base + col * 4 + 3]! > 0) painted++;
 		}
 	}
-	// Scale the strided count back up to an estimate of the full area.
 	return painted * stride * stride;
 }
 
@@ -90,24 +56,11 @@ export interface RasterReport {
 	backingH: number;
 	cssW: number;
 	cssH: number;
-	/** True when backing/CSS is exactly dpr in both axes. */
 	exact: boolean;
-	/** Product of every ancestor's CSS transform scale. 1 = untransformed. */
 	ancestorScale: number;
-	/** Ancestors carrying a transform, zoom or filter, nearest first. */
 	offenders: string[];
 }
 
-/**
- * matrix(a, b, c, d, e, f) transforms the basis vector (1, 0) to (a, b), so
- * Math.hypot(a, b) is that vector's new length: the horizontal scale, in any
- * rotation. `a` alone is only the horizontal scale when there is no rotation
- * - a layer scaled by 2 and rotated 90° has a=0, b=2, and reading `a` alone
- * reports scale 0 (audit-fixes-design.md §5l L2, 2026-09-02).
- * matrix3d(...) is not parsed: past the XY plane there is no single
- * "horizontal scale" this formula still answers correctly, so it falls
- * through to the untransformed default instead of reporting a wrong number.
- */
 export function scaleOfTransform(value: string): number {
 	if (!value || value === "none") return 1;
 	const m = /^matrix\(([^,]+),([^,]+),/.exec(value);
@@ -164,10 +117,6 @@ export function inspectRaster(canvas: HTMLCanvasElement): RasterReport {
 	};
 }
 
-/**
- * Human-readable summary. `zoom` is the camera zoom, so the last line answers
- * the real question: how many device pixels is one world unit rendered into?
- */
 export function formatRaster(r: RasterReport, zoom: number): string {
 	const lines = [
 		`DPR:       ${r.dpr}`,
@@ -181,12 +130,6 @@ export function formatRaster(r: RasterReport, zoom: number): string {
 	return lines.join("\n");
 }
 
-/**
- * Sample-precision measurement, to separate raster aliasing from geometric
- * faceting: if the digitizer only reports whole CSS pixels, the stored path is
- * a staircase and no amount of raster resolution will smooth it. The geometry
- * has to interpolate instead.
- */
 export class InputPrecision {
 	private total = 0;
 	private integral = 0;
@@ -215,7 +158,6 @@ export class InputPrecision {
 		this.has = true;
 	}
 
-	/** Percentage of samples landing exactly on integer CSS pixels. */
 	get integerPercent(): number {
 		return this.total === 0 ? 0 : Math.round((this.integral / this.total) * 100);
 	}

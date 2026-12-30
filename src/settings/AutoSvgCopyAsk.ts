@@ -3,9 +3,9 @@ import { tl } from "../i18n/tl";
 
 let asking: AutoSvgCopyAsk | null = null;
 
-/** The question before "Auto-save ink as SVG" turns on: only its yes button says yes. */
 class AutoSvgCopyAsk extends Modal {
 	private answered = false;
+	private cancel: HTMLButtonElement | null = null;
 
 	constructor(
 		app: App,
@@ -24,9 +24,13 @@ class AutoSvgCopyAsk extends Modal {
 			this.settle(true);
 			this.close();
 		});
-		const cancel = row.createEl("button", { text: tl("Cancel") });
-		cancel.addEventListener("click", () => this.close());
-		cancel.focus();
+		this.cancel = row.createEl("button", { text: tl("Cancel") });
+		this.cancel.addEventListener("click", () => this.close());
+	}
+
+	open(): void {
+		super.open();
+		this.cancel?.focus();
 	}
 
 	onClose(): void {
@@ -42,7 +46,6 @@ class AutoSvgCopyAsk extends Modal {
 	}
 }
 
-/** Asks unless the question is already open; done gets the one answer. */
 export function askAutoSvgCopy(app: App, done: (yes: boolean) => void): void {
 	if (asking !== null) return;
 	asking = new AutoSvgCopyAsk(app, done);

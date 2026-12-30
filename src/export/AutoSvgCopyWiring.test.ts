@@ -1,7 +1,3 @@
-/**
- * Where the automatic svg copy meets the plugin: which saves mark a page owed, the leave and opening hooks, the hide
- * hooks and the quit task. The copier itself is AutoSvgCopy.test.ts.
- */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,7 +40,6 @@ function pageWith(id: string, strokeId: string) {
 	return page;
 }
 
-/** A copier over one note and a vault in memory, on. */
 function copierRig() {
 	const files = new Map<string, string>();
 	const writes: string[] = [];
@@ -77,7 +72,6 @@ function copierRig() {
 	return { copier: new AutoSvgCopy(host), files, writes };
 }
 
-/** A page store stand-in holding the two save calls. */
 function storeDouble() {
 	const schedule = vi.fn((_id: string, _data: unknown, _writer?: unknown) => {});
 	const saveNow = vi.fn(async (_id: string, _data: unknown, _writer?: unknown) => {});
@@ -333,7 +327,6 @@ describe("the files the copy's host writes", () => {
 		const plugin = {
 			app: {
 				vault: {
-					// Every path is a file the vault lists, so a write that is not refused goes through vault.modify.
 					getAbstractFileByPath: (path: string) => Object.assign(new TFile(), { path }),
 					create: vi.fn(async (path: string) => void calls.push(`create ${path}`)),
 					modify: vi.fn(async (file: { path: string }) => void calls.push(`modify ${file.path}`)),
@@ -356,7 +349,6 @@ describe("the files the copy's host writes", () => {
 
 type Handler = (...args: unknown[]) => unknown;
 
-/** Obsidian's Tasks: add calls the callback at once and keeps its promise. */
 class TasksDouble {
 	readonly list: Promise<unknown>[] = [];
 	add(callback: () => Promise<unknown>): void {
@@ -372,7 +364,6 @@ function device(copier: Partial<AutoSvgCopy> | undefined) {
 	const store = new PageStore({ vault: { adapter } } as never);
 	const handlers = new Map<string, Handler[]>();
 	const domHandlers = new Map<string, Handler[]>();
-	// Fires every handler for the event, in the order they were registered, as the DOM does.
 	const dom = { fire: (name: string) => (domHandlers.get(name) ?? []).forEach((h) => h()) };
 	const workspace = {
 		on(name: string, callback: Handler) {
@@ -500,7 +491,6 @@ describe("leaving and closing the app", () => {
 		none.store.schedule("page-q", pageWith("page-q", "q"));
 		const tasks = none.quit();
 		expect(tasks.list).toHaveLength(1);
-		// The ink's task settles inside the cell, before the window it clears its timer on is gone.
 		const state = watch(tasks.promise());
 		await run(QUIT_CAP_MS);
 		expect(state.resolved).toBe(true);

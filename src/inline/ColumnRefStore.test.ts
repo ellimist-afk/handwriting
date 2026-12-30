@@ -1,8 +1,3 @@
-/**
- * The column width a note's ink is held at (ColumnRef.ts): set once, kept through a re-take of the anchors and through a
- * save at another width, taken once from the file's anchors when the file predates it, absent without anchors, and kept by
- * an older build that does not know the field.
- */
 import { describe, expect, it } from "vitest";
 import type { InkStroke, LineAnchor } from "../ink/Stroke";
 import { emptyPage, parsePage, serializePage } from "../model/PageData";
@@ -57,11 +52,9 @@ function rig(stored?: PageData) {
 
 const PATH = "a.md";
 
-/** Reached as a caller that may not have it would, so a base without the accessor fails on the value, not on a throw. */
 const held = (store: InlineInkStore, path = PATH) => (store as unknown as { columnRefPx?(p: string): number | null }).columnRefPx?.(path);
 const savedRef = (p: PageData | undefined) => (p as { columnRefPx?: number } | undefined)?.columnRefPx;
 
-/** What a re-take at another width does to an anchor in memory (LineAnchor.ts, anchorMeasured): the width is the new one. */
 function retake(store: InlineInkStore, width: number) {
 	for (const s of store.strokes(PATH)) if (s.lineAnchor) s.lineAnchor.width = width;
 }
@@ -78,7 +71,6 @@ describe("column width a note's ink is held at", () => {
 	it("a file without the field takes the width most of its anchors carry, once, from the file as read", async () => {
 		const { store, saves } = rig(page([stroke("a", 604), stroke("b", 529), stroke("c", 604)]));
 		await store.ensureLoaded(PATH);
-		// A re-take at another width before anyone asks: the width is the file's, not the re-take's.
 		retake(store, 398);
 		expect(held(store)).toBe(604);
 		store.commit(PATH, stroke("d", 398, 2));
@@ -135,11 +127,9 @@ describe("column width a note's ink is held at", () => {
 });
 
 describe("column width taken from anchors drawn at more than one text size", () => {
-	/** A stroke whose anchor was taken at this text size. Every file here has no stored width unless one is passed. */
 	const at = (id: string, width: number, fontPx: number) => stroke(id, width, 1, fontPx);
 
 	it("only the anchors at the note's own text size vote when there are any", async () => {
-		// Three anchors at 18 px carry 906, two at 16 px carry 805: the note's text size is 16, so the column is 805.
 		const { store, saves } = rig(page([at("a", 906, 18), at("b", 805, 16), at("c", 906, 18), at("d", 805, 16), at("e", 906, 18)], undefined, 16));
 		await store.ensureLoaded(PATH);
 		expect(held(store)).toBe(805);
@@ -148,7 +138,6 @@ describe("column width taken from anchors drawn at more than one text size", () 
 	});
 
 	it("a width an older build held at another text size is not scaled when anchors at the note's size exist", async () => {
-		// Two at 16 px and three at 18 px all carry 805 (an older build held 805 at either size): 805, not 716.
 		const { store } = rig(page([at("a", 805, 16), at("b", 805, 18), at("c", 805, 18), at("d", 805, 16), at("e", 805, 18)], undefined, 16));
 		await store.ensureLoaded(PATH);
 		expect(held(store)).toBe(805);
@@ -161,7 +150,6 @@ describe("column width taken from anchors drawn at more than one text size", () 
 	});
 
 	it("with no anchor at the note's size, each width is scaled to it and rounded before the vote", async () => {
-		// 906 at 18 px for a note at 16 px: 906 x 16 / 18 = 805.3, so 805.
 		const { store, saves } = rig(page([at("a", 906, 18)], undefined, 16));
 		await store.ensureLoaded(PATH);
 		expect(held(store)).toBe(805);
@@ -170,8 +158,6 @@ describe("column width taken from anchors drawn at more than one text size", () 
 	});
 
 	it("with no anchor at the note's size, the vote runs on the scaled widths", async () => {
-		// 900 at 18 and 1000 at 20 both scale to 800 at 16; 720 at 18 scales to 640. Unscaled, each width is met once and
-		// 720 would win as the first met.
 		const { store } = rig(page([at("a", 720, 18), at("b", 900, 18), at("c", 1000, 20)], undefined, 16));
 		await store.ensureLoaded(PATH);
 		expect(held(store)).toBe(800);
@@ -203,7 +189,6 @@ describe("column width in the file", () => {
 
 	it("survives a save by a build that does not know the field", () => {
 		const read = parsePage(serializePage(page([stroke("a", 604)], 604)), "pg1").data;
-		// An older build holds the field as an unknown top-level key and writes it back as found.
 		const older = { ...read, unknownTop: { ...read.unknownTop, columnRefPx: 604 } } as PageData;
 		delete (older as { columnRefPx?: number }).columnRefPx;
 		const again = parsePage(serializePage(older), "pg1").data;

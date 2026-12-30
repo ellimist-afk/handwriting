@@ -1,12 +1,3 @@
-/**
- * A zoom bar tap during a live pinch or ctrl+wheel run is refused. The three
- * bar entry points (zoom by a factor, reset to 100 percent, fit) read the
- * gesture as busy and do nothing; the gesture is not ended by the tap, so its
- * own settle still runs. With no gesture, the bar commits as before.
- *
- * Node only: the overlay is a prototype rig, with the view, the frame clock
- * and the commit sink stubbed. The real WheelZoomRun drives the wheel case.
- */
 import { describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -24,7 +15,6 @@ function rig() {
 	o.pinchPreview = false;
 	o.pinchGive = null;
 	o.wheelZoomRun = new WheelZoomRun();
-	// The gesture terms are the subject here, so busy reads false: any refusal comes from them.
 	o.getNoteViewportState = () => ({ zoom: o.pinchScaleNow, busy: false, fitAvailable: true });
 	o.zoomAroundCenter = vi.fn(() => true);
 	return o as Record<string, any>;

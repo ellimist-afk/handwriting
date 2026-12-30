@@ -1,14 +1,3 @@
-/**
- * Teardown cells for the pen-tools strip, run on the shared fake DOM now that it tracks listeners.
- *
- * Until the fake counted listeners its removeEventListener did nothing, so a strip whose destroy() forgot a
- * document listener (or removed it with the wrong capture flag, which the DOM treats as "not found") left every unit
- * test green. The strip registers seven document listeners (MobileTools.ts, constructor) and removes them in destroy().
- * These cells read the document's live count: a strip that is built has some, a strip that is destroyed has none.
- *
- * Plant (not committed): drop any one of the removeEventListener lines in MobileTools.destroy, or give one the wrong
- * capture flag, and the second cell goes red naming the type left behind.
- */
 import { beforeEach, describe, expect, it } from "vitest";
 import { MobileTools, type MobileToolsHost } from "./MobileTools";
 import { getInlineTool } from "./InkOverlay";

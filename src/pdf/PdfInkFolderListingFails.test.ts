@@ -1,35 +1,5 @@
-/**
- * The ink folder's listing fails. Obsidian's desktop adapter reads the folder, then stats each entry in turn with no
- * catch, so one entry gone between the two (a sync tool's temporary file) rejects the whole listing, with Node's
- * ENOENT for that entry. A folder that is not there rejects too, at the read. Before the fix every PDF reader of the
- * listing took a failed one for an empty folder: an open chose a fresh id that was another copy's live ink file, a
- * changed PDF's carry was cleared as owed for nothing, a deletion ended with its ink still claiming the gone name, and
- * a rename with no pane left its claim on the old name.
- *
- * Wanted: a listing that fails once costs nothing. One that keeps failing never opens a PDF on another file's ink,
- * and is never worse than before for a PDF that has no copy of the same bytes: it opens on its own ink, or blank and
- * able to take a stroke, with no notice. The shipped "could not identify" notice shows only where the open cannot
- * rule out another copy's ink. The deletion waits, the carry stays owed, and the rename's claim moves once the
- * listing works. An absent folder is still an empty one, also when its error carries no code.
- *
- * The look at one ink file fails. Obsidian's `exists` answers false for any failure, and its `stat` rejects for any
- * failure but a file that is not there. Before the fix the read of an ink file's claim took either for "no file": a
- * leave owed at a quit was forgotten at the launch, its found ink left claiming the copy, and a deletion's last look
- * before acting on an ink counted it writable and sent it to the trash. Wanted: a failed look is not "no file". The
- * leave stays owed and runs once the look works; the deletion leaves that ink alone. A file that is gone from every ink
- * folder is still no file, also on a host whose stat rejects for a file that is not there. Left alone, the ink still claims only the deleted PDF, so a deletion that ended there left
- * it for a copy of the same bytes to open on. Wanted: the deletion waits and is tried again, as after a read that
- * failed, and ends once the look works; a copy added meanwhile opens blank, also after a relaunch. A file that is there
- * and cannot be read, or one a newer version wrote, is left alone, and its deletion ends, as before.
- *
- * Harness: the one in PdfCarryRenamedOntoDeleted.test.ts, through the plugin and the real stores on an in-memory vault.
- * The adapter's list() fails as the host's does: a folder with no file in it rejects ENOENT at the read, and a listing
- * of the live ink folder can be made to reject with the ENOENT of an entry that went away. A relaunch is a new plugin
- * session over the same vault.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// What the plugin told the user through Obsidian's Notice. The stub's Notice is an empty class, so it is replaced here.
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -50,19 +20,12 @@ import { PdfInkStore } from "./PdfInkStore";
 import { parsePage, READ_SCHEMA_VERSION, serializePage } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
 
-/** The notice every caller of an identification shows when it fails (PdfClaims, the shipped text). */
 const NOT_IDENTIFIED = "Handwriting: could not identify this PDF - ink is disabled for it. Reopening the file retries.";
 const CARRIED_NOTICE = "Handwriting: this PDF changed on disk. Your ink was carried over to its new version.";
 const INK = ".handwriting";
-/** Where the owed leaves are saved across a quit (PdfClaims, the device-local key). */
 const OWED_KEY = "handwriting-pdf-owed-leaves";
-/**
- * The designed refusal of an open that cannot rule out another copy's ink because the ink folder would not list: the
- * error the listing raised, carried out of the open. Any other throw (a TypeError from a broken step) is not it.
- */
 const LISTING_FAILED = /^could not list the ink folder /;
 
-/** An open refused as designed: that error, no id for the pane. */
 function refusedAsDesigned(there: { id: string | undefined; failed: boolean; error: unknown }) {
 	expect(there.failed, "precondition: the open was refused").toBe(true);
 	expect(there.error, "the open was refused by something other than an error").toBeInstanceOf(Error);
@@ -70,7 +33,6 @@ function refusedAsDesigned(there: { id: string | undefined; failed: boolean; err
 	expect(there.id, "a refused open gave the pane an ink id").toBeUndefined();
 }
 
-// Execute the production host registration, including its load options, rather than reconstructing that adapter here.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -95,7 +57,6 @@ function stroke(x: number, id: string): InkStroke {
 	};
 }
 
-/** The bytes of one document. Another `tag` is another document (another content family). */
 function doc(tag: string): Uint8Array {
 	return new TextEncoder().encode(`%PDF-1.4\n% ${tag}\n1 0 obj << /Type /Catalog >> endobj\n` + "x".repeat(5000) + "\n%%EOF\n");
 }
@@ -112,25 +73,18 @@ afterEach(() => {
 
 type Vault = ReturnType<typeof vault>;
 
-/**
- * How the host rejects a listing. Desktop: Node's error, with its code. Mobile: the code only when the message says
- * "does not exist", so another message carries none.
- */
 type Host = "desktop" | "mobile";
 
-/** One vault: the ink folders, the PDF list with each file's bytes, local storage, and how many live listings fail. */
 function vault(host: Host = "desktop") {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
 	};
 	const failing = { left: 0, calls: 0 };
-	/** Every listing of a folder that is not there, in order: each one rejected. */
 	const absent: string[] = [];
 	const inFolder = (folder: string) =>
 		[...adapter.files.keys()].filter((p) => p.startsWith(folder + "/") && !p.slice(folder.length + 1).includes("/"));
 	adapter.list = async (folder: string) => {
 		const files = inFolder(folder);
-		// The host reads the folder first: one that is not there rejects at the read.
 		if (files.length === 0 && !adapter.dirs.has(folder)) {
 			absent.push(folder);
 			if (host === "mobile") throw new Error(`could not open folder ${folder}`);
@@ -140,14 +94,12 @@ function vault(host: Host = "desktop") {
 			failing.calls++;
 			if (failing.left > 0) {
 				failing.left--;
-				// Then it stats each entry; one gone since the read rejects the whole listing, with that entry's ENOENT.
 				if (host === "mobile") throw new Error(`could not stat ${folder}/pdf-sync.json.tmp`);
 				throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${folder}/pdf-sync.json.tmp'`), { code: "ENOENT" });
 			}
 		}
 		return { files, folders: [] };
 	};
-	// A folder is there while it holds a file, as on disk.
 	const exists = adapter.exists.bind(adapter);
 	adapter.exists = async (p: string) => (await exists(p)) || inFolder(p).length > 0;
 	const files = new Map<string, Uint8Array>();
@@ -156,21 +108,18 @@ function vault(host: Host = "desktop") {
 		const bytes = adapter.files.get(`${INK}/${id}.json`);
 		return bytes === undefined ? undefined : parsePage(bytes, id).data;
 	}
-	/** The strokes of every ink file in the trash, one list per file, sorted. */
 	function trashInk(): string[][] {
 		return [...adapter.files.entries()]
 			.filter(([p]) => p.includes("/trash/"))
 			.map(([p, bytes]) => parsePage(bytes, p).data.strokes.map((s) => s.id))
 			.sort();
 	}
-	/** The next `n` listings of the live ink folder fail (Infinity: until `listingWorks`). */
 	function listingFails(n: number) {
 		failing.left = n;
 	}
 	function listingWorks() {
 		failing.left = 0;
 	}
-	/** Every live ink file's claims, by id, as saved: what an open must leave as it found it when it fails. */
 	function claims(): Record<string, string[]> {
 		const out: Record<string, string[]> = {};
 		for (const [p, bytes] of adapter.files) {
@@ -180,7 +129,6 @@ function vault(host: Host = "desktop") {
 		}
 		return out;
 	}
-	/** A PDF deleted while closed, its ink moved to the trash as a retirement moves it. */
 	function trashed(path: string, id: string) {
 		files.delete(path);
 		adapter.files.set(`${INK}/trash/${id}-5000000.json`, adapter.files.get(`${INK}/${id}.json`)!);
@@ -198,7 +146,6 @@ function pdfFile(path: string) {
 	});
 }
 
-/** A plugin session (fresh memory) over the vault, with the plugin's own vault events, the layout ready. */
 function session(v: Vault) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const pdfStore = new PdfInkStore();
@@ -206,7 +153,6 @@ function session(v: Vault) {
 	const app = {
 		vault: {
 			adapter: v.adapter,
-			// Each with its size, as the vault keeps it for every file.
 			getFiles: () => [...v.files.entries()].map(([path, bytes]) => ({ path, extension: "pdf", stat: { size: bytes.length } })),
 			readBinary: async (file: { path: string }) => {
 				const bytes = v.files.get(file.path);
@@ -237,7 +183,6 @@ function session(v: Vault) {
 		registerEvent: () => {},
 		register: () => {},
 	});
-	// The rename handler starts the no-pane claim move in the background; kept here so a rename can be waited for.
 	const moves: Promise<void>[] = [];
 	const moveClaim = HandwritingPlugin.prototype.movePdfClaimOnRename;
 	plugin.movePdfClaimOnRename = (file: TFile, oldPath: string) => {
@@ -245,15 +190,9 @@ function session(v: Vault) {
 		moves.push(move);
 		return move;
 	};
-	// The host's notice for an ink file that cannot be read yet goes through blockNotice; a plain Notice stands in.
 	installPdfHost.call(plugin, Notice, (m: string) => new Notice(m));
 	plugin.onloadVaultEvents();
-	// The deletions still in their grace are saved where the next launch finds them, as at onload.
 	plugin.attachPdfPendingDeletes();
-	/**
-	 * Open `path` in a new pane. An identification that fails is caught as each of its callers in the plugin catches
-	 * it, with the shipped notice (PdfClaims: the pane switch, the leaf change, a change on disk).
-	 */
 	async function open(path: string) {
 		expect(v.files.has(path), `precondition: ${path} exists in the vault`).toBe(true);
 		const root = { isConnected: true } as unknown as HTMLElement;
@@ -279,17 +218,14 @@ function session(v: Vault) {
 	function draw(id: string, s: InkStroke) {
 		pdfStore.replaceAll(id, [...pdfStore.strokes(id), s]);
 	}
-	/** The PDF list loses the file, then the plugin's real delete handler runs. */
 	async function deleteFile(path: string) {
 		v.files.delete(path);
 		await plugin.onFileDeleted(pdfFile(path));
 	}
-	/** The PDF list gains the file with these bytes, then every create handler the plugin registered runs. */
 	async function createFile(path: string, bytes: Uint8Array) {
 		v.files.set(path, bytes);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(path));
 	}
-	/** The vault moves the file and its bytes, then every rename handler the plugin registered runs, and any claim move it started. */
 	async function renameFile(from: string, to: string) {
 		const bytes = v.files.get(from);
 		expect(bytes, `precondition: ${from} exists before the rename`).toBeDefined();
@@ -299,7 +235,6 @@ function session(v: Vault) {
 		await Promise.all(moves.splice(0));
 		await store.flush();
 	}
-	/** Open `path`, read the ink it shows, close it. */
 	async function inkAt(path: string): Promise<{ id: string | undefined; strokes: string[]; failed: boolean; error: unknown }> {
 		const o = await open(path);
 		const strokes = o.id === undefined ? [] : pdfStore.strokes(o.id).map((x) => x.id);
@@ -311,7 +246,6 @@ function session(v: Vault) {
 
 type Session = ReturnType<typeof session>;
 
-/** Open `path` in `s`, draw one stroke, save, close. Returns the ink id. */
 async function inkOn(s: Session, path: string, strokeId: string, x = 10): Promise<string> {
 	const o = await s.open(path);
 	expect(o.id, `precondition: ${path} opened on an ink id`).toBeDefined();
@@ -321,7 +255,6 @@ async function inkOn(s: Session, path: string, strokeId: string, x = 10): Promis
 	return o.id!;
 }
 
-/** A.pdf and B.pdf, the same bytes (two copies of one template), each inked in one session: B's ink is the second instance. */
 async function twoInkedCopies(v: Vault) {
 	v.files.set("A.pdf", doc("template"));
 	v.files.set("B.pdf", doc("template"));
@@ -332,7 +265,6 @@ async function twoInkedCopies(v: Vault) {
 	return { a, b };
 }
 
-/** Run every grace out and let each retirement finish. */
 async function settleGrace(s: Session) {
 	await vi.advanceTimersByTimeAsync(10_001);
 	await s.store.flush();
@@ -355,7 +287,6 @@ describe("the ink folder's listing fails at an open", () => {
 		expect((await session(v).inkAt("A.pdf")).strokes, "the other copy lost its ink").toEqual(["on-a"]);
 	});
 
-	// The copy's ink is the family's second and claims it: looked up by name, it rules the other copy's ink out.
 	it("again and again: the copy whose ink is the family's second opens on it, found by name, with no notice, never on the other copy's ink, and keeps it once the listing works", async () => {
 		const v = vault();
 		const { a, b } = await twoInkedCopies(v);
@@ -378,8 +309,6 @@ describe("the ink folder's listing fails at an open", () => {
 		expect(v.sidecar(a)?.pdfPaths ?? [], "the other copy's ink file took the copy's name").not.toContain("B.pdf");
 	});
 
-	// The copy's ink past a gap in the family is found by the listing alone: a lookup by name stops at the gap. Listed
-	// once more, it is found, as when the listing works.
 	it("once, the copy's ink past a gap in the family (its second gone to the trash): it opens on its own ink, with no notice", async () => {
 		const v = vault();
 		v.files.set("A.pdf", doc("template"));
@@ -432,7 +361,6 @@ describe.each(["desktop", "mobile"] as const)("the ink folder's listing keeps fa
 		const x = await inkOn(first, "X.pdf", "on-x", 25);
 		const b = await inkOn(first, "B.pdf", "on-b", 40);
 		expect([x, b], "precondition: the copies took the second and third ids").toEqual([`${a}-2`, `${a}-3`]);
-		// X.pdf was deleted and its ink went to the trash: the second id is free, the third still claims B.
 		v.trashed("X.pdf", x);
 		v.listingFails(Infinity);
 		shown.length = 0;
@@ -474,9 +402,6 @@ describe.each(["desktop", "mobile"] as const)("the ink folder's listing keeps fa
 		expect(again.strokes, "after the next launch, the PDF opened without its own stroke").toEqual(["on-lone"]);
 	});
 
-	// The limit, as in 1.5.1: opened blank on the family's name while the listing fails, a stroke drawn then makes a
-	// second ink file claiming X, and once the listing works whichever of the two is listed first is shown
-	// (PdfIdentity.chooseInstance). Not pinned here; the open itself is.
 	it("a lone PDF whose ink is the family's second, the family's own file in the trash: it opens on that ink or blank, never on the trashed ink, with no notice, and keeps its ink once the listing works", async () => {
 		const v = vault(host);
 		v.files.set("A.pdf", doc("template"));
@@ -485,7 +410,6 @@ describe.each(["desktop", "mobile"] as const)("the ink folder's listing keeps fa
 		const a = await inkOn(first, "A.pdf", "on-a");
 		const x = await inkOn(first, "X.pdf", "on-x", 25);
 		expect(x, "precondition: X took the family's second id").toBe(`${a}-2`);
-		// A.pdf was deleted and its ink went to the trash: X is the family's only PDF, its ink past a gap at the family name.
 		v.trashed("A.pdf", a);
 		v.listingFails(Infinity);
 		shown.length = 0;
@@ -528,9 +452,6 @@ describe.each(["desktop", "mobile"] as const)("the ink folder's listing keeps fa
 		expect((await later.inkAt("Other.pdf")).strokes, "the other document lost its ink").toEqual(["on-other"]);
 	});
 
-	// Ink found by name that no file in the vault claims, or that claims no path, is the ink of a file renamed or moved
-	// while Obsidian was closed, or written before claims were kept. With no other PDF of the same bytes in the vault, no
-	// other file could be its. Another document of the same size sits beside it: only its bytes tell it from a copy.
 	it.each([
 		["renamed while Obsidian was closed, its ink still claiming the old name", "renamed"],
 		["whose ink file claims no path, as one written before claims were kept", "claimless"],
@@ -567,8 +488,6 @@ describe.each(["desktop", "mobile"] as const)("the ink folder's listing keeps fa
 		expect(again.strokes, "once the listing works, the PDF opened without its own stroke").toEqual(["ink-0"]);
 	});
 
-	// The guard on that: a copy of the same bytes in the vault, the family's ink claiming only a name no file has. By name
-	// alone that is what a renamed file's ink looks like to every copy, so another copy never takes it.
 	it("two copies of the same bytes, one renamed while Obsidian was closed, its ink still claiming the old name: the other copy, opened in the next session, opens blank or says it could not identify the PDF, never on the renamed copy's ink, and no ink file takes its name", async () => {
 		const v = vault(host);
 		v.files.set("X.pdf", doc("template"));
@@ -596,8 +515,6 @@ describe.each(["desktop", "mobile"] as const)("the ink folder's listing keeps fa
 		expect(renamed.strokes, "once the listing works, the renamed copy lost its ink").toEqual(["on-x"]);
 	});
 
-	// The same, the renamed copy unreadable at its new name: a PDF of the same size that cannot be read is not ruled out
-	// as a copy, so the other copy never adopts the ink found by name.
 	it("two copies of the same bytes, one renamed while Obsidian was closed and unreadable at its new name: the other copy opens blank or says it could not identify the PDF, never on the renamed copy's ink, and no claim changes", async () => {
 		const v = vault(host);
 		v.files.set("X.pdf", doc("template"));
@@ -636,7 +553,6 @@ describe("the ink folder's listing fails behind an open, a deletion or a rename"
 		const v = vault();
 		v.files.set("Notes.pdf", doc("notes"));
 		const inked = await inkOn(session(v), "Notes.pdf", "ink-0");
-		// The next launch: the PDF is deleted while no pane shows it, and the listing fails when its grace ends.
 		const s = session(v);
 		vi.useFakeTimers();
 		await s.deleteFile("Notes.pdf");
@@ -655,7 +571,6 @@ describe("the ink folder's listing fails behind an open, a deletion or a rename"
 		vi.useRealTimers();
 		await s.createFile("Notes again.pdf", doc("notes"));
 		const later = await session(v).inkAt("Notes again.pdf");
-		// The ink id is the bytes' own: with the deleted PDF's ink in the trash, the copy takes the family's name again, blank.
 		expect(later.strokes, "a copy of the same bytes opened wearing the deleted PDF's ink").toEqual([]);
 		expect(v.sidecar(inked)?.strokes ?? [], "the copy's open brought the deleted PDF's ink back out of the trash").toEqual([]);
 		expect(v.trashInk(), "the copy's open changed the trashed ink").toEqual([["ink-0"]]);
@@ -665,10 +580,8 @@ describe("the ink folder's listing fails behind an open, a deletion or a rename"
 		const v = vault();
 		v.files.set("Report.pdf", doc("version 1"));
 		await inkOn(session(v), "Report.pdf", "ink-0");
-		// While closed, another program saves a new version over it.
 		v.files.set("Report.pdf", doc("version 2"));
 		const s = session(v);
-		// The open's own listing works; every later one fails (the carry's).
 		const before = v.failing.calls;
 		const realList = v.adapter.list.bind(v.adapter);
 		v.adapter.list = async (folder: string) => {
@@ -678,7 +591,6 @@ describe("the ink folder's listing fails behind an open, a deletion or a rename"
 		shown.length = 0;
 		const first = await s.inkAt("Report.pdf");
 		expect(v.failing.calls, "precondition: the carry listed the ink folder after the open did").toBeGreaterThan(before + 1);
-		// The open's own listing worked, so the open stands; only the carry waits.
 		expect(first.failed, "the carry's failed listing made the open fail").toBe(false);
 		expect(first.strokes, "with the carry's listing failing, the new version opened wearing ink").toEqual([]);
 		expect(shown, "with the carry's listing failing, it said the ink was carried over").not.toContain(CARRIED_NOTICE);
@@ -704,7 +616,6 @@ describe("the ink folder's listing fails behind an open, a deletion or a rename"
 		expect(v.failing.calls, "precondition: the rename's claim move listed the ink folder").toBeGreaterThan(calls);
 		v.listingWorks();
 		await vi.advanceTimersByTimeAsync(60_000);
-		// The retried move reads the PDF's bytes and hashes them off the timer queue: waited for, not taken as done.
 		await vi.waitFor(async () => {
 			await s.store.flush();
 			expect(v.sidecar(inked)?.pdfPaths ?? [], "once the listing worked, the ink file does not claim the new name").toContain("Paper final.pdf");
@@ -718,8 +629,6 @@ describe("the ink folder's listing fails behind an open, a deletion or a rename"
 		expect((await s.inkAt("Paper final.pdf")).strokes, "the renamed PDF lost its ink").toEqual(["ink-0"]);
 	});
 
-	// The two copies' twin: the renamed copy's ink is the family's second, so a claim move that took ink found by name
-	// for the whole family would find only the first, which claims the other copy, and move nothing.
 	it.each([
 		["the family's first beside it", false],
 		["the family's own file in the trash", true],
@@ -735,7 +644,6 @@ describe("the ink folder's listing fails behind an open, a deletion or a rename"
 		expect(v.failing.calls, "precondition: the rename's claim move listed the ink folder").toBeGreaterThan(calls);
 		v.listingWorks();
 		await vi.advanceTimersByTimeAsync(60_000);
-		// The retried move reads the PDF's bytes and hashes them off the timer queue: waited for, not taken as done.
 		await vi.waitFor(async () => {
 			await s.store.flush();
 			expect(v.sidecar(b)?.pdfPaths ?? [], "once the listing worked, the copy's ink file does not claim the new name").toContain("B final.pdf");
@@ -751,8 +659,6 @@ describe("the ink folder's listing fails behind an open, a deletion or a rename"
 });
 
 describe("the ink folder's listing still fails while a rename waits, a leave is owed, or a deletion waits", () => {
-	// A rename with no pane waits for the listing to move its claim, so the ink still claims the old name. The file the
-	// rename moved is the one that name was: the ink found by name that claims it is that file's own, and no other's.
 	it.each([
 		["with no copy of the same bytes", false],
 		["beside a copy of the same bytes", true],
@@ -788,7 +694,6 @@ describe("the ink folder's listing still fails while a rename waits, a leave is 
 		if (copy) expect(v.sidecar(copy.id)?.pdfPaths ?? [], "the copy's ink file took the renamed PDF's name").toEqual([copy.path]);
 		v.listingWorks();
 		await vi.advanceTimersByTimeAsync(60_000);
-		// The retried move reads the PDF's bytes and hashes them off the timer queue: waited for, not taken as done.
 		await vi.waitFor(async () => {
 			await s.store.flush();
 			expect(v.sidecar(own)?.pdfPaths ?? [], "once the listing worked, the ink file still claims the old name").not.toContain(from);
@@ -804,9 +709,6 @@ describe("the ink folder's listing still fails while a rename waits, a leave is 
 		}
 	});
 
-	// The family's first is stale ink of the same bytes: a copy's deleted while Obsidian was closed, claiming a name no
-	// file has, or ink claiming no path. Found by name, it would be adopted before the renamed PDF's own ink, the second.
-	// No other PDF of those bytes is in the vault, so the open never says it could not identify the PDF.
 	it.each([
 		["the family's first the ink of a copy deleted while Obsidian was closed", "deleted"],
 		["the family's first ink claiming no path", "claimless"],
@@ -843,9 +745,6 @@ describe("the ink folder's listing still fails while a rename waits, a leave is 
 		expect(there.strokes, "the renamed PDF opened without its own stroke").toEqual(["on-p"]);
 	});
 
-	// Renamed onto the very name of a copy of the same bytes deleted while Obsidian was closed, whose ink still claims that
-	// name: by its claims alone, that ink is the one for the new name. Opened while the listing still fails, the PDF opens on
-	// its own ink or blank, with no notice, never on the deleted copy's ink. Both orders of the two inks in the family.
 	it.each([
 		["its own ink the family's first, the deleted copy's the second", "own-first"],
 		["the deleted copy's ink the family's first, its own the second", "stale-first"],
@@ -880,8 +779,6 @@ describe("the ink folder's listing still fails while a rename waits, a leave is 
 		if (there.strokes.length > 0) expect(there.id, "the renamed PDF opened on another ink than its own").toBe(own);
 	});
 
-	// The guard on that: the renamed copy's ink claims a name no file has, which by name alone is what an ink whose file
-	// was renamed looks like to every other copy too.
 	it("two copies of the same bytes, one renamed while no pane shows it, the listing failing: the other copy, opened while it still fails, opens on its own ink or says it could not identify the PDF, never on the renamed copy's ink", async () => {
 		const v = vault();
 		const { a, b } = await twoInkedCopies(v);
@@ -918,8 +815,6 @@ describe("the ink folder's listing still fails while a rename waits, a leave is 
 		expect((await later.inkAt("A2.pdf")).strokes, "after the next launch the renamed copy lost its ink").toEqual(["on-a"]);
 	});
 
-	// The same with no ink of the other copy's own: found by name, the renamed copy's ink is all the family has, and it
-	// claims a name no file has. The name it claims was the renamed file, not this one: this copy never takes it.
 	it("two copies of the same bytes, only one inked, that one renamed while no pane shows it, the listing failing: the other copy, opened while it still fails, opens blank or says it could not identify the PDF, never on the renamed copy's ink", async () => {
 		const v = vault();
 		v.files.set("A.pdf", doc("template"));
@@ -955,8 +850,6 @@ describe("the ink folder's listing still fails while a rename waits, a leave is 
 		expect((await later.inkAt("B.pdf")).strokes, "after the next launch the other copy opened wearing the renamed copy's ink").toEqual([]);
 	});
 
-	// Past a gap in the family (its second gone to the trash), the kept ink is found by the leave alone: a lookup by name
-	// stops at the gap.
 	it.each([
 		["the kept ink the family's second", false],
 		["the kept ink past a gap in the family", true],
@@ -972,18 +865,14 @@ describe("the ink folder's listing still fails while a rename waits, a leave is 
 		expect(kept, "precondition: the kept ink is the family's second, or its third past a gap").toBe(gap ? `${found}-3` : `${found}-2`);
 		if (x !== undefined) {
 			expect(x, "precondition: the deleted copy's ink is the family's second").toBe(`${found}-2`);
-			// X.pdf deleted while closed, its ink moved to the trash: the family's second is free, a gap before the kept ink.
 			v.trashed("X.pdf", x);
 		}
-		// What a quit leaves with the leave owed: both ink files claim the copy, the leave saved under its key as
-		// saveOwedLeaves writes it, the found ink's strokes at the owe as `had`.
 		v.files.delete("Q.pdf");
 		const keptFile = `${INK}/${kept}.json`;
 		const keptPage = parsePage(v.adapter.files.get(keptFile)!, kept).data;
 		v.adapter.files.set(keptFile, serializePage({ ...keptPage, pdfPaths: ["P.pdf"] }));
 		v.local.set(OWED_KEY, JSON.stringify([{ id: found, path: "P.pdf", from: kept, had: ["old"], keptPaths: ["P.pdf"], foundPaths: ["P.pdf"] }]));
 		expect(v.claims(), "precondition: both ink files claim the copy").toEqual({ [`${found}.json`]: ["P.pdf"], [`${kept}.json`]: ["P.pdf"] });
-		// The found ink's file cannot be moved (locked by another program): the launch's run leaves the leave owed.
 		const rename = v.adapter.rename.bind(v.adapter);
 		let tries = 0;
 		v.adapter.rename = async (src: string, dest: string) => {
@@ -1015,9 +904,6 @@ describe("the ink folder's listing still fails while a rename waits, a leave is 
 		}
 	});
 
-	// The same leave, the copy then renamed with no pane while the listing fails: the leave follows the name, and both inks
-	// still claim the old one, as the claim move waits. Each is the ink of the rename's old name; the kept one is still
-	// taken ahead of the found one.
 	it.each([
 		["the kept ink the family's second", false],
 		["the kept ink past a gap in the family", true],
@@ -1076,8 +962,6 @@ describe("the ink folder's listing still fails while a rename waits, a leave is 
 		}
 	});
 
-	// The leave run at the launch: the found ink in the trash, the leave owed no more in this session. The kept ink, past
-	// a gap in the family, is found by that leave alone.
 	it("a leave owed at a quit and run at the launch, the found ink gone to the trash, the kept ink past a gap in the family: the copy opened while the listing fails opens on the kept ink with its stroke, with no notice", async () => {
 		const v = vault();
 		v.files.set("P.pdf", doc("owed"));
@@ -1112,8 +996,6 @@ describe("the ink folder's listing still fails while a rename waits, a leave is 
 		expect(there.strokes, "the copy opened without the kept ink's stroke").toEqual(["new"]);
 	});
 
-	// What is new for a waiting deletion is fixed at the grace's end, as for one deferred: a PDF made after that is
-	// another file, as it is when the listing works and the deletion ends at its grace.
 	it("a deletion whose grace ends while the listing fails, a copy of the same bytes made long after: once the listing works the deleted ink goes to the trash whole, and the copy opens blank", async () => {
 		const v = vault();
 		v.files.set("Doc.pdf", doc("doc"));
@@ -1125,7 +1007,6 @@ describe("the ink folder's listing still fails while a rename waits, a leave is 
 		await settleGrace(s);
 		expect(v.failing.calls, "precondition: the grace's end listed the ink folder").toBeGreaterThan(0);
 		expect(s.pdfStore.pendingClaims().size, "precondition: the deletion waits for the listing").toBe(1);
-		// Long after the grace: past three of the wait's tries (10 s, 20 s, 40 s).
 		await vi.advanceTimersByTimeAsync(80_000);
 		expect(s.pdfStore.pendingClaims().size, "precondition: the deletion still waits").toBe(1);
 		await s.createFile("Doc copy.pdf", doc("doc"));
@@ -1170,8 +1051,6 @@ describe.each(["desktop", "mobile"] as const)("the ink folder that is not there,
 		expect((await session(v).inkAt("New.pdf")).strokes, "the first stroke was not kept").toEqual(["first"]);
 	});
 
-	// A PDF whose ink is not the family's first is where an absent folder read as a failed listing shows: the open then
-	// cannot rule out another copy's ink and refuses, as in the cell where the listing keeps failing.
 	it("an absent other folder beside two copies of the same bytes: the copy whose ink is the family's second opens on it, with no notice", async () => {
 		const v = vault(host);
 		const { a, b } = await twoInkedCopies(v);
@@ -1188,13 +1067,6 @@ describe.each(["desktop", "mobile"] as const)("the ink folder that is not there,
 	});
 });
 
-/**
- * The host's look at one file fails as Obsidian's adapter fails it: `exists` answers false, as it does for any failure,
- * and `stat` rejects, as it does for any failure but a file not there. "stat": `exists` fails until the first `stat`,
- * which throws, ends the bout (the stat throws once). "exists": only `exists` fails, until `works()`; `stat` answers as
- * the file is. With `keep`, the stat road's throw does not end the bout: every look fails until `works()`. Counts what
- * the bout did.
- */
 function lookFails(v: Vault, file: string, road: "stat" | "exists", keep = false) {
 	const a = v.adapter;
 	const exists = a.exists.bind(a);
@@ -1223,11 +1095,6 @@ function lookFails(v: Vault, file: string, road: "stat" | "exists", keep = false
 	};
 }
 
-/**
- * The host's `stat` rejects for a file that is not there, instead of answering null: desktop with Node's ENOENT, mobile
- * with no code, its message saying the file does not exist. Every other look answers as before. Lists each path it
- * rejected for.
- */
 function statRejectsMissing(v: Vault, host: Host): string[] {
 	const a = v.adapter;
 	const stat = a.stat.bind(a);
@@ -1242,16 +1109,11 @@ function statRejectsMissing(v: Vault, host: Host): string[] {
 	return rejected;
 }
 
-/** The owed leaves saved for the next launch, each as [found ink, path, kept ink]. */
 function owedAt(v: Vault): string[][] {
 	const saved = JSON.parse((v.local.get(OWED_KEY) as string | undefined) ?? "[]") as { id: string; path: string; from: string }[];
 	return saved.map((o) => [o.id, o.path, o.from]);
 }
 
-/**
- * P.pdf and Q.pdf, the same bytes, each inked; Q.pdf then deleted and its ink, the kept ink, claiming P.pdf, with the
- * leave of P.pdf's own ink, the found ink, owed off P.pdf at the quit: the next launch runs it.
- */
 async function leaveOwedAtQuit(v: Vault) {
 	v.files.set("P.pdf", doc("owed"));
 	v.files.set("Q.pdf", doc("owed"));
@@ -1267,7 +1129,6 @@ async function leaveOwedAtQuit(v: Vault) {
 	return { found, kept };
 }
 
-/** A new launch over the vault, waited for until every owed leave it ran at the launch has ended. */
 async function launchRunningLeaves(v: Vault) {
 	const leaves = vi.spyOn(HandwritingPlugin.prototype, "pairedInkLeaves");
 	leaves.mockClear();
@@ -1279,10 +1140,6 @@ async function launchRunningLeaves(v: Vault) {
 	return s;
 }
 
-/**
- * Run the clock on by `ms` (a grace, or a wait before a retry) and wait for each retirement it started to end, whatever
- * it decided: the deletion ended, or it waits to be tried again.
- */
 async function retirementRuns(s: Session, ms = 10_001) {
 	const runs = vi.spyOn(PdfInkStore.prototype as never as { retireDeletedPath(...a: unknown[]): Promise<void> }, "retireDeletedPath");
 	runs.mockClear();
@@ -1292,22 +1149,18 @@ async function retirementRuns(s: Session, ms = 10_001) {
 	await s.store.flush();
 }
 
-/** A fault on the looks at one file: how many looks it failed so far, and its end. */
 type Fault = { count(): number; works(): void };
 
-/** The stat of `file` throws (lookFails, "stat"): once, or with `keep` at every look until `works()`. */
 function statThrows(v: Vault, file: string, keep = false): Fault {
 	const look = lookFails(v, file, "stat", keep);
 	return { count: () => look.seen.statThrows + look.seen.existsFalse, works: () => look.works() };
 }
 
-/** Only `exists` fails for `file` (lookFails, "exists"), until `works()`; `stat` answers as the file is. */
 function unseen(v: Vault, file: string): Fault {
 	const look = lookFails(v, file, "exists");
 	return { count: () => look.seen.existsFalse, works: () => look.works() };
 }
 
-/** The reads of `file` reject, as the host's read of a busy file does: the next `times` of them, or each until `works()`. */
 function readFails(v: Vault, file: string, times = Infinity): Fault {
 	const a = v.adapter;
 	const read = a.read.bind(a);
@@ -1329,15 +1182,10 @@ function readFails(v: Vault, file: string, times = Infinity): Fault {
 	};
 }
 
-/** Every fault at once. */
 function anyOf(...faults: Fault[]): Fault {
 	return { count: () => faults.reduce((n, f) => n + f.count(), 0), works: () => faults.forEach((f) => f.works()) };
 }
 
-/**
- * `arm` put on ink `id`'s `file` for the deletion in `s`, once: "scan" now, so the retirement's scan of the ink folder
- * meets it; "read" as the retirement reads the ink in; "look" once it has, so its last look meets it.
- */
 function faultAt(s: Session, v: Vault, id: string, file: string, when: "scan" | "read" | "look", arm: (v: Vault, file: string) => Fault): Fault {
 	let fault = when === "scan" ? arm(v, file) : undefined;
 	if (when !== "scan") {
@@ -1352,24 +1200,20 @@ function faultAt(s: Session, v: Vault, id: string, file: string, when: "scan" | 
 	return { count: () => fault?.count() ?? 0, works: () => fault?.works() };
 }
 
-/** Bytes cut short, as a sync client caught writing the file in place leaves them. */
 function unparseable(raw: string): string {
 	return raw.slice(0, 40);
 }
 
-/** A stroke this build cannot decode, as a newer build on another device writes one; the claim itself is readable. */
 function lossy(raw: string): string {
 	const page = JSON.parse(raw) as { strokes: Record<string, unknown>[] };
 	page.strokes.push({ ...page.strokes[0], id: null });
 	return JSON.stringify(page);
 }
 
-/** The same ink as a newer Handwriting on another device writes it: a schema this build reads only to show. */
 function newer(raw: string): string {
 	return JSON.stringify({ ...(JSON.parse(raw) as Record<string, unknown>), schemaVersion: READ_SCHEMA_VERSION + 1 });
 }
 
-/** Notes.pdf inked in one session, then a new session: the ink's id, its file, and the file's bytes. */
 async function inkedNotes(v: Vault) {
 	v.files.set("Notes.pdf", doc("notes"));
 	const inked = await inkOn(session(v), "Notes.pdf", "ink-0");
@@ -1377,11 +1221,6 @@ async function inkedNotes(v: Vault) {
 	return { inked, file, bytes: v.adapter.files.get(file), s: session(v) };
 }
 
-/**
- * `path` opens blank in `s`: no stroke, no failure, and, while the deleted PDF's ink file `file` is live, not on its ink
- * id. Once that file is in the trash the id is free: a blank of the same bytes takes it, as a first open does. With
- * `orRefused`, an open that says it could not identify the PDF also passes; it still gives the pane no id.
- */
 async function opensBlank(s: Session, v: Vault, file: string, path: string, inked: string, when: string, opts: { orRefused?: boolean } = {}) {
 	const live = v.adapter.files.has(file);
 	const there = await s.inkAt(path);
@@ -1391,14 +1230,12 @@ async function opensBlank(s: Session, v: Vault, file: string, path: string, inke
 	else expect(there.failed, `${when} the copy's open failed`).toBe(false);
 }
 
-/** Notes.pdf's deletion in `s` still waits, and its ink's file is as it was, outside the trash. */
 function deletionWaits(s: Session, v: Vault, file: string, bytes: string | undefined, when: string) {
 	expect(s.pdfStore.pendingClaims().has("Notes.pdf"), `${when}, the deletion ended with its ink left live`).toBe(true);
 	expect(v.adapter.files.get(file), `${when}, the ink's file changed or went`).toBe(bytes);
 	expect(v.trashInk(), `${when}, the ink went to the trash`).toEqual([]);
 }
 
-/** Notes.pdf's deletion in `s` ended: its ink in the trash, strokes whole, and nothing else; no live file left. */
 function deletionEnded(s: Session, v: Vault, file: string, when: string) {
 	expect(s.pdfStore.pendingClaims().has("Notes.pdf"), `${when}, the deletion still waits`).toBe(false);
 	expect(v.trashInk(), `${when}, the trash does not hold the deleted PDF's ink, strokes whole, and nothing else`).toEqual([["ink-0"]]);
@@ -1414,7 +1251,6 @@ describe("the look at an ink file fails while its claim is read", () => {
 		const { found, kept } = await leaveOwedAtQuit(v);
 		let keptFile = `${INK}/${kept}.json`;
 		if (road === "exists") {
-			// The configured folder is .handwriting; the kept ink lives in the other one, found there by name.
 			const other = `handwriting/${kept}.json`;
 			await v.adapter.rename(keptFile, other);
 			keptFile = other;
@@ -1439,8 +1275,6 @@ describe("the look at an ink file fails while its claim is read", () => {
 		expect(there.strokes, "once the leave ran, the copy opened without the kept ink's stroke").toEqual(["new"]);
 	});
 
-	// The twin: a kept ink whose file is gone from every ink folder, every look working, is no file. Nothing keeps the
-	// path, so the leave is forgotten, as before, and the found ink stays the copy's.
 	it("a leave owed at a quit and run at the launch, the kept ink's file gone from every ink folder: the leave is forgotten, and the copy keeps the found ink", async () => {
 		const v = vault();
 		const { found, kept } = await leaveOwedAtQuit(v);
@@ -1454,8 +1288,6 @@ describe("the look at an ink file fails while its claim is read", () => {
 		expect(there.strokes, "the copy opened without the found ink's stroke").toEqual(["old"]);
 	});
 
-	// The same on a host whose stat rejects for a file that is not there: a not-found rejection is "not there", as the
-	// load's own second look at a file takes it (ENOENT, or no code, the mobile host's shape).
 	it.each(["desktop", "mobile"] as const)("a leave owed at a quit and run at the launch, the kept ink's file gone from every ink folder and the %s host's stat rejecting for a file not there: the leave is forgotten, and the copy keeps the found ink", async (host) => {
 		const v = vault(host);
 		const { found, kept } = await leaveOwedAtQuit(v);
@@ -1471,9 +1303,6 @@ describe("the look at an ink file fails while its claim is read", () => {
 		expect(there.strokes, "the copy opened without the found ink's stroke").toEqual(["old"]);
 	});
 
-	// The deletion reads the ink in, then looks at its file a last time before acting on it. The look fails from the
-	// moment the ink was read in. An ink read in this session keeps the home it was found at, so with only `exists`
-	// failing the last look still reaches its file.
 	it.each([
 		["the stat of the ink's file throws once", "stat"],
 		["the ink's file in the other ink folder and its exists failing", "exists"],
@@ -1498,7 +1327,6 @@ describe("the look at an ink file fails while its claim is read", () => {
 			if (args[0] === inked && look === undefined) look = lookFails(v, file, road);
 			return out;
 		}) as typeof s.store.load;
-		// The retirement the grace's end started, ended or waiting to be tried again.
 		await retirementRuns(s);
 		vi.useRealTimers();
 		expect(look, "precondition: the deletion read the ink in").toBeDefined();
@@ -1508,9 +1336,6 @@ describe("the look at an ink file fails while its claim is read", () => {
 		expect(v.adapter.files.get(file), "the deletion changed or removed the file of the ink whose last look failed").toBe(bytes);
 	});
 
-	// Left as it was, the ink still claims only the deleted PDF. A deletion that ended there left it for a copy of the
-	// same bytes to open on. The deletion waits and is tried again instead, as after a read above it that failed, and an
-	// open does not take a waiting deletion's ink. The control first: every look working.
 	it("a deleted PDF's grace ends, every look working: its ink goes to the trash whole, and a copy of the same bytes added then opens blank, also after a relaunch", async () => {
 		const v = vault();
 		const { inked, file, s } = await inkedNotes(v);
@@ -1525,9 +1350,6 @@ describe("the look at an ink file fails while its claim is read", () => {
 		await opensBlank(session(v), v, file, "Copy.pdf", inked, "after a relaunch,");
 	});
 
-	// Each way a look at the ink's file fails while the deletion counts it. Armed at the delete, a session that never
-	// read the ink in meets it first at the scan of the ink folder; armed at the retirement's own read of the ink, at that
-	// read; armed once it read the ink in, at the last look. Each fault is over before the copy is added.
 	it.each([
 		["the stat of its ink's file throwing once at the last look", "look", (v: Vault, file: string) => statThrows(v, file)],
 		["its ink's file unseen by exists at the last look, the stat working", "look", (v: Vault, file: string) => unseen(v, file)],
@@ -1548,10 +1370,8 @@ describe("the look at an ink file fails while its claim is read", () => {
 		expect(fault.count(), "precondition: the look at the ink's file failed").toBeGreaterThan(0);
 		fault.works();
 		await s.createFile("Copy.pdf", doc("notes"));
-		// The user's harm first: at the base the deletion ended here and the copy opened on the deleted PDF's ink.
 		await opensBlank(s, v, file, "Copy.pdf", inked, "added after the failed look,");
 		deletionWaits(s, v, file, bytes, "after the failed look");
-		// Quit, as at unload: the timers stop, and the waiting deletion stays saved for the next launch.
 		s.pdfStore.cancelPendingDeletes();
 		const r = session(v);
 		expect(r.pdfStore.pendingClaims().has("Notes.pdf"), "the relaunch lost the waiting deletion").toBe(true);
@@ -1562,8 +1382,6 @@ describe("the look at an ink file fails while its claim is read", () => {
 		await opensBlank(r, v, file, "Copy.pdf", inked, "once the deletion ended,");
 	});
 
-	// A look that keeps failing keeps the deletion waiting, each try counted, across a relaunch too: a limit, as for the
-	// leave. While it fails, an open of the copy may also say it could not identify the PDF; never on the deleted ink.
 	it("a deleted PDF's grace ends, every look at its ink's file failing until it works: the deletion waits through each try, saved across a relaunch, the ink as it was; a copy of the same bytes added meanwhile never opens on its ink; once the look works the next try sends the ink to the trash whole", async () => {
 		const v = vault();
 		const { inked, file, bytes, s } = await inkedNotes(v);
@@ -1574,7 +1392,6 @@ describe("the look at an ink file fails while its claim is read", () => {
 		let failed = fault.count();
 		expect(failed, "precondition: the look at the ink's file failed").toBeGreaterThan(0);
 		deletionWaits(s, v, file, bytes, "at the grace's end, the look failing");
-		// The first retry, a wait on.
 		await retirementRuns(s, 10_001);
 		expect(fault.count(), "precondition: the look failed at the retry too").toBeGreaterThan(failed);
 		deletionWaits(s, v, file, bytes, "at the retry, the look failing");
@@ -1589,16 +1406,12 @@ describe("the look at an ink file fails while its claim is read", () => {
 		expect(fault.count(), "precondition: the look failed at the relaunch's try too").toBeGreaterThan(failed);
 		deletionWaits(r, v, file, bytes, "after a relaunch, the look failing");
 		fault.works();
-		// The relaunch's first retry, a wait on.
 		await retirementRuns(r, 10_001);
 		deletionEnded(r, v, file, "once the look worked");
 		vi.useRealTimers();
 		await opensBlank(r, v, file, "Copy.pdf", inked, "once the deletion ended,");
 	});
 
-	// A file that is there and cannot be read is not a failed look: it is left alone and the deletion ends, as before.
-	// Met at each step: the scan of the ink folder (a session holding no record of it), the retirement's read of the
-	// ink, and the last look, once it was read in whole. Its mtime read as 0 does not make it a failed look.
 	it.each([
 		["does not parse, met at the scan", "scan", unparseable, false],
 		["decodes with loss, met at the scan", "scan", lossy, false],
@@ -1614,7 +1427,6 @@ describe("the look at an ink file fails while its claim is read", () => {
 		await s.deleteFile("Notes.pdf");
 		let spoilt: string | undefined;
 		const fault = faultAt(s, v, inked, file, when, (w, f) => {
-			// Another device's write, synced in.
 			spoilt = spoil(w.adapter.files.get(f)!);
 			w.adapter.externalWrite(f, spoilt);
 			if (mtime0) w.adapter.setMtime(f, 0);
@@ -1629,8 +1441,6 @@ describe("the look at an ink file fails while its claim is read", () => {
 		expect(s.pdfStore.pendingClaims().has("Notes.pdf"), "the deletion of a PDF whose ink file is there and cannot be read still waits").toBe(false);
 	});
 
-	// A file a newer version wrote is not a failed look either. Read in, it is shown and not written; the deletion leaves
-	// it alone and ends, as before.
 	it("a deleted PDF's grace ends, its ink's file one a newer version wrote, met at the retirement's read: the file is left as it was, outside the trash, and the deletion ends", async () => {
 		const v = vault();
 		const { inked, file, s } = await inkedNotes(v);
@@ -1638,7 +1448,6 @@ describe("the look at an ink file fails while its claim is read", () => {
 		await s.deleteFile("Notes.pdf");
 		let written: string | undefined;
 		const fault = faultAt(s, v, inked, file, "read", (w, f) => {
-			// Another device's write, synced in.
 			written = newer(w.adapter.files.get(f)!);
 			w.adapter.externalWrite(f, written);
 			return { count: () => 1, works: () => {} };
@@ -1652,15 +1461,12 @@ describe("the look at an ink file fails while its claim is read", () => {
 		expect(s.pdfStore.pendingClaims().has("Notes.pdf"), "the deletion of a PDF whose ink file a newer version wrote still waits").toBe(false);
 	});
 
-	// An ink whose file is gone from every ink folder, its record still held, on a host whose stat rejects for a file
-	// that is not there: the rejection is "not there", not a failed look, and the deletion ends with nothing to move.
 	it.each(["desktop", "mobile"] as const)("a deleted PDF's grace ends, its ink's file gone from every ink folder, its record held, and the %s host's stat rejecting for a file not there: the deletion ends, nothing in the trash", async (host) => {
 		const v = vault(host);
 		v.files.set("Notes.pdf", doc("notes"));
 		const s = session(v);
 		const inked = await inkOn(s, "Notes.pdf", "ink-0");
 		const file = `${INK}/${inked}.json`;
-		// Another device removed it, synced in.
 		v.adapter.files.delete(file);
 		expect([...v.adapter.files.keys()].filter((p) => p.includes(inked)), "precondition: no file of the ink anywhere").toEqual([]);
 		const rejected = statRejectsMissing(v, host);

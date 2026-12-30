@@ -1,18 +1,3 @@
-/**
- * The original note is renamed while its copy is being given its own id.
- *
- * resolveDuplicate takes the owner's path when it starts. The original can be
- * renamed during the sidecar clone or the copy's frontmatter rewrite; the
- * live record and the id ledger both follow the rename. The repair must then
- * reschedule the original under its new path, so its pending save (the last
- * strokes before the debounce fires) still lands in its ink file.
- *
- * Rig: real resolveDuplicate on a minimal `this`, real PageStore over
- * FakeAdapter, real inlineInk store, real PageIdIndex, TFile objects that
- * follow a rename the way Obsidian's do.
- *
- * Assertions state the correct behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -22,7 +7,6 @@ vi.mock("obsidian", async (importOriginal) => {
 		normalizePath: (p: string) => p.replace(/\\/g, "/").replace(/\/+/g, "/"),
 		Notice: class {
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -116,7 +100,6 @@ function rig() {
 				resolveDuplicate: (c: string, i: string, o: string) => Promise<void>;
 			}
 		).resolveDuplicate.call(self, copyPath, id, ownerPath);
-	/** Obsidian's rename: the TFile keeps its identity; both handlers follow. */
 	const rename = (from: string, to: string): void => {
 		const f = file(from);
 		files.delete(from);
@@ -130,7 +113,6 @@ function rig() {
 		pageIds.handleRename(from, to);
 		inlineInk.handleRename(from, to);
 	};
-	/** The note is deleted: its file is gone and both handlers forget it. */
 	const remove = (path: string): void => {
 		files.delete(path);
 		notes.delete(path);
@@ -138,7 +120,6 @@ function rig() {
 		pageIds.handleDelete(path);
 		inlineInk.handleDelete(path);
 	};
-	/** Hold the first page-ink clone until `release` runs. */
 	const holdClone = () => {
 		let release: () => void = () => {};
 		const gate = new Promise<void>((r) => (release = r));
@@ -162,7 +143,6 @@ function savedIds(fake: FakeAdapter, id: string): string[] {
 	return parsePage(raw, id).data.strokes.map((s) => s.id);
 }
 
-/** The original at `orig` is open, owns `shared`, and holds one unsaved stroke. */
 async function originalWithPendingStroke(
 	r: ReturnType<typeof rig>,
 	shared: string,
@@ -179,7 +159,6 @@ async function originalWithPendingStroke(
 	await inlineInk.ensureLoaded(orig);
 	expect(inlineInk.pageIdOf(orig)).toBe(shared);
 	inlineInk.commit(orig, stroke("orig-new"));
-	// Precondition: the stroke is not on disk yet (the save is debounced).
 	expect(savedIds(r.fake, shared)).toEqual(["orig-1"]);
 }
 
@@ -210,7 +189,6 @@ describe("the original renamed while its copy gets its own id", () => {
 		const newId = r.indexed.get("ren-copy-a.md")!;
 		expect(newId).not.toBe(SHARED);
 		expect(savedIds(r.fake, SHARED)).toEqual(["orig-1", "orig-new"]);
-		// No ink twice: the original's new stroke never lands in the copy's file.
 		expect(savedIds(r.fake, newId)).not.toContain("orig-new");
 	});
 
@@ -233,7 +211,6 @@ describe("the original renamed while its copy gets its own id", () => {
 		expect(newId, "the copy never got a fresh id").not.toBe(SHARED);
 		expect(inlineInk.pageIdOf("ren-orig-b2.md")).toBe(SHARED);
 		expect(savedIds(r.fake, SHARED), "the original's last stroke was dropped").toEqual(["orig-1", "orig-new"]);
-		// No ink twice: the original's new stroke never lands in the copy's file.
 		expect(savedIds(r.fake, newId)).not.toContain("orig-new");
 	});
 
@@ -255,43 +232,31 @@ describe("the original renamed while its copy gets its own id", () => {
 		expect(discard).toHaveBeenCalledWith(SHARED);
 	});
 
-	it("the ledger names the copy itself as owner: no owner, the old queue is discarded", async () => {
+	it.each(["closed", "open"] as const)("the ledger names the copy itself (copy %s): nothing is dropped or rewritten, and the original's unsaved stroke is saved to the original alone", async state => {
 		const r = rig();
-		const SHARED = "ren-orig-shared-d";
-		await originalWithPendingStroke(r, SHARED, "ren-orig-d.md", "ren-copy-d.md");
+		const SHARED = "ren-orig-shared-" + (state === "closed" ? "f" : "g");
+		const orig = `ren-orig-${state}.md`, copy = `ren-copy-${state}.md`;
+		await originalWithPendingStroke(r, SHARED, orig, copy);
+		if (state === "open") {
+			await inlineInk.ensureLoaded(copy);
+			expect(inlineInk.pageIdOf(copy), "the copy has no live record").toBe(SHARED);
+		}
 		const discard = vi.spyOn(r.store, "discardPending");
+		const notes = new Map(r.notes);
 
 		const release = r.holdClone();
-		const repair = r.resolve("ren-copy-d.md", SHARED, "ren-orig-d.md");
+		const repair = r.resolve(copy, SHARED, orig);
 		await settle();
-		r.pageIds.transfer(SHARED, "ren-copy-d.md");
+		r.pageIds.transfer(SHARED, copy);
 		release();
 		await repair;
+		await r.store.flush();
 
-		expect(r.indexed.get("ren-copy-d.md")).not.toBe(SHARED);
-		expect(discard).toHaveBeenCalledWith(SHARED);
-	});
-
-	it("the ledger names the copy itself while the copy is open: still no owner, the old queue is discarded", async () => {
-		const r = rig();
-		const SHARED = "ren-orig-shared-e";
-		await originalWithPendingStroke(r, SHARED, "ren-orig-e.md", "ren-copy-e.md");
-		// The copy is open too: it has a live record under the shared id, so a
-		// lookup by its path finds a record that could pass for the owner's.
-		await inlineInk.ensureLoaded("ren-copy-e.md");
-		expect(inlineInk.pageIdOf("ren-copy-e.md"), "the copy has no live record").toBe(SHARED);
-		const discard = vi.spyOn(r.store, "discardPending");
-
-		const release = r.holdClone();
-		const repair = r.resolve("ren-copy-e.md", SHARED, "ren-orig-e.md");
-		await settle();
-		r.pageIds.transfer(SHARED, "ren-copy-e.md");
-		release();
-		await repair;
-
-		const newId = r.indexed.get("ren-copy-e.md")!;
-		expect(newId).not.toBe(SHARED);
-		expect(inlineInk.pageIdOf("ren-copy-e.md"), "the copy's live record did not follow its new id").toBe(newId);
-		expect(discard, "the copy was taken for the owner").toHaveBeenCalledWith(SHARED);
+		expect(discard, "a queued save was dropped").not.toHaveBeenCalled();
+		expect(r.notes, "a note was rewritten").toEqual(notes);
+		expect(savedIds(r.fake, SHARED), "the original's last stroke was dropped").toEqual(["orig-1", "orig-new"]);
+		const elsewhere = [...r.fake.files].filter(([path, raw]) => path !== `.handwriting/${SHARED}.json` && raw.includes("orig-new"));
+		expect(elsewhere.map(([path]) => path), "the original's new stroke reached another file").toEqual([]);
+		expect(inlineInk.strokes(orig).map(s => s.id)).toEqual(["orig-1", "orig-new"]);
 	});
 });

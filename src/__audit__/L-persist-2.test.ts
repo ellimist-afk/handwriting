@@ -1,22 +1,3 @@
-/**
- * AUDIT PROBE L-persist-2 (read-only audit of 1.4.21, tag 1a05f62c).
- *
- * Claim: reopening a PDF in the same session runs resolvePdfId, whose
- * `this.store.load(cid)` (main.ts:1411) re-stamps PageStore's knownMtime /
- * knownHash from the sidecar on disk, while `pdfStore.ensureLoaded` (main.ts:
- * 1422) is a no-op for the record kept from the first open. The poll then
- * reports "unchanged" and the next stroke overwrites the other device's ink
- * with no conflict copy.
- *
- * Production code driven: PageStore, PdfInkStore, the PDF host object sliced
- * from main.ts (attachHost), resolvePdfId and pdfHeadSource sliced from
- * main.ts, the real live-reload poll (LiveReloadTestHarness), real
- * PdfIdentity/PdfHead. The only stand-ins: an in-memory adapter (FakeAdapter
- * plus list()), the leaf/root/controller objects, and the pane sweep's three
- * map deletes (main.ts:1364-1369) done by hand.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformSync } from "esbuild";
 import mainSource from "../main.ts?raw";
@@ -45,9 +26,6 @@ function sliceMethod(startMarker: string): string {
 	return claims.slice(start, end + 3);
 }
 
-// Production host object (loadSettings, settings/PluginSettings.ts), executed rather than rebuilt.
-// The slice ends at the object's own closing line, not at whatever
-// statement follows it: the settings rewrite moved the next line.
 const hostStartMarker = "\t\tthis.pdfStore.attachHost({";
 const hostEndMarker = "\n\t\t});";
 expect(settingsSource.split(hostStartMarker)).toHaveLength(2);
@@ -59,7 +37,6 @@ const installPdfPersistenceHost = new Function(
 	transformSync(settingsSource.slice(hostStart, hostEnd), { loader: "ts", target: "es2022" }).code
 );
 
-// Production resolvePdfId (main.ts:1382-1446) and pdfHeadSource (:1467).
 const resolveText = sliceMethod("\tasync function resolvePdfId(this: HandwritingPlugin,").replace(
 	"\tasync function resolvePdfId(this: HandwritingPlugin,",
 	"async function resolvePdfId(this: HandwritingPlugin,"
@@ -76,7 +53,6 @@ const sliced = new Function(
 		"\nreturn { resolvePdfId, pdfHeadSource };"
 );
 
-/** FakeAdapter has no list(); the real vault adapter does, and listIds needs it. */
 class ListingAdapter extends FakeAdapter {
 	async list(path: string): Promise<{ files: string[]; folders: string[] }> {
 		const prefix = path.endsWith("/") ? path : `${path}/`;
@@ -169,7 +145,6 @@ async function rig() {
 		(work: Promise<void>) => { pending = work.catch(() => {}); },
 		() => [], {}, () => {}, () => {}, () => null, async () => false, { error: () => {} }, () => null,
 	);
-	/** Open the PDF in a pane: controller mounted, then the production resolve. */
 	const open = async (): Promise<{ root: Root; ctl: Ctl }> => {
 		const root = { isConnected: true };
 		const ctl = { idle: true, refresh: vi.fn(), refreshStrip: vi.fn() };
@@ -178,7 +153,6 @@ async function rig() {
 		await fns.resolvePdfId.call(host, leaf, root, ctl);
 		return { root, ctl };
 	};
-	/** The pane sweep at main.ts:1364-1369: unmount, drop the three maps. */
 	const close = (root: Root): void => {
 		root.isConnected = false;
 		host.pdfInk.delete(root);
@@ -200,7 +174,6 @@ async function rig() {
 
 type Rig = Awaited<ReturnType<typeof rig>>;
 
-/** Desktop: open, draw, close. Tablet's revision syncs in. Desktop reopens. */
 async function scenario(): Promise<Rig & { knownAfterReopen: number | undefined; tabletMtime: number }> {
 	const r = await rig();
 	const first = await r.open();
@@ -211,12 +184,10 @@ async function scenario(): Promise<Rig & { knownAfterReopen: number | undefined;
 	expect(r.liveIds()).toEqual(["base", "desk1"]);
 	r.close(first.root);
 
-	// Tablet adds ink to the same PDF; the sidecar syncs in while closed.
 	r.adapter.externalWrite(r.LIVE, serializePage(pdfPage(r.ID, ["base", "desk1", "tablet1"])));
 	const tabletMtime = r.adapter.mtimes.get(r.LIVE)!;
-	expect(r.adapter.files.get(r.LIVE)!).toContain('"tablet1"'); // the holder search below can see it
+	expect(r.adapter.files.get(r.LIVE)!).toContain('"tablet1"');
 
-	// Same desktop session: reopen lecture.pdf.
 	const second = await r.open();
 	expect(r.host.pdfIds.get(second.root)).toBe(r.ID);
 	const knownAfterReopen = (r.store as unknown as { knownMtime: Map<string, number> }).knownMtime.get(r.ID);
@@ -268,13 +239,10 @@ describe("L-persist-2: reopening a PDF in the same session", () => {
 
 	it("reopened in the same session, the tablet's ink appears (poll or load)", async () => {
 		const r = await scenario();
-		// MECHANISM PRECONDITION: the reopen's instance read left the change
-		// baseline where the record's own last write put it, not on the
-		// tablet's revision it never loaded (it used to move it there).
 		expect(r.knownAfterReopen).not.toBe(r.tabletMtime);
-		await vi.advanceTimersByTimeAsync(6000); // past the 5 s same-mtime content-check window
+		await vi.advanceTimersByTimeAsync(6000);
 		const checks = await r.ticks(10);
-		expect(checks).toBeGreaterThan(0); // the poll really ran checks for this id
+		expect(checks).toBeGreaterThan(0);
 		expect(
 			r.pdfStore.strokes(r.ID).map((s) => s.id),
 			"desktop record after reopen + 10 poll ticks"
@@ -289,7 +257,6 @@ describe("L-persist-2: reopening a PDF in the same session", () => {
 		r.pdfStore.commit(r.ID, stroke("desk2", 300));
 		await r.store.flush();
 		await vi.advanceTimersByTimeAsync(2000);
-		// The write landed (precondition: the stroke did reach disk).
 		expect(r.liveIds()).toContain("desk2");
 		const holders = [...r.adapter.files.entries()]
 			.filter(([, t]) => t.includes('"tablet1"'))

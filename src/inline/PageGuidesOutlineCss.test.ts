@@ -1,19 +1,13 @@
-/**
- * The page guides' dashed outline as styles.css writes it on the box the overlay places (PageGuides.test.ts holds the
- * box's place and size; test/render/PageGuidesOutline.test.ts reads the same from the computed style and the screen).
- */
 import { describe, expect, it } from "vitest";
 import css from "../../styles.css?raw";
 
 const text = css.replace(/\r\n/g, "\n");
-/** The body of the first rule whose selector is exactly `selector` at a line start, comments dropped, whitespace folded. */
 function rule(selector: string): string {
 	const at = text.indexOf(`\n${selector} {`);
 	expect(at, `${selector}: rule present`).toBeGreaterThanOrEqual(0);
 	const open = text.indexOf("{", at), close = text.indexOf("\n}", open);
 	return text.slice(open + 1, close).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").replace(/\( /g, "(").replace(/ \)/g, ")").trim();
 }
-/** Declarations split at top-level semicolons. */
 function decls(body: string): Map<string, string> {
 	const m = new Map<string, string>();
 	for (const d of body.split(/;(?![^(]*\))/)) { const i = d.indexOf(":"); if (i > 0) m.set(d.slice(0, i).trim(), d.slice(i + 1).trim()); }
@@ -36,7 +30,6 @@ describe("the line style, one place", () => {
 });
 
 describe("the outline's three layers", () => {
-	/** A layer list split at its top-level commas. */
 	const layers = (v: string | undefined): string[] => {
 		const out: string[] = [];
 		let depth = 0, from = 0;

@@ -1,10 +1,3 @@
-/**
- * Two synthetic devices: real settings startup/button, migration, PageStore,
- * note/PDF stores, and registered preserving poll. Reuses FakeAdapter and
- * LiveReloadTestHarness. Only transport, metadata, and pane refresh are faked.
- * Refresh snapshots prove notification/content, not pixels or native sync.
- * No direct reload/adopt call is used to make late arrival appear.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin, { HandwritingSettingTab } from "./main";
 import { PageStore } from "./persistence/PageStore";
@@ -17,12 +10,6 @@ import { emptyPage, parsePage, serializePage, type PageData } from "./model/Page
 import type { InkStroke } from "./ink/Stroke";
 import { installLiveReloadPoll } from "./testUtils/LiveReloadTestHarness";
 
-// Execute the shipped census/admission functions: the exported InkOverlay
-// functions themselves, over the module's own live overlay set. Each editor
-// stand-in rides a real overlay in that set - built by its own constructor on a
-// view with no file behind it, so mount stays inert - that answers
-// reloadBinding() from the stand-in. Only editor binding metadata is reduced
-// here; mounted gesture/selection behavior is covered by the browser fixture.
 type EditorStandIn = ReturnType<typeof editor>;
 const ridden: InkOverlayPlugin[] = [];
 afterEach(() => {
@@ -30,8 +17,6 @@ afterEach(() => {
 });
 function productionNoteCandidates(editors: EditorStandIn[]) {
   const overlays = new Map<EditorStandIn, InkOverlayPlugin>();
-  // Re-read before every question, so a pane that joins mid-test is counted,
-  // as the live set counts a newly mounted editor.
   const sync = (): void => {
     for (const standIn of editors) {
       if (overlays.has(standIn)) continue;
@@ -91,7 +76,6 @@ function documents(adapter: SyncAdapter) {
   adapter.externalWrite("Synthetic.pdf", "%PDF-1.4 synthetic identity fixture");
 }
 async function device(adapter = new SyncAdapter(), raw: unknown = {}, beforeLoad?: (store: PageStore) => void) {
-  // Same prototype harness as SettingsUnknownKeys; actual store collaborators.
   const plugin = Object.create(HandwritingPlugin.prototype) as any;
   const store = new PageStore({ vault: { adapter } } as never);
   const pdf = new PdfInkStore();
@@ -99,8 +83,6 @@ async function device(adapter = new SyncAdapter(), raw: unknown = {}, beforeLoad
   Object.assign(plugin, { store, pdfStore: pdf, settingsTimer: null, settingsDirty: false,
     settingsWriting: null, settingsWriteAgain: false,
     app: { vault: { adapter }, workspace: { onLayoutReady() {} } },
-    // data.json as a real file is: a read returns the last save. Frozen at `raw`, every save
-    // read "another device says <raw>", which no real vault does after its own save.
     loadData: async () => saved ?? raw, saveData: async (value: unknown) => { saved = structuredClone(value); },
     applyPaperTo() {}, applyBooxMode() {} });
   beforeLoad?.(store);
@@ -132,9 +114,6 @@ async function device(adapter = new SyncAdapter(), raw: unknown = {}, beforeLoad
   return { adapter, plugin, store, ink, pdf, open, clickCompatibility, saved: () => saved };
 }
 type Device = Awaited<ReturnType<typeof device>>;
-// `noteCandidates` stands in for InkOverlay's inlineReloadCandidates (a path is
-// listed when any editor on it reports reloadCandidatePath); `pdfPanes` opens
-// that many PDF panes on the one document, as a split view does.
 function poll(d: Device, opts: { noteCandidates?: () => string[]; noteAdmission?: (path:string)=>(()=>boolean)|null; notePanes?: number; pdfPanes?: number } = {}) {
   let callback!: () => void, pending = Promise.resolve();
   const errors: unknown[] = [];
@@ -155,7 +134,6 @@ function poll(d: Device, opts: { noteCandidates?: () => string[]; noteAdmission?
   return { pane: panes[0]!, panes, errors, notePaints, noteNotifications:()=>noteNotifications, notePaint: () => notePaint, async tick() { callback(); await pending; } };
 }
 function transfer(from: SyncAdapter, to: SyncAdapter) {
-  // A synthetic transport carries visible paths, not .handwriting or settings.
   for (const [path, bytes] of from.files) if (path.startsWith("handwriting/")) {
     to.dirs.add("handwriting"); to.externalWrite(path, bytes);
   }
@@ -262,7 +240,6 @@ describe("compatibility across two synthetic devices", () => {
     expect.soft(p.notePaint()).toEqual(["note-incoming"]);
     expect.soft(p.pane.painted).toEqual(["pdf-incoming"]);
     expect.soft(ids(d)).toEqual([["note-incoming"], ["pdf-incoming"]]);
-    // Cold load sees delivered bytes: the failure is discovery/adoption, not transport.
     const cold = await device(files, { inkFolder: "handwriting" }); await cold.open();
     expect(ids(cold)).toEqual([["note-incoming"], ["pdf-incoming"]]);
   });
@@ -347,7 +324,7 @@ describe("compatibility across two synthetic devices", () => {
     for (const id of [noteId, pdfId]) files.files.delete(`handwriting/${id}.json`);
     const unseen = serializePage(page("unseen", "inline", ["unseen-ink"]));
     files.externalWrite(".handwriting/unseen.json", unseen);
-    await device(files, { inkFolder: "handwriting" }); // no document open or fallback read
+    await device(files, { inkFolder: "handwriting" });
     for (const id of [noteId, pdfId]) expect.soft(files.files.has(`handwriting/${id}.json`)).toBe(false);
     expect(files.files.has(`handwriting/${noteId}.json.tmp`)).toBe(false);
     expect(files.files.get(oldRecovery)).toBe("previous recovery bytes");
@@ -381,7 +358,7 @@ describe("compatibility across two synthetic devices", () => {
     const loading = device(files, { inkFolder: "handwriting" }, value => { store = value; });
     await entered.promise;
     store.schedule(noteId, page(noteId, "inline", ["note-original", "during-move"]));
-    await store.flush(); // held, requeued rather than discarded or written behind the move
+    await store.flush();
     release.release(); await loading; await store.flush();
     expect(files.files.has(`.handwriting/${noteId}.json`)).toBe(false);
     expect(parsePage(files.files.get(`handwriting/${noteId}.json`)!, noteId).data.strokes.map(s => s.id)).toEqual(["note-original", "during-move"]);
@@ -404,10 +381,6 @@ describe("compatibility across two synthetic devices", () => {
     expect(d.store.externalChangeObservation(noteId)).toBe("unchanged");
     expect(notices).toEqual([]);
   });
-  // No "preservation" case here: these surfaces start empty, so the late
-  // revision only adds and no recovery pair is written - there is no write to
-  // fail. Preservation failures on revisions that diverge are held and retried
-  // in PdfAdoptionRouteEndToEnd.test.ts and InlineExternalAdoptionPreservation.test.ts.
   it.each(["damaged", "future"])("late %s input stays retryable without consuming either surface", async failure => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const files = new SyncAdapter(); documents(files);
@@ -439,18 +412,7 @@ describe("compatibility across two synthetic devices", () => {
   });
 });
 
-/**
- * 1.4.20 sync regimes for an ALREADY-OPEN note and PDF whose sidecar is replaced
- * underneath them (Syncthing replaces whole files, sometimes at the same mtime).
- * Every case ends the same way: settle, flush, then a cold device on the same
- * bytes. The outcome asserted is ink in the live model, on disk, and after
- * reopen; nothing asserts that a code path was entered. Synthetic geometry
- * only. Limits: pane refresh and the inline candidate list are stand-ins (see
- * `poll`), so the inline gesture gate itself (InkOverlay.reloadCandidatePath)
- * is not executed here; transport is an in-memory adapter, not a sync service.
- */
 describe("sync regimes through save and cold reopen", () => {
-  // Read lazily: pdfId is assigned in beforeEach.
   const both = () => [[noteId, "note"], [pdfId, "pdf"]] as const;
   function replace(files: SyncAdapter, timing: "same" | "advancing") {
     if (timing === "same") sameMtimeReplacement(files); else seed(files, "handwriting", "incoming");
@@ -532,8 +494,6 @@ describe("sync regimes through save and cold reopen", () => {
     const notePanes = [editor(notePath, true), editor(notePath, false)];
     const census = productionNoteCandidates(notePanes);
     const p = poll(d, { pdfPanes:2, notePanes:2, ...census });
-    // The census on its own: admission refuses a busy cohort too, so the end
-    // result below cannot tell a census that ignored the busy pane.
     expect(census.noteCandidates(), "a busy pane did not keep its note off the reload census").not.toContain(notePath);
     await pollThroughBackoff(p); p.panes[1]!.idle = false;
     replace(files, "advancing"); clock.now = 5000;
@@ -609,8 +569,6 @@ describe("sync regimes through save and cold reopen", () => {
     if(change==="queued-write"){
       expect(d.store.hasQueuedWrite(noteId)).toBe(true);
       await d.store.flush();
-      // The drained local write is its own revision. The next delivered current
-      // remote revision is adopted by the same poll, never a recovery copy.
       replace(files,"advancing");
     }else expect(await d.store.externallyChanged(noteId),"hold does not accept incoming baseline").toBe(true);
     pageId.mockRestore();
@@ -621,9 +579,6 @@ describe("sync regimes through save and cold reopen", () => {
   });
 
   it("(iii-b) a note commit landing while adoption preservation is awaiting is neither dropped nor overwritten", async () => {
-    // Stand-in: panes on one note share one InlineInkStore record, so a second
-    // pane's pen-up is modelled as a direct d.ink.commit during the held
-    // conflict-external write. No second overlay is mounted.
     const { files, d } = await start();
     const p = poll(d);
     await pollThroughBackoff(p);

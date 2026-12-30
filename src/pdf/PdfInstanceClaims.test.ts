@@ -26,12 +26,6 @@ import { isMarkdownPath, stripMarkdownExtension } from "../util/MarkdownPath";
 import { tl } from "../i18n/tl";
 import { document } from "../../test/pdf-fixture";
 
-/**
- * The vault's rename and modify handlers, lifted from onload as written, so
- * a cell reaches the plugin through the events Obsidian sends.
- */
-// The command registrations live in commands/RegisterCommands.ts and RegisterExportCommands.ts, read here with main.ts.
-// The onload phases live in PluginOnload.ts, read here too.
 const source = [mainSource, commandsSource, exportCommandsSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const eventsStart =
 	'\t\tthis.registerEvent(\n\t\t\tthis.app.vault.on("rename", (file, oldPath) => {\n\t\t\t\tif (file instanceof TFile && file.extension === "md") {\n\t\t\t\t\tinlineInk.handleRename(';
@@ -50,7 +44,6 @@ const installVaultEvents = new Function(
 	source.slice(eventsAt, eventsStop + eventsEnd.length)
 );
 
-/** The "Export ink as PDF" command, lifted from onload as written. */
 const exportStart = '\t\tthis.addCommand({\n\t\t\tid: "export-ink-pdf",';
 expect(source.split(exportStart)).toHaveLength(2);
 const exportAt = source.indexOf(exportStart);
@@ -97,7 +90,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** One vault (disk + PDF list); every PDF holds `pdfBytes`. */
 function vault() {
 	const adapter = new FakeAdapter() as FakeAdapter & { list(folder: string): Promise<{ files: string[]; folders: string[] }> };
 	adapter.list = async (folder: string) => ({
@@ -107,7 +99,6 @@ function vault() {
 	return { adapter, pdfBytes: pdf("x".repeat(5000)), files: new Set<string>() };
 }
 
-/** A plugin session (fresh memory) over the shared vault, wired as main.ts wires the PDF host. */
 function session(v: ReturnType<typeof vault>) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const pdfStore = new PdfInkStore();
@@ -138,7 +129,6 @@ function session(v: ReturnType<typeof vault>) {
 				events.set(name, handler);
 				return { name };
 			},
-			// What Obsidian does with a new file: write it, then send "create".
 			createBinary: async (path: string, _data: ArrayBuffer) => {
 				if (await v.adapter.exists(path)) throw new Error(`${path} already exists`);
 				writes++;
@@ -148,7 +138,6 @@ function session(v: ReturnType<typeof vault>) {
 				events.get("create")?.(file);
 				return file;
 			},
-			// And with new bytes for a file that exists: write them, then send "modify".
 			modifyBinary: async (file: { path: string }, data: ArrayBuffer) => {
 				writes++;
 				v.pdfBytes = new Uint8Array(data);
@@ -164,7 +153,6 @@ function session(v: ReturnType<typeof vault>) {
 		register: () => {},
 	});
 	installVaultEvents.call(plugin, TFile, {}, () => {}, {}, (work: Promise<unknown>) => detached.push(work), isMarkdownPath);
-	/** Obsidian sends a vault event; a name nothing listens for goes nowhere. */
 	function send(name: string, ...args: unknown[]) {
 		events.get(name)?.(...args);
 	}
@@ -240,8 +228,6 @@ it("a choice dropped because its pane changed document during the load is not le
 	await vi.waitFor(() => expect(s.plugin.pdfIds.size).toBe(1));
 	const [paneA] = [...s.plugin.pdfIds.keys()];
 	const chosen = s.plugin.pdfIds.get(paneA);
-	// The pane moves to another document while the sidecar loads, so this
-	// resolution stops at the guard after the load and claims nothing.
 	s.plugin.pdfFiles.set(paneA, "Elsewhere.pdf");
 	release();
 	await pa;
@@ -260,7 +246,6 @@ it("a PDF renamed while no pane shows it takes its claim along: a new file at th
 	s1.close(a.root);
 	v.files.delete("Lecture.pdf");
 	v.files.add("Lecture annotated.pdf");
-	// Obsidian's rename event, for a PDF no pane shows.
 	s1.send("rename", vaultFile("Lecture annotated.pdf"), "Lecture.pdf");
 	await Promise.all(s1.detached);
 	await s1.store.flush();
@@ -298,7 +283,6 @@ it("a PDF changed under a pane mid-stroke is identified again only once the stro
 		const controller = s.plugin.pdfInk.get(opened.root);
 		controller.idle = false;
 		v.pdfBytes = pdf("y".repeat(6000));
-		// Obsidian's modify event, then the settle.
 		s.send("modify", vaultFile("Paper.pdf"));
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(s.plugin.pdfIds.get(opened.root), "the document changed under a live stroke").toBe(opened.id);
@@ -311,7 +295,6 @@ it("a PDF changed under a pane mid-stroke is identified again only once the stro
 	}
 });
 
-/** Two panes on Paper.pdf; the second is mid-stroke. Counts how often each pane's undo is forgotten. */
 async function twoPanes() {
 	const v = vault();
 	v.files.add("Paper.pdf");
@@ -356,7 +339,6 @@ it("a second change while a stroke holds one pane back identifies every pane on 
 		await vi.waitFor(() => expect(s.plugin.pdfIds.get(idle.root)).toBeDefined());
 		const first = s.plugin.pdfIds.get(idle.root);
 		expect(first, "precondition: the idle pane was identified again").not.toBe(idle.id);
-		// The file changes again before the stroke ends.
 		v.pdfBytes = pdf("w".repeat(7000));
 		s.send("modify", vaultFile("Paper.pdf"));
 		s.plugin.pdfInk.get(drawing.root).idle = true;
@@ -396,14 +378,10 @@ it("the plugin's own writes - flatten, snip, export - leave an open pane's docum
 		controller.forgetHistory = () => forgot++;
 		controller.snipSelection = async () => ({ ok: true, bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]), pageNumber: 1 });
 		s.draw(opened.id, stroke(100, "kept"));
-		// Each write through its own code: flatten and snip on the open PDF,
-		// and the ink export from a note, which writes a PDF beside it.
 		await s.plugin.flattenPdf(vaultFile("Paper.pdf"), opened.id);
 		await s.plugin.snipPdf(vaultFile("Paper.pdf"), controller);
 		let exportPdf: { checkCallback(checking: boolean): boolean } | undefined;
 		registerExportPdf.call(
-			// The command maps attached ink through the active overlay at the run; here no overlay
-			// shows the note, so it exports the store's strokes, as exportedStrokes answers then.
 			Object.assign(Object.create(s.plugin), { addCommand: (spec: typeof exportPdf) => (exportPdf = spec), exportedStrokes: () => [stroke(10, "note-ink")] }),
 			{ strokes: () => [stroke(10, "note-ink")] },
 			inkToPdf,
@@ -436,7 +414,6 @@ it("the plugin writes PDFs only as new files, so its own writes never reach the 
 	const all = import.meta.glob("/src/**/*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 	const sources = Object.fromEntries(Object.entries(all).filter(([file]) => !file.endsWith(".test.ts")));
 	expect(Object.keys(sources).length, "the source scan found the source").toBeGreaterThan(50);
-	// The svg copy's host writes over its own .svg with vault.modify, once; no other file may.
 	const svgHost = "/src/export/AutoSvgCopyHost.ts";
 	expect(sources[svgHost], "the svg copy's host is where the scan looks for it").toBeDefined();
 	for (const [file, text] of Object.entries(sources)) {

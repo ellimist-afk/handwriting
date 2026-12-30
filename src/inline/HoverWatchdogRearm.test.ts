@@ -3,11 +3,6 @@ import { InkOverlayPlugin, releaseTipModes, setPenReticle } from "./InkOverlay";
 import { Camera } from "../camera/Camera";
 import { HOVER_GHOST_MS } from "./PenCursor";
 
-// The hover watchdog keeps one timer. A hover sample stamps its time; the timer, when it fires, re-arms for the rest of
-// the second if a sample came since, and hides the reticle only after a full second with none. These hold both halves:
-// a pen that keeps hovering is never hidden and costs a handful of timers, not one per sample, and a pen that goes
-// quiet is hidden exactly one second after its last sample.
-
 function rig() {
 	let timers = 0;
 	const cursorStyle: Record<string, string> = {};

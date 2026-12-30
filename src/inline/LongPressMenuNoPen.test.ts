@@ -1,22 +1,3 @@
-/**
- * The finger long-press menu on the writing surface, on a device with no pen.
- *
- * The scroller's contextmenu handler blocks a touch long-press as a
- * "stabilizing hand" once a pen is about. It used to read only the strip's
- * flag, `penSeenThisSession()`, which every tool pick sets with no pen at all
- * (the Highlighter command, a colour, a preset chip, Pen on, mouse ink). So on
- * a touch device that had never held a pen, one tool pick ended the finger's
- * long-press menu in every note and PDF until restart.
- *
- * The rule now: the strip's flag AND the device latch `penHardwareEverSeen()`.
- * A device that has never seen a pen keeps its menu whatever is picked. A
- * device that has seen a pen does exactly what it did before. The live-stroke,
- * ownership-tail and pen-near terms are untouched, for every pointer type.
- *
- * Driven through the router's real registered handler, as
- * InkFeedRouting.test.ts does; no jsdom.
- */
-
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
 	clearPenHardwareSeen,
@@ -50,7 +31,6 @@ afterEach(() => {
 	resetPenToolsForTest();
 });
 
-/** Fire one contextmenu at the scroller; return how many times it was prevented. */
 function menu(pointerType: string): number {
 	let prevented = 0;
 	const ev = {
@@ -63,7 +43,6 @@ function menu(pointerType: string): number {
 	return prevented;
 }
 
-/** A tool pick on a device with no pen: what every no-pen setter of the strip flag does. */
 function pickTool(): void {
 	markPenSeen();
 }
@@ -71,7 +50,6 @@ function pickTool(): void {
 describe("touch long-press menu, device that has never seen a pen", () => {
 	it("a tool pick (Highlighter) does not block the finger's menu", () => {
 		pickTool();
-		// The premise, so a green here cannot come from a setup that never set the flag.
 		expect(penSeenThisSession(), "strip flag set by the pick").toBe(true);
 		expect(penHardwareEverSeen(), "no pen ever on this device").toBe(false);
 		expect(menu("touch"), "touch long-press menu blocked after a tool pick on a pen-less device").toBe(0);

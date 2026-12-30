@@ -1,10 +1,3 @@
-/**
- * A note opened in two panes whose attached group lost its words, so it opens on hold in both. Attach in one pane, a line
- * typed above the group in the other, then the undo of the Attach in the first: the hold comes back, in the pane that
- * undid and in the other. The text change moved the group's new target after the Attach, so the undo finds the record at
- * a target other than the one its step left. Two bare overlays on one note, each with its own fake view and editor
- * history over the real ink load; no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -23,9 +16,7 @@ const LH = 30;
 const ID = "att-two-panes";
 const GONE = "Paragraph A has its own words.";
 const WORDS = "Words cut from the note since.";
-/** The line typed above the group in the other pane. */
 const TOP = "Top.\n";
-/** A word inside paragraph B, and the longer one the other pane types over it. */
 const OLD_WORD = "other";
 const NEW_WORD = "some fresh";
 
@@ -34,7 +25,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** One pane over the note: its own editor state and history (the real inkHistorySupport), its own anchors, the store shared. */
 function pane(path: string, focused: () => boolean) {
 	let state = EditorState.create({ doc: DOC, extensions: [history(), inkHistorySupport()] });
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
@@ -45,7 +35,6 @@ function pane(path: string, focused: () => boolean) {
 		const startState = state;
 		state = tr.state;
 		for (const e of tr.effects) if (e.is(inkEffect) && !tr.annotation(inkApplied)) overlay.applyInkOp(e.value);
-		// A text change reaches the follow as the editor's update does (updateLineAnchors): moved by the change, then read.
 		if (tr.docChanged) {
 			overlay.followDocChanged(path, { changes: tr.changes, startState, state } as unknown as ViewUpdate);
 			overlay.requestFollowMeasure();
@@ -64,7 +53,6 @@ function pane(path: string, focused: () => boolean) {
 			const top = (state.doc.lineAt(pos).number - 1) * LH;
 			return { left: 0, right: 0, top, bottom: top + LH };
 		},
-		// The measure runs its read and write at once.
 		requestMeasure: (req: { read: () => unknown; write: (m: unknown) => void }) => req.write(req.read()),
 		get hasFocus() { return focused(); },
 		focus() {},
@@ -72,14 +60,12 @@ function pane(path: string, focused: () => boolean) {
 	};
 	Object.assign(overlay, {
 		view, fontZoom: 1, lineAnchorState: anchors, selection: new SelectionModel(),
-		// A resting pane: no pinch held, zoom 1, no pan. The follow read refuses a held pinch, so these must be set.
 		pinchRefScale: null, pinchPreview: false, pinchScaleNow: 1, cssScale: 1, scale: 1, inkInputPanX: () => 0, inkInputPanY: () => 0,
 		container: { getBoundingClientRect: () => ({ left: 0, top: 0, right: 600, bottom: 600, width: 600, height: 600 }) },
 		camera: { snapshot: { x: 0, y: 0, zoom: 1 }, screenToWorld: (x: number, y: number) => ({ x, y }) },
 		filePath: () => path, lineAnchorsMoved() {}, followMoved() {}, scheduleRepaint() {}, repaintPath() {}, redrawSelectionUI() {},
 		adoptStoredFontRef() {}, lineAnchorPassTimer: 0, lineDrawnAt: 0,
 	});
-	// The ink load's quiet-pass timer is never let fire here.
 	Object.assign(overlay.winRef, { setTimeout: () => 1, clearTimeout() {} });
 	anchors.tracks(path, inlineInk.strokes(path));
 	const store = () => inlineInk.strokes(path).find((s) => s.id === "s1")!;
@@ -88,15 +74,12 @@ function pane(path: string, focused: () => boolean) {
 		get doc() { return state.doc; },
 		dispatch,
 		run: (c: StateCommand) => c({ state, dispatch }),
-		/** This pane's redraw: its groups through attachedGroups, as its paint takes the list. */
 		redraw: () => overlay.attachedGroups(path),
-		/** Where this pane shows the stroke's first point, after a redraw. */
 		shown: () => {
 			overlay.attachedGroups(path);
 			const p = anchors.shownOf(store()).points[0]!;
 			return { x: p.x, y: p.y };
 		},
-		/** A paragraph's target, and its words' place read as Attach reads it. */
 		para: (n: number) => {
 			const line = state.doc.line(n);
 			return { target: targetAt(state.doc.toString(), line.from, line.to, "paragraph"), ref: overlay.followRefAt(line.from)! };
@@ -105,10 +88,6 @@ function pane(path: string, focused: () => boolean) {
 	};
 }
 
-/**
- * The note saved with the group on words since cut from it: the stored record's target is nowhere in the text, so the ink
- * load holds it in each pane. Pane B has focus unless told otherwise.
- */
 function rig(path: string) {
 	const rec = inlineInk.record(path);
 	rec.pageId = `page-${path}`;
@@ -127,7 +106,6 @@ function rig(path: string) {
 	return { a, b, focus, stale, path };
 }
 
-/** One text change typed in `from`'s pane and carried to the other pane's editor, as two panes on one note are kept. */
 function typeIn(from: ReturnType<typeof pane>, to: ReturnType<typeof pane>, spec: { from: number; to?: number; insert: string }): void {
 	from.dispatch({ changes: spec });
 	to.dispatch({ changes: spec, annotations: Transaction.addToHistory.of(false) });
@@ -144,8 +122,7 @@ describe("undo of an Attach after a text change", () => {
 		typeIn(r.b, r.a, { from: 0, insert: TOP });
 		r.focus.on = "a";
 		expect(r.a.run(undo), "the undo ran").toBe(true);
-		// The held record comes back as the note's list would hold it had it stayed: its target moved by the line typed above.
-		const moved = { ...r.stale, target: { ...r.stale.target, from: r.stale.target.from + TOP.length, to: r.stale.target.to + TOP.length } };
+		const moved = { ...r.stale, target: { ...r.stale.target, from: r.stale.target.from + TOP.length, to: r.stale.target.to + TOP.length }, shown: { dx: 0, dy: LH } };
 		expect.soft(inlineInk.attachments(r.path), "the store holds the held record, moved by the typing, after the undo").toEqual([moved]);
 		r.a.redraw();
 		expect.soft(r.a.follows(), "hold back in A").toBe(false);
@@ -191,7 +168,6 @@ describe("undo of an Attach after a text change", () => {
 });
 
 describe("redo of an Attach after the words changed in the other pane", () => {
-	/** Attach in A on paragraph B, then in B a word inside it changed for a longer one: the offsets move and the words too. */
 	function editedThenUndone(path: string) {
 		const r = rig(path);
 		const p = r.a.para(3);

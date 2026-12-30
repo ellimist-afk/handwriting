@@ -1,16 +1,3 @@
-/**
- * An ink folder that is there, whose listing fails and whose `exists` answers false. PageStore.listIds asks `exists`
- * after a failed listing and skips the folder on false. Obsidian's `exists` answers false on any error and never
- * rejects (see lookPastExists in PageStoreLoad.ts), so a listing and a look that fail together skip a folder that is
- * there, and the partial list is answered as a whole one: the harm InkFolderListingFailed is there to stop. The desktop
- * folder that will not list while `exists` answers true is pinned in PageStore.test.ts.
- *
- * Want: the folder's stat is asked. Null, not found (ENOENT) or no code is absent: skipped. A folder it meets is
- * listed once more, and the listing fails (InkFolderListingFailed) if that fails. Any other error asks the parent
- * folder's listing: the folder's name in it is there (listed once more, as above), not in it is skipped, and a parent
- * listing that fails fails the listing. Written red-first at 64021dfb (test only). Controls: a folder that is not
- * there, and one whose stat answers not found, are skipped, as today.
- */
 import { expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -26,13 +13,6 @@ type Listing = { files: string[]; folders: string[] };
 
 const coded = (message: string, code: string) => Object.assign(new Error(message), { code });
 
-/**
- * Ink in both well-known folders; a listing in the host's form, as both hosts' adapters answer it: the vault's top
- * folder is asked as "", and the names come back as vault paths (bare at the top, `a/x` under `a`), files in `files`
- * and folders in `folders`, a folder from `dirs` or from a file inside it. A folder that is not there rejects, as the
- * desktop adapter's does. The top folder asked as "/" rejects too: a choice that pins the "" form (the phone reads
- * that path as the base plus "//").
- */
 function rig(opts: { second: boolean; folder?: string }) {
 	const fake = new FakeAdapter() as FakeAdapter & { list(folder: string): Promise<Listing> };
 	fake.list = async (folder) => {
@@ -61,7 +41,6 @@ function rig(opts: { second: boolean; folder?: string }) {
 	return { fake, store };
 }
 
-/** Every listing asked, in order, from here on. */
 function listsAsked(fake: ReturnType<typeof rig>["fake"]) {
 	const asked: string[] = [];
 	const list = fake.list.bind(fake);
@@ -69,10 +48,6 @@ function listsAsked(fake: ReturnType<typeof rig>["fake"]) {
 	return asked;
 }
 
-/**
- * `folder`'s listing fails (its first `listFailures` listings, all by default, with `listError`); `exists` answers
- * false for it, as Obsidian's does on an error; its stat as `stat`.
- */
 function lookFails(
 	fake: ReturnType<typeof rig>["fake"],
 	stat: () => Promise<{ mtime: number } | null>,
@@ -127,9 +102,6 @@ it("control: the listing failing and exists answering false, its stat answering 
 	expect(await answer(store)).toEqual(["pdf-aa"]);
 });
 
-// Absence asked as the load's second look at a file asks it (lookPastExists): a null stat, ENOENT, or no code is not
-// there; the folder met, or any other error, may be there.
-
 it("absent: the listing failing and exists answering false, its stat answering null: skipped", async () => {
 	const { fake, store } = rig({ second: false });
 	lookFails(fake, async () => null);
@@ -168,9 +140,6 @@ it("count: every listing working, no folder's exists or stat is asked", async ()
 	expect(await answer(store)).toEqual(["pdf-aa", "pdf-aa-2"]);
 	expect(asked, "a look was added where every listing works").toEqual([]);
 });
-
-// The mobile no-code shape whose message does not say "does not exist" (the host then sets no ENOENT), a folder its
-// stat meets whose second listing works, and the one look on the failed road.
 
 it("fake: the test adapter's stat answers a folder as both hosts' adapters do, and null only for a path that is not there", async () => {
 	const { fake } = rig({ second: false });
@@ -211,11 +180,6 @@ it("count: a failed listing asks the folder's stat once and never its exists", a
 	expect(await answer(store)).toEqual(["pdf-aa", "pdf-aa-2"]);
 	expect(asked, "the failed listing's look").toEqual(["stat handwriting"]);
 });
-
-// A look that fails with another code (not ENOENT, and a code): the phone's native layer may answer a missing folder
-// that way, so it cannot say "there". The parent folder's listing settles it: the vault's top folder is asked as "",
-// a nested folder asks its own parent, and the name is compared without case (Windows and macOS find `handwriting`
-// when the disk holds `Handwriting`; the listed name carries the disk's case).
 
 const otherCode = () => coded("could not open folder handwriting", "OS-X");
 

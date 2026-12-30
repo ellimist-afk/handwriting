@@ -1,11 +1,3 @@
-/**
- * What a resize lift costs in point copies, against the size of the selection and of the note.
- *
- * The lift of a corner pull applies the step to every selected stroke and records one history step holding each stroke's
- * shape before and after as copies. Counted on a note of FILL + 3 strokes with two of them selected: the selected points,
- * the point objects the history step keeps (before and after), the stored points that are new objects after the lift, and
- * every new point object reachable from the store and the step together. Printed as one JSON line; a measure, no bound.
- */
 import { describe, expect, it } from "vitest";
 import { appendFileSync } from "node:fs";
 import { Text, type TransactionSpec } from "@codemirror/state";
@@ -29,9 +21,7 @@ const LINES = 40;
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
 const word = "line 3 words";
-/** The group is read 6 right and 12 down of its record. */
 const READ = { x: 6, y: 92 };
-/** Strokes on the note beside the selection. */
 const FILL = 200;
 
 function strokeAt(id: string, x: number, y: number, tool: "pen" | "highlighter" = "pen"): InkStroke {
@@ -104,7 +94,6 @@ function rig(path: string, attached = true, cssScale = 1) {
 		return anchors.strokesFor(path, inlineInk.strokes(path)).map((s) => ({ id: s.id, points: s.points.map((p) => ({ x: p.x, y: p.y })) }));
 	};
 	const stored = () => inlineInk.strokes(path).map((s) => ({ id: s.id, width: s.width, points: s.points.map((p) => ({ ...p })) }));
-	/** Grab the handle `handle` of the selection `ids`, move the pen to `to(handle centre, box)`, lift. */
 	const gesture = (ids: string[], handle: "se" | "rotate", to: (at: { x: number; y: number }) => { x: number; y: number }, input: "pen" | "touch" = "pen") => {
 		selection.selectExactly(ids);
 		const box = overlay.selectionBounds()!;

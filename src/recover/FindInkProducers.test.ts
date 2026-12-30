@@ -1,4 +1,3 @@
-// Each producer of a moved-aside ink file runs for real, then the read-only find must list what it left.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore, contentStamp } from "../persistence/PageStore";
 import { migrateInkFolder } from "../persistence/InkFolder";
@@ -42,14 +41,12 @@ const storeOn = (d: ListingAdapter, folder = F) => new PageStore({ vault: { adap
 async function settle(): Promise<void> {
 	for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(2000);
 }
-/** The one path on disk that matches; the producer's own precondition. */
 function madeBy(d: ListingAdapter, pattern: RegExp, what: string): string {
 	const hits = paths(d).filter((p) => pattern.test(p));
 	expect(hits, `precondition: ${what} left one file matching ${pattern}; disk: ${paths(d).join(", ")}`).toHaveLength(1);
 	return hits[0] ?? "";
 }
 const idNote = (id: string): string => `---\nhandwriting-page-id: ${id}\n---\nThe page\n`;
-/** One app session over `d`, every note in `texts` indexed: the road a closed note's id change takes. */
 function identityRoad(d: ListingAdapter, texts: Map<string, string>): { plugin: HandwritingPlugin; store: PageStore } {
 	const tfile = (path: string): TFile => Object.assign(new TFile(), { path, extension: "md", basename: path.slice(path.lastIndexOf("/") + 1, -3) });
 	const files = new Map([...texts.keys()].map((p) => [p, tfile(p)]));
@@ -320,7 +317,7 @@ describe("producers the case table missed", () => {
 		d.rename = async (a: string, b: string) => { if (a === `${F}/p.json`) throw new Error("EBUSY"); return rename(a, b); };
 		store.schedule("p", pageOf("p", ["A", "B"]));
 		await vi.runAllTimersAsync();
-		const tmp = madeBy(d, /^\.handwriting\/p\.json\.tmp$/, "the failed rename");
+		const tmp = madeBy(d, /^\.handwriting\/p\+save-local\.json\.tmp$/, "the failed rename");
 		vi.clearAllTimers();
 		d.remove = remove;
 		d.rename = rename;
@@ -460,7 +457,6 @@ describe("producers the case table missed", () => {
 	});
 });
 
-/** A disk whose folder checks, listings or reads fail where a cell says. */
 class FailingDisk extends ListingAdapter {
 	failExists = new Set<string>();
 	failList = new Set<string>();
@@ -502,7 +498,6 @@ describe("a PDF deleted while it was closed", () => {
 		const inWait = await runFind(d, FOLDERS, withWait);
 		expect(listed(inWait), "inside the wait the ink is left out, as any wait is; the note row is the control").toEqual([`${F}/Z.json`]);
 		expect(look.headReads, "no head read for ink a deletion holds").toEqual([]);
-		// The wait ends and the ink goes to the trash.
 		waiting.clear();
 		d.files.delete(live);
 		d.mtimes.delete(live);

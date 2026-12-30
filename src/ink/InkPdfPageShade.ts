@@ -1,90 +1,21 @@
-/**
- * Whether a page of somebody else's PDF is drawn dark, read from the page's
- * own content stream.
- *
- * The flattened copy lays a light page's highlights on as one multiplied
- * group (`InkPdfAppend`), and a multiply over a dark page is a multiply over
- * black: the band is gone. So the copy has to know the page, and it has to
- * know it from the FILE. The screen's answer is no use here: it is a reading
- * of pixels the app may have turned dark itself (a page the app made dark is
- * light in the file, and the multiply is right there), and it exists only for
- * pages somebody scrolled past.
- *
- * Three answers, and only one of them takes the group:
- *
- * - "light": every mark that covers area was read, and over white they
- *   average light by the screen's own rule (PdfViewerProbe's
- *   `readCanvasDark`: the mean of 0.2126 R + 0.7152 G + 0.0722 B on 0-255,
- *   under one half is dark), across the page box the viewer shows.
- * - "dark": the same reading, averaging dark.
- * - "unknown": anything this reader cannot judge. A picture (`Do`, an inline
- *   image), a shading, a colour that is not a plain device colour, a
- *   transparency or blend state, a clip made of glyphs (text render modes
- *   4-7), a filter other than Flate, a stream that will not open, one past the
- *   size cap, an operator it does not know, math that stops being a finite
- *   number (a matrix, a fill's box, the fills' work, the mean). A scanned page
- *   is one picture, so a scan is unknown, whichever way it looks.
- *
- * Unknown is never light: the caller treats it as dark, which writes the
- * plain wash the copy wrote before the group existed. That is the safe side
- * on purpose. A light page called unknown loses the group and keeps the old
- * look; a dark page called light loses its band.
- *
- * WHAT IS COUNTED. Fills, on a grid of sample points over the page box, each
- * fill painting the samples it covers with its colour, later fills over
- * earlier ones, white where nothing painted: the page as a painter would
- * lay it, sampled. A clip that is one rectangle cuts fills to it. A clip that
- * is not (two subpaths, as Chrome prints an underlined link; a triangle; a
- * curve) is read as a BOUND: the rectangle in force, which the true clip lies
- * inside. A fill under a bound may cover less than the samples it reaches, so
- * each of them takes the darker of what it holds and the fill: a fill can
- * only make such a page read darker than it is, so a page read as light is
- * light. Strokes by their area (length times width) at their colour, laid
- * over white with overlaps not taken off and no clip applied, under a
- * rectangle or a bound alike. Caps and joins are not read: a round-capped dot
- * counts nothing, and a short wide capped stroke less than it paints. Text is
- * not counted: glyphs are a small share of a page, the share the screen's
- * averaging reads as "fine print does not read as its glyphs". Annotations
- * are not read.
- *
- * OUR OWN OUTPUT. A flattened copy carries this plugin's ink at the end of
- * the page's content list: the highlight group drawn under a transparency
- * state, or the plain wash, which is a fill under one. Read as content, that
- * is unknown, so a copy flattened again lost the multiply its first flatten
- * had. When the page as it stands is unknown, our output is peeled off the
- * end of the list (`peeled`) and the page is read as it was before it. Ours
- * is proven by shape: each stream exactly as the writer emits it, each name
- * it uses followed to an object that is exactly ours. A page this reader
- * judges light or dark as it stands keeps that answer, whatever its shape.
- *
- * Read only, synchronous, and bounded: one inflate per content stream, a cap
- * on the bytes before and after it, and a cap on the work the fills cost.
- * Nothing here throws on a file it does not understand; that file is unknown.
- */
-
 import { inflate } from "../pdf/Flate";
 import { PdfDoc, PdfPageInfo, asRef, deref, dictEntries, dictSpans, latin1, objectBody } from "../pdf/PdfSyntax";
 import { pdfNum } from "./InkPdf";
 import { HIGHLIGHTER_ALPHA } from "./PenStyle";
+import { relativeLuminance } from "./InkTheme";
 
 export type PageShade = "light" | "dark" | "unknown";
 
-/** Sample points per side over the page box. */
 const GRID = 64;
-/** A content stream's bytes as stored, past which it is not opened. */
+const TONE_GRID = 256;
+const TONE_WEIGHTS = [3, 2, 1] as const;
 const MAX_STORED = 4 * 1024 * 1024;
-/** A page's content once opened, all its streams together. */
 const MAX_CONTENT = 4 * 1024 * 1024;
-/** Point-in-path tests over all fills of a page, past which the page is unknown. */
 const MAX_WORK = 4_000_000;
-/** `q` nesting past this is not a page anybody wrote by hand or by tool. */
 const MAX_DEPTH = 256;
-/** Line segments a curve is read as. */
 const CURVE_STEPS = 8;
-/** The screen's line: a mean under this, on 0-255, is dark. */
 const DARK_BELOW = 127.5;
 
-/** Why a reading stopped: the page is unknown. */
 class Unknown extends Error {}
 
 function stop(why: string): never {
@@ -100,51 +31,51 @@ interface Rect {
 	y1: number;
 }
 
-/** The parts of the graphics state that decide what a fill covers and how dark. */
 interface State {
 	ctm: Matrix;
-	/** Luminance 0-255 of the fill colour, null when it is not one this reader can say. */
 	fill: number | null;
 	stroke: number | null;
-	/** Components the fill colour space takes in `sc`, 0 when it is not a plain device space. */
 	fillSpace: number;
 	strokeSpace: number;
 	lineWidth: number;
-	/** The clip as a rectangle in page space, or the rectangle it lies inside (see `clipExact`); null after a glyph clip. */
 	clip: Rect | null;
-	/**
-	 * True while `clip` is the clip itself. False once a clip that is not one rectangle was set: `clip` is then a
-	 * bound, the rectangle the true clip lies inside, and a fill may only darken what it covers.
-	 */
 	clipExact: boolean;
-	/** No transparency, blend or soft mask in force. */
 	plain: boolean;
 	textMode: number;
 }
 
-/** A 0-1 component as the canvas stores it. */
 const byte = (v: number): number => Math.min(255, Math.max(0, Math.round(v * 255)));
 
 const luminance = (r: number, g: number, b: number): number =>
 	0.2126 * byte(r) + 0.7152 * byte(g) + 0.0722 * byte(b);
 
-/**
- * A colour's luminance from its components in a device space of `n`
- * components. CMYK has no one conversion every reader shares, so only its
- * white is said; any other CMYK colour is not one this reader can judge.
- */
-function colourOf(n: number, c: readonly number[]): number | null {
+function greyOf(r: number, g: number, b: number): number {
+	const [R, G, B] = [byte(r), byte(g), byte(b)];
+	if (R === G && G === B) return R;
+	const lum = relativeLuminance(R, G, B);
+	return 255 * (lum <= 0.0031308 ? 12.92 * lum : 1.055 * Math.pow(lum, 1 / 2.4) - 0.055);
+}
+
+interface Reading {
+	side: number;
+	tone: (r: number, g: number, b: number) => number;
+	unsure: (held: number, fill: number) => number;
+	lightLines: boolean;
+	layers: boolean;
+}
+const SHADE: Reading = { side: GRID, tone: luminance, unsure: Math.min, lightLines: false, layers: true };
+const TONE: Reading = { side: TONE_GRID, tone: greyOf, unsure: Math.max, lightLines: true, layers: false };
+
+function colourOf(n: number, c: readonly number[], tone: Reading["tone"]): number | null {
 	if (c.length !== n || c.some((v) => !Number.isFinite(v))) return null;
-	if (n === 1) return luminance(c[0]!, c[0]!, c[0]!);
-	if (n === 3) return luminance(c[0]!, c[1]!, c[2]!);
+	if (n === 1) return tone(c[0]!, c[0]!, c[0]!);
+	if (n === 3) return tone(c[0]!, c[1]!, c[2]!);
 	if (n === 4) return c.every((v) => v <= 0) ? 255 : null;
 	return null;
 }
 
-/** The colour a space starts at: black in every device space. */
 const initialColour = (n: number): number | null => (n === 1 || n === 3 ? 0 : null);
 
-/** `[x y 1] x m x ctm`: the matrix a `cm` leaves in force. */
 function concat(m: Matrix, ctm: Matrix): Matrix {
 	const [a, b, c, d, e, f] = m;
 	const [A, B, C, D, E, F] = ctm;
@@ -155,7 +86,6 @@ function apply(m: Matrix, x: number, y: number): [number, number] {
 	return [x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5]];
 }
 
-/** One content stream object's bytes as stored, and its dictionary. */
 function storedStream(doc: PdfDoc, num: number): { dict: string; data: Uint8Array } {
 	const off = doc.offsets.get(num);
 	if (off === undefined) stop("content is not a stream at an offset");
@@ -186,7 +116,6 @@ function storedStream(doc: PdfDoc, num: number): { dict: string; data: Uint8Arra
 	return { dict, data: doc.bytes.subarray(from, from + len) };
 }
 
-/** Where `endstream` starts at or after `from`, within the size cap; -1 when it does not. */
 function endstreamAt(bytes: Uint8Array, from: number): number {
 	const word = [0x65, 0x6e, 0x64, 0x73, 0x74, 0x72, 0x65, 0x61, 0x6d];
 	const last = Math.min(bytes.length - word.length, from + MAX_STORED + 2);
@@ -197,7 +126,6 @@ function endstreamAt(bytes: Uint8Array, from: number): number {
 	return -1;
 }
 
-/** A content stream opened: Flate or nothing, no parameters. */
 function opened(doc: PdfDoc, num: number, budget: number): Uint8Array {
 	const { dict, data } = storedStream(doc, num);
 	const d = dictEntries(dict);
@@ -215,7 +143,6 @@ function opened(doc: PdfDoc, num: number, budget: number): Uint8Array {
 	return out;
 }
 
-/** The object numbers of a page's content streams, in order; empty when it has none. */
 function contentNumbers(doc: PdfDoc, page: PdfPageInfo): number[] {
 	const body = objectBody(doc, page.num);
 	if (body === null) stop("page could not be read");
@@ -232,8 +159,6 @@ function contentNumbers(doc: PdfDoc, page: PdfPageInfo): number[] {
 	return refs.map((m) => Number(m[1]));
 }
 
-// ---------------------------------------------------------------- tokens
-
 type Token =
 	| { k: "num"; v: number }
 	| { k: "name"; v: string }
@@ -244,11 +169,6 @@ const WS = " \t\r\n\f\0";
 const DELIM = "()<>[]{}/%";
 const regular = (c: string): boolean => !WS.includes(c) && !DELIM.includes(c);
 
-/**
- * A content stream's tokens, one at a time. Strings, arrays and dictionaries
- * are operands this reader never needs the value of, so each is one "other";
- * a `]` or `>>` closes nothing it was not inside.
- */
 function* tokens(src: string): Generator<Token> {
 	let i = 0;
 	const n = src.length;
@@ -309,7 +229,6 @@ function* tokens(src: string): Generator<Token> {
 	}
 }
 
-/** Past a bracketed value whose brackets nest, strings inside skipped whole. */
 function closing(src: string, i: number, open: string, close: string): number {
 	let depth = 0;
 	let j = i;
@@ -336,16 +255,12 @@ function closing(src: string, i: number, open: string, close: string): number {
 	stop(`a ${open} runs off the end`);
 }
 
-// ---------------------------------------------------------------- the page as painted
-
-/** Operators that change nothing this reader counts: line style, text state and position, marked content. */
 const IGNORED = new Set([
 	"J", "j", "M", "d", "ri", "i",
 	"BT", "Tc", "Tw", "Tz", "TL", "Tf", "Ts", "Td", "TD", "Tm", "T*",
-	"MP", "DP", "BMC", "BDC", "EMC",
+	"MP", "DP", "BMC", "EMC",
 ]);
 
-/** Operators that mean the page holds something this reader cannot judge. */
 const OPAQUE_TO_US: Record<string, string> = {
 	Do: "a picture or form is drawn",
 	sh: "a shading is painted",
@@ -354,7 +269,6 @@ const OPAQUE_TO_US: Record<string, string> = {
 	d1: "a glyph procedure operator",
 };
 
-/** The components of a colour space named in `cs`, or 0 when it is not a plain device space. */
 function spaceComponents(doc: PdfDoc, resources: Map<string, string>, name: string): number {
 	if (name === "/DeviceGray") return 1;
 	if (name === "/DeviceRGB") return 3;
@@ -379,7 +293,6 @@ function spaceComponents(doc: PdfDoc, resources: Map<string, string>, name: stri
 	return 0;
 }
 
-/** True when a graphics state dictionary leaves fills as plain paint. */
 function plainState(doc: PdfDoc, resources: Map<string, string>, name: string): { plain: boolean; lineWidth?: number } {
 	const states = deref(doc, resources.get("/ExtGState"));
 	if (states === null || !states.startsWith("<<")) return { plain: false };
@@ -402,7 +315,6 @@ function plainState(doc: PdfDoc, resources: Map<string, string>, name: string): 
 	};
 }
 
-/** A closed polygon in page space. */
 type Poly = number[];
 
 function isAxisRect(poly: Poly): Rect | null {
@@ -425,28 +337,18 @@ function isAxisRect(poly: Poly): Rect | null {
 	return r.x1 - r.x0 > 0 && r.y1 - r.y0 > 0 ? r : null;
 }
 
-/**
- * The page's shade, judged from its content.
- *
- * Only ever called for a page the copy is about to lay highlights on under a
- * light-page setting; see `appendInkToPdf`.
- */
 export function pageShade(doc: PdfDoc, page: PdfPageInfo): PageShade {
 	try {
 		return read(doc, page);
 	} catch {
-		// `Unknown` says why; anything else thrown here is a file this reader
-		// did not foresee, which is the same answer.
 		return "unknown";
 	}
 }
 
-/** What is left of the size cap, shared by every stream a page's reading opens. */
 interface Budget {
 	left: number;
 }
 
-/** One content stream's text, opened within what is left of the cap. */
 function contentText(doc: PdfDoc, num: number, budget: Budget): string {
 	const bytes = opened(doc, num, budget.left);
 	budget.left -= bytes.length;
@@ -455,11 +357,19 @@ function contentText(doc: PdfDoc, num: number, budget: Budget): string {
 }
 
 function read(doc: PdfDoc, page: PdfPageInfo): PageShade {
+	return readPage(doc, page, (resources, texts) => shadeOf(page, painted(doc, page, resources, texts, SHADE)), () => "light") ?? "unknown";
+}
+
+function readPage<T>(
+	doc: PdfDoc,
+	page: PdfPageInfo,
+	judge: (resources: Map<string, string>, texts: readonly string[]) => T,
+	paper: () => T
+): T | null {
 	const { w: bw, h: bh } = page.box;
 	if (!(bw > 0 && bh > 0)) stop("the page box is empty");
 	const streams = contentNumbers(doc, page);
-	// No content: the page is the paper.
-	if (streams.length === 0) return "light";
+	if (streams.length === 0) return paper();
 
 	const budget: Budget = { left: MAX_CONTENT };
 	const texts = streams.map((n) => contentText(doc, n, budget));
@@ -468,35 +378,90 @@ function read(doc: PdfDoc, page: PdfPageInfo): PageShade {
 	if (page.resources !== null && (res === null || !res.startsWith("<<"))) stop("resources could not be read");
 	const resources = res === null ? new Map<string, string>() : dictEntries(res);
 
-	// The page as it stands. Light or dark, that is the answer: a page this
-	// reader judges is never judged again without some of its content.
-	const whole = judged(() => painted(doc, page, resources, texts));
-	if (whole !== "unknown") return whole;
+	const whole = judged(() => judge(resources, texts));
+	if (whole !== null) return whole;
 	const before = peeled(doc, resources, texts, budget);
-	if (before === null) return "unknown";
-	// Nothing left: the page had no content before its first copy.
-	return before.length === 0 ? "light" : painted(doc, page, resources, before);
+	if (before === null) return null;
+	return before.length === 0 ? paper() : judge(resources, before);
 }
 
-/** A reading's answer, with a reading that stopped as "unknown". */
-function judged(reading: () => PageShade): PageShade {
+function judged<T>(reading: () => T): T | null {
 	try {
 		return reading();
 	} catch (e) {
-		if (e instanceof Unknown) return "unknown";
+		if (e instanceof Unknown) return null;
 		throw e;
 	}
 }
 
-/** The shade of the page these content streams paint, in order. */
-function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>, texts: readonly string[]): PageShade {
+export interface PageTone {
+	readonly box: { x: number; y: number; w: number; h: number };
+	readonly grid: Float64Array;
+}
+
+export function pageTone(doc: PdfDoc, page: PdfPageInfo): PageTone | null {
+	const paper = (): Float64Array => new Float64Array(TONE_GRID * TONE_GRID).fill(255);
+	try {
+		const grid = readPage(doc, page, (resources, texts) => painted(doc, page, resources, texts, TONE).grid, paper);
+		if (grid === null || !grid.every((v) => Number.isFinite(v))) return null;
+		return { box: { ...page.box }, grid };
+	} catch {
+		return null;
+	}
+}
+
+export function toneUnder(tone: PageTone, points: readonly (readonly [number, number])[]): number {
+	const { box, grid } = tone;
+	const cell = (v: number, from: number, size: number): number =>
+		Number.isFinite(v) ? Math.min(TONE_GRID - 1, Math.max(0, Math.floor(((v - from) / size) * TONE_GRID))) : 0;
+	const reach = TONE_WEIGHTS.length - 1;
+	const seen = new Map<number, number>();
+	let total = 0;
+	for (const [x, y] of points) {
+		const i = cell(x, box.x, box.w);
+		const j = cell(y, box.y, box.h);
+		for (let dj = -reach; dj <= reach; dj++) {
+			if (j + dj < 0 || j + dj >= TONE_GRID) continue;
+			for (let di = -reach; di <= reach; di++) {
+				if (i + di < 0 || i + di >= TONE_GRID) continue;
+				const weight = TONE_WEIGHTS[Math.abs(dj)]! * TONE_WEIGHTS[Math.abs(di)]!;
+				const v = grid[(j + dj) * TONE_GRID + i + di]!;
+				seen.set(v, (seen.get(v) ?? 0) + weight);
+				total += weight;
+			}
+		}
+	}
+	let asDark = 0;
+	for (const v of [...seen.keys()].sort((a, b) => a - b)) {
+		asDark += seen.get(v)!;
+		if (asDark * 3 >= total * 2) return v;
+	}
+	return 255;
+}
+
+function shadeOf(page: PdfPageInfo, { grid, strokeDark }: { grid: Float64Array; strokeDark: number }): PageShade {
+	const { w: bw, h: bh } = page.box;
+	let sum = 0;
+	for (let i = 0; i < grid.length; i++) sum += grid[i]!;
+	const mean = sum / grid.length - strokeDark / (bw * bh);
+	if (!Number.isFinite(mean)) stop("a mean that is not a finite number");
+	return mean < DARK_BELOW ? "dark" : "light";
+}
+
+function painted(
+	doc: PdfDoc,
+	page: PdfPageInfo,
+	resources: Map<string, string>,
+	texts: readonly string[],
+	{ side, tone, unsure, lightLines, layers }: Reading
+): { grid: Float64Array; strokeDark: number } {
 	const { x: bx, y: by, w: bw, h: bh } = page.box;
 	const text = texts.map((t) => `${t}\n`).join("");
 
-	// White, then every fill over it in the order painted.
-	const grid = new Float64Array(GRID * GRID).fill(255);
-	const cw = bw / GRID;
-	const ch = bh / GRID;
+	const grid = new Float64Array(side * side).fill(255);
+	const cw = bw / side;
+	const ch = bh / side;
+	const maxWork = MAX_WORK * (side / GRID) ** 2;
 	let work = 0;
 	let strokeDark = 0;
 
@@ -547,7 +512,6 @@ function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>,
 		current.push(p[0], p[1]);
 		at = p;
 	};
-	/** A cubic from the current point, its control points already in page space. */
 	const curveTo = (p1: [number, number], p2: [number, number], p3: [number, number]): void => {
 		if (current === null || at === null) stop("a curve with no current point");
 		const p0 = at;
@@ -573,10 +537,8 @@ function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>,
 			const only = polys.filter((p) => p.length >= 6);
 			const rect = only.length === 1 ? isAxisRect(only[0]!) : null;
 			if (st.clip === null) {
-				// A glyph clip came first: it stays unknown.
+				/* empty */
 			} else if (rect === null) {
-				// Not one rectangle (two subpaths, a triangle, a curve, no area): the true clip lies inside the
-				// rectangle in force, which is kept as a bound. A rectangle clip later narrows it and keeps it a bound.
 				st.clipExact = false;
 			} else {
 				const c = st.clip;
@@ -605,7 +567,6 @@ function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>,
 				y1 = Math.max(y1, p[i + 1]!);
 			}
 		}
-		// A point the math made no number, or past any number: where it lands is not known, so neither is the page.
 		if (!(Number.isFinite(x0) && Number.isFinite(y0) && Number.isFinite(x1) && Number.isFinite(y1))) {
 			stop("a fill with a point that is not a finite number");
 		}
@@ -614,51 +575,73 @@ function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>,
 		y0 = Math.max(y0, c.y0);
 		x1 = Math.min(x1, c.x1);
 		y1 = Math.min(y1, c.y1);
-		// Sample (i, j) sits at the centre of its cell.
 		const i0 = Math.max(0, Math.ceil((x0 - bx) / cw - 0.5));
-		const i1 = Math.min(GRID - 1, Math.floor((x1 - bx) / cw - 0.5));
+		const i1 = Math.min(side - 1, Math.floor((x1 - bx) / cw - 0.5));
 		const j0 = Math.max(0, Math.ceil((y0 - by) / ch - 0.5));
-		const j1 = Math.min(GRID - 1, Math.floor((y1 - by) / ch - 0.5));
+		const j1 = Math.min(side - 1, Math.floor((y1 - by) / ch - 0.5));
 		if (i0 > i1 || j0 > j1) return;
 		const lum = st.fill;
-		// Under a bound the fill may cover less than the samples it reaches here, so each takes the darker of what
-		// it holds and the fill: the reading can only come out darker than the page.
 		const bound = !st.clipExact;
 		const rect = shapes.length === 1 ? isAxisRect(shapes[0]!) : null;
 		if (rect !== null) {
 			work += (i1 - i0 + 1) * (j1 - j0 + 1);
-			// Written so that work that is no number stops too: no number is never past the cap.
-			if (!(work <= MAX_WORK)) stop("the fills are past the work cap, or their work is not a number");
+			if (!(work <= maxWork)) stop("the fills are past the work cap, or their work is not a number");
 			for (let j = j0; j <= j1; j++) {
-				for (let i = i0; i <= i1; i++) grid[j * GRID + i] = bound ? Math.min(grid[j * GRID + i]!, lum) : lum;
+				for (let i = i0; i <= i1; i++) grid[j * side + i] = bound ? unsure(grid[j * side + i]!, lum) : lum;
 			}
 			return;
 		}
 		let edges = 0;
 		for (const p of shapes) edges += p.length / 2;
 		work += (i1 - i0 + 1) * (j1 - j0 + 1) * edges;
-		if (!(work <= MAX_WORK)) stop("the fills are past the work cap, or their work is not a number");
+		if (!(work <= maxWork)) stop("the fills are past the work cap, or their work is not a number");
 		for (let j = j0; j <= j1; j++) {
 			const py = by + (j + 0.5) * ch;
+			const crossAt: number[] = [];
+			const crossWay: number[] = [];
+			for (const p of shapes) {
+				const m = p.length;
+				for (let k = 0; k < m; k += 2) {
+					const ax = p[k]!, ay = p[k + 1]!;
+					const bxx = p[(k + 2) % m]!, byy = p[(k + 3) % m]!;
+					if ((ay <= py) !== (byy <= py)) {
+						crossAt.push(ax + ((py - ay) * (bxx - ax)) / (byy - ay));
+						crossWay.push(byy > ay ? 1 : -1);
+					}
+				}
+			}
 			for (let i = i0; i <= i1; i++) {
 				const px = bx + (i + 0.5) * cw;
 				let wind = 0;
 				let cross = 0;
-				for (const p of shapes) {
-					const m = p.length;
-					for (let k = 0; k < m; k += 2) {
-						const ax = p[k]!, ay = p[k + 1]!;
-						const bxx = p[(k + 2) % m]!, byy = p[(k + 3) % m]!;
-						if ((ay <= py) !== (byy <= py)) {
-							const xc = ax + ((py - ay) * (bxx - ax)) / (byy - ay);
-							if (xc > px) {
-								cross++;
-								wind += byy > ay ? 1 : -1;
-							}
-						}
+				for (let k = 0; k < crossAt.length; k++) {
+					if (crossAt[k]! > px) {
+						cross++;
+						wind += crossWay[k]!;
 					}
 				}
-				if (evenOdd ? cross % 2 === 1 : wind !== 0) grid[j * GRID + i] = bound ? Math.min(grid[j * GRID + i]!, lum) : lum;
+				if (evenOdd ? cross % 2 === 1 : wind !== 0) grid[j * side + i] = bound ? unsure(grid[j * side + i]!, lum) : lum;
+			}
+		}
+	};
+
+	const lighten = (lum: number, clip: Rect, half: number): void => {
+		for (const p of polys) {
+			for (let k = 2; k < p.length; k += 2) {
+				const x0 = Math.max(clip.x0, Math.min(p[k - 2]!, p[k]!) - half);
+				const x1 = Math.min(clip.x1, Math.max(p[k - 2]!, p[k]!) + half);
+				const y0 = Math.max(clip.y0, Math.min(p[k - 1]!, p[k + 1]!) - half);
+				const y1 = Math.min(clip.y1, Math.max(p[k - 1]!, p[k + 1]!) + half);
+				const i0 = Math.max(0, Math.ceil((x0 - bx) / cw - 0.5));
+				const i1 = Math.min(side - 1, Math.floor((x1 - bx) / cw - 0.5));
+				const j0 = Math.max(0, Math.ceil((y0 - by) / ch - 0.5));
+				const j1 = Math.min(side - 1, Math.floor((y1 - by) / ch - 0.5));
+				if (i0 > i1 || j0 > j1) continue;
+				work += (i1 - i0 + 1) * (j1 - j0 + 1);
+				if (!(work <= maxWork)) stop("the lines are past the work cap, or their work is not a number");
+				for (let j = j0; j <= j1; j++) {
+					for (let i = i0; i <= i1; i++) grid[j * side + i] = Math.max(grid[j * side + i]!, lum);
+				}
 			}
 		}
 	};
@@ -666,7 +649,6 @@ function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>,
 	const stroke = (): void => {
 		if (!st.plain) stop("a stroke under transparency, a blend or a soft mask");
 		if (st.stroke === null) stop("a stroke in a colour this reader cannot say");
-		// Under a rectangle clip or a bound alike, a stroke is counted whole: the clip is not applied to strokes.
 		if (st.clip === null) stop("a stroke under a glyph clip");
 		const [a, b, c, d] = st.ctm;
 		const width = Math.max(st.lineWidth, 0) * Math.sqrt(Math.abs(a * d - b * c));
@@ -674,8 +656,8 @@ function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>,
 		for (const p of polys) {
 			for (let i = 2; i < p.length; i += 2) length += Math.hypot(p[i]! - p[i - 2]!, p[i + 1]! - p[i - 1]!);
 		}
-		// A zero-width line is the thinnest the device draws: one pixel's worth.
 		strokeDark += length * Math.max(width, 0.25) * Math.max(0, 255 - st.stroke);
+		if (lightLines) lighten(st.stroke, st.clip, (Math.max(st.lineWidth, 0) / 2) * Math.max(Math.hypot(a, b), Math.hypot(c, d)));
 	};
 
 	for (const t of tokens(text)) {
@@ -691,7 +673,6 @@ function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>,
 				saved.push({ ...st, clip: st.clip === null ? null : { ...st.clip } });
 				break;
 			case "Q":
-				// An unbalanced Q is ignored, as viewers do.
 				if (saved.length > 0) st = saved.pop()!;
 				break;
 			case "cm": {
@@ -725,14 +706,12 @@ function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>,
 				break;
 			}
 			case "v": {
-				// The first control point is the current point.
 				const [x2, y2, x3, y3] = numbers(4, op) as [number, number, number, number];
 				if (at === null) stop("a curve with no current point");
 				curveTo(at, apply(st.ctm, x2, y2), apply(st.ctm, x3, y3));
 				break;
 			}
 			case "y": {
-				// The second control point is the end point.
 				const [x1, y1, x3, y3] = numbers(4, op) as [number, number, number, number];
 				const end = apply(st.ctm, x3, y3);
 				curveTo(apply(st.ctm, x1, y1), end, end);
@@ -789,27 +768,27 @@ function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>,
 				clipNext = true;
 				break;
 			case "g":
-				st.fill = colourOf(1, numbers(1, op));
+				st.fill = colourOf(1, numbers(1, op), tone);
 				st.fillSpace = 1;
 				break;
 			case "G":
-				st.stroke = colourOf(1, numbers(1, op));
+				st.stroke = colourOf(1, numbers(1, op), tone);
 				st.strokeSpace = 1;
 				break;
 			case "rg":
-				st.fill = colourOf(3, numbers(3, op));
+				st.fill = colourOf(3, numbers(3, op), tone);
 				st.fillSpace = 3;
 				break;
 			case "RG":
-				st.stroke = colourOf(3, numbers(3, op));
+				st.stroke = colourOf(3, numbers(3, op), tone);
 				st.strokeSpace = 3;
 				break;
 			case "k":
-				st.fill = colourOf(4, numbers(4, op));
+				st.fill = colourOf(4, numbers(4, op), tone);
 				st.fillSpace = 4;
 				break;
 			case "K":
-				st.stroke = colourOf(4, numbers(4, op));
+				st.stroke = colourOf(4, numbers(4, op), tone);
 				st.strokeSpace = 4;
 				break;
 			case "cs":
@@ -822,11 +801,11 @@ function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>,
 				break;
 			case "sc":
 			case "scn":
-				st.fill = scColour(st.fillSpace, operands);
+				st.fill = scColour(st.fillSpace, operands, tone);
 				break;
 			case "SC":
 			case "SCN":
-				st.stroke = scColour(st.strokeSpace, operands);
+				st.stroke = scColour(st.strokeSpace, operands, tone);
 				break;
 			case "Tr":
 				st.textMode = numbers(1, op)[0]!;
@@ -835,14 +814,17 @@ function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>,
 			case "TJ":
 			case "'":
 			case "\"":
-				// Glyphs are not counted (see the top), but a glyph that clips
-				// makes the clip something other than a rectangle.
 				if (st.textMode >= 4) textClip = true;
 				break;
 			case "ET":
 				if (textClip) st.clip = null;
 				textClip = false;
 				break;
+			case "BDC": {
+				const tag = operands[operands.length - 2];
+				if (!layers && tag !== undefined && tag.k === "name" && tag.v === "/OC") stop("a layer, which may be off");
+				break;
+			}
 			case "BX":
 				compat++;
 				break;
@@ -856,44 +838,23 @@ function painted(doc: PdfDoc, page: PdfPageInfo, resources: Map<string, string>,
 		operands.length = 0;
 	}
 
-	let sum = 0;
-	for (let i = 0; i < grid.length; i++) sum += grid[i]!;
-	const mean = sum / grid.length - strokeDark / (bw * bh);
-	// No number is never under the dark line: without this a page the math lost would read light.
-	if (!Number.isFinite(mean)) stop("a mean that is not a finite number");
-	return mean < DARK_BELOW ? "dark" : "light";
+	return { grid, strokeDark };
 }
 
-/** `sc`/`scn` in a space of `n` components: its colour, or null when it is a pattern or not a device space. */
-function scColour(n: number, operands: readonly Token[]): number | null {
+function scColour(n: number, operands: readonly Token[], tone: Reading["tone"]): number | null {
 	if (n === 0) return null;
 	if (operands.some((t) => t.k !== "num")) return null;
-	return colourOf(n, operands.map((t) => (t as { v: number }).v));
+	return colourOf(n, operands.map((t) => (t as { v: number }).v), tone);
 }
 
-// ---------------------------------------------------------------- our own output
-
-/** Why a stream is not our output exactly as the writer emits it: the peel stops there. */
 class NotOurs extends Error {}
 
 function notOurs(): never {
 	throw new NotOurs();
 }
 
-/** The alpha the writer draws highlights under, as it writes it. 1.5.0 and 1.5.1 wrote the same. */
 const OUR_ALPHA = pdfNum(HIGHLIGHTER_ALPHA);
 
-/**
- * The page's content as it was before the copies this plugin made of it, or
- * null when the end of its list is not our output.
- *
- * Each flatten leaves the list `[ink]` on a page that had no content, or
- * `[q, ...had, Q, ink]` (InkPdfAppend's `contentsArray`), so the peel goes
- * once per flatten: the last stream ours, and with more than one, the first
- * and next-to-last exactly the `q` and `Q` guards. Anything else stops it
- * where it is, and what is left is read as any page is: a picture, a form of
- * somebody else's, or a stream after ours keeps the page unknown.
- */
 function peeled(doc: PdfDoc, resources: Map<string, string>, texts: readonly string[], budget: Budget): string[] | null {
 	let list = [...texts];
 	let peels = 0;
@@ -908,34 +869,12 @@ function peeled(doc: PdfDoc, resources: Map<string, string>, texts: readonly str
 	return peels === 0 ? null : list;
 }
 
-/** True when a stream is one operator and nothing else. */
 function onlyOp(text: string, op: string): boolean {
 	let count = 0;
 	for (const t of tokens(text)) if (++count > 1 || t.k !== "op" || t.v !== op) return false;
 	return count === 1;
 }
 
-/**
- * Whether one content stream is exactly the writer's ink for a page, each
- * name it uses followed through the page's resources to an object that is
- * exactly ours. No name is compared:
- *
- *     INK     := DRAW [WRAP(FLIP(RUNS))] | WRAP(FLIP(WASH RUNS))
- *     DRAW    := q /a gs /b Do Q     a our alpha, with or without /BM /Multiply; b our group
- *     WASH    := q /a gs RUNS Q      a our alpha, no blend: 1.5.1's copy, and a page with no group
- *     WRAP(X) := X | q TURN cm [SCALE cm] X Q | q SCALE cm X Q
- *     FLIP(X) := q 1 0 0 -1 0 h cm X Q, with h > 0
- *     RUNS    := (r g b rg | SUBPATH+ f)*, each component 0 to 1
- *     SUBPATH := x y m (x y l | x1 y1 x2 y2 x3 y3 c)* h
- *
- * RUNS starts with a colour and never sets one, or ends, with a path open.
- * It may be empty: 1.5.1 wrote `q /a gs Q` for highlights whose outlines
- * draw nothing. Pen ink after a group has no wash: the writer puts every
- * highlight in the group (InkPdf's `inkPdfContent`, InkPdfAppend's page loop).
- * A stream with neither a group nor a wash is pen ink only: plain opaque
- * paint this reader can judge, and a page's own content can have the same
- * shape, so it is not peeled but read as content.
- */
 function ourInk(doc: PdfDoc, resources: Map<string, string>, text: string, budget: Budget): boolean {
 	try {
 		const c = new Cursor(text);
@@ -961,7 +900,6 @@ function ourInk(doc: PdfDoc, resources: Map<string, string>, text: string, budge
 	}
 }
 
-/** WRAP(FLIP(X)), with `inner` reading X. */
 function wrapped(c: Cursor, inner: () => void): void {
 	const first = c.bracketCm();
 	if (first === null) notOurs();
@@ -981,10 +919,8 @@ function wrapped(c: Cursor, inner: () => void): void {
 	c.op("Q");
 }
 
-/** The flip the writer starts its ink with: y down from the top, `h` the shown height. */
 const isFlip = (m: Matrix): boolean => m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === -1 && m[4] === 0 && m[5] > 0;
 
-/** A quarter turn or none, then the box's corner (InkPdfAppend's `turnOf`). */
 const isTurn = (m: Matrix): boolean =>
 	[
 		[1, 0, 0, 1],
@@ -993,13 +929,8 @@ const isTurn = (m: Matrix): boolean =>
 		[0, -1, 1, 0],
 	].some((t) => t.every((v, k) => m[k] === v));
 
-/** A /UserUnit brought back onto the box (InkPdfAppend's `pageMatrix`). */
 const isScale = (m: Matrix): boolean => m[0] > 0 && m[1] === 0 && m[2] === 0 && m[3] === m[0] && m[4] === 0 && m[5] === 0;
 
-/**
- * A dictionary's entries when it is exactly a dictionary: every key once and
- * nothing the parser skipped. Null for anything else.
- */
 function exactEntries(dict: string): Map<string, string> | null {
 	if (!dict.startsWith("<<") || !dict.endsWith(">>")) return null;
 	const spans = dictSpans(dict);
@@ -1009,11 +940,6 @@ function exactEntries(dict: string): Map<string, string> | null {
 	return d.size === spans.length ? d : null;
 }
 
-/**
- * The state `name` lands on is exactly one the writer writes: our alpha, and
- * with `blend` a multiply or none (the group's two), without it none (the
- * wash's).
- */
 function ourState(doc: PdfDoc, resources: Map<string, string>, name: string, blend: boolean): void {
 	const states = deref(doc, resources.get("/ExtGState"));
 	const state = states === null || !states.startsWith("<<") ? null : deref(doc, dictEntries(states).get(name));
@@ -1024,17 +950,11 @@ function ourState(doc: PdfDoc, resources: Map<string, string>, name: string, ble
 	if (keys === 4 && d.get("/BM") !== "/Multiply") notOurs();
 }
 
-/** Every key the writer's group carries, and a /Filter, which a tool that recompresses streams adds. */
 const GROUP_KEYS = new Set(["/Type", "/Subtype", "/BBox", "/Group", "/Resources", "/Length", "/Filter"]);
 
 const NUMBER = String.raw`[+-]?(?:\d+\.?\d*|\.\d+)`;
 const BOX = new RegExp(String.raw`^\[\s*(?:${NUMBER}\s+){3}${NUMBER}\s*\]$`);
 
-/**
- * The form `name` lands on is exactly the writer's highlight group: its
- * dictionary (InkPdfAppend's `highlightGroup`), no resources of its own, and
- * a stream of WRAP(FLIP(RUNS)).
- */
 function ourGroup(doc: PdfDoc, resources: Map<string, string>, name: string, budget: Budget): void {
 	const forms = deref(doc, resources.get("/XObject"));
 	const num = forms === null || !forms.startsWith("<<") ? null : asRef(dictEntries(forms).get(name));
@@ -1063,7 +983,6 @@ function ourGroup(doc: PdfDoc, resources: Map<string, string>, name: string, bud
 	if (!c.done) notOurs();
 }
 
-/** A content stream's tokens, read in order against the writer's grammar. */
 class Cursor {
 	private readonly t: Token[];
 	private i = 0;
@@ -1081,7 +1000,6 @@ class Cursor {
 		return x !== undefined && x.k === "op" && x.v === v;
 	}
 
-	/** `count` numbers from `from` on. */
 	private nums(count: number, from = 0): number[] | null {
 		const out: number[] = [];
 		for (let k = from; k < from + count; k++) {
@@ -1097,13 +1015,11 @@ class Cursor {
 		return x !== undefined && x.k === "name" ? x.v : null;
 	}
 
-	/** The operator `v`, or the stream is not ours. */
 	op(v: string): void {
 		if (!this.isOp(0, v)) notOurs();
 		this.i++;
 	}
 
-	/** `q /a gs /b Do Q` next: its two names, read. Null, and nothing read, otherwise. */
 	draw(): [string, string] | null {
 		const a = this.name(1);
 		const b = this.name(3);
@@ -1114,7 +1030,6 @@ class Cursor {
 		return [a, b];
 	}
 
-	/** `q /a gs` next: its name, read. Null, and nothing read, otherwise. */
 	wash(): string | null {
 		const a = this.name(1);
 		if (!this.isOp(0, "q") || a === null || !this.isOp(2, "gs")) return null;
@@ -1122,7 +1037,6 @@ class Cursor {
 		return a;
 	}
 
-	/** `q a b c d e f cm` next: the matrix, read. Null, and nothing read, otherwise. */
 	bracketCm(): Matrix | null {
 		const m = this.nums(6, 1);
 		if (!this.isOp(0, "q") || m === null || !this.isOp(7, "cm")) return null;
@@ -1130,7 +1044,6 @@ class Cursor {
 		return m as Matrix;
 	}
 
-	/** `a b c d e f cm` next: the matrix, read. Null, and nothing read, otherwise. */
 	cm(): Matrix | null {
 		const m = this.nums(6);
 		if (m === null || !this.isOp(6, "cm")) return null;
@@ -1138,7 +1051,6 @@ class Cursor {
 		return m as Matrix;
 	}
 
-	/** RUNS, up to the `Q` that closes it, which is left unread. */
 	runs(): void {
 		let colour = false;
 		let open = false;

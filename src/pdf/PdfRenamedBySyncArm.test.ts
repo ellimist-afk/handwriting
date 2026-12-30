@@ -1,18 +1,3 @@
-/**
- * A PDF renamed on another device, outside Obsidian, and brought in by a sync tool, which delivers the rename as a
- * delete of the old name and a create of the new one, in either order and with any gap. Each cell plays one order or
- * gap of those two events and reads where the ink file is afterwards (the names it claims, or the trash) and what the
- * new name opens on, in the session and after a relaunch. Every cell wants the renamed PDF to open on its ink, and a
- * same-bytes copy that was in the vault before the rename, opened first where a cell has one, to open blank.
- *
- * Each cell logs one line, "ARM | <build> | <cell> | ...", before its one assert, so a red run still gives the row;
- * with HW_ARM_ROWS set to a file path, every row is appended there too, a passed cell's as well. A cell whose title
- * starts "known limit" is a road not fixed yet and is expected to fail; it still logs its row.
- *
- * Harness: the one in PdfRenameWaitsThenDelete.test.ts (the plugin's own vault handlers and opens, the real stores on an
- * in-memory vault, a relaunch is a new plugin session over the same vault), cut down, with a layout that can start
- * not ready. The same file runs on the published build and on the tip.
- */
 import { appendFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -36,13 +21,10 @@ import type { InkStroke } from "../ink/Stroke";
 const INK = ".handwriting";
 const OLD = "Old.pdf";
 const NEW = "New.pdf";
-/** The build under test, for the logged row. */
 const BUILD = (JSON.parse(manifestSource) as { version: string }).version;
-/** When set, every cell's row is appended to this file too. */
 declare const process: { env: Record<string, string | undefined> };
 const ROWS = process.env.HW_ARM_ROWS;
 
-// Execute the production host registration, including its load options, rather than reconstructing that adapter here.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -67,7 +49,6 @@ function stroke(x: number, id: string): InkStroke {
 	};
 }
 
-/** The bytes of one document. Another `tag` is another document. */
 function doc(tag: string): Uint8Array {
 	return new TextEncoder().encode(`%PDF-1.4\n% ${tag}\n1 0 obj << /Type /Catalog >> endobj\n` + "x".repeat(5000) + "\n%%EOF\n");
 }
@@ -87,7 +68,6 @@ afterEach(() => {
 
 type Vault = ReturnType<typeof vault>;
 
-/** One vault: the ink folder, the PDF list with each file's bytes, and local storage. */
 function vault() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -96,20 +76,16 @@ function vault() {
 		[...adapter.files.keys()].filter((p) => p.startsWith(folder + "/") && !p.slice(folder.length + 1).includes("/"));
 	adapter.list = async (folder: string) => {
 		const files = inFolder(folder);
-		// The host reads the folder first: one that is not there rejects at the read.
 		if (files.length === 0 && !adapter.dirs.has(folder)) {
 			throw Object.assign(new Error(`ENOENT: no such file or directory, scandir '${folder}'`), { code: "ENOENT" });
 		}
 		return { files, folders: [] };
 	};
-	// A folder is there while it holds a file, as on disk.
 	const exists = adapter.exists.bind(adapter);
 	adapter.exists = async (p: string) => (await exists(p)) || inFolder(p).length > 0;
 	const files = new Map<string, Uint8Array>();
-	/** A file's creation stamp, when a cell sets one; 0 otherwise. */
 	const ctimes = new Map<string, number>();
 	const local = new Map<string, unknown>();
-	/** Every ink file that holds `stroke`: live ones by the names they claim, and how many sit in the trash. */
 	function inkPlace(strokeId: string, inked: string): string {
 		const parts: string[] = [];
 		let trashed = 0;
@@ -127,7 +103,6 @@ function vault() {
 		if (trashed > 0) parts.push(trashed === 1 ? "trash" : `trash x${trashed}`);
 		return parts.join(", ") || "gone";
 	}
-	/** A file's stat as the vault gives it. */
 	const stat = (path: string) => ({ size: files.get(path)?.length ?? 0, mtime: 1, ctime: ctimes.get(path) ?? 0 });
 	return { adapter, files, ctimes, stat, local, inkPlace };
 }
@@ -142,7 +117,6 @@ function pdfFile(v: Vault, path: string) {
 	});
 }
 
-/** A plugin session (fresh memory) over the vault, with the plugin's own vault events. `ready`: the layout is ready at load. */
 function session(v: Vault, ready = true) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const layout = { ready, waiting: [] as (() => void)[] };
@@ -155,10 +129,8 @@ function session(v: Vault, ready = true) {
 			else layout.waiting.push(f);
 		},
 	};
-	// As main.ts builds it: the deletions restored at load start their grace once the layout is ready.
 	const pdfStore = new PdfInkStore({ afterLayout: (start) => workspace.onLayoutReady(start) });
 	const vaultOn = new Map<string, ((...a: unknown[]) => unknown)[]>();
-	/** Paths whose PDF bytes cannot be read for now: every read throws (readFails, readWorks). */
 	const unreadable = new Set<string>();
 	const app = {
 		vault: {
@@ -196,9 +168,7 @@ function session(v: Vault, ready = true) {
 	});
 	installPdfHost.call(plugin, Notice, (m: string) => new Notice(m));
 	plugin.onloadVaultEvents();
-	// The deletions still in their grace are saved where the next launch finds them, as at onload.
 	plugin.attachPdfPendingDeletes();
-	// As onloadFlushAndForeground: the vault's PDFs are listed into this device's record once the layout is ready.
 	workspace.onLayoutReady(() => plugin.notePdfPathsListed());
 	async function open(path: string) {
 		expect(v.files.has(path), `precondition: ${path} exists in the vault`).toBe(true);
@@ -222,30 +192,24 @@ function session(v: Vault, ready = true) {
 	function draw(id: string, s: InkStroke) {
 		pdfStore.replaceAll(id, [...pdfStore.strokes(id), s]);
 	}
-	/** The PDF list loses the file, then every delete handler the plugin registered runs. */
 	async function deleteFile(path: string) {
 		v.files.delete(path);
 		for (const handler of vaultOn.get("delete") ?? []) await handler(pdfFile(v, path));
 	}
-	/** The PDF list gains the file with these bytes, then every create handler the plugin registered runs. */
 	async function createFile(path: string, bytes: Uint8Array) {
 		v.files.set(path, bytes);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(v, path));
 	}
-	/** The app loads the vault before its layout is ready: it reports every PDF there as created. */
 	async function vaultLoads() {
 		for (const path of [...v.files.keys()]) for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(v, path));
 	}
-	/** The app's layout becomes ready: every callback waiting for it runs. */
 	function layoutReady() {
 		layout.ready = true;
 		for (const f of layout.waiting.splice(0)) f();
 	}
-	/** The plugin unloads (Obsidian quits): its deletions' timers stop, their saved list stays. */
 	function quit() {
 		pdfStore.cancelPendingDeletes();
 	}
-	/** Open `path`, read the ink it shows, close it. */
 	async function inkAt(path: string): Promise<{ strokes: string[]; failed: boolean }> {
 		const o = await open(path);
 		const strokes = o.id === undefined ? [] : pdfStore.strokes(o.id).map((x) => x.id);
@@ -271,10 +235,6 @@ function session(v: Vault, ready = true) {
 
 type Session = ReturnType<typeof session>;
 
-/**
- * Old.pdf opened in its own session, one stroke drawn and saved, closed: what the sync finds. `also` are in the vault
- * through that session too, so this device saw them. Returns the ink id.
- */
 async function inkedOld(v: Vault, also: readonly string[] = []): Promise<string> {
 	v.files.set(OLD, doc("notes"));
 	for (const path of also) v.files.set(path, doc("notes"));
@@ -288,10 +248,6 @@ async function inkedOld(v: Vault, also: readonly string[] = []): Promise<string>
 	return o.id!;
 }
 
-/**
- * The clock runs `ms` on; every retirement it started is waited for to its end (each reads the PDF heads with the
- * real digest, off the fake clock), and the store is flushed.
- */
 async function clock(s: Session, ms: number) {
 	const seen = retirements.mock.results.length;
 	await vi.advanceTimersByTimeAsync(ms);
@@ -309,7 +265,6 @@ const COPY = "Copy.pdf";
 type Opened = { strokes: string[]; failed: boolean };
 const shows = (o: Opened) => (o.failed ? "open failed" : o.strokes.length ? `ink [${o.strokes.join(",")}]` : "blank");
 
-/** Open the copy first when asked, then the new name when it is there; each closed again. What each showed. */
 async function opens(v: Vault, s: Session, copy: boolean): Promise<Record<string, string>> {
 	const out: Record<string, string> = {};
 	if (copy) out[COPY] = shows(await s.inkAt(COPY));
@@ -318,11 +273,6 @@ async function opens(v: Vault, s: Session, copy: boolean): Promise<Record<string
 	return out;
 }
 
-/**
- * The cell's end: where the ink file is with every timer run (`before`, no pane opened since the sync), then the
- * files opened here and after a relaunch, a same-bytes copy that was there before first when `copy`, then where the
- * ink file is after those opens. Wanted: the copy blank, the new name on the ink. One row logged, one assert.
- */
 async function arm(v: Vault, s: Session, inked: string, cell: string, opts: { copy?: boolean; mid?: string } = {}) {
 	const copy = opts.copy === true;
 	const before = v.inkPlace("ink-0", inked);
@@ -336,7 +286,6 @@ async function arm(v: Vault, s: Session, inked: string, cell: string, opts: { co
 	const line = (o: Record<string, string>) => Object.entries(o).map(([k, x]) => `${k} ${x}`).join(", ");
 	const row = `ARM | ${BUILD} | ${cell} | ink file${opts.mid ? ` ${opts.mid};` : ""} before open: ${before}; after open: ${after} | here: ${line(here)} | relaunch: ${line(relaunch)}`;
 	console.info(row);
-	// The reporter prints a passed cell's console to no one: the rows file keeps every cell's row.
 	if (ROWS) appendFileSync(ROWS, row + "\n");
 	expect(
 		{ here, relaunch },
@@ -346,7 +295,6 @@ async function arm(v: Vault, s: Session, inked: string, cell: string, opts: { co
 
 describe("a PDF renamed on another device, synced in as a delete and then a create", () => {
 	for (const gap of [5_000, 15_000, 60_000]) {
-		// Past the grace the ink is in the trash before the create: a known limit until the wait for a late create is set.
 		const cell = gap > 10_000 ? it.fails : it;
 		const known = gap > 10_000 ? "known limit, a create after the grace: " : "";
 		cell(`${known}delete, then create ${gap / 1000} s later: the new name opens on the ink`, async () => {
@@ -374,8 +322,6 @@ describe("a PDF renamed on another device, synced in as a delete and then a crea
 		await arm(v, s, inked, "create then delete 1 s, ready");
 	});
 
-	// A sync tool that sends the new name first and holds the old name's removal back, up to a minute: the delete
-	// lands well after the create, still inside the create's 90 s mark.
 	for (const gap of [11_000, 60_000]) {
 		it(`create, then delete ${gap / 1000} s later, the layout ready: the new name opens on the ink`, async () => {
 			const v = vault();
@@ -468,7 +414,6 @@ describe("the same, both events heard while the app starts, before its layout is
 		await arm(v, s, inked, "delete then create 1 s, before ready");
 	});
 
-	// A copy this device saw before the launch: Copy.pdf is in the vault through the session that inked Old.pdf.
 	for (const stampNow of [false, true]) {
 		it(`a same-bytes copy this device saw before the launch${stampNow ? ", its creation stamp set to the launch" : ""}, the old name deleted 5 s after the layout is ready, no create: the copy opens blank`, async () => {
 			const v = vault();
@@ -502,7 +447,6 @@ describe("the rename landed while the app was closed", () => {
 		await arm(v, s, inked, "both while closed");
 	});
 
-	// The first file of the family opened takes ink whose every claimed path is gone, a copy there before too.
 	it.fails("known limit, an older same-bytes copy opened first after a rename while closed: both events while closed, a same-bytes copy there since before, opened first: the copy opens blank and the new name on the ink", async () => {
 		const v = vault();
 		const inked = await inkedOld(v);
@@ -546,7 +490,6 @@ describe("the new file's bytes not readable yet when the grace ends (a sync plac
 		vi.useFakeTimers();
 		const seen: string[] = [];
 		let untouched = true;
-		// Where the ink file is at `t` s after the delete; while the bytes cannot be read, also whether it is untouched.
 		const look = (t: number, unreadable: boolean) => {
 			if (unreadable) untouched &&= ink() === saved;
 			seen.push(`at ${t} s: ${v.inkPlace("ink-0", inked)}`);

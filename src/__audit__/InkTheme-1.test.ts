@@ -1,25 +1,3 @@
-/**
- * AUDIT PROBE InkTheme-1 (1.4.21, 1a05f62c). Verifier, lens EXECUTION.
- *
- * Claim: a nib size set with the size slider on the PDF strip or the slides
- * strip is never saved. The slider's change event (MobileTools.ts:2221) calls
- * host.setInkSizeMult(tool, mult, true). The note host persists on that flag
- * (InkOverlay.ts:2954-2957); the PDF host (PdfInkController.ts:1154-1157)
- * drops it with `void commit;`, and the slides host (SlidesTools.ts:80) takes
- * no flag. So settings.inkSizes never changes and main.ts:5494 restores the
- * old size at the next load.
- *
- * Harness: the one PdfEraserModePersists.test.ts uses. MobileTools is mocked
- * only to CAPTURE the spec each REAL host builds (PdfInkController.buildTools,
- * SlidesTools.buildSlidesTools); the host closures under test are production
- * code. The persist hook is the REAL one main.ts registers inside the REAL
- * loadSettings; the restart is a second REAL loadSettings over the saved bytes.
- *
- * Asserts the CORRECT behaviour (the size the user released on is in data.json
- * and survives a restart). Control arm: applyInkSize (the preset/command road)
- * through the same rig must persist and survive, so a red on the strip arms is
- * the strip host, not the rig.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const platform = vi.hoisted(() => ({ isMobileApp: false }));
@@ -40,7 +18,6 @@ type SizeSpec = {
 	setInkSizeMult: (tool: string, mult: number, commit: boolean) => void;
 	inkSizeMult: (tool: string) => number;
 };
-/** Every spec a real host hands MobileTools, in build order. */
 const captured = vi.hoisted(() => ({ specs: [] as unknown[] }));
 vi.mock("../inline/MobileTools", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -71,8 +48,6 @@ import HandwritingPlugin from "../main";
 import { applyInkSize, getInkSizeMult, setInkSizeMult, setPersistInkSize } from "../inline/InkOverlay";
 import { resetPenToolsForTest, setPenToolsMode } from "../inline/PenToolsMode";
 
-// ------------------------------------------------------------ PDF fixture
-// PdfEraserModePersists.test.ts's makeController, verbatim in substance.
 function fakeEl(): Record<string, unknown> {
 	return {
 		classList: { add: () => {}, remove: () => {}, toggle: () => {} },
@@ -118,7 +93,6 @@ function makeController(): PdfInkController {
 	return new PdfInkController(root, win as unknown as Window, () => [], () => "doc-1", () => []);
 }
 
-// --------------------------------------------------------- slides fixture
 function slidesParent(): HTMLElement {
 	const statusEl = { setCssStyles: () => {}, textContent: "" };
 	const root = {
@@ -149,8 +123,6 @@ function liveActions(): SlidesActions {
 	};
 }
 
-// ------------------------------------------------ real loadSettings rig
-// PdfEraserModePersists.test.ts's fakePlugin, with every saveData snapshotted.
 const pluginProto = HandwritingPlugin.prototype as unknown as {
 	loadSettings(this: unknown): Promise<void>;
 };
@@ -185,18 +157,12 @@ class NoopObserver {
 g.ResizeObserver ??= NoopObserver;
 g.MutationObserver ??= NoopObserver;
 
-/** What data.json holds now: the last write, or the file as loaded if none. */
 function dataJson(p: FakePlugin, loaded: Record<string, unknown>): Record<string, unknown> {
 	return p.saves.length ? p.saves[p.saves.length - 1]! : loaded;
 }
-/** Settings as they sit in data.json after the first load (the user's file). */
 const START = 1;
 const PICKED = 2.2;
 
-/**
- * One whole session: load, apply `act`, then restart from the bytes on disk
- * and read the pen size the plugin comes back with.
- */
 async function sessionThenRestart(act: () => void): Promise<{
 	sessionPen: number;
 	persistedPen: unknown;
@@ -204,7 +170,6 @@ async function sessionThenRestart(act: () => void): Promise<{
 }> {
 	const first = fakePlugin({ inkSizes: { pen: START, highlighter: 1 } });
 	await pluginProto.loadSettings.call(first);
-	// Precondition: the real hook is registered and the load applied START.
 	expect(getInkSizeMult("pen"), "rig: first load did not apply the stored size").toBe(START);
 	const loadedBytes = JSON.parse(JSON.stringify(first.settings)) as Record<string, unknown>;
 	act();
@@ -213,7 +178,6 @@ async function sessionThenRestart(act: () => void): Promise<{
 	const sessionPen = getInkSizeMult("pen");
 	const bytes = dataJson(first, loadedBytes);
 	const persistedPen = (bytes.inkSizes as Record<string, unknown> | undefined)?.pen;
-	// Restart: fresh module value, then the real loadSettings over those bytes.
 	setInkSizeMult("pen", 1);
 	const second = fakePlugin(JSON.parse(JSON.stringify(bytes)));
 	await pluginProto.loadSettings.call(second);
@@ -227,7 +191,7 @@ describe("InkTheme-1: a nib size released on the PDF / slides strip survives a r
 		resetPenToolsForTest();
 		platform.isMobileApp = false;
 		captured.specs.length = 0;
-		setPenToolsMode("show"); // a strip at mount, no pen contact needed
+		setPenToolsMode("show");
 		setPersistInkSize(null);
 		setInkSizeMult("pen", 1);
 		setInkSizeMult("highlighter", 1);
@@ -246,8 +210,6 @@ describe("InkTheme-1: a nib size released on the PDF / slides strip survives a r
 		expect(r.persistedPen, "rig: applyInkSize did not reach data.json").toBe(PICKED);
 		expect(r.afterRestartPen, "rig: restart did not re-apply the saved size").toBe(PICKED);
 	});
-
-	// The PDF strip's half of this probe is carried by the PDF lane (PdfCtl-1-1).
 
 	it("slides strip: slider release setInkSizeMult('pen', 2.2, commit=true) is saved and survives restart", async () => {
 		const off = mountSlidesTools(slidesParent(), liveActions(), {} as never, () => {}, () => {});

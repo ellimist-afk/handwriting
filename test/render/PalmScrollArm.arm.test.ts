@@ -1,19 +1,3 @@
-// Palm and second-contact arm at the tip: real touch through the app's listeners, page position recorded, nothing asserted about holding.
-// Cells: (a) note: finger pan, lift, a palm lands at 300 ms (and at 1300 ms, past the 1000 ms window), the pen hovers.
-// (a) window open: the same with the touch window read open after the pan's lift; every guard lift decision is recorded.
-//     Its twins: a 10 px finger in place of the palm (the note must move), and a big palm (radius 48, past the palm size line).
-// (a) hover first: pan, lift, the pen hovers in range, then the palm lands and drifts under the hover.
-// (a) big palm cold: a radius 48 palm with no pan first and no pen.
-// The hand: his two contacts (radii 32 and 42, 343 px apart) land in one frame, both orders, and close; canvas off with the touch
-//     window open and shut, canvas on (its window does not open after a pan). The page, the pan and the zoom must not move. With a
-//     palm resting, a 32 px finger 343 px from it drags: the page stays (window open and shut, canvas off; shut, canvas on).
-//     The window-open cells hold at red too, so only the window-shut cells tell red from green.
-// (b) PDF view: a finger scroll (or a pinch) under way, a second contact lands; the pinch also runs alone as its twin.
-//     Each must ask no cancel the browser refuses; the painted page with fingers down and after the lift is recorded.
-// Every touch event row keeps cancelable, whether a cancel was asked and refused, the caller, and its surface; every touch pointer down keeps its radius.
-// Run: npx vitest run --config vitest.render.mts test/render/PalmScrollArm.arm.test.ts --reporter=default
-// Env: HW_PS_COPIES=<dir> holds the copies the cells load (unset: every cell is skipped); HW_PS_OUT=<file> writes every cell as JSON;
-// HW_PS_PICS=<dir> keeps a picture after every step.
 import { afterAll, beforeAll, expect, it as vitestIt } from "vitest";
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
@@ -27,8 +11,6 @@ import { stylesCss } from "./harness";
 declare const process: { env: Record<string, string | undefined> };
 declare module "node:fs" { export function readFileSync(path: string): Uint8Array; export function readdirSync(path: string): string[]; }
 
-// Copies of a real note, its ink file and the plugin settings, kept outside the repo in the folder HW_PS_COPIES names and found
-// there by sha256 (the ink file is loaded, its strokes taken out). Unset, every cell below is skipped.
 const DIR = process.env.HW_PS_COPIES;
 const it = vitestIt.skipIf(!DIR);
 const COPIES = { ink: "110a9b8a", note: "abdefd7a", settings: "edef0d04" };
@@ -43,12 +25,9 @@ function copy(sha: string): string {
 const PAGE_ID = "0355d038-737a-4875-bf38-4a618db72b11";
 const PANE = { w: 1184, h: 824 };
 const FIRST_TEXT_LINE = 4;
-// Contacts: a finger (10 px), a palm (48 x 64 px: past the 16 px swallow line, under the 40 px radius keyboard line).
 const FINGER = { rx: 5, ry: 5 };
 const PALM = { rx: 24, ry: 32 };
-// A big palm (72 x 96 px): radius 48, past the 40 px line where a note contact counts as a palm.
 const BIG_PALM = { rx: 36, ry: 48 };
-// The control's forced scroll, the finger pan's travel and moves, the palm's drift and moves, the pen's hover moves.
 const FORCE_PX = 80;
 const PAN_PX = 200;
 const PAN_MOVES = 15;
@@ -57,7 +36,6 @@ const DRIFT_MOVES = 10;
 const HOVER_MOVES = 10;
 const OFF_PAGE = { x: -40, y: 300 };
 
-// Loaded before the app: window-capture touch rows (first listener), preventDefault watched (called through unchanged).
 const RECORDER = `(() => {
 	const rows = [], fin = v => Math.round(v * 10) / 10;
 	let lastEnd = null, taken = 0;
@@ -101,7 +79,6 @@ const RECORDER = `(() => {
 		sinceEnd() { return lastEnd === null ? null : fin(performance.now() - lastEnd); },
 		waitSinceEnd(ms) { return new Promise(res => { const f = () => (lastEnd !== null && performance.now() - lastEnd >= ms ? res(fin(performance.now() - lastEnd)) : requestAnimationFrame(f)); f(); }); },
 		frames(n) { return new Promise(res => { let k = 0; const f = () => (++k >= n ? res(true) : requestAnimationFrame(f)); requestAnimationFrame(f); }); },
-		// The PDF content as painted: the viewer's CSS transform and one page's box (the page nearest x, y, or page number want).
 		paint(x, y, want) {
 			const viewer = document.querySelector(".pdfViewer");
 			if (!viewer) return null;
@@ -118,7 +95,6 @@ const RECORDER = `(() => {
 	};
 })();`;
 
-// Note half: the arm's page plus reads of the note's scroll, the router's touch window, the pen's range, and the palm size check.
 const NOTE_ENTRY = `
 import "./megaJumpArmPage";
 import { overlayForPath } from "../../src/inline/InkOverlay";
@@ -135,8 +111,6 @@ const sc = () => document.querySelector(".cm-scroller") as HTMLElement;
 			pdfTop: null, scale: null, assist: r?.assistEngaged ?? null, zoom: fin(o?.camera?.snapshot?.zoom ?? NaN), pinchScale: fin(o?.pinchScaleNow ?? 1),
 			penNear: r?.gate ? r.gate.isPenNear(now) : null, touchBlocked: r?.gate ? r.gate.blocksNewTouch(now) : null };
 	},
-	// Resolves once the note's scroll has not changed for n frames in a row, or at capMs: whether it went still, the wait,
-	// the frames seen, and the top at the start and at the end.
 	waitStill(n: number, capMs: number) {
 		return new Promise(res => {
 			const t0 = performance.now(), start = sc().scrollTop;
@@ -152,7 +126,6 @@ const sc = () => document.querySelector(".cm-scroller") as HTMLElement;
 			requestAnimationFrame(f);
 		});
 	},
-	// Records every guard lift decision: the panned value passed in, the state before and after, and any end check or re-arm.
 	spyLift() {
 		const r: any = overlayForPath(PATH)?.router, m = r?.manip, out: any[] = [];
 		if (!r || !m) return false;
@@ -241,7 +214,6 @@ class Cell {
 		// eslint-disable-next-line no-console
 		console.log(`PSSTEP ${this.name} | ${step} | since lift ${sinceLift ?? "-"} ms | ${pos} | window ${read.window ?? "-"} guard ${read.guard ?? "-"} assist ${read.assist ?? "-"} pen near ${read.penNear ?? "-"} touch-action ${read.touchAction} | touch rows ${touch.length}, not cancelable ${nc}, refused ${refused} | ${surf}`);
 	}
-	// Send every live contact; a contact left out of a move is released by the browser.
 	async send(type: string) {
 		const pts = type === "touchEnd" ? [] : [...this.live.entries()].map(([id, c]) => ({ x: c.x, y: c.y, id, radiusX: c.rx, radiusY: c.ry, force: 0.5 }));
 		await this.cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts } as never);
@@ -293,7 +265,6 @@ class Cell {
 	}
 }
 
-// Plain lines appended after his text when a cell needs the note to scroll with the canvas off (rig text, no ink).
 const filler = (lines: number) => lines ? "\n\n" + Array.from({ length: lines }, (_, i) => `Filler line ${i + 1} so the note can scroll.`).join("\n") : "";
 const FILLER_LINES = 200;
 
@@ -343,7 +314,6 @@ async function finish(cell: Cell): Promise<{ refused: number; interventions: num
 	return { refused: refused.length, interventions: cell.interventions.length };
 }
 
-// (a) Note: finger pan up, lift, palm lands at `at` ms after the lift and drifts, pen hovers, palm lifts.
 async function noteCell(name: string, at: number) {
 	const cell = await open(name, "note");
 	const pane = await cell.page.evaluate(() => (window as any).ps.pane()) as { left: number; top: number; width: number; height: number };
@@ -369,8 +339,6 @@ async function noteCell(name: string, at: number) {
 	await finish(cell);
 }
 
-// Watches every guard lift decision; logs the setting, the window, and whether the page counts contact sizes. Returns the lift printer,
-// which also hands back the rows it printed.
 async function watch(cell: Cell, name: string, sizeMatters: boolean) {
 	const spied = await cell.page.evaluate(() => (window as any).ps.spyLift());
 	const env = await cell.page.evaluate(() => (window as any).ps.env()) as { trust: boolean; palmSizePx: number };
@@ -386,16 +354,10 @@ async function watch(cell: Cell, name: string, sizeMatters: boolean) {
 	};
 }
 
-// (a) window open, canvas off: as noteCell with the canvas off, on his note with plain filler lines after his text so it can scroll.
-// Hard checks first: the note's range (rangeY 1000 or more, rangeX 0), the forced scroll reads back 80, canvas mode false and
-// allowance 0 at open, the lift's end check false and the guard touch-linger at the pan's lift, touch-linger again before the
-// contact lands. The contact: the palm, a 10 px finger (the control: the note moves, the guard is touch-open, assist off), or a big
-// palm. Canvas on (canvasOff false, his note as it is): the same pan; the guard must re-arm at the pan's lift, and the cell ends there.
 async function windowOpenCell(name: string, at: number, contact: { rx: number; ry: number } = PALM, canvasOff = true) {
 	const what = contact === FINGER ? "finger" : "palm";
 	const cell = await open(name, "note", canvasOff, canvasOff ? FILLER_LINES : 0);
 	const pane = await cell.page.evaluate(() => (window as any).ps.pane()) as { left: number; top: number; width: number; height: number };
-	// A failed hard check records the cell first, then fails.
 	const hard = async (where: string, label: string, got: unknown, want: unknown, ok = JSON.stringify(got) === JSON.stringify(want)) => {
 		if (ok) return false;
 		console.log(`PSHARD ${name} | ${where}: ${label} ${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`); // eslint-disable-line no-console
@@ -442,7 +404,6 @@ async function windowOpenCell(name: string, at: number, contact: { rx: number; r
 	await lifts(`${what}-up`);
 	await cell.frames(30);
 	await cell.step("settled");
-	// Every contact: how far the note and the pan went under it (a palm records only). Printed before finish, so a red keeps the row.
 	const r = (s: string) => cell.steps.find(x => x.step === s)!.read;
 	const b = r(`before-${what}`), d = r(`${what}-down`), m = r(`${what}-drift`), u = r(`${what}-up`);
 	const moved = Math.round(((m.noteTop ?? NaN) - (b.noteTop ?? NaN)) * 10) / 10;
@@ -453,13 +414,11 @@ async function windowOpenCell(name: string, at: number, contact: { rx: number; r
 	console.log(`PSTOPS ${name} | ${cell.steps.slice(from).map(x => `${x.step} top ${x.read.noteTop} ${x.read.window}`).join(" ; ")}`);
 	await finish(cell);
 	if (contact !== FINGER) return;
-	// The control: a finger in the open window must scroll the note natively, or the rig cannot show a browser scroll at all.
 	expect.soft(Math.abs(moved), `${name}: the finger moves the note`).toBeGreaterThanOrEqual(1);
 	expect.soft([d.window, m.window], `${name}: the guard is touch-open under the finger`).toEqual(["touch-open", "touch-open"]);
 	expect.soft([d.assist, m.assist], `${name}: assist is off under the finger`).toEqual([false, false]);
 }
 
-// (a) hover first: finger pan, lift, the pen hovers in range, then the palm lands and drifts with the pen still hovering. Records only.
 async function hoverFirstCell(name: string) {
 	const cell = await open(name, "note");
 	const pane = await cell.page.evaluate(() => (window as any).ps.pane()) as { left: number; top: number; width: number; height: number };
@@ -475,7 +434,6 @@ async function hoverFirstCell(name: string) {
 	await lifts("pan-lift");
 	await cell.penHover(pen);
 	await cell.step("pen-hover");
-	// A hover sample right before the palm, so the pen is still in range when it lands; one more after every drift move.
 	await cell.penHoverOnce({ x: pen.x + HOVER_MOVES * 3, y: pen.y });
 	await cell.down(2, { x: pane.left + 760, y: pane.top + 660, ...PALM });
 	await cell.step("palm-down");
@@ -493,7 +451,6 @@ async function hoverFirstCell(name: string) {
 	await finish(cell);
 }
 
-// (a) big palm cold: no pan first, the guard armed, no pen; a big palm lands and drifts up (the note may start at its top). Records only.
 async function bigPalmColdCell(name: string) {
 	const cell = await open(name, "note");
 	const pane = await cell.page.evaluate(() => (window as any).ps.pane()) as { left: number; top: number; width: number; height: number };
@@ -512,33 +469,17 @@ async function bigPalmColdCell(name: string) {
 	await finish(cell);
 }
 
-// (b): finger 1 scrolls up (or fingers 1 + 2 pinch in); the next contact lands mid-gesture and drifts; all lift.
-// His hand: the finger and the palm where they landed in his report (pane px), radii 32 and 42, 343 px apart, and how far each closed.
 const HIS_FINGER = { x: 396, y: 362.5, rx: 31.5, ry: 32 };
 const HIS_PALM = { x: 375.5, y: 705, rx: 21.5, ry: 42 };
 const HIS_CLOSE = { finger: { x: 22, y: 100.5 }, palm: { x: -3.5, y: -145 } };
 const WINDOW_WAIT_MS = 300;
-// The pan's glide is over once the note's scroll holds for STILL_FRAMES frames; the lift's re-arm (1000 ms) must not come first.
 const STILL_FRAMES = 6;
 const STILL_CAP_MS = 550;
-// The window-open pan ends with the finger held still this many frames before it lifts, so the lift leaves no glide.
 const HAND_HOLD_FRAMES = 12;
-// Inside a hand's reach: a palm rests, a 32 px finger lands 343 px from it and drags 100 px up.
 const REACH_GAP_PX = 343;
-// Window shut, his pair: the note starts scrolled down, so his finger's 100.5 px drag down has room to move it.
 const SHUT_START_PX = 600;
 const ROOM_ABOVE_MIN_PX = 150;
 
-// The hand on the note. Window open (canvas off, long note): a finger pan, held still before it lifts, leaves the touch window
-// open; 300 ms after the lift, once the note is still and the window still open, the hand lands. Window shut: no pan first,
-// the guard armed; for his pair the note starts 600 px down (at least 150 px of room above is checked first). The pair lands
-// in one frame, in `order`, closes, and lifts. Checked: the page, the pan and the zoom do not move; no cancel the browser
-// refused; no intervention line. With the window open the palm-size rule also keeps the pair still, so those two hold at red.
-// `reach`: a palm lands and rests at the pane's lower left, a 32 px finger lands 343 px from it and drags 100 px up; the page,
-// the pan and the zoom do not move. Window open: the finger lands first, alone, then the palm; before the drag the window must
-// still be open and the finger's start must be cancelable and not prevented. In this rig no finger drag moves the note with the
-// window open, so the window-open `reach` cell holds at red too.
-// For `reach` the refused cancels and intervention lines are a record (older calls in the same listener).
 async function handCell(name: string, order: "finger first" | "palm first" | "reach", windowOpen: boolean, canvasOff: boolean) {
 	const cell = await open(name, "note", canvasOff, canvasOff ? FILLER_LINES : 0);
 	const pane = await cell.page.evaluate(() => (window as any).ps.pane()) as { left: number; top: number; width: number; height: number };
@@ -587,7 +528,6 @@ async function handCell(name: string, order: "finger first" | "palm first" | "re
 	const palmRest = { ...palm, x: pane.left + 100, y: pane.top + 700 };
 	const fingerAt = { ...finger, x: pane.left + 100 + REACH_GAP_PX, y: pane.top + 700 };
 	if (order === "reach" && windowOpen) {
-		// Window open: the finger lands first, alone; then the palm lands and rests; then the finger drags.
 		await cell.down(1, fingerAt);
 		await cell.step("finger-down");
 		const start = cell.steps[cell.steps.length - 1]!.touch.filter((t: any) => t.type === "touchstart");
@@ -604,7 +544,6 @@ async function handCell(name: string, order: "finger first" | "palm first" | "re
 		await cell.step("hand-down");
 		await cell.move({ 1: { x: 0, y: -100 } }, DRIFT_MOVES);
 	} else {
-		// One frame: both contacts in one touchStart, in this order.
 		for (const [id, c] of order === "finger first" ? [[1, finger], [2, palm]] as const : [[2, palm], [1, finger]] as const) cell.live.set(id, c);
 		await cell.send("touchStart");
 		await cell.step("hand-down");
@@ -631,8 +570,6 @@ async function handCell(name: string, order: "finger first" | "palm first" | "re
 	expect.soft([s.zoom, s.pinchScale], `${name}: the zoom did not change`).toEqual([b.zoom, b.pinchScale]);
 }
 
-// alone: the pinch with no further contact, the twin of the palm-during-pinch row.
-// Checked: no cancel asked of a touch that cannot be cancelled, and no browser refusal line. The painted page is recorded, not checked.
 async function secondContactCell(name: string, where: "pdf", second: { rx: number; ry: number }, opts: { pinch?: boolean; alone?: boolean } = {}) {
 	const cell = await open(name, where);
 	const box = { left: 100, top: 20, width: 1000, height: 860 };
@@ -656,7 +593,6 @@ async function secondContactCell(name: string, where: "pdf", second: { rx: numbe
 	const third: Record<number, Pt> = opts.alone ? {} : { 3: { x: 0, y: DRIFT_PX } };
 	await cell.move(opts.pinch ? { 1: { x: 30, y: 0 }, 2: { x: -30, y: 0 }, ...third } : { 1: { x: 0, y: -100 }, 2: { x: 0, y: DRIFT_PX } }, 10);
 	await cell.step("all-moved");
-	// The painted page with the fingers still down, against where it lands: settled, and 30 frames later (past the lift's ease).
 	const down = await cell.paint("all-moved", c);
 	await cell.liftAll();
 	await cell.step("lift");
@@ -684,7 +620,6 @@ it("(b) PDF: a palm lands while a two-finger pinch is under way", async () => { 
 it("(b) PDF: the same two-finger pinch alone, no third contact", async () => { await secondContactCell("b-pdf-pinch-alone", "pdf", PALM, { pinch: true, alone: true }); }, 300_000);
 it("(a) note, canvas on, window: the guard re-arms at a finger pan's lift", async () => { await windowOpenCell("a-on-window-armed-300ms", 300, PALM, false); }, 300_000);
 it("(a) note, canvas off, long note, window open: palm lands 300 ms after a finger pan lifts, pen hovers", async () => { await windowOpenCell("a-off-long-window-palm-300ms", 300); }, 300_000);
-// Expected fail: red at this tip and at its base.
 it.fails("(a) note, canvas off, long note, window open: a 10 px finger lands 300 ms after a finger pan lifts and moves the note", async () => { await windowOpenCell("a-off-long-window-finger-300ms", 300, FINGER); }, 300_000);
 it("(a) note, canvas off, long note, window open: a big palm (radius 48) lands 300 ms after a finger pan lifts, pen hovers", async () => { await windowOpenCell("a-off-long-window-bigpalm-300ms", 300, BIG_PALM); }, 300_000);
 it("(a) note, hover first: finger pan, lift, the pen hovers, a palm lands and drifts under the hover", async () => { await hoverFirstCell("a-hover-first"); }, 300_000);

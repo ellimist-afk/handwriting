@@ -18,8 +18,6 @@ it("C2-001 retains inter-original order after two live partial-erase survivor gr
 	store.applyAddLive(path, [stroke("A"), stroke("B")]);
 	const hits = store.takeLive(path, ["A", "B"]);
 	expect(hits.map(({ stroke, index }) => [stroke.id, index])).toEqual([["A", 0], ["B", 1]]);
-	// The live eraser's reinsertion (InkOverlay.eraseAt): each hit's two
-	// survivors, against its captured pre-removal index, in one pass.
 	store.reinsertLive(
 		path,
 		hits.map(({ stroke: original, index }) => ({
@@ -30,19 +28,10 @@ it("C2-001 retains inter-original order after two live partial-erase survivor gr
 	expect(store.strokes(path).map((s) => s.id)).toEqual(["AL", "AR", "BL", "BR"]);
 });
 
-// W-1: the same order through the real InkOverlay.eraseAt, when the ring
-// swallows one hit stroke whole (a dot, or a stroke shorter than the ring).
-// eraseAt must hand reinsertLive a group for every stroke it took, an empty
-// one for a swallowed stroke, or the pieces of a split stroke after it go
-// back one place too far down and end up above ink drawn later. The rig is
-// the one in InlineEraseFresh.test.ts: the plugin's prototype methods on a
-// bare object, editor and painters stubbed, partial erase on.
 describe("W-1 a partial erase that swallows one stroke whole keeps the order of the rest", () => {
 	const PATH = "swallow.md";
-	/** Where the eraser lands; the default ring is 14 px at scale 1. */
 	const AT = { x: 100, y: 100 };
 
-	/** A straight stroke from x0 to x1 at height y, a point every 2 px. */
 	function line(id: string, x0: number, x1: number, y: number): InkStroke {
 		const points = [];
 		for (let x = x0; x <= x1; x += 2) points.push({ x, y, pressure: 0.5, t: x });
@@ -70,11 +59,6 @@ describe("W-1 a partial erase that swallows one stroke whole keeps the order of 
 		proto.eraseAt.call(view, { ...at, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 });
 	}
 
-	/**
-	 * The note's strokes, bottom to top, each named by the stroke it came
-	 * from (its height picks the original) and, for a piece, the side of the
-	 * ring it is on. Piece ids are generated, so the geometry names them.
-	 */
 	function order(names: Record<number, string>): string[] {
 		return inlineInk.strokes(PATH).map((s) => {
 			const name = names[s.points[0]!.y] ?? s.id;

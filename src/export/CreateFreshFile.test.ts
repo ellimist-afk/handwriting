@@ -51,7 +51,6 @@ describe("createFreshFile", () => {
 				3
 			)
 		).rejects.toBe(failure);
-		// Exactly `attempts` creates were tried, no more, no fewer.
 		expect(chosen).toEqual(["f-1.svg", "f-2.svg", "f-3.svg"]);
 	});
 
@@ -84,20 +83,6 @@ describe("createFreshFile", () => {
 	});
 });
 
-/**
- * ONE EXPORT AT A TIME, from before it picks a name until it has the file.
- *
- * Two overlapping exports used to choose the SAME free name and both get a
- * successful create, because the host's create is an awaited existence check
- * followed by an awaited overwrite-capable write - not an atomic reservation.
- * The second write replaced the first snapshot and both notices named the same
- * destination. A bounded retry cannot repair that: nothing was rejected.
- *
- * So the turn has to cover the CHOICE, not just the create. Everything below
- * is about that boundary, and every deferred operation is settled in cleanup
- * so a failing assertion cannot leave the module queue pending for the rest
- * of the file.
- */
 describe("createFreshFile serializes a whole turn, choice included", () => {
 	const deferred = <T,>() => {
 		let resolve!: (v: T) => void;
@@ -106,13 +91,10 @@ describe("createFreshFile serializes a whole turn, choice included", () => {
 			resolve = res;
 			reject = rej;
 		});
-		// Nothing here is allowed to become an unhandled rejection just because
-		// a test asserted before awaiting it.
 		promise.catch(() => {});
 		return { promise, resolve, reject };
 	};
 
-	/** Let every already-queued microtask run, without pretending a sleep proves anything. */
 	const settleMicrotasks = async (rounds = 20): Promise<void> => {
 		for (let i = 0; i < rounds; i++) await Promise.resolve();
 	};
@@ -144,11 +126,8 @@ describe("createFreshFile serializes a whole turn, choice included", () => {
 
 		try {
 			await settleMicrotasks();
-			// THE WHOLE DEFECT: if B has chosen by now it chose the same free
-			// name A is about to occupy, and the host will let both writes win.
 			expect(chose, "B chose a name while A's create was still in flight").toEqual(["A"]);
 		} finally {
-			// Released unconditionally, never as a reward for B behaving.
 			held.resolve("A-done");
 		}
 
@@ -186,7 +165,6 @@ describe("createFreshFile serializes a whole turn, choice included", () => {
 
 		const [ra, rb, rc] = await Promise.all([a, b, c]);
 		expect(order).toEqual(["A", "B", "C"]);
-		// Each keeps its OWN payload and path - the queue must not swap them.
 		expect(ra.result).toBe("payload-of-A.svg");
 		expect(rb.result).toBe("payload-of-B.svg");
 		expect(rc.result).toBe("payload-of-C.svg");
@@ -219,7 +197,6 @@ describe("createFreshFile serializes a whole turn, choice included", () => {
 
 		try {
 			await settleMicrotasks();
-			// A has retried; B still must not have chosen.
 			expect(chose, "B entered the turn during A's retry").toEqual(["A1", "A2"]);
 		} finally {
 			held.resolve("A-done");
@@ -242,9 +219,7 @@ describe("createFreshFile serializes a whole turn, choice included", () => {
 		const b = createFreshFile(async () => "b.svg", async (p) => `made:${p}`);
 		b.catch(() => {});
 
-		// The original error identity, not a wrapper.
 		await expect(a).rejects.toBe(boom);
-		// And one rejected export does not poison the queue behind it.
 		await expect(b).resolves.toEqual({ path: "b.svg", result: "made:b.svg" });
 	});
 
@@ -266,7 +241,6 @@ describe("createFreshFile serializes a whole turn, choice included", () => {
 
 		await expect(a).rejects.toBe(asyncBoom);
 		await expect(b).rejects.toBe(syncBoom);
-		// The queue is still usable after two failed turns.
 		await expect(c).resolves.toEqual({ path: "c.svg", result: "made:c.svg" });
 	});
 });

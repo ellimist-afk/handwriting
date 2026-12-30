@@ -1,20 +1,3 @@
-/**
- * The paper and pinch preview methods live in InkOverlayPaperPinch.ts and are
- * installed on InkOverlayPlugin.prototype when InkOverlay.ts loads. Two things
- * a type check cannot see are held here, as InkOverlayCursorsInstall.test.ts
- * and InkOverlayLassoSpaceInstall.test.ts hold them for the other split files.
- *
- * LOAD ORDER. InkOverlay.ts imports the install function, and the paper file
- * imports values back, so the two modules form a cycle. Every other test
- * imports InkOverlay.ts first. This file imports the paper file first, so a
- * cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when
- * that paper or pinch path ran on a device. Fourteen test files assign an own
- * property over a moved name on a bare overlay, which needs it writable.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installPaperPinch } from "./InkOverlayPaperPinch";

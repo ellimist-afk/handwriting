@@ -4,7 +4,6 @@ import { clearInlinePenTrace } from "../inline/InlinePenRouterTrace";
 import { stopMainThreadProbe } from "../inline/ScrollProbe";
 import { fakeScrollWindow, scrollRows, writerSlots } from "./ScrollWriterTrace.fixture";
 
-/** Issue 66 scroll-writer row, through the recording switch, the report and the plugin's unload only. */
 afterEach(() => {
 	setDiagnosticsEnabled(false);
 	clearInlinePenTrace();

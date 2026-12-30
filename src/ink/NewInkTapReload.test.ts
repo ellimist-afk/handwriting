@@ -7,15 +7,12 @@ import { computeBBox, type InkPoint, type InkStroke } from "./Stroke";
 import { StrokeBuilder } from "./StrokeBuilder";
 import { drawStroke, ribbonCacheStats } from "./StrokeRenderer";
 
-/** A small piece of new ink paints the same end discs in the session and after a save and reload. */
-
 const CAM: CameraState = { x: 0, y: 0, zoom: 1 };
 const AT_800 = { backing: 16, dpr: 2 };
 type Call = readonly unknown[];
 
 afterEach(() => setInkShaping(true));
 
-/** A context that records every call, in order. */
 function recCtx(): { ctx: CanvasRenderingContext2D; calls: Call[] } {
 	const calls: Call[] = [];
 	const canvas = { width: 800, height: 600 };
@@ -34,7 +31,6 @@ function recCtx(): { ctx: CanvasRenderingContext2D; calls: Call[] } {
 	return { ctx, calls };
 }
 
-/** A hairline new pen stroke from the builder. */
 function newLine(): InkStroke {
 	const b = new StrokeBuilder("pen", "#123456", 0.02);
 	b.start(0);
@@ -42,14 +38,12 @@ function newLine(): InkStroke {
 	return b.finish()!;
 }
 
-/** A piece of that stroke with these two points, built as the eraser builds one. */
 function piece(a: readonly [number, number], b: readonly [number, number]): InkStroke {
 	const s = newLine();
 	const points: InkPoint[] = [{ x: a[0], y: a[1], pressure: 0.5, t: 0 }, { x: b[0], y: b[1], pressure: 0.5, t: 8 }];
 	return { ...s, id: "piece", points, bbox: computeBBox(points, s.width * 2) };
 }
 
-/** The piece after a save at this page version and a reload. */
 function reloaded(s: InkStroke, version: number): InkStroke {
 	const page = emptyPage("p1");
 	page.strokes.push(s);
@@ -58,7 +52,6 @@ function reloaded(s: InkStroke, version: number): InkStroke {
 	return back.data.strokes[0]!;
 }
 
-/** "dot" when every end disc paints at the 0.25 floor, "thin" when every one is under it. */
 function look(s: InkStroke, cache: boolean): string {
 	const { ctx, calls } = recCtx();
 	drawStroke(ctx, CAM, s, undefined, true, cache, AT_800);
@@ -68,7 +61,6 @@ function look(s: InkStroke, cache: boolean): string {
 	return `mixed ${r.join(",")}`;
 }
 
-// Points beside the 0.01 save grid: each pair is one tap-test answer before the save grid and the other after it.
 const CASES: readonly (readonly [string, readonly [number, number], readonly [number, number], string])[] = [
 	["x, 0.0104 apart, saved one step apart", [100.0051, 50.0037], [100.0155, 50.0037], "dot"],
 	["x, 0.01008 apart, saved two steps apart", [100.00495, 50], [100.01503, 50], "thin"],
@@ -106,7 +98,6 @@ describe("a small new-ink piece keeps its look across a save and reload", () => 
 	});
 });
 
-// Line moves that carry each case's points across a save-grid step on the moved axis.
 const MOVES: readonly (readonly [number, number])[] = [[0, 27.2097], [3.4797, 27.2097]];
 
 describe("a small new-ink piece shown on a moved line keeps its look", () => {

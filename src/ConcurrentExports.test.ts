@@ -1,31 +1,3 @@
-/**
- * TWO EXPORTS AT ONCE MUST NOT EAT EACH OTHER'S OUTPUT.
- *
- * Measured on the published tag and two later refs: two overlapping export
- * callbacks prepared different ink snapshots, chose the SAME free name, and
- * both were told their create succeeded. The second replaced the first, and
- * both notices named the same destination. Nothing was rejected, so a bounded
- * retry could never have caught it.
- *
- * WHY THIS FILE EXISTS SEPARATELY FROM THE HELPER'S OWN TESTS. Those pin the
- * turn directly and would stay green if a caller stopped going through the
- * helper at all. These execute the ACTUAL registered `export-ink-svg` and
- * `export-ink-pdf` callbacks and the ACTUAL `flattenPdf` method, lifted out of
- * `main.ts` and `export/Snips.ts` source and transpiled, bound to the REAL
- * renderers, the REAL `createFreshFile`, and the real `firstFreePath` loop.
- * Nothing about naming or writing is re-implemented here.
- *
- * THE HOST FIXTURE IS FAITHFUL TO THE OBSERVED CONTRACT, and that is the whole
- * point: `create` awaits an existence check and then awaits an overwrite-capable
- * write. It is NOT an exclusive atomic insertion. A fixture that made create
- * atomic would manufacture a rejection the real host never produces and would
- * prove the opposite of what is being claimed.
- *
- * WHAT THIS DOES NOT COVER: another process, another device, a sync client, or
- * a second copy of the plugin. And the create sites that bypass the helper
- * entirely - `snipNote`, `snipPdf`, `DiagnosticTextModal.saveToVault` - are NOT
- * repaired by this slice and are not exercised here.
- */
 import { describe, expect, it } from "vitest";
 import { transformSync } from "esbuild";
 import { stripMarkdownExtension } from "./util/MarkdownPath";
@@ -42,11 +14,9 @@ import { appendInkToPdf, flattenedPdfPath } from "./ink/InkPdfAppend";
 import type { InkStroke } from "./ink/Stroke";
 import { tl } from "./i18n/tl";
 
-// The command registrations live in commands/RegisterCommands.ts and RegisterExportCommands.ts, read here with main.ts.
 const source = [mainSource, commandsSource, exportCommandsSource].join("\n").replace(/\r\n/g, "\n");
 const snips = snipsSource.replace(/\r\n/g, "\n");
 
-/** A source slice, with both ends proven present and unique. */
 function slice(startMarker: string, endMarker: string, text: string = source): string {
 	expect(text.split(startMarker), `start marker not unique: ${startMarker}`).toHaveLength(2);
 	const start = text.indexOf(startMarker);
@@ -63,7 +33,6 @@ const FLATTEN_BLOCK = slice(
 	snips
 );
 
-// Fail closed if the shapes these tests assume ever move.
 expect(SVG_BLOCK).toContain("createFreshFile(");
 expect(PDF_BLOCK).toContain("createFreshFile(");
 expect(FLATTEN_BLOCK).toContain("createFreshFile(");
@@ -80,11 +49,7 @@ const build = (code: string, given: Deps): unknown => {
 	return new Function(...names, js(code))(...names.map((n) => deps[n]));
 };
 
-/** The two registered commands, as the real `onload` would register them. */
 function registerCommand(block: string, deps: Deps, host: PluginStub): CommandSpec {
-	// No stub dependencies left: the canvas page view the export blocks used to
-	// name went out, and the blocks reference nothing of their own
-	// beyond what each caller passes.
 	let captured: CommandSpec | null = null;
 	const self = { ...host, addCommand: (spec: CommandSpec) => void (captured = spec) };
 	(build(`return function () { ${block} }`, deps) as (this: unknown) => void).call(self);
@@ -95,7 +60,6 @@ function registerCommand(block: string, deps: Deps, host: PluginStub): CommandSp
 type CommandSpec = { checkCallback: (checking: boolean) => boolean };
 type PluginStub = Record<string, unknown>;
 
-/** A stroke with a distinguishable geometry, so two snapshots cannot be confused. */
 const strokeAt = (id: string, x: number): InkStroke => ({
 	id,
 	color: "#123456",
@@ -110,7 +74,6 @@ const strokeAt = (id: string, x: number): InkStroke => ({
 	createdAt: 1,
 });
 
-/** Bytes as an exact latin1 string and back, so a payload can be compared whole. */
 const toLatin1 = (bytes: Uint8Array): string => {
 	let out = "";
 	for (const b of bytes) out += String.fromCharCode(b);
@@ -123,7 +86,6 @@ const fromLatin1 = (s: string): Uint8Array => {
 };
 
 const SNAPSHOT_A = [strokeAt("a1", 10)];
-/** A real, valid source PDF - produced by the plugin's own writer, never hand-typed. */
 const REAL_PDF = toLatin1(bytesOf(inkToPdf([strokeAt("seed", 60)])!));
 const SNAPSHOT_B = [strokeAt("b1", 300), strokeAt("b2", 420)];
 
@@ -145,19 +107,13 @@ const settleMicrotasks = async (rounds = 30): Promise<void> => {
 const textOf = (v: unknown): string =>
 	typeof v === "string" ? v : toLatin1(new Uint8Array(v as ArrayBuffer));
 
-/**
- * An overwrite-capable vault, faithful to the observed host contract: an
- * awaited existence check, then an awaited write that will happily replace.
- */
 function makeVault(seed: Record<string, string> = {}) {
 	const files = new Map<string, string>(Object.entries(seed));
 	const writes: string[] = [];
 	let hold: Promise<unknown> | null = null;
 	const write = async (path: string, data: unknown): Promise<void> => {
-		// exists first...
 		await Promise.resolve();
 		files.has(path);
-		// ...then the write, which is where a held turn is observed.
 		if (hold) {
 			const h = hold;
 			hold = null;
@@ -189,11 +145,6 @@ function makeVault(seed: Record<string, string> = {}) {
 	};
 }
 
-/**
- * A transparent forwarding wrapper: it records entry into choose and create
- * and then delegates to the ONE real helper, so every caller here still shares
- * a single module-wide queue. It never decides anything.
- */
 function watchedHelper(tag: string, log: string[]) {
 	return <T,>(
 		choose: () => Promise<string>,
@@ -213,7 +164,6 @@ function watchedHelper(tag: string, log: string[]) {
 		);
 }
 
-/** The real `firstFreePath`, as main.ts defines it, over this fixture's adapter. */
 const firstFreePathOn = (vault: { adapter: { exists(p: string): Promise<boolean> } }) =>
 	async function (candidate: (n: number) => string): Promise<string> {
 		for (let n = 1; ; n++) {
@@ -234,11 +184,9 @@ const runDetached = (p: Promise<unknown>, _what: string, onFail?: () => void): v
 
 type Caller = {
 	name: string;
-	/** Fire the export for `strokes`, returning when its work is queued. */
 	fire(strokes: InkStroke[], tag: string, log: string[]): Promise<void> | void;
 	destinations: [string, string];
 	existing: Record<string, string>;
-	/** The payload each snapshot must end up as, computed independently. */
 	expected(strokes: InkStroke[]): string;
 };
 
@@ -260,11 +208,6 @@ describe("two overlapping exports keep both snapshots", () => {
 					firstFreePath: firstFreePathOn(host.vault),
 					exportedStrokes: () => strokes,
 					pdfStore: { strokes: () => strokes },
-					// `flattenPdf` reads the pdf ink colour mode off the plugin,
-					// so the lifted block needs one here or it throws before it
-					// reaches the helper this test is watching. The value is the
-					// shipped default; nothing in this file is about colour,
-					// only about which writes happen.
 					settings: { inkPdfColorMode: "darken" },
 				};
 				const deps: Deps = {
@@ -308,21 +251,17 @@ describe("two overlapping exports keep both snapshots", () => {
 			b.catch(() => {});
 			try {
 				await settleMicrotasks();
-				// THE DEFECT: B choosing here means it was handed the name A is
-				// about to occupy, and the overwrite-capable write lets both win.
 				expect(
 					log.filter((l) => l.startsWith("B:")),
 					`B entered the helper while A's write was held: ${JSON.stringify(log)}`
 				).toEqual([]);
 			} finally {
-				// Released unconditionally, never as a reward for B behaving.
 				held.resolve();
 			}
 
 			await Promise.all([a, b]);
 			await settleMicrotasks();
 
-			// Two distinct destinations, and neither is the pre-existing file.
 			expect(new Set(host.writes).size, `both exports wrote to: ${JSON.stringify(host.writes)}`).toBe(2);
 			for (const [path, bytes] of beforeBytes) {
 				expect(host.files.get(path), `pre-existing ${path} was overwritten`).toBe(bytes);

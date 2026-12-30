@@ -1,20 +1,3 @@
-/**
- * INK ATTACHED TO TEXT, ON THE SCREEN: TWO PANES, A WIDTH CHANGE AND AN EXPORT.
- *
- * One small note, no heavy fixture: a line, a long paragraph that wraps once more at the narrow width, and a target
- * paragraph with six short strokes attached to it beside its words. The record is made where the target is laid out in a
- * 900 px pane (its reference point read through the layout, as Attach reads it) and written into the sidecar copy, so it
- * loads as a saved note does. Device pixel ratio 2, the Minimal theme.
- *
- * Cells:
- *   A6     the note open in a 900 px pane and a 600 px pane: the group stands at the same place against its words in
- *          both, to the hundredth of a world unit, and the committed canvas pixels around it are equal.
- *   first  the 900 px pane narrowed to 600 px: in no frame after the change is the group's ink at its old place on the
- *          screen, and once quiet it stands as the 600 px pane shows it.
- *   A17    the narrow pane's export strokes (the overlay's exportStrokes) are the group as shown, not as stored.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/AttachPanes.test.ts. HW_AP_OUT=<file> writes the record.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -50,7 +33,6 @@ const ids = new Map(), sidecars = new Map();
 inlineInk.attachHost({ readPageId: p => ids.get(p) ?? null, claimId: async (p, id) => { ids.set(p, id); return { pageId: id }; },
 	loadSidecar: async id => (sidecars.has(id) ? parsePage(sidecars.get(id), id) : null), scheduleSidecar: () => {}, scheduleSidecarNow: async () => {}, notify: () => {} });
 const frame = () => new Promise(r => requestAnimationFrame(() => r()));
-/** After every frame callback of the next frame: what that frame painted. */
 const painted = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -83,7 +65,6 @@ async function openPane(text, width, left) {
 
 const readRef = (p, pos) => new Promise(res => p.view.requestMeasure({ read: () => p.overlay.followRefAt(pos), write: res }));
 const members = (p, idsOf) => { const want = new Set(idsOf); return p.overlay.noteStrokes(path).filter(s => want.has(s.id)); };
-/** The device-pixel box on a pane's committed canvas that holds these strokes, padded 3 world units. */
 function boxOf(p, strokes) {
 	const o = p.overlay, cam = o.camera, c = o.committedCanvas, cr = c.getBoundingClientRect(), box = o.container.getBoundingClientRect();
 	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -94,7 +75,6 @@ function boxOf(p, strokes) {
 	return { x: p0.x, y: p0.y, w: p1.x - p0.x, h: p1.y - p0.y };
 }
 function pixels(p, b) {
-	// The pen ink as shown: the committed pen layer with the attached layer's pen canvas over it.
 	const c = p.overlay.committedCanvas, att = p.overlay.attachedLayer?.pen;
 	const x = Math.max(0, b.x), y = Math.max(0, b.y), w = Math.min(c.width - x, b.w), h = Math.min(c.height - y, b.h);
 	if (w <= 0 || h <= 0) return { data: [], ink: 0 };
@@ -110,7 +90,6 @@ function pixels(p, b) {
 }
 
 window.ap = {
-	/** One pane at the wide width: the target's reference point, read through the layout, and the signature. */
 	async prepare(sidecar, pageId, text, from) {
 		setPenInk(true); setScrollExpansionEnabled(true); setInlineTool("pen");
 		sidecars.set(pageId, sidecar); ids.set(path, pageId);
@@ -118,7 +97,6 @@ window.ap = {
 		const ref = await readRef(p, from), sig = p.overlay.lineAnchors.sig;
 		return { ref, sig: sig ? { width: sig.width, fontPx: sig.fontPx } : null, scale: p.overlay.scale };
 	},
-	/** A6: the same note in a wide and a narrow pane. */
 	async twoPanes(sidecar, pageId, text, rec, canvas = true) {
 		setPenInk(true); setScrollExpansionEnabled(canvas); setInlineTool("pen");
 		sidecars.set(pageId, sidecar); ids.set(path, pageId);
@@ -132,7 +110,6 @@ window.ap = {
 		const pa = pixels(a, out[0].box), pb = pixels(b, { ...out[1].box, w: out[0].box.w, h: out[0].box.h });
 		let differ = pa.data.length === pb.data.length ? 0 : -1;
 		if (differ === 0) for (let i = 0; i < pa.data.length; i++) if (pa.data[i] !== pb.data[i]) differ++;
-		// A17 on the narrow pane: what an export prints for the group.
 		const stored = new Map(inlineInk.strokes(path).map(s => [s.id, s]));
 		const shown = members(b, rec.strokeIds), want = new Set(rec.strokeIds);
 		const exported = b.overlay.exportStrokes(path).filter(s => want.has(s.id));
@@ -140,7 +117,6 @@ window.ap = {
 		return { store: inlineInk.strokes(path).map(s => s.id), list: inlineInk.attachments(path).map(a => a.id), shownIds: a.overlay.noteStrokes(path).map(s => s.id), panes: out.map(o => ({ ref: o.ref, rel: o.rel, offset: o.offset, box: o.box })), held: [a, b].map(p => p.overlay.columnHeld ?? null), inkA: pa.ink, inkB: pb.ink, differ, sizes: [pa.data.length, pb.data.length],
 			export: { members: exported.length, equalsShown: sameAs(exported, shown), equalsStored: sameAs(exported, shown.map(s => stored.get(s.id))) } };
 	},
-	/** First paint after a width change: the wide pane narrowed; every frame's pixels at the group's old place. */
 	async narrow(sidecar, pageId, text, rec, canvas = true) {
 		setPenInk(true); setScrollExpansionEnabled(canvas); setInlineTool("pen");
 		sidecars.set(pageId, sidecar); ids.set(path, pageId);
@@ -148,7 +124,6 @@ window.ap = {
 		const a = await openPane(text, ${WIDE}, 20);
 		const heldBefore = a.overlay.columnHeld ?? null;
 		const old = boxOf(a, members(a, rec.strokeIds)), oldInk = pixels(a, old).ink;
-		// Where the words are on the screen: the target's first character, read after each frame painted (outside CodeMirror's update).
 		const wordsAt = () => { const r = a.view.coordsAtPos(rec.target.from, 1); return r ? Math.round(r.top * 100) / 100 : null; };
 		const words0 = wordsAt();
 		a.pane.style.width = "${NARROW}px";
@@ -195,7 +170,6 @@ async function openPage() {
 	return page;
 }
 
-/** Six short strokes 30 world units right of the target's first character and 8 below its top, plus one far ink stroke. */
 function strokesNear(ref: { x: number; y: number } | null) {
 	const at = ref ?? { x: 100, y: 100 }, out: Array<{ id: string; tool: string; color: string; width: number; createdAt: number; pts: number[] }> = [];
 	for (let k = 0; k < 6; k++) {
@@ -225,22 +199,17 @@ it("A6: opened in two panes of different widths, the group is read and painted a
 	page.on("pageerror", (e) => errors.push(String(e.message).slice(0, 200)));
 	try {
 		const rec = theRecord();
-		// Infinite Canvas off: an inked note's column is held only while the pane has room for the width its ink was drawn at,
-		// so the narrow pane (below that width) wraps its text as before and re-places the group against its words.
 		const r = await call(page, "twoPanes", sidecarText([rec]), PAGE_ID, TEXT, rec, false) as any;
 		record.push({ cell: "A6+A17", r });
 		const brief = "\n" + JSON.stringify(r);
 		expect(errors, "page errors").toEqual([]);
 		const [a, b] = r.panes;
-		// Opening the note is enough: each pane reads the group's words and paints it, with no edit, scroll or resize after the load.
 		expect([a.offset !== null, b.offset !== null], `after the load, with no editor change, both panes read the group and paint it${brief}`).toEqual([true, true]);
 		expect(a.offset, `premise: the wide pane shows the group at its stored points${brief}`).toEqual({ dx: 0, dy: 0 });
 		expect(b.offset && (Math.abs(b.offset.dx) > 1 || Math.abs(b.offset.dy) > 1), `premise: the narrow pane shows the group away from its stored points${brief}`).toBe(true);
 		expect(b.rel.map((p: { x: number; y: number }, i: number) => Math.max(Math.abs(p.x - a.rel[i].x), Math.abs(p.y - a.rel[i].y)) < 0.01), `the group against its words, equal in both panes${brief}`).toEqual(a.rel.map(() => true));
 		expect([r.inkA > 0, r.differ], `the committed pixels around the group are equal in both panes${brief}`).toEqual([true, 0]);
 		expect([r.export.members, r.export.equalsShown, r.export.equalsStored], `A17: the narrow pane's export holds the group as shown, not as stored${brief}`).toEqual([6, true, false]);
-		// Infinite Canvas on: the column is held at the ink's width in any pane, so the narrow pane shows the group at its stored
-		// points as the wide one does, the same against its words and pixel for pixel, and its export prints it as stored.
 		const on = await (async () => { const p2 = await openPage(); try { return await call(p2, "twoPanes", sidecarText([rec]), PAGE_ID, TEXT, rec, true) as any; } finally { await p2.close(); } })();
 		record.push({ cell: "A6+A17 canvas on", r: on });
 		const briefOn = "\n" + JSON.stringify(on);
@@ -258,16 +227,12 @@ it("first paint after a width change: the group is never painted at its old plac
 	page.on("pageerror", (e) => errors.push(String(e.message).slice(0, 200)));
 	try {
 		const rec = theRecord();
-		// Infinite Canvas off: a pane narrowed below the width the ink was drawn at re-wraps its text (with the canvas on the
-		// column is held and nothing re-wraps; the cell after this one).
 		const r = await call(page, "narrow", sidecarText([rec]), PAGE_ID, TEXT, rec, false) as any;
 		const two = await (async () => { const p2 = await openPage(); try { return await call(p2, "twoPanes", sidecarText([rec]), PAGE_ID, TEXT, rec, false) as any; } finally { await p2.close(); } })();
 		record.push({ cell: "first", r });
 		const brief = "\n" + JSON.stringify({ ...r, seen: r.seen.slice(0, 12) });
 		expect(errors, "page errors").toEqual([]);
 		expect([r.oldInk > 0, r.overlap], `premise: ink at the old place before the change, and the new place apart from it${brief}`).toEqual([true, false]);
-		// Until the narrowed pane has laid its words out again the old place is still theirs; from the first frame they stand
-		// elsewhere, the group's ink is never at its old place.
 		expect(r.seen.some((s: { moved: boolean }) => s.moved), `premise: the width change moved the target's words${brief}`).toBe(true);
 		expect(r.seen.filter((s: { atOld: number; moved: boolean }) => s.moved && s.atOld > 0).map((s: { frame: number }) => s.frame), `frames after the words moved with ink at the old place${brief}`).toEqual([]);
 		const want = two.panes[1].rel;

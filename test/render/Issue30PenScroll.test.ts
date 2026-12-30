@@ -1,21 +1,3 @@
-/**
- * ISSUE 30: "PEN SNAPS THE VIEW BACK TO THE FIRST PLACE TO WRITE".
- *
- * Asus Vivobook Flip, Windows 11, Page Scroll plugin installed. A pen-down in
- * a note scrolled away from its caret jumped the view back to the caret.
- * view.focus() (InlineFocus.ts:44) goes through CodeMirror's focusPreventScroll,
- * so our own focus should not scroll; this cell measures it.
- *
- * Real note taller than its view, caret on line 1, scrolled down, focus on a
- * button outside the editor. One pen stroke on the note. scrollTop is read
- * back after the pen-down and after the lift. Green: our pen focus does not
- * move the view, and the snap comes from outside the repo. Red: ours.
- *
- * The plant row adds a focusin listener that sets the scroller's top to the
- * caret's line, and must see the scroll: it proves the cell reads the snap when one happens.
- *
- * I30_OUT=<dir> writes one JSON row per case there.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -102,6 +84,7 @@ describe("issue 30: a pen-down does not scroll the note to its caret", () => {
 	it("plant: a caret scroll on focus is seen by the cell", async () => {
 		const r = await penStroke(true);
 		expect(r.afterDown.focusins.length, "plant premise: focus came back to the editor").toBeGreaterThanOrEqual(1);
-		expect(r.afterLift.scrollTop, "plant: scrollTop moved to the caret").not.toBe(r.setup.scrollTop);
+		expect(r.afterDown.scrollTop, "plant: scrollTop moved to the caret, seen after the pen-down").not.toBe(r.setup.scrollTop);
+		expect(r.afterLift.scrollTop, "plant: scrollTop moved to the caret, seen after the lift").not.toBe(r.setup.scrollTop);
 	}, 60_000);
 });

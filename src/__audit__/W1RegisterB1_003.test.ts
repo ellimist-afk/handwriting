@@ -38,8 +38,6 @@ it("B1-003 does not report a durable keep-mine write when PageStore caught a fai
 		saveNow: (pageId, data) => store.saveNow(pageId, data),
 	}, rec, "keep-mine");
 
-	// A future retry may land mine, but at this instant the real store has only
-	// completed the failed attempt; both recovery artifacts still exist.
 	expect(adapter.writeAttempts).toBeGreaterThan(0);
 	expect(store.hasQueuedWrite(id)).toBe(true);
 	expect(adapter.files.get(live)).toContain("theirs");

@@ -25,8 +25,6 @@ it("C2-002 preserves a host-owned relative position when an empty ink layer is t
 		},
 	};
 
-	// Empty ink returns before paint's position write. The relative value is
-	// supplied by the host and must remain its property after teardown.
 	attachEmbedInk(root as unknown as HTMLElement, "foreign-relative.md", []);
 	expect(root.style.position).toBe("relative");
 	try {

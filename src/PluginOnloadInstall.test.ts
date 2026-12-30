@@ -1,31 +1,3 @@
-/**
- * The phases of onload live in PluginOnload.ts and PluginOnloadReload.ts and are installed on
- * HandwritingPlugin.prototype when main.ts loads; onload calls them in the order
- * their statements had. PluginOnloadReload.ts holds the embeds and live reload phases, and its own
- * install test is PluginOnloadReloadInstall.test.ts; this file holds the other eight and the order
- * of all ten. Five things a type check cannot see are held here, as
- * the install tests of the other split files hold them for theirs.
- *
- * LOAD ORDER. main.ts imports the install function; PluginOnload.ts imports only
- * a type from main, so there is no cycle. This file imports the new file first,
- * and one cell loads main first in a fresh module graph, so a value import added
- * back from main fails here, in either order, at load and not on a device.
- *
- * THE INSTALL. Each phase must be an own property of the prototype with the
- * descriptor a class method has. A phase left out of the install still
- * type-checks, because the interface declares it, and onload would only fail
- * when it reached the call.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the phases, and the new
- * file declares each once.
- *
- * THE ORDER. onload runs the phases, the settings load, the pending PDF
- * deletes and the command registrations in the order the statements had. A
- * dropped or swapped call type-checks.
- *
- * THE AWAITS. onload waits for the device phase and for the settings load, so
- * nothing after either runs before it resolves. A dropped await type-checks.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installPluginOnload } from "./PluginOnload";
@@ -44,7 +16,6 @@ const MOVED = [
 	"onloadPageIdWatch",
 ] as const;
 
-/** What onload calls, in the order the statements had. */
 const ORDER = [
 	"onloadDevice",
 	"onloadStore",
@@ -57,11 +28,11 @@ const ORDER = [
 	"registerCommands",
 	"onloadVaultEvents",
 	"onloadWorkspace",
+	"startBoardInk",
 	"onloadFlushAndForeground",
 	"onloadPageIdWatch",
 ] as const;
 
-/** Every name the new file takes from main, and nothing else. */
 const FROM_MAIN = ["HandwritingPlugin"];
 
 const mainSrc = mainRaw.replace(/\r\n/g, "\n");
@@ -80,10 +51,6 @@ function expectInstalled(proto: object): void {
 	}
 }
 
-/**
- * A plugin built without its constructor whose onload steps only record their names. A step named in `held`
- * returns a promise that stays pending until its release is called.
- */
 function recordingPlugin(held: readonly string[] = []): {
 	plugin: HandwritingPlugin;
 	calls: string[];
@@ -103,7 +70,6 @@ function recordingPlugin(held: readonly string[] = []): {
 	return { plugin, calls, release };
 }
 
-/** Lets every queued microtask and timer of this tick run. */
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("phases of onload on the plugin prototype", () => {

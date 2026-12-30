@@ -1,14 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { INK_TRACE_CATEGORIES, InkTraceRecorder, inkTraceFileName, resolveContentTracing, stopTraceAtUnload, type ContentTracingLike } from "./InkTrace";
 
-/**
- * The "start/stop ink trace" commands. Every path returns Notice text and
- * none throws: no Electron content tracing (mobile, or a desktop build that
- * does not serve it) is a sentence, not an exception.
- */
 function fakeTracing(opts: { failStart?: boolean; failStop?: boolean } = {}) {
 	const calls: string[] = [];
-	// Electron rejects a stop when no trace runs; the recorder now relies on it.
 	let live = false;
 	const ct: ContentTracingLike = {
 		startRecording: async (o) => {
@@ -129,13 +123,6 @@ describe("ink trace recorder", () => {
 	});
 });
 
-/**
- * A trace lives in Electron's main process, so it outlives the plugin: a
- * "Reload app without saving" keeps the process and its trace, and hands the
- * new plugin a fresh recorder whose flag says nothing is recording. A trace
- * left running records every frame with the GPU and stack categories on until
- * the buffer is full. Electron rejects stopRecording when no trace runs.
- */
 function mainProcessTracer(live: boolean) {
 	const calls: string[] = [];
 	const ct: ContentTracingLike = {
@@ -205,8 +192,6 @@ describe("ink trace left running by an earlier plugin instance", () => {
 });
 
 describe("plugin wiring for a leftover ink trace", () => {
-	// The command registrations live in commands/RegisterCommands.ts and RegisterDiagCommands.ts, read here with main.ts.
-	// onunload lives in PluginLifecycle.ts, read here too.
 	const MAIN = [
 		import.meta.glob("../main.ts", { query: "?raw", import: "default", eager: true })["../main.ts"] as string,
 		import.meta.glob("../commands/RegisterCommands.ts", { query: "?raw", import: "default", eager: true })[
@@ -232,8 +217,6 @@ describe("plugin wiring for a leftover ink trace", () => {
 		expect(onunload, "no ungated stop").not.toMatch(/stopLeftover/);
 	});
 
-	// A guard, green before and after: the command callbacks inside onload
-	// may name the recorder, but nothing in onload stops or probes a trace.
 	it("onload makes no tracing call", () => {
 		const onload = body("\n\tasync onload(): Promise<void> {") + body("\n\tfunction registerCommands(") + body("\n\tfunction registerDiagCommands(");
 		expect(onload).toContain('id: "stop-ink-trace"');
@@ -247,11 +230,6 @@ describe("plugin wiring for a leftover ink trace", () => {
 	});
 });
 
-/**
- * Unload runs for every user. Resolving the tracer loads @electron/remote,
- * and a stop would end a trace some other tool started, so unload stops a
- * trace only when this recorder started one or Developer diagnostics is on.
- */
 describe("stop at unload is gated", () => {
 	function counted(live: boolean) {
 		const t = { resolved: 0, stops: [] as (string | undefined)[], live };

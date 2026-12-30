@@ -1,10 +1,3 @@
-/**
- * The sidecar id, which is the thing everything else keys on. If it is not
- * stable, ink appears to vanish; if it is not distinct, two documents share
- * annotations. Both are silent failures, so the properties are asserted
- * directly rather than inferred from a hash looking hash-shaped.
- */
-
 import { describe, expect, it } from "vitest";
 import {
 	HEAD_BYTES,
@@ -30,8 +23,6 @@ function filled(len: number, seed = 1): Uint8Array {
 
 describe("idInput", () => {
 	it("appends the length so truncation cannot forge an identity", () => {
-		// Two files sharing a prefix - a template and a filled-in copy - differ
-		// in length, and that difference has to reach the hash or they collide.
 		const a = idInput(bytes(1, 2, 3), 3);
 		const b = idInput(bytes(1, 2, 3), 4);
 		expect(a).not.toEqual(b);
@@ -60,8 +51,6 @@ describe("headOf", () => {
 
 describe("toHex / idFromDigest", () => {
 	it("pads every byte to two characters", () => {
-		// A byte below 16 losing its leading zero shortens the whole string and
-		// silently changes the id.
 		expect(toHex(bytes(0, 1, 15, 16, 255).buffer as ArrayBuffer)).toBe("00010f10ff");
 	});
 
@@ -88,8 +77,6 @@ describe("pdfInkId", () => {
 	});
 
 	it("separates two files that share a head but differ in length", async () => {
-		// The case the length suffix exists for. Both have identical first
-		// 64 KiB; only the total size tells them apart.
 		const big = filled(HEAD_BYTES + 500);
 		const bigger = new Uint8Array(HEAD_BYTES + 900);
 		bigger.set(big.subarray(0, HEAD_BYTES), 0);
@@ -98,10 +85,6 @@ describe("pdfInkId", () => {
 	});
 
 	it("ignores everything past the head, so a huge file costs one window", async () => {
-		// Two files identical for 64 KiB and different afterwards, but the SAME
-		// length, are deliberately one document to us. That is the price of not
-		// reading a hundred megabytes on every open, and it is stated here so
-		// the trade is visible rather than discovered.
 		const a = new Uint8Array(HEAD_BYTES + 100);
 		a.set(filled(HEAD_BYTES), 0);
 		const b = new Uint8Array(HEAD_BYTES + 100);
@@ -120,9 +103,6 @@ describe("pdfInkIdFromHead", () => {
 	const subtle = globalThis.crypto as Crypto;
 
 	it("matches pdfInkId for a file larger than the window", async () => {
-		// The change 1.4.6 makes: the id from a head read on its own has to
-		// equal the id from the whole file, or a desktop and a phone file the
-		// same document's ink under two names.
 		const whole = filled(HEAD_BYTES * 3);
 		expect(await pdfInkIdFromHead(whole.subarray(0, HEAD_BYTES), whole.length, subtle)).toBe(
 			await pdfInkId(whole, subtle)
@@ -137,8 +117,6 @@ describe("pdfInkIdFromHead", () => {
 	});
 
 	it("clamps a head longer than the window rather than hashing it", async () => {
-		// A source that over-read by one byte would otherwise mint a second
-		// id for a document that already has one.
 		const whole = filled(HEAD_BYTES * 2);
 		expect(await pdfInkIdFromHead(whole, whole.length, subtle)).toBe(
 			await pdfInkId(whole, subtle)
@@ -146,8 +124,6 @@ describe("pdfInkIdFromHead", () => {
 	});
 
 	it("takes the length from the argument, not from the head", async () => {
-		// Which is why a ranged read must report the file's real size: the
-		// same 64 KiB with two lengths is two documents.
 		const head = filled(HEAD_BYTES);
 		expect(await pdfInkIdFromHead(head, 1000, subtle)).not.toBe(
 			await pdfInkIdFromHead(head, 2000, subtle)
@@ -155,8 +131,6 @@ describe("pdfInkIdFromHead", () => {
 	});
 
 	it("agrees between the platform digest and the shipped fallback", async () => {
-		// Same pin as pdfInkId's: WKWebView without SubtleCrypto must reach
-		// the identical id.
 		const head = filled(4096);
 		expect(await pdfInkIdFromHead(head, 99_999, subtle)).toBe(
 			await pdfInkIdFromHead(head, 99_999, undefined)
@@ -214,8 +188,6 @@ describe("instances within a content family", () => {
 
 	it("every instance claimed by a living file means THIS one is a fresh copy", () => {
 		const c = [{ id: F, paths: ["original.pdf"] }];
-		// The launch-day bug: a byte-identical OneNote re-export arrived
-		// wearing the original's ink. A copy starts blank.
 		expect(chooseInstance(F, "copy.pdf", c, exists(["original.pdf", "copy.pdf"]))).toEqual({
 			id: `${F}-2`,
 			action: "fresh",
@@ -233,7 +205,6 @@ describe("instances within a content family", () => {
 		});
 	});
 
-	// Same-bytes copies moved together while Obsidian was closed: only the names tell the inks apart.
 	describe("two or more inks whose every file is gone", () => {
 		const one = [
 			{ id: F, paths: ["One/X.pdf"] },

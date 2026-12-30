@@ -1,12 +1,3 @@
-/**
- * The note surface's diagnostics: the zoom, latency and surface reports, the
- * router counters, the region census and presentation capture, and the
- * per-stroke commit readback and layer probe. Each runs on a diagnostics
- * command, or at a pen-down or lift with diagnostics or the pen probe on.
- * They are methods of InkOverlayPlugin, installed on its prototype when
- * InkOverlay.ts loads. The pen probe's per-sample recorder and the
- * present-age probe, which feeds prediction, stay in the class.
- */
 import { installMethods } from "./InstallMethods";
 import { countPaintedPixels } from "../diag/Raster";
 import type { InkStroke } from "../ink/Stroke";
@@ -36,7 +27,6 @@ declare module "./InkOverlay" {
 	}
 }
 
-	/** Everything needed to identify the zoom mechanism from hardware. */
 	function zoomReport(this: InkOverlayPlugin): string {
 		const rect = this.container?.getBoundingClientRect();
 		const content = this.view.contentDOM.getBoundingClientRect();
@@ -80,15 +70,10 @@ declare module "./InkOverlay" {
 		};
 	}
 
-	/** What the two latency-critical canvases actually got, not what was asked. */
 	function latencyReport(this: InkOverlayPlugin): string {
 		return `canvas latency: wet [${this.wet.describe()}]  ${this.tail.describeLatency()}`;
 	}
 
-	/**
-	 * The last committed stroke's box under the CURRENT camera, clamped to
-	 * the canvas. Null when there is no target or it left the viewport.
-	 */
 	function currentTargetBox(this: InkOverlayPlugin): { canvas: ProbeBox; client: ProbeBox } | null {
 		if (!this.lastCommitNote || !this.container) return null;
 		const n = this.lastCommitNote;
@@ -111,12 +96,10 @@ declare module "./InkOverlay" {
 		};
 	}
 
-	/** Region census at the last commit's current screen box. */
 	function censusReport(this: InkOverlayPlugin, liveContainers: Element[]): string | null {
 		const t = this.currentTargetBox();
 		if (!t || !this.container) return null;
 		const b = t.client;
-		// Pad a little so near-miss overlays are listed too.
 		return regionCensus(
 			{ x: b.x - 8, y: b.y - 8, w: b.w + 16, h: b.h + 16 },
 			this.container,
@@ -124,11 +107,6 @@ declare module "./InkOverlay" {
 		);
 	}
 
-	/**
-	 * Composited frame vs committed backing, note-anchored. HARD VALIDITY
-	 * GATE: no verdict unless the committed backing contains pixels at the
-	 * target at the moment of capture.
-	 */
 	async function presentationReport(this: InkOverlayPlugin): Promise<string | null> {
 		if (!this.lastCommitNote) return null;
 		const header = `Handwriting presentation capture: stroke ${this.lastCommitId.slice(0, 8)}, committed ${((performance.now() - this.lastCommitAt) / 1000).toFixed(1)}s ago, note box (${this.lastCommitNote.x.toFixed(0)},${this.lastCommitNote.y.toFixed(0)} ${this.lastCommitNote.w.toFixed(0)}x${this.lastCommitNote.h.toFixed(0)})`;
@@ -168,15 +146,12 @@ declare module "./InkOverlay" {
 		].join("\n");
 	}
 
-	/** Diagnostics-only (explicitly enabled): commit readback + COMMIT row. */
 	function recordCommitDiagnostics(this: InkOverlayPlugin,
 		stroke: InkStroke,
 		path: string,
 		wetPx: number,
 		sample: { x: number; y: number; w: number; h: number; clippedPct: number }
 	): void {
-		// Paint ground truth, part 2: did the commit draw reach the committed
-		// backing store?
 		const committedPx = countPaintedPixels(
 			this.committedCtxFor(stroke.tool),
 			sample.x,
@@ -185,9 +160,6 @@ declare module "./InkOverlay" {
 			sample.h,
 			this.backingNow()
 		);
-		// Frame-desync measure: the stroke was committed with the PEN-DOWN
-		// camera; if the scroller moved during the stroke, a fresh frame
-		// differs by exactly the visible snap-back distance.
 		const fresh = this.freshFrame();
 		scrollProbeCommit({
 			strokeId: stroke.id,
@@ -219,7 +191,6 @@ declare module "./InkOverlay" {
 		});
 	}
 
-	/** The scroll probe's per-stroke line: the scales, the backing, and the live canvases' grids and backing sizes. */
 	function probeStrokeLayers(this: InkOverlayPlugin): void {
 		const tail = this.tail?.inlineGrid ?? null;
 		scrollProbeLayers({
@@ -239,12 +210,6 @@ declare module "./InkOverlay" {
 		});
 	}
 
-	/**
-	 * The stroke's screen-space bbox (camera frame, CSS px), padded by the
-	 * pen width and clamped to the canvas. `clippedPct` is how much of the
-	 * padded bbox fell OUTSIDE the canvas, a direct measure of edge
-	 * clipping at the viewport boundary.
-	 */
 	function strokeScreenSample(this: InkOverlayPlugin, stroke: InkStroke): {
 		x: number;
 		y: number;
@@ -273,7 +238,6 @@ declare module "./InkOverlay" {
 		};
 	}
 
-	/** Top hit-testable element at the stroke sample's center, at commit. */
 	function topElementAtStroke(this: InkOverlayPlugin, sample: { x: number; y: number; w: number; h: number }): string {
 		const cx = this.lastSyncRectLeft + noteToVisual(sample.x + sample.w / 2, this.cssScale);
 		const cy = this.lastSyncRectTop + noteToVisual(sample.y + sample.h / 2, this.cssScale);

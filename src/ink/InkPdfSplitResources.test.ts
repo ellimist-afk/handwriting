@@ -1,28 +1,3 @@
-/**
- * A page whose /Resources are split across levels of the page tree, flattened.
- *
- * The PDF format says a page's /Resources replaces any an ancestor carries.
- * Obsidian's viewer does not stop there: its pdf.js collects /Resources from
- * the page and from every /Parent above it and merges them by top-level key,
- * the first level that has a key winning, sub-dictionaries never merged
- * (pdf.js `_getInheritableProperty` then `Dict.merge` without
- * `mergeSubDicts`). So a file can keep a page's fonts on
- * the page and its pictures on a /Pages node above it, and the viewer shows
- * both.
- *
- * A highlighted page takes a /Resources of its own in the copy, holding our
- * group and our state. Here that own dictionary must still let the viewer
- * reach every picture and every drawing state it reached before: an /XObject
- * or /ExtGState the nearest level lacks is the one the first level above
- * holds, plus our name. Nothing the original wrote is rewritten, and a page
- * whose nearest level holds both keys is written byte for byte as before.
- *
- * Two readers. `viewerResources` models the viewer's merge and walks /Parent
- * itself, so it shares nothing with the writer's page walk. `nearestResources`
- * is the older cells' reader (InkPdfHighlightGroup.test.ts, finalResources):
- * the nearest level only, through the writer's own page walk.
- */
-
 import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "./Stroke";
 import { appendInkToPdf } from "./InkPdfAppend";
@@ -70,20 +45,6 @@ function shaOf(src: string, strokes: readonly InkStroke[], mode: PdfPageAssumpti
 	return Array.from(sha256(r.bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/**
- * The /Resources the viewer draws the page at object `pageNum` with, as
- * Obsidian 1.15.1's pdf.js worker builds them (`_getInheritableProperty`,
- * `getInheritableProperty`, `Dict.merge`):
- * 1. walk up /Parent from the page, stopping at a node that is not a
- *    dictionary or one already seen;
- * 2. take each level's /Resources through one reference hop, any value that
- *    is there, `null` included;
- * 3. when the nearest such value is not a dictionary, the page has none;
- * 4. otherwise merge, passing over every value that is not a dictionary;
- * 5. each top-level key whole from the first level that has it, whatever its
- *    value, sub-dictionaries never merged.
- * Follows /Parent itself and never calls the writer's page walk.
- */
 function viewerResources(doc: PdfDoc, pageNum: number): Map<string, string> {
 	const levels: (string | null)[] = [];
 	const seen = new Set<number>();
@@ -103,19 +64,16 @@ function viewerResources(doc: PdfDoc, pageNum: number): Map<string, string> {
 	return out;
 }
 
-/** The older cells' reader: the nearest level's /Resources, through the writer's page walk. */
 function nearestResources(doc: PdfDoc, index: number): Map<string, string> {
 	const pages = pdfPages(doc);
 	if (!pages.ok) throw new Error(pages.reason);
 	return dictEntries(deref(doc, pages.value[index - 1]!.resources ?? undefined) ?? "<< >>");
 }
 
-/** The names in one sub-dictionary of a resources map, followed. */
 function namesIn(doc: PdfDoc, res: ReadonlyMap<string, string>, key: "/XObject" | "/ExtGState"): Map<string, string> {
 	return dictEntries(deref(doc, res.get(key)) ?? "<< >>");
 }
 
-/** The page's own ink: the last stream in its content list. */
 function inkStream(doc: PdfDoc, pageNum: number): string {
 	const refs = dictEntries(objectBody(doc, pageNum)!).get("/Contents")!.match(/\d+ 0 R/g) ?? [];
 	const num = asRef(refs[refs.length - 1])!;
@@ -124,15 +82,10 @@ function inkStream(doc: PdfDoc, pageNum: number): string {
 	return from.slice(start, from.indexOf("\nendstream", start));
 }
 
-/** Names used with an operator in a content stream, in order. */
 function named(content: string, op: "gs" | "Do"): string[] {
 	return [...content.matchAll(new RegExp(`(/[^\\s/\\[\\]<>()]+)\\s+${op}(?=\\s|$)`, "g"))].map((m) => m[1]!);
 }
 
-// Objects: 1 catalog, 2 the root /Pages, 3 a /Pages node under it, 4 and 5 the
-// two pages under that, 6 their shared content, 7 a picture, 8 a font, 9 a
-// drawing state of the file's own, 10 and 11 free for a dictionary a level
-// reaches by reference. Object 90 is in no file.
 const CONTENT = streamObject("q /GS1 gs 200 0 0 200 100 300 cm /Im0 Do Q BT /F1 12 Tf 72 720 Td (hello) Tj ET");
 const PICTURE =
 	"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\nA\nendstream";
@@ -169,13 +122,8 @@ const FONT_ON = "/Resources << /Font << /F1 8 0 R >> >> ";
 const PICTURES = "/XObject << /Im0 7 0 R >>";
 const STATES = "/ExtGState << /GS1 9 0 R >>";
 
-// Each file splits a page's /Resources across levels; the viewer reads /Im0,
-// /GS1 or both from a level above the nearest. Page 1 has one highlight, page
-// 2 two and a pen line.
 const SPLITS: [string, Split][] = [
-	// The sweep's cell (bound 1): the pictures on the tree, the page's font on the page.
 	["pictures on the tree, the font on the page", { root: `/Resources << ${PICTURES} >> `, page: FONT_ON }],
-	// Bound 2: a drawing state named only higher up, on the group road (the page's /XObject reads).
 	[
 		"a drawing state on the tree, the pictures on the page",
 		{ root: `/Resources << ${STATES} >> `, page: `/Resources << ${PICTURES} /Font << /F1 8 0 R >> >> ` },
@@ -193,7 +141,6 @@ const SPLITS: [string, Split][] = [
 			page: FONT_ON,
 		},
 	],
-	// Bound 7: a level reached by reference.
 	["the tree's resources reached by reference", { root: "/Resources 10 0 R ", ten: `<< ${PICTURES} ${STATES} >>`, page: FONT_ON }],
 	[
 		"the tree's /XObject and /ExtGState each reached by reference",
@@ -203,7 +150,6 @@ const SPLITS: [string, Split][] = [
 		"the page's own resources one object both pages share, the tree's inline",
 		{ root: `/Resources << ${PICTURES} ${STATES} >> `, page: "/Resources 10 0 R ", ten: "<< /Font << /F1 8 0 R >> >>" },
 	],
-	// Our names are free in the dictionary as filled, not in the nearest level's.
 	[
 		"a level above already using the writer's names",
 		{
@@ -211,7 +157,6 @@ const SPLITS: [string, Split][] = [
 			page: FONT_ON,
 		},
 	],
-	// A level whose /Resources is not a dictionary is passed over, by the viewer and by the fill.
 	["a level between whose /Resources is null", { root: `/Resources << ${PICTURES} >> `, mid: "/Resources null ", page: FONT_ON }],
 	[
 		"a level between whose /Resources names an object the file does not have",
@@ -239,8 +184,6 @@ describe("the viewer reads every picture and drawing state a split page reached 
 		for (const [index, num] of PAGES.map((n, i) => [i + 1, n] as const)) {
 			const was = viewerResources(before, num);
 			const now = viewerResources(doc, num);
-			// Every top-level key the viewer reached, it still reaches; the two
-			// we add to keep every name they held, to the same object.
 			for (const [key, value] of was) {
 				if (key !== "/XObject" && key !== "/ExtGState") {
 					expect(now.get(key), `page ${index} ${key}`).toBe(value);
@@ -251,7 +194,6 @@ describe("the viewer reads every picture and drawing state a split page reached 
 					expect(nowNames.get(name), `page ${index}: the viewer still reaches ${key} ${name}`).toBe(target);
 				}
 			}
-			// And the page's own group and state, through the same merge.
 			const ink = inkStream(doc, num);
 			const [state] = named(ink, "gs");
 			const [form] = named(ink, "Do");
@@ -272,7 +214,6 @@ describe("nothing the original wrote is rewritten, and no dictionary above takes
 			if (n === 4 || n === 5) continue;
 			expect(objectBody(doc, n), `object ${n} is unchanged`).toBe(objectBody(before, n));
 		}
-		// Each page reaches its own group, never the other page's.
 		const formOf = (num: number): string | undefined => {
 			const [form] = named(inkStream(doc, num), "Do");
 			return namesIn(doc, viewerResources(doc, num), "/XObject").get(form ?? "");
@@ -283,8 +224,6 @@ describe("nothing the original wrote is rewritten, and no dictionary above takes
 });
 
 describe("the older reader still meets what it met", () => {
-	// The nearest-level reader, as a strict reader is, keeps every name its own
-	// level held: the old cells' property, on the split shapes.
 	it.each(SPLITS)("%s", (_name, shape) => {
 		const src = split(shape);
 		const before = read(src);
@@ -302,7 +241,6 @@ describe("the older reader still meets what it met", () => {
 });
 
 describe("a page whose nearest level holds both keys, or no level above holds one it lacks, is written as before", () => {
-	// sha256 of each copy at 163c8779, the writer before this change, pinned.
 	const BOTH: [string, Split, PdfPageAssumption][] = [
 		[
 			"the page holds both, the tree both with other names, darken",
@@ -339,7 +277,6 @@ describe("a page whose nearest level holds both keys, or no level above holds on
 			"darken",
 		],
 		["no level above holds either key", { mid: FONT_ON }, "darken"],
-		// The walk goes up for the keys the page lacks and comes back with nothing.
 		["the page and the level above hold fonts only", { mid: "/Resources << /Font << /F2 8 0 R >> >> ", page: FONT_ON }, "darken"],
 	];
 	it.each(BOTH)("%s", (name, shape, mode) => {
@@ -351,9 +288,6 @@ describe("a page whose nearest level holds both keys, or no level above holds on
 });
 
 describe("the first level above holding a key wins, even an empty one", () => {
-	// The viewer takes /XObject whole from the first level
-	// that has it, so a picture behind an empty /XObject was never drawn, and
-	// the copy must not start drawing it.
 	it("an empty /XObject between the page and a level naming /Im0", () => {
 		const src = split({ root: `/Resources << ${PICTURES} >> `, mid: "/Resources << /XObject << >> >> ", page: FONT_ON });
 		const before = read(src);
@@ -367,15 +301,8 @@ describe("the first level above holding a key wins, even an empty one", () => {
 });
 
 describe("a level above that this writer cannot read", () => {
-	// A level above that the file has and this writer cannot read refuses the
-	// copy, as an unreadable nearest level does: the viewer may read it, and a
-	// copy of the page's own would hide what it holds. Its /XObject unreadable:
-	// the page keeps the wash and its /XObject entry is never written, since a
-	// dictionary this writer missed may be one the viewer finds, with the
-	// page's pictures (InkPdfCrossingCoat.test.ts).
 	it("a level above whose object is there and does not read refuses the copy", () => {
 		const src = split({ root: "/Resources 10 0 R ", ten: `<< ${PICTURES} >>`, page: FONT_ON });
-		// Same length, so every offset still points at its object; object 10's head now says generation 1.
 		expect(src.split("\n10 0 obj\n").length - 1, "one object 10 head").toBe(1);
 		const broken = src.replace("\n10 0 obj\n", "\n10 1 obj\n");
 		expect(objectBody(read(broken), 10), "this writer cannot read object 10").toBeNull();
@@ -395,10 +322,6 @@ describe("a level above that this writer cannot read", () => {
 });
 
 describe("the wash road, as before", () => {
-	// A page whose own /XObject this writer cannot read keeps the wash, which
-	// places its state in the nearest level's /ExtGState, or writes a new one
-	// there when that level has none, as 1.5.1 does. This change does not
-	// touch that road: its bytes are pinned at 163c8779.
 	it("an unreadable /XObject on the page, a drawing state on the tree", () => {
 		const shape = { root: `/Resources << ${STATES} >> `, page: "/Resources << /XObject 90 0 R /Font << /F1 8 0 R >> >> " };
 		const got = shaOf(split(shape), strokes(), "darken");
@@ -408,7 +331,6 @@ describe("the wash road, as before", () => {
 	});
 });
 
-// sha256 of each copy as the writer at 163c8779 made it, taken there and pinned.
 const SAME_AS_BASE: Record<string, string> = {
 	"the page holds both, the tree both with other names, darken": "81db4d2d6005833b854df34dde74927a847a23e63bdf11ed00fa32df39c73713",
 	"the page holds both, the tree both with other names, lighten": "9c7dbfb866336d2b13aae09b7e5e643a383cea6649afb71ad6120173bc1e4250",

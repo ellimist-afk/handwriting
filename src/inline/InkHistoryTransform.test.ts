@@ -1,7 +1,3 @@
-/**
- * The lasso's resize and rotate step in the editor history: its inverse swaps the before and after copies, and an undo of it
- * is an ink step, never a foreign effect, including one an earlier load of the plugin wrote (known by its shape).
- */
 import { describe, expect, it, vi } from "vitest";
 import { EditorState, StateEffect, Transaction, type TransactionSpec } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
@@ -15,7 +11,6 @@ vi.mock("../diag/UndoHistoryTrace", () => ({
 	undoTraceIdentityForView: () => ({}),
 }));
 
-/** An effect type from an earlier load of the plugin: not `inkEffect`, but carrying an ink op's shape. */
 const legacy = StateEffect.define<unknown>();
 
 function editor() {
@@ -52,7 +47,6 @@ function transformOp(): InkOp {
 
 describe("the transform step in the history", () => {
 	it("inverts by swapping its before and after copies, the same objects, ids and identity kept", () => {
-		// Defect: the inverse recomputes the shapes, or drops the identity, so the undo cannot find its note.
 		const id = Symbol("note");
 		const op = { ...transformOp(), historyIdentity: id, pageId: "p" } as InkOp & { before: StrokeShape[]; after: StrokeShape[] };
 		const inv = invertInkOp(op) as typeof op;
@@ -63,7 +57,6 @@ describe("the transform step in the history", () => {
 	});
 
 	it("an undo of it is an ink step: the viewport is restored, as for a move (control: a current ink effect)", () => {
-		// Defect: the guard reads the transform as a foreign effect and the undo scrolls to an old caret.
 		const h = editor();
 		h.view.dispatch({ effects: inkEffect.of(transformOp()), annotations: [isolateHistory.of("full")] });
 		expect(h.run()).toBe(true);
@@ -71,7 +64,6 @@ describe("the transform step in the history", () => {
 	});
 
 	it("one an earlier load wrote is known by its shape; one missing a copy list is not", () => {
-		// Defect: a reload of the plugin leaves the transform steps in the history unknown to the guard.
 		const known = editor();
 		known.view.dispatch({ effects: legacy.of(transformOp()), annotations: [isolateHistory.of("full")] });
 		expect(known.run()).toBe(true);

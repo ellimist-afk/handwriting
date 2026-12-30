@@ -1,19 +1,3 @@
-/**
- * The command registrations live in commands/RegisterCommands.ts and are
- * installed on HandwritingPlugin.prototype when main.ts loads. Two things a
- * type check cannot see are held here.
- *
- * LOAD ORDER. main.ts imports the install function; RegisterCommands.ts
- * imports only types from main, so there is no cycle. This file imports the
- * commands file first, and one cell loads main first in a fresh module graph,
- * so a value import added back from main fails here, in either order, at load
- * and not on a device.
- *
- * THE INSTALL. registerCommands must be an own property of the prototype with
- * the descriptor a class method has. Left out of the install it still
- * type-checks, because the module augmentation declares it, and onload would
- * only fail when it reached the call.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installRegisterCommands } from "./RegisterCommands";
@@ -21,7 +5,6 @@ import { HandwritingPlugin } from "../main";
 
 type Deps = Parameters<HandwritingPlugin["registerCommands"]>[0];
 
-/** The plugin surface the registrations read while they register, on a plugin built without its constructor. */
 type BarePlugin = {
 	addCommand(command: { id: string }): unknown;
 	settings: { colorSizeCommands: boolean; devDiagnostics: boolean };

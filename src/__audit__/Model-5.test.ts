@@ -1,19 +1,3 @@
-/**
- * Audit probe Model-5 (1.4.21, 1a05f62c). Read-only probe of the REAL
- * PageStore + InlineInkStore + the real main.ts live-reload poll block
- * (installLiveReloadPoll) + the real ForkResolution register + the real
- * ForkResolutionModal (onOpen and its three buttons, clicked).
- *
- * Claim: fork decisions do not stick. forgetFork only drops the in-memory
- * entry, the command re-scans the ink folder (refreshForks) on every run and
- * the artifacts are never deleted, so a resolved fork comes back on the next
- * run. And "Take the other" writes nothing, so after "Keep this device's ink"
- * it is a silent no-op that leaves this device's ink live.
- *
- * Asserts the CORRECT behaviour, so a red means the bug is real. Scaffolding
- * (device(), pollBridge(), drain(), forkHost()) copied from Model-1.test.ts,
- * which copied it from src/persistence/InlineExternalAdoptionPreservation.test.ts.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => [] as string[]);
@@ -100,7 +84,6 @@ async function drain(): Promise<void> {
 	for (let i = 0; i < 60; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** One tick of the REAL main.ts poll block, as the adoption suite runs it. */
 function pollBridge(d: { store: PageStore; ink: InlineInkStore }): { tick: () => Promise<void> } {
 	let fire!: () => void;
 	let pending = Promise.resolve();
@@ -143,14 +126,12 @@ function pollBridge(d: { store: PageStore; ink: InlineInkStore }): { tick: () =>
 	};
 }
 
-/** The fork host main.ts builds for the command (forkHostFor), over the same adapter. */
 function forkHost(d: { store: PageStore; ink: InlineInkStore }): ForkHost {
 	return forkHostFor({
 		adapter: {
 			read: (p) => fake.read(p),
 			stat: (p) => fake.stat(p),
 			rename: (from, to) => fake.rename(from, to),
-			// Obsidian's adapter.list(folder).files: vault-relative paths.
 			list: async (folder) => ({ files: [...fake.files.keys()].filter((k) => k.startsWith(`${folder}/`)) }),
 		},
 		store: d.store,
@@ -183,7 +164,6 @@ function findButton(el: FakeEl, label: string): FakeEl | null {
 	return null;
 }
 
-/** What the command callback (main.ts:2501-2517) does: refreshForks, then open the modal. */
 async function runFixInkDesync(d: { store: PageStore; ink: InlineInkStore }): Promise<Opened> {
 	const host = forkHost(d);
 	await refreshForks(host, d.store.inkFolder());
@@ -198,7 +178,6 @@ async function runFixInkDesync(d: { store: PageStore; ink: InlineInkStore }): Pr
 	};
 }
 
-/** Click a modal button and let the decision and the modal's re-render settle. */
 async function click(opened: Opened, label: string): Promise<void> {
 	const btn = opened.button(label);
 	expect(btn, `precondition: the modal shows a "${label}" button`).not.toBeNull();
@@ -223,10 +202,6 @@ function ids(path: string): string[] {
 	return parsePage(fake.files.get(path)!, PAGE_ID).data.strokes.map((s) => s.id);
 }
 
-/**
- * Device A: loaded, drew "local" (never synced to B), settled on disk.
- * B's sync [a, b1] arrives (lacks "local": a real fork), the poll adopts it.
- */
 async function realFork(): Promise<{
 	d: { store: PageStore; ink: InlineInkStore };
 	poll: { tick: () => Promise<void> };
@@ -276,25 +251,20 @@ describe("Model-5: fork decisions stick", () => {
 		it(`a fork resolved with "${label}" is not listed again on the next 'fix ink de-sync'`, async () => {
 			const { d, pair } = await realFork();
 
-			// First run: the real fork is listed with its three buttons.
 			const first = await runFixInkDesync(d);
 			expect(first.texts(), "precondition: the first run lists the fork").toContain(COPY.headline);
 
 			await click(first, label);
-			// Precondition: the decision was applied (no refusal) and the same
-			// modal re-rendered from the register with the fork gone.
 			expect(notices, "precondition: no refusal notice").toEqual([]);
-			expect(first.texts(), "precondition: the open modal drops the fork after the decision").toEqual([COPY.empty]);
+			expect(first.texts(), "precondition: the open modal drops the fork after the decision").toEqual([]);
 			if (decision === "keep-mine") {
 				expect(ids(LIVE), "precondition: keep-mine wrote this device's revision live").toEqual(["a", "local"]);
 			} else {
 				expect(ids(LIVE), "precondition: take-theirs left the other revision live").toEqual(["a", "b1"]);
 			}
-			// The artifacts are kept, never deleted: renamed to the resolved name.
 			const resolved = (p: string) => p.replace(".conflict-external-", ".conflict-resolved-");
 			expect(fake.files.has(resolved(pair.outgoing)) && fake.files.has(resolved(pair.incoming))).toBe(true);
 
-			// Correct behaviour: the next run of the command does not re-list it.
 			const second = await runFixInkDesync(d);
 			const texts = second.texts();
 			console.log(`[${decision}] SECOND RUN TEXT:`, JSON.stringify(texts), "REGISTER:", JSON.stringify(listForks().map((r) => r.outgoingPath)));
@@ -303,11 +273,6 @@ describe("Model-5: fork decisions stick", () => {
 		});
 	}
 
-	// Restated: a decided fork is no longer listed again, so "Take the other"
-	// after "Keep this device's ink" cannot be reached. The case that remains is
-	// "Keep both", ink drawn since, then "Take the other": the live page is no
-	// longer the other device's revision, so taking it must write it, and the
-	// ink drawn since must survive in a file.
 	it("'Take the other' after 'Keep both' and new ink writes the other device's revision and keeps the new ink in a file", async () => {
 		const { d, poll, pair } = await realFork();
 
@@ -318,12 +283,9 @@ describe("Model-5: fork decisions stick", () => {
 		await drain();
 		expect(ids(LIVE), "precondition: the new stroke is live").toEqual(["a", "b1", "since"]);
 
-		// The note stays open, the poll keeps running. Its own write is not a
-		// new external revision, so no new pair appears.
 		await poll.tick();
 		expect(pairs(), "precondition: still the one original pair").toHaveLength(1);
 
-		// The user runs the command again; the kept fork is still listed.
 		const second = await runFixInkDesync(d);
 		expect(second.texts(), "precondition: the command lists the kept fork").toContain(COPY.headline);
 		const rec = listForks().find((r) => r.pageId === PAGE_ID)!;
@@ -332,14 +294,11 @@ describe("Model-5: fork decisions stick", () => {
 
 		await click(second, COPY.takeTheirs);
 		console.log("AFTER TAKE-THEIRS: live", JSON.stringify(ids(LIVE)), "notices", JSON.stringify(notices), "modal", JSON.stringify(second.texts()));
-		// The modal treated it as applied: no refusal notice, fork dropped.
 		expect(notices, "precondition: take-theirs reported no refusal").toEqual([]);
-		expect(second.texts(), "precondition: the modal treated take-theirs as applied").toEqual([COPY.empty]);
+		expect(second.texts(), "precondition: the modal treated take-theirs as applied").toEqual([]);
 
-		// Correct behaviour: the live page is now the other device's revision.
 		expect.soft(ids(LIVE), "after 'Take the other' the live sidecar must hold the other device's revision").toEqual(["a", "b1"]);
 		expect.soft(ids(LIVE), "this device's stroke must no longer be the live page").not.toContain("local");
-		// The screen agrees, and the stroke drawn since is still in some file.
 		expect.soft(d.ink.strokes(PATH).map((s) => s.id), "the screen must show the revision taken").toEqual(["a", "b1"]);
 		const holding = [...fake.files.entries()].filter(([k, v]) => k !== LIVE && v.includes('"since"')).map(([k]) => k);
 		expect.soft(holding, "the stroke drawn before 'Take the other' must survive in a file").not.toEqual([]);

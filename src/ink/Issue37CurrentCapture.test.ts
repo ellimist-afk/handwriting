@@ -5,13 +5,8 @@ import { clearInlinePenTrace, formatInlinePenTrace } from "../inline/InlinePenRo
 import type { PenSample } from "../input/PointerRouter";
 import { StrokeBuilder } from "./StrokeBuilder";
 import { InkOverlayPlugin } from "../inline/InkOverlay";
+import { RAW_LIFT_WAIT_MS } from "../inline/InkFeedHeld";
 
-// Picture-derived hypothesis, not a replay or measured pointer capture:
-// https://github.com/ellimist-afk/handwriting/issues/37
-// The final large Q has a gap in its upper curved outline. Construct a curved
-// contact whose final pressed samples share a delivery with a later hover.
-// Losing those earlier samples truncates the visible arc. The report does not
-// establish this event sequence or prove it is the reporter's hardware cause.
 const activeId = 23;
 const cleanups: Array<() => void> = [];
 let previousDiagnostics = false;
@@ -31,6 +26,10 @@ afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
 });
+
+function endWaitingRawLift(channel: string): void {
+    if (channel === "pointerrawupdate") vi.advanceTimersByTime(RAW_LIFT_WAIT_MS);
+}
 
 function event(type: string, timestamp: number, x: number, y: number, pressure = 0.3, buttons = 1, pointerId = activeId): PointerEvent {
     return Object.assign(penEvent(type, timestamp, { x, y, pressure, buttons, pointerId }), {
@@ -64,8 +63,6 @@ function route() {
     };
     h.rec.cb.onPenUp = (ev) => {
         up(ev);
-        // Inline pen commits use finishReleaseFiltered, not finish, and do
-        // not append the outer pen-up coordinate (InkOverlay's mouse-only path).
         if (!builder) throw new Error("finalization without active builder");
         saved.push(...builder.finishReleaseFiltered());
         builder = null;
@@ -81,7 +78,7 @@ function startArc(h: ReturnType<typeof route>, channel: string) {
     expect(formatInlinePenTrace()).toContain("CLAIMED");
 }
 
-describe("issue 37: constructed public-route arc interruption", () => {
+describe("constructed public-route arc interruption", () => {
     it("does not feed the same coalesced batch twice across raw then move", () => {
         const h = route();
         startArc(h, "pointerrawupdate");
@@ -128,6 +125,7 @@ describe("issue 37: constructed public-route arc interruption", () => {
         const lift = event(channel, 1020, 200, 200, 0, 0);
         Object.assign(lift, { getCoalescedEvents: () => [contact, lift] });
         h.fire(lift);
+        endWaitingRawLift(channel);
         expect(scrollDOM, "pan must stop at the last accepted contact, not the hover position").toEqual({ scrollLeft: 290, scrollTop: 390 });
         expect(terminal).toBe(lift);
         expect(h.rec.ups).toBe(1);
@@ -145,6 +143,7 @@ describe("issue 37: constructed public-route arc interruption", () => {
             [activeId, -1, 1, 0.3], [activeId, -1, 1, 0.3],
         ]);
         h.fire(lift);
+        endWaitingRawLift(channel);
         expect(h.rec.ups).toBe(1);
         expect(h.saved).toHaveLength(1);
         expect(h.saved[0]!.points.map(p => [p.x, p.y]), "Q arc must include accepted pre-lift points").toEqual([
@@ -197,6 +196,7 @@ describe("issue 37: constructed public-route arc interruption", () => {
         expect(h.rec.downs).toBe(0);
         startArc(h, "pointerrawupdate");
         h.fire(event("pointerrawupdate", 1010, 104, 95, 0, 0));
+        endWaitingRawLift("pointerrawupdate");
         expect(h.rec.ups).toBe(1);
         h.fire(event("pointerdown", 1020, 110, 95));
         h.fire(event("gotpointercapture", 1021, 110, 95));

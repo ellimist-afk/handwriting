@@ -1,16 +1,3 @@
-/**
- * R5-main-1 probe (audit of 1.4.21, tag 1a05f62c). Read-only audit probe.
- *
- * Runs the REAL "Toolbar on / off" callback: the registration block is sliced out of main.ts exactly as
- * src/inline/BarsToggleCommand.test.ts does it, compiled, and handed the real PenToolsMode setters and the real
- * RoutineNotices gate. Only the strip fan-out (refreshPenToolsAll), the detached save and the Notice are recorded.
- *
- * "Is the strip on screen" is the exact expression InkOverlay.ts:2811 / PdfInkController.ts:1071 / SlidesTools.ts:125
- * evaluate: penToolsVisible(getPenToolsMode(), Platform.isMobileApp, penSeenThisSession()), with isMobileApp=false
- * (desktop).
- *
- * The cells assert the CORRECT behavior, so they go red only if the bug is real.
- */
 import { beforeEach, describe, expect, it } from "vitest";
 import { transformSync } from "esbuild";
 import mainSource from "../main.ts?raw";
@@ -29,7 +16,6 @@ import { setNoteZoomControlsMode } from "../inline/NoteZoomControlsMode";
 import { routineNoticesVisible } from "../diag/RoutineNotices";
 import { tl } from "../i18n/tl";
 
-// The command registrations live in commands/RegisterCommands.ts, read here with main.ts.
 const source = [mainSource, commandsSource].join("\n").replace(/\r\n/g, "\n");
 const START = '\t\tthis.addCommand({\n\t\t\tid: "toolbar-zoom-bar-toggle",';
 const END = "\n\t\t});";
@@ -45,7 +31,7 @@ function block(): string {
 type Settings = { penTools: string; noteZoomControls: string; barsRestore: unknown };
 type Spec = { id: string; name: string; callback: () => void };
 
-const DESKTOP = false; // Platform.isMobileApp on Windows/macOS/Linux
+const DESKTOP = false;
 
 function stripOnScreen(): boolean {
 	return penToolsVisible(getPenToolsMode(), DESKTOP, penSeenThisSession());
@@ -56,7 +42,6 @@ function register() {
 	const notices: string[] = [];
 	let spec: Spec | null = null;
 	const plugin = {
-		// main.ts:553/:555 defaults
 		settings: { penTools: "auto", noteZoomControls: "auto", barsRestore: null } as Settings,
 		persistSettings(this: { settings: Settings }): Promise<void> {
 			saves.push(JSON.parse(JSON.stringify(this.settings)) as Settings);
@@ -70,13 +55,12 @@ function register() {
 		tl,
 		setPenToolsMode,
 		setNoteZoomControlsMode,
-		// The command decides from what is on screen: the real rule, on a desktop platform.
 		penToolsVisible,
 		penSeenThisSession,
 		Platform: { isMobileApp: DESKTOP },
 		refreshPenToolsAll: (): void => {},
 		runDetached: (_p: Promise<void>, _what: string): void => {},
-		routineNoticesVisible, // the REAL gate, default false (RoutineNotices.ts:28)
+		routineNoticesVisible,
 		Notice: class {
 			constructor(message: string) {
 				notices.push(message);
@@ -90,7 +74,6 @@ function register() {
 	return { plugin, spec: spec as unknown as Spec, saves, notices };
 }
 
-/** main.ts:5371-5372 at load: restore the latch from the device store (a pen was used here before), then apply the setting. */
 function desktopLaunchWithDefaults(): void {
 	setPenHardwareStore({ load: () => "true", save: () => {} });
 	restorePenHardwareEverSeenFromStore();
@@ -98,7 +81,7 @@ function desktopLaunchWithDefaults(): void {
 }
 
 function assertPrecondition(): void {
-	expect(getPenToolsMode(), "PRECONDITION: default Toolbar visibility is auto").toBe("auto");
+	expect(getPenToolsMode(), "PRECONDITION: default Toolbar appearance is auto").toBe("auto");
 	expect(penSeenThisSession(), "PRECONDITION: load leaves penSeen false (no pen contact yet this session)").toBe(false);
 	expect(stripOnScreen(), "PRECONDITION: desktop, auto, no pen yet -> strip NOT on screen").toBe(false);
 	expect(routineNoticesVisible(), "PRECONDITION: routine notices are hidden by default").toBe(false);
@@ -130,14 +113,13 @@ describe("R5-main-1: Toolbar on / off on desktop before any pen contact", () => 
 		assertPrecondition();
 		const r = register();
 		r.spec.callback();
-		expect.soft(r.saves.at(-1)?.penTools, "saved Toolbar visibility after one press (data.json)").not.toBe("hide");
+		expect.soft(r.saves.at(-1)?.penTools, "saved Toolbar appearance after one press (data.json)").not.toBe("hide");
 		markPenHardwareSeen();
 		expect(penSeenThisSession(), "the pen did arrive").toBe(true);
 		expect(stripOnScreen(), `pen arrived after one press: strip on screen? mode=${getPenToolsMode()}`).toBe(true);
 	});
 
 	it("before the pen arrives the presses alternate from what is on screen: up, down, up", () => {
-		// The fix contract: off screen, a press shows; on screen, a press hides and remembers.
 		desktopLaunchWithDefaults();
 		assertPrecondition();
 		const r = register();

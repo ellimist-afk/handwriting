@@ -6,26 +6,6 @@ import { PdfInkStore } from "../pdf/PdfInkStore";
 import { packPointsV2, parsePage } from "../model/PageData";
 import type { InkPoint, InkStroke } from "../ink/Stroke";
 
-/**
- * A sidecar can be syntactically perfect JSON and still be only PARTLY
- * decodable: a stroke whose id is missing or unusable, or one whose point
- * payload is nonempty but whose samples do not survive validation. The
- * migration drops exactly those and returns the rest, and `parsePage` used to
- * call that an ordinary, undamaged load.
- *
- * That verdict is what destroys ink. `PageStore.load` records an undamaged
- * input as the known hash/revision, so the next save sees no external change,
- * makes no conflict copy, and writes the FILTERED model over the file - the
- * only copy of the strokes that failed to decode. Both stores block writes on
- * `damaged`, so reporting the loss is what keeps the original bytes on disk.
- *
- * These tests fix that boundary: a lossy decode is damage, the decoded remnant
- * still travels in `ParseResult.data`, and nothing that merely normalises
- * (defaults, unknown fields, empty pages, future schemas) is called damage.
- * Displaying the decoded subset on cold open is deliberately NOT asserted -
- * it is outside this slice's boundary.
- */
-
 const PAGE_ID = "partial-sidecar-page";
 const PATH = `.handwriting/${PAGE_ID}.json`;
 
@@ -35,38 +15,25 @@ const P3: InkPoint = { x: 50, y: 60, pressure: 0.5, t: 16 };
 
 type Raw = Record<string, unknown>;
 
-/** v1 packed, both samples readable. */
 const V1_OK: Raw = { pts: [10, 20, 0.5, 0, 30, 40, 0.5, 8] };
-/** v1 packed, second tuple's x is not a number: one sample of two survives. */
 const V1_PARTIAL: Raw = { pts: [10, 20, 0.5, 0, "30", 40, 0.5, 8] };
-/** v1 packed, trailing tuple is incomplete: the loop never reads those values. */
 const V1_RAGGED: Raw = { pts: [10, 20, 0.5, 0, 30, 40] };
-/** v1 packed, nonempty, and no tuple survives. */
 const V1_WHOLE: Raw = { pts: ["10", "20", 0.5, 0, "30", "40", 0.5, 8] };
 
 const V2_OK: Raw = { ptsd: packPointsV2([P1, P2]) };
 const V2_PARTIAL: Raw = { ptsd: corruptedDelta() };
 const V2_WHOLE: Raw = { ptsd: ["a", "b", "c", "d"] };
 
-/** The oldest shape: an array of point objects. */
 const LEGACY_OK: Raw = { points: [P1, P2] };
 const LEGACY_PARTIAL: Raw = { points: [P1, { x: "30", y: 40, pressure: 0.5, t: 8 }] };
-/** Nonempty, and every coordinate is outside MAX_COORD. */
 const LEGACY_WHOLE: Raw = { points: [{ x: 1e8, y: 1e8, pressure: 0.5, t: 0 }] };
 
-/**
- * Three v2 samples with the second quadruple's dx replaced by a string. The
- * bounds suite pins the decoder's behaviour here: the bad quadruple costs its
- * own sample and nothing further, so TWO of three survive - which is what
- * makes this a partial loss rather than a dropped stroke.
- */
 function corruptedDelta(): unknown[] {
 	const flat: unknown[] = packPointsV2([P1, P2, P3]);
 	flat[4] = "junk";
 	return flat;
 }
 
-/** `id: null` writes a stroke with NO id field at all - the reported defect. */
 function rawStroke(id: string | null, payload: Raw, pdf: boolean): Raw {
 	return {
 		...(id === null ? {} : { id }),
@@ -96,16 +63,9 @@ function sidecar(
 	});
 }
 
-/**
- * The fixture the whole slice turns on: one stroke that decodes (`kept`) beside
- * one that does not (`recoverable`), in whichever shape and failure mode the
- * case is about.
- */
 function keptPlus(
 	surface: "inline" | "pdf",
 	payload: Raw,
-	// `id` is only defaulted when the option is absent, never when it is null:
-	// `undefined` would take the default back and quietly build a VALID file.
 	{ id = "recoverable", version = 1 }: { id?: string | null; version?: number } = {}
 ): string {
 	const pdf = surface === "pdf";
@@ -133,10 +93,8 @@ function committed(id: string, pdf: boolean): InkStroke {
 interface Observation {
 	damaged: boolean;
 	problem: string | undefined;
-	/** What the parse handed back - the readable remnant, not what got drawn. */
 	decodedIds: string[] | undefined;
 	notices: string[];
-	/** Every path still holding the exact bytes that were on disk at open. */
 	retainedCopies: string[];
 	originalUnchanged: boolean;
 	writeAttempts: number;
@@ -144,11 +102,6 @@ interface Observation {
 	files: string[];
 }
 
-/**
- * Open `original` through a real PageStore and the surface's real ink store,
- * draw one ordinary stroke, flush, and reopen through a FRESH store - the same
- * sequence a user performs without knowing the file is malformed.
- */
 async function driveStores(
 	surface: "inline" | "pdf",
 	original: string
@@ -210,9 +163,6 @@ afterEach(() => {
 describe("a partly decodable sidecar keeps its source bytes", () => {
 	const surfaces = ["inline", "pdf"] as const;
 
-	// The reported defect, verbatim: a valid sidecar, one stroke missing its
-	// id, one ordinary new stroke drawn on top. The original bytes are the
-	// only copy of `recoverable` anywhere.
 	it.each(surfaces)(
 		"%s: a stroke with no id must not cost the file its source bytes",
 		async (surface) => {
@@ -224,15 +174,11 @@ describe("a partly decodable sidecar keeps its source bytes", () => {
 			expect(got.originalUnchanged).toBe(true);
 			expect(got.damaged).toBe(true);
 			expect(got.notices.length).toBeGreaterThan(0);
-			// No ordinary scheduled replacement: the lock is what holds the file.
 			expect(got.writeAttempts).toBe(0);
-			// The readable half still travels in the parse result.
 			expect(got.decodedIds).toEqual(["kept"]);
 		}
 	);
 
-	// Same harm, and a stroke-count comparison cannot see it: two strokes go
-	// in, two come out, one of them shorter than the file says.
 	it.each(surfaces)(
 		"%s: a stroke that loses only some of its samples is the same loss",
 		async (surface) => {
@@ -279,8 +225,6 @@ describe("a partly decodable sidecar keeps its source bytes", () => {
 });
 
 describe("every lossy decode shape is reported, in every point format", () => {
-	// Each case keeps one fully readable sibling, so a verdict that merely
-	// noticed "no strokes decoded" could not pass any of them.
 	const lossy: [string, Raw, string[]][] = [
 		["v1 packed, one sample of two rejected", V1_PARTIAL, ["kept", "recoverable"]],
 		["v1 packed, an incomplete trailing tuple", V1_RAGGED, ["kept", "recoverable"]],
@@ -355,8 +299,6 @@ describe("normalisation is not damage", () => {
 		expect(r.data.strokes[0]!.color).toBe("#4b7bec");
 	});
 
-	// An out-of-range WIDTH already falls back to the default rather than
-	// dropping anything, so it is normalisation and must stay clean.
 	it("an absurd stroke width is normalised, not damaged", () => {
 		const json = sidecar("inline", [{ id: "wide", width: 1e9, ...LEGACY_OK }]);
 		const r = parsePage(json, PAGE_ID);
@@ -379,8 +321,6 @@ describe("normalisation is not damage", () => {
 
 	it("an empty page and an empty stroke list are clean", () => {
 		expect(parsePage(sidecar("inline", []), PAGE_ID).damaged).toBeFalsy();
-		// An empty point array is a stroke with nothing in it: there is no
-		// sample to lose, so it is outside the loss this slice reports.
 		expect(parsePage(sidecar("inline", [{ id: "s", pts: [] }]), PAGE_ID).damaged).toBeFalsy();
 	});
 
@@ -408,7 +348,6 @@ describe("existing recovery paths still behave", () => {
 		const result = await new PageStore({ vault: { adapter } }).load(PAGE_ID);
 		expect(result?.damaged).toBeFalsy();
 		expect(result?.data.strokes.map((s) => s.id)).toEqual(["kept", "recoverable"]);
-		// The generation that could not be fully decoded is kept beside it.
 		expect([...adapter.files.values()]).toContain(lossy);
 		expect(result?.damagedKeptAs).toBeTruthy();
 	});
@@ -430,8 +369,6 @@ describe("existing recovery paths still behave", () => {
 		await ink.ensureLoaded("note.md");
 		expect(ink.isDamagedLocked("note.md")).toBe(true);
 
-		// Repaired by hand, or arriving from a sync copy. No invented id, no
-		// automatic repair: the file itself became valid.
 		adapter.externalWrite(PATH, keptPlus("inline", V1_OK));
 		await ink.ensureLoaded("note.md");
 		expect(ink.isDamagedLocked("note.md")).toBe(false);
@@ -439,27 +376,8 @@ describe("existing recovery paths still behave", () => {
 	});
 });
 
-/**
- * The same boundary, one content type over.
- *
- * `090916e` taught `parsePage` to call a partly decodable sidecar damage so the
- * next save cannot write the remnant over the only copy - and it did that for
- * STROKES ONLY. A text box or an image that fails the identical checks is
- * dropped just as silently, `wasLossy` cannot see it, and the file is then
- * overwritten by the first ordinary save.
- *
- * Each loop has TWO exits - an entry that is not an object, and an entry whose
- * id or coordinate is rejected - so each type is tested at both. Covering one
- * exit per type would leave half the hole open, which is how this slice's own
- * predecessor came to be incomplete.
- *
- * Every case keeps a valid sibling of its own type AND a readable stroke, so a
- * verdict that merely noticed "nothing decoded" cannot pass any of them.
- */
 describe("box and image decode loss is damage too", () => {
-	/** A text box whose id, x and y are all usable. */
 	const BOX_OK: Raw = { id: "box-kept", x: 10, y: 20, width: 320, z: 0 };
-	/** An image whose id, x and y are all usable. */
 	const IMAGE_OK: Raw = { id: "img-kept", x: 10, y: 20, width: 320, height: 240, z: 0 };
 
 	function withEntries(
@@ -472,10 +390,6 @@ describe("box and image decode loss is damage too", () => {
 		});
 	}
 
-	// `null` is the non-object exit. The other two are the id/coordinate exit,
-	// which one `continue` serves for both causes: `../escape` fails
-	// isSafePageId, and 1e8 is outside MAX_COORD so `coord()` rejects it
-	// exactly as it rejects a non-number.
 	const dropped: [string, "textBoxes" | "images", unknown][] = [
 		["a text box that is not an object", "textBoxes", null],
 		["a text box with an unusable id", "textBoxes", { id: "../escape", x: 10, y: 20 }],
@@ -493,8 +407,6 @@ describe("box and image decode loss is damage too", () => {
 		expect(r.problem).toBeTruthy();
 		const survivors = key === "textBoxes" ? r.data.textBoxes : r.data.images;
 		expect(survivors.map((e) => e.id)).toEqual([keptId]);
-		// The readable stroke still travels: this is the loss of one entry,
-		// not a page-wide refusal.
 		expect(r.data.strokes.map((s) => s.id)).toEqual(["kept"]);
 	});
 
@@ -509,9 +421,6 @@ describe("box and image decode loss is damage too", () => {
 		expect(r.problem).not.toMatch(/\d{2,}/);
 	});
 
-	// The control that stops an over-eager counter marking every file damaged.
-	// Callers fail closed on `damaged`, so a false positive here makes all ink
-	// invisible - a worse outcome than the hole it would be fixing.
 	it("a page whose boxes and images all decode is not damage", () => {
 		const r = parsePage(
 			sidecar("inline", [rawStroke("kept", V1_OK, false)], 1, {
@@ -525,9 +434,6 @@ describe("box and image decode loss is damage too", () => {
 		expect(r.data.images.map((im) => im.id)).toEqual(["img-kept"]);
 	});
 
-	// An ABSENT array is not loss: it means "this page has none", which is what
-	// every sidecar written before these fields existed looks like. Counting it
-	// would mark ordinary old files damaged.
 	it("a sidecar carrying no box or image arrays at all is not damage", () => {
 		const r = parsePage(
 			JSON.stringify({ schemaVersion: 1, pageId: PAGE_ID, surface: "inline", strokes: [] }),
@@ -536,8 +442,6 @@ describe("box and image decode loss is damage too", () => {
 		expect(r.damaged).toBeUndefined();
 	});
 
-	// The flag is a means; not overwriting the file is the promise. Driven
-	// through the real stores, exactly as the stroke cases above are.
 	it.each(["inline", "pdf"] as const)(
 		"%s: a partly undecodable image must not cost the file its source bytes",
 		async (surface) => {
@@ -564,44 +468,9 @@ describe("box and image decode loss is damage too", () => {
 	);
 });
 
-/**
- * A COLLECTION THE FILE HAS AND WE CANNOT READ.
- *
- * The three content loops are each guarded by `Array.isArray`. When that
- * fails the loop never runs, so no counter inside it can fire - `wasLossy`
- * is false, the verdict is undamaged, `PageStore.load` records it as the
- * page's known revision, and the next ordinary save writes an EMPTY array
- * over a file that said it had content. It is the same harm the per-entry
- * counters were added to stop, one level up, and no per-entry counter can
- * ever see it.
- *
- * THE DISTINCTION IS THE WHOLE POINT, and the two halves are
- * indistinguishable to `Array.isArray`:
- *
- * - ABSENT means "this page has none". Every sidecar written before these
- *   fields existed looks exactly like that, and calling it damage would
- *   mark ordinary old files unwritable. NOT damage, and pinned as such.
- * - PRESENT AND NOT AN ARRAY means the file claims a collection we cannot
- *   read. Damage, and the next save must refuse rather than overwrite.
- *
- * `null` is deliberately on the damage side. `serializePage` writes these
- * three unconditionally as real arrays and JSON.stringify drops an
- * `undefined` value entirely, so a null here was written by something that
- * is not us, and "explicitly nothing" cannot be told apart from "unreadable".
- * Failing closed costs a foreign writer a notice and a read-only page, which
- * is recoverable; failing open costs the user their ink, which is not.
- *
- * This stays a FOREIGN-WRITER class. The plugin cannot produce any of these
- * shapes: the three fields are non-optional in `PageData`, `serializePage`
- * builds each with `.map()` - which throws rather than emitting a non-array -
- * and that throw is caught before any write.
- */
 describe("a collection the file HAS but cannot be read is damage", () => {
 	const keys = ["strokes", "textBoxes", "images"] as const;
 
-	// Four distinct shapes, because they are not one case. The array-like
-	// object matters most: it has content and a length, so a check laxer
-	// than `Array.isArray` would wave it through and lose the entries anyway.
 	const unreadable: [string, unknown][] = [
 		["null", null],
 		["a plain object", {}],
@@ -629,8 +498,6 @@ describe("a collection the file HAS but cannot be read is damage", () => {
 		expect(r.problem).not.toMatch(/\d{2,}/);
 	});
 
-	// The promise is not the flag, it is the file. A page whose strokes key
-	// is unreadable must come back out of the stores with its bytes intact.
 	it.each(["inline", "pdf"] as const)(
 		"%s: a sidecar whose strokes key is not a list must not be overwritten",
 		async (surface) => {
@@ -642,12 +509,6 @@ describe("a collection the file HAS but cannot be read is damage", () => {
 		}
 	);
 
-	// One level down, and the reason this is in the same slice: the adoption
-	// path qualifies an incoming revision with the SAME `damaged` flag
-	// (`PageStore` refuses "the incoming revision is not a clean inline
-	// page"), and `writeVerified` certifies a recovery copy by re-parsing it
-	// and checking that same flag. Both were blind to this shape. Driven
-	// through the real public entry point rather than argued from the guard.
 	it("an incoming revision whose strokes key is not a list is refused as unclean", async () => {
 		const adapter = new FakeAdapter();
 		const store = new PageStore({ vault: { adapter } });
@@ -658,12 +519,6 @@ describe("a collection the file HAS but cannot be read is damage", () => {
 	});
 });
 
-/**
- * The last uncounted per-entry drop in the three loops. The boxes and images
- * loops both count their non-object exit; the strokes loop, which the
- * counters were written for, did not - it read as an oversight rather than a
- * boundary once its two neighbours were counted.
- */
 describe("a stroke entry that is not an object", () => {
 	it("is damage, and its readable sibling survives", () => {
 		const raw = JSON.parse(sidecar("inline", [rawStroke("kept", V1_OK, false)])) as Record<

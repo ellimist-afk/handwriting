@@ -140,6 +140,31 @@ async function lockedPair() {
 	return r;
 }
 
+async function pendingPair() {
+	const r = rig();
+	await inlineInk.ensureLoaded(A);
+	const loading = inlineInk.ensureLoaded(B);
+	expect(inlineInk.isDuplicateLocked(B)).toBe(false);
+	const bytes = r.fake.files.get(".handwriting/" + SHARED + ".json");
+	inlineInk.commit(B, stroke("b-while-locked", 40));
+	expect(inlineInk.strokes(B)).toContainEqual(stroke("b-while-locked", 40));
+	expect(r.store.hasAnyQueuedWrite()).toBe(false);
+	r.plugin.buildPageIdIndex();
+	await loading;
+	expect(inlineInk.isDuplicateLocked(A)).toBe(true);
+	expect(inlineInk.isDuplicateLocked(B)).toBe(true);
+	expect(r.notices.join("\n")).toContain("Delete the handwriting-page-id line from the copy");
+	const rec = inlineInk.byPath.get(B)!;
+	const ink = structuredClone(rec.strokes), history = rec.historyIdentity, gen = rec.mutationGeneration;
+	inlineInk.commit(B, stroke("refused", 75));
+	expect(rec.strokes).toEqual(ink);
+	expect(rec.historyIdentity).toBe(history);
+	expect(rec.mutationGeneration).toBe(gen);
+	expect(r.store.hasAnyQueuedWrite()).toBe(false);
+	expect(r.fake.files.get(".handwriting/" + SHARED + ".json")).toBe(bytes);
+	return r;
+}
+
 describe("resolving an ambiguous duplicate the way the notice says keeps the copy's ink", () => {
 	it("copy fixed by EDITING its id value: ink drawn on it afterwards is saved", async () => {
 		const r = await lockedPair();
@@ -160,8 +185,8 @@ describe("resolving an ambiguous duplicate the way the notice says keeps the cop
 	});
 
 	it("copy fixed by EDITING its id value: the stroke drawn on it while locked moves to the new id", async () => {
-		const r = await lockedPair();
-		inlineInk.commit(B, stroke("b-while-locked", 40));
+		const r = await pendingPair();
+
 		await pastEveryTimer();
 		r.texts.set(B, "---\nhandwriting-page-id: copy-own-id\n---\nBody\n");
 		r.plugin.checkPageIdentity(B);
@@ -180,12 +205,12 @@ describe("resolving an ambiguous duplicate the way the notice says keeps the cop
 	});
 
 	it("copy fixed by EDITING its id to one whose sidecar already holds ink: both sets are kept", async () => {
-		const r = await lockedPair();
+		const r = await pendingPair();
 		const theirs = emptyPage("copy-own-id");
 		theirs.surface = "inline";
 		theirs.strokes = [stroke("already-there", 80)];
 		r.fake.files.set(".handwriting/copy-own-id.json", serializePage(theirs));
-		inlineInk.commit(B, stroke("b-while-locked", 40));
+
 		await pastEveryTimer();
 		r.texts.set(B, "---\nhandwriting-page-id: copy-own-id\n---\nBody\n");
 		r.plugin.checkPageIdentity(B);
@@ -205,12 +230,11 @@ describe("resolving an ambiguous duplicate the way the notice says keeps the cop
 	});
 
 	it("copy fixed by DELETING its id line: the stroke drawn on it while locked survives", async () => {
-		const r = await lockedPair();
-		inlineInk.commit(B, stroke("b-while-locked", 40));
+		const r = await pendingPair();
+
 		await pastEveryTimer();
 		expect(inlineInk.strokes(B).map((s) => s.id)).toContain("b-while-locked");
 
-		// Exactly what the notice tells the user to do.
 		r.texts.set(B, "Body\n");
 		r.plugin.checkPageIdentity(B);
 		await pastEveryTimer();

@@ -1,19 +1,3 @@
-/**
- * The header action and canvas choice methods live in view/HeaderActions.ts
- * and are installed on HandwritingPlugin.prototype when main.ts loads. Two
- * things a type check cannot see are held here.
- *
- * LOAD ORDER. main.ts imports the install function; HeaderActions.ts imports
- * only types from main, so there is no cycle. This file imports the header
- * actions file first, and one cell loads main first in a fresh module graph,
- * so a value import added back from main fails here, in either order, at load
- * and not on a device.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the module augmentation declares it, and would only
- * fail when the settings tab, the file menu or the command called it.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installHeaderActions } from "./HeaderActions";
@@ -21,7 +5,6 @@ import { HandwritingPlugin } from "../main";
 
 const MOVED = ["refreshHeaderActions", "registerHeaderActions", "applyCanvasChoice"] as const;
 
-/** The one field refreshHeaderActions reads, on a plugin built without its constructor. */
 type BarePlugin = { headerActionRefresh: (() => void) | null; refreshHeaderActions(): void };
 
 function expectInstalled(proto: object): void {

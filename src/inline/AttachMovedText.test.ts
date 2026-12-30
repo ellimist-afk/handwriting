@@ -1,11 +1,3 @@
-/**
- * Attached ink and text that moves. A group attached to a whole line keeps to its own words when the line moves: a move
- * that replaces the target's whole range with other words (Obsidian's list-aware Move line up/down swaps two lines by
- * two replaces) takes the target off, the same as a delete, so the group is found again by its words or marked, and
- * never re-hooks onto the neighbour's words. A line moved to new neighbours, by that swap or by a cut and a paste, is
- * found again when exactly one whole line holds its words; two or more stay marked, and so does a line found for groups
- * of more than one source. The overlay's editor update on a bare overlay over a fake view; no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -17,7 +9,6 @@ import { ATTACHMENT_CONTEXT, flatText, movedLineMatch, normalizeText, resolveAtt
 
 const LH = 30;
 
-/** The whole of the line holding `line` in `doc`, as Attach takes a paragraph: no line break. */
 function lineRange(doc: string, line: string): { from: number; to: number } {
 	const from = doc.indexOf(line);
 	if (from < 0 || (from > 0 && doc[from - 1] !== "\n")) throw new Error(`no line ${line}`);
@@ -40,7 +31,6 @@ function rig(path: string, DOC: string, line: string) {
 	const follow = overlay.lineAnchors.follow;
 	follow.setList(inlineInk.attachments(path));
 	follow.attached(record, top);
-	/** One editor change; returns its inverse against the document before it, as CodeMirror's undo builds it. */
 	const apply = (changes: ChangeSet): ChangeSet => {
 		const startState = { doc: state.doc };
 		const inverse = changes.invert(state.doc);
@@ -51,7 +41,6 @@ function rig(path: string, DOC: string, line: string) {
 	const target = () => (follow.attachments.find((a) => a.id === "att-1") as AttachmentRecord).target;
 	const stored = () => inlineInk.attachments(path)[0] as AttachmentRecord;
 	const doc = () => state.doc.toString();
-	/** What a reopen of the note as it is now resolves the stored record to: null when it needs reattachment. */
 	const reopened = (): { from: number; to: number } | null => {
 		const { list, status } = resolveAttachments(inlineInk.attachments(path).slice(), doc());
 		if (status.get("att-1") !== "resolved") return null;
@@ -61,16 +50,11 @@ function rig(path: string, DOC: string, line: string) {
 	return { apply, follow, target, stored, doc, reopened };
 }
 
-/**
- * Obsidian's list-aware Move line up/down (Smart lists on): the two lines swap by two replaces in one change, each
- * line's range replaced by the other line's text.
- */
 function swapLines(doc: string, upper: string, lower: string): ChangeSet {
 	const u = lineRange(doc, upper), l = lineRange(doc, lower);
 	return ChangeSet.of([{ from: u.from, to: u.to, insert: lower }, { from: l.from, to: l.to, insert: upper }], doc.length);
 }
 
-/** CodeMirror's Move line down for one line: the line below is deleted and put back above it. */
 function moveLineDown(doc: string, line: string): ChangeSet {
 	const at = lineRange(doc, line);
 	const nextEnd = doc.indexOf("\n", at.to + 1);
@@ -80,8 +64,6 @@ function moveLineDown(doc: string, line: string): ChangeSet {
 
 describe("a moved line never hands its ink to the neighbour's words", () => {
 	it("move an attached list item up: the group follows its own item, not the item now in its place", () => {
-		// Defect: the swap replaces the target's range with the neighbour's text, the target keeps the range, and the
-		// next refresh stores the neighbour's words as the target's; a reopen then resolves the group on them.
 		const DOC = "- a\n- b\n- c\n";
 		const r = rig("moved-swap-up.md", DOC, "- b");
 		r.apply(swapLines(DOC, "- a", "- b"));
@@ -162,8 +144,6 @@ describe("an attached line moved to new neighbours is found again", () => {
 	const LINE = "The chemist wrote benzene.";
 
 	it("cut the attached line and paste it two lines lower: the group follows the pasted line", () => {
-		// Defect: the target's context is its neighbour lines, the pasted line has new ones, and the search for the
-		// words with their old context finds nothing, so the group stays behind, marked.
 		const r = rig("moved-cut-paste.md", DOC, LINE);
 		const at = lineRange(DOC, LINE);
 		r.apply(ChangeSet.of([{ from: at.from, to: at.to + 1 }], DOC.length));
@@ -179,8 +159,6 @@ describe("an attached line moved to new neighbours is found again", () => {
 	});
 
 	it("delete the attached line, edit the line above outside the history, undo the delete: found again", () => {
-		// Defect: the line above is within the stored context, so the words come back with context that no longer matches
-		// and the group stays marked.
 		const r = rig("moved-delete-edit-undo.md", DOC, LINE);
 		const at = lineRange(DOC, LINE);
 		const undo = r.apply(ChangeSet.of([{ from: at.from, to: at.to + 1 }], DOC.length));
@@ -188,7 +166,6 @@ describe("an attached line moved to new neighbours is found again", () => {
 		const deleted = r.doc();
 		const edit = ChangeSet.of([{ from: deleted.indexOf("\n"), insert: " Edited" }], deleted.length);
 		r.apply(edit);
-		// The history maps the undo of the delete past a change it did not record.
 		r.apply(undo.map(edit));
 		const now = r.doc();
 		expect(now).toBe("Intro line here. Edited\nThe chemist wrote benzene.\nNext line one.\nNext line two.\nLast line.\n");
@@ -234,7 +211,6 @@ describe("an attached line moved to new neighbours is found again", () => {
 	});
 });
 
-/** Groups att-1, att-2, ... on the given targets of DOC, over a bare overlay on a fake view. */
 function rigTargets(path: string, DOC: string, targets: readonly AttachmentTarget[]) {
 	const lines = Text.of(DOC.split("\n"));
 	const records: AttachmentRecord[] = targets.map((target, i) => {
@@ -262,7 +238,6 @@ function rigTargets(path: string, DOC: string, targets: readonly AttachmentTarge
 	return { apply, target, follows, doc: () => state.doc.toString() };
 }
 
-/** The paragraph target Attach takes for the line starting at `from`. */
 const para = (doc: string, from: number) => {
 	const br = doc.indexOf("\n", from);
 	return targetAt(doc, from, br < 0 ? doc.length : br, "paragraph");
@@ -301,7 +276,6 @@ describe("one pasted line, groups of more than one source", () => {
 	});
 });
 
-/** The range target Attach takes for the `nth` (0 the first) `word` of `doc`. */
 function wordTarget(doc: string, word: string, nth = 0): AttachmentTarget {
 	let at = doc.indexOf(word);
 	for (let k = 0; k < nth; k++) at = doc.indexOf(word, at + 1);
@@ -311,7 +285,6 @@ function wordTarget(doc: string, word: string, nth = 0): AttachmentTarget {
 
 const span = (t: { from: number; to: number }) => ({ from: t.from, to: t.to });
 
-/** Cut the line `line` with its break, then paste it before the line `before`. The marks after the cut, the two changes, the docs before each. */
 function cutAndPaste(r: ReturnType<typeof rigTargets>, line: string, before: string, ids: readonly string[]) {
 	const d0 = r.doc(), at = lineRange(d0, line);
 	const cut = ChangeSet.of([{ from: at.from, to: at.to + 1 }], d0.length);
@@ -477,7 +450,6 @@ describe("a word on a line moved whole to new neighbours", () => {
 	});
 });
 
-/** The match as it read each place's whole line before its sides were bounded: the answer the bounded read must give. */
 function fullReadMatch(target: AttachmentTarget, doc: string, flat: FlatText, inserted: readonly InsertedText[]): AttachmentTarget | null {
 	const text = normalizeText(target.text), before = normalizeText(target.before), after = normalizeText(target.after);
 	if (text === "" || text.trim() !== text) return null;
@@ -499,7 +471,6 @@ function fullReadMatch(target: AttachmentTarget, doc: string, flat: FlatText, in
 	return found && inserted.some((t) => t.from <= line.from && line.to <= t.to) ? found : null;
 }
 
-/** A seeded stream of numbers in [0, 1). */
 function seeded(seed: number): () => number {
 	let s = seed >>> 0;
 	return () => {
@@ -512,7 +483,6 @@ function seeded(seed: number): () => number {
 
 const SEED_WORDS = ["the", "a", "and", "brand", "chemist", "wrote", "lab", "notebook", "for", "week", "We", "bought", "x", "benzene"];
 
-/** One seeded line: no indent, a list or tab indent, or more spaces than a side reaches; short or long; words spread or not; trailing spaces or not; `word` among them. */
 function seedLine(rnd: () => number, word: string | null): string {
 	const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
 	const indent = pick(["", "", "", "  ", "\t", "  - ", "- ", " ".repeat(ATTACHMENT_CONTEXT + 2)]);
@@ -537,7 +507,6 @@ describe("reading each side no further than its stored context finds what the wh
 			const hits: number[] = [];
 			for (let j = lines[k]!.indexOf(word); j !== -1; j = lines[k]!.indexOf(word, j + 1)) hits.push(ls0 + j);
 			const at0 = pick(hits), target = targetAt(doc0, at0, at0 + word.length, "range");
-			// Cut the line and paste it at another line's start: as it was, re-indented, trailing spaces changed, spread, or another line with the word.
 			const v = rnd(), was = lines[k]!;
 			const moved = v < 0.15 ? pick(["", "  ", "\t", "- "]) + was.trimStart() : v < 0.3 ? was.trimEnd() + pick(["", " ", "   "]) : v < 0.4 ? was.replace(/ /g, "   ") : v < 0.5 ? seedLine(rnd, word) : was;
 			const rest = lines.filter((_, j) => j !== k);

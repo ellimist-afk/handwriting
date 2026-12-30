@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { embedInkScale } from "./EmbedInk";
 import { embedInkTile, embedInkTileHolds, embedInkUsesTile, embedInkVisible, TILE_PX, TILE_PX_MOBILE } from "./EmbedInkTile";
 
-// Alan's note in Reading view on Orion: an ink box of 9,241 x 6,025 css px, a 1,400 x 900 view, dpr 1.8257.
 const BOX = { w: 9241, h: 6025 };
 const DPR = 1.8257;
 const VIEW = { x: 0, y: 1000, w: 1400, h: 900 };
@@ -30,7 +29,6 @@ describe("embedInkTile", () => {
 	it("covers the visible rect grown a quarter view each side, cut to the box, at the display's ratio", () => {
 		const t = embedInkTile(BOX, VIEW, desk)!;
 		expect(t.scale).toBe(DPR);
-		// x: 0 - 350 is cut to the box's left; y: 1000 - 225.
 		expect(t.x).toBe(0);
 		expect(t.y).toBeLessThanOrEqual(775);
 		expect(t.y).toBeGreaterThan(775 - 1 / DPR);
@@ -47,7 +45,6 @@ describe("embedInkTile", () => {
 			expect(Number.isInteger(t.by)).toBe(true);
 		}
 		expect(a.scale).toBe(b.scale);
-		// A stroke point in device px of each backing store: the same point, a whole pixel apart.
 		const p = { x: 1201.37, y: 1888.91 };
 		const dx = (p.x * a.scale - a.bx) - (p.x * b.scale - b.bx), dy = (p.y * a.scale - a.by) - (p.y * b.scale - b.by);
 		expect(Math.abs(dx - Math.round(dx))).toBeLessThan(1e-6);
@@ -61,7 +58,6 @@ describe("embedInkTile", () => {
 	});
 
 	it("draws an edge tile at the same scale as an interior one when the budget binds, a whole px shift apart", () => {
-		// A budget the grown view exceeds: the scale is the budget's, and must not rise for a tile the box's edge cuts.
 		const tight = (w: number, h: number) => embedInkScale(w, h, DPR, 2_000_000);
 		const inside = embedInkTile(BOX, { x: 3000, y: 2000, w: 1400, h: 900 }, tight)!;
 		const corner = embedInkTile(BOX, { x: BOX.w - 700, y: BOX.h - 450, w: 1400, h: 900 }, tight)!;

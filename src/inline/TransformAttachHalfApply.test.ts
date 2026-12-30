@@ -1,16 +1,3 @@
-/**
- * T2-06: one undo of a step that carries an ink move or transform and an attach step, with one half made stale since by
- * another pane or device. The step is one undo: its halves go back together or neither does, as each half already does on
- * its own (addendum 3: one undo puts points, probe and shown place back together; addendum 1 item 4: a stale step applies
- * nothing). The steps: a resize or rotate over an attached group and free ink [transform, attach], a lasso drop of a group
- * [move, attach], and an Insert Space over a group whose words need reattachment [move, attach]. Insert Space's text change
- * is the editor's and always applies; only its ink halves are read here.
- *
- * Rigs copied: InkOverlayLassoTransform.test.ts's (a bare overlay with the real selection model and line anchors, a fake
- * view), with InkOverlayAttachLasso.test.ts's drop, and InsertSpaceAttached.test.ts's (its body-line editor stand-in and
- * the real spaceDown / spaceMove / spaceUp). Each undo is one editor transaction carrying the step's inverted halves in the
- * order the history's invertedEffects gives them, run through the overlay's update, where history's ink ops are applied.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Text, Transaction, type ChangeSet, type TransactionSpec } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -31,7 +18,6 @@ const LINES = 40;
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
 const word = "line 3 words";
-/** The group is read 6 right and 12 down of its record. */
 const READ = { x: 6, y: 92 };
 
 function strokeAt(id: string, x: number, y: number, tool: "pen" | "highlighter" = "pen"): InkStroke {
@@ -106,7 +92,6 @@ function rig(path: string, attached = true, cssScale = 1) {
 		return anchors.strokesFor(path, inlineInk.strokes(path)).map((s) => ({ id: s.id, points: s.points.map((p) => ({ x: p.x, y: p.y })) }));
 	};
 	const stored = () => inlineInk.strokes(path).map((s) => ({ id: s.id, width: s.width, points: s.points.map((p) => ({ ...p })) }));
-	/** Grab the handle `handle` of the selection `ids`, move the pen to `to(handle centre, box)`, lift. */
 	const gesture = (ids: string[], handle: "se" | "rotate", to: (at: { x: number; y: number }) => { x: number; y: number }, input: "pen" | "touch" = "pen") => {
 		selection.selectExactly(ids);
 		const box = overlay.selectionBounds()!;
@@ -118,7 +103,6 @@ function rig(path: string, attached = true, cssScale = 1) {
 		overlay.lassoUp();
 		return { box, accepted };
 	};
-	/** A live drag already moved the store by (dx, dy) (no picture); the lift commits it (InkOverlayAttachLasso.test.ts). */
 	const drop = (ids: string[], dx: number, dy: number) => {
 		inlineInk.moveStrokes(path, ids, dx, dy);
 		Object.assign(overlay, { dragTotal: { dx, dy }, dragIds: ids, dragBox: null, dragFrom: null });
@@ -139,14 +123,13 @@ function spaceStroke(id: string, y: number): InkStroke {
 	} as InkStroke;
 }
 
-const BODY = 24; // 16 px * 1.5
+const BODY = 24;
 const H1 = 1.2 * 1.618 * 16;
 const HEADING_PAD = 16;
 
 interface SpaceRow { n: number; from: number; to: number; top: number; pad: number; lh: number; height: number; textTop: number; kind: "h1" | "body"; el: SpaceLine }
 interface SpaceLine { nodeType: 1; kind: "h1" | "body"; top: number; closest(sel: string): SpaceLine | null; getBoundingClientRect(): { top: number; left: number } }
 
-/** Browser stand-in: stacks one visual row per line with Obsidian's CSS. */
 function spaceLayout(state: EditorState): SpaceRow[] {
 	const doc = state.doc;
 	const rows: SpaceRow[] = [];
@@ -159,7 +142,7 @@ function spaceLayout(state: EditorState): SpaceRow[] {
 		const prev2 = n > 2 ? doc.line(n - 2).text : null;
 		let pad = 0;
 		if (isH1) pad = prev !== null && prev.trim() === "" && prev2 !== null && /^#{1,6} /.test(prev2) ? 0 : HEADING_PAD;
-		else if (!blank && prev !== null && /^#{1,6} /.test(prev)) pad = 0; // --p-spacing-empty: 0rem
+		else if (!blank && prev !== null && /^#{1,6} /.test(prev)) pad = 0;
 		const lh = isH1 ? H1 : BODY;
 		const kind = isH1 ? "h1" : "body";
 		const el: SpaceLine = {
@@ -188,7 +171,6 @@ async function spaceRig(text: string) {
 	await inlineInk.ensureLoaded(path);
 	let failDispatch = false;
 	const inkOps: InkOp[] = [];
-	/** Each text change dispatched, with the ink ops it carried and the text before it: an undo and a redo replay it. */
 	const steps: { ops: InkOp[]; changes: ChangeSet; startDoc: Text }[] = [];
 	let state = EditorState.create({ doc: text });
 	const rowAtY = (y: number) => {
@@ -219,7 +201,6 @@ async function spaceRig(text: string) {
 			const ops = tr.effects.filter((e) => e.is(inkEffect)).map((e) => e.value as InkOp);
 			inkOps.push(...ops);
 			if (tr.docChanged) steps.push({ ops, changes: tr.changes, startDoc: tr.startState.doc });
-			// The overlay's editor update: a document change moves attached groups (updateLineAnchors).
 			if (tr.docChanged) overlay.followDocChanged(path, { changes: tr.changes } as unknown as ViewUpdate);
 		},
 	};
@@ -244,7 +225,6 @@ async function spaceRig(text: string) {
 		get state() { return state; },
 		rows: () => spaceLayout(state),
 		inkY: (id: string) => inlineInk.strokes(path).find(s => s.id === id)!.points[0]!.y,
-		/** Pen-down at y, drag by `drag` in small steps, lift: the real tool path. */
 		gesture(y: number, drag: number) {
 			overlay.spaceDown({ x: 300, y, pressure: 0.5, t: 0 }, {} as PointerEvent);
 			const plan = overlay.spacePlan;
@@ -259,7 +239,6 @@ async function spaceRig(text: string) {
 
 const SPACE_TEXT = "Intro paragraph\nSecond line\nThird line\nFourth line\n";
 
-/** A group of `ids` attached to the paragraph `line`, shown where its points are. */
 function spaceAttach(r: Awaited<ReturnType<typeof spaceRig>>, id: string, ids: string[], line: string): void {
 	const from = SPACE_TEXT.indexOf(line);
 	const top = r.rows()[r.state.doc.lineAt(from).number - 1]!.top;
@@ -269,7 +248,6 @@ function spaceAttach(r: Awaited<ReturnType<typeof spaceRig>>, id: string, ids: s
 	r.overlay.lineAnchors.follow.attached(record, top);
 }
 
-/** Pen-down at 46, drag three body lines in eight moves, lift: the picture's list at pen-down and at the last move. */
 function spaceDragThree(r: Awaited<ReturnType<typeof spaceRig>>): { down: string[]; last: string[] } {
 	r.overlay.spaceDown({ x: 300, y: 46, pressure: 0.5, t: 0 }, {} as PointerEvent);
 	const down = [...r.overlay.spaceIds].sort();
@@ -279,19 +257,16 @@ function spaceDragThree(r: Awaited<ReturnType<typeof spaceRig>>): { down: string
 	return { down, last };
 }
 
-/** A group of `ids` on "Fourth line" whose words need reattachment: the text change never moves it. */
 function spaceHeld(r: Awaited<ReturnType<typeof spaceRig>>, id: string, ids: string[]): void {
 	spaceAttach(r, id, ids, "Fourth line");
 	r.overlay.lineAnchors.follow.setList(inlineInk.attachments(r.path), new Map([[id, "needs-reattachment"]]));
 }
 
-/** One undo of `step` as the editor runs it: one transaction with every inverted half (and `changes`, the text's), through update. */
 function undo(overlay: InkOverlayPlugin, step: InkOp[], state = EditorState.create({ doc: DOC }), changes?: ChangeSet): void {
 	const tr = state.update({ changes, effects: step.map((op) => inkEffect.of(invertInkOp(op))) });
 	overlay.update({ transactions: [tr] } as unknown as ViewUpdate);
 }
 
-/** The group and the free stroke beside it turned together: the step and the state it left. */
 function turned(path: string) {
 	const r = rig(path);
 	r.gesture(["s1", "s2", "free"], "rotate", (at) => ({ x: at.x + 40, y: at.y + 30 }));

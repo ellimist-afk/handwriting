@@ -1,25 +1,3 @@
-/**
- * The unload notice speaks only for ink that is waiting.
- *
- * `finishPersistence` tells the user "the newest ink may not have been saved" when a settle gives up at its deadline.
- * A settle gives up whenever any read is still in flight at the deadline, also when nothing was drawn behind that read,
- * so a slow sidecar read at quit raised the notice with no ink at risk. A false alarm teaches the user to ignore the
- * notice that matters.
- *
- * Real `finishPersistence`, the real inline ink store (the registry's) and a real PDF store, each over a host whose
- * sidecar read never finishes. Substituted: the slides settle (finishes), the settings flush, and `Notice`, which
- * records. The page store is real, over a `FakeAdapter`, with nothing queued.
- *
- *   - a read in flight past the deadline with no stroke behind it: no notice (inline, and PDF);
- *   - control: a stroke drawn behind that read: the notice, once (inline, and PDF).
- *
- * Ink drawn on a PDF while its ink file could not be read is owed: nothing was written. It stays owed until a write of
- * it lands, whatever lock the file is under by then. Unload reads each owed file once more: a sound read saves the ink
- * merged with the file before unload ends; anything else leaves it owed, and the same notice says so. The PDF store is
- * real over the real page store and a `FakeAdapter`, wired as the plugin wires it; damaged and newer-version files are
- * real bytes. A read that throws or never lands is injected at the store's load, because the page store turns a
- * failed adapter read into a damaged answer.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const signals = vi.hoisted(() => ({ notices: [] as string[] }));
@@ -49,7 +27,6 @@ function stroke(id: string): InkStroke {
 	return { id, tool: "pen", color: "#000000", width: 2, createdAt: 7, points, bbox: computeBBox(points, 4), page: 1 };
 }
 
-/** Every read the hosts started; each finishes (with no file) only when the case is over. */
 const hung: Array<() => void> = [];
 function never<T>(): Promise<T | null> {
 	return new Promise<T | null>((resolve) => hung.push(() => resolve(null)));
@@ -76,7 +53,6 @@ function device() {
 
 async function quit(plugin: { finishPersistence(): Promise<void> }): Promise<void> {
 	const done = plugin.finishPersistence();
-	// Past both 2000 ms deadlines, inline and PDF, which run one after the other.
 	await vi.advanceTimersByTimeAsync(6000);
 	await done;
 }
@@ -88,7 +64,6 @@ beforeEach(() => {
 	signals.notices.length = 0;
 });
 afterEach(async () => {
-	// Let every read finish, so nothing a case left waiting is seen by the next one.
 	for (const finish of hung.splice(0)) finish();
 	await vi.advanceTimersByTimeAsync(100);
 	vi.restoreAllMocks();
@@ -152,18 +127,12 @@ function pdfFile(id: string, version: number | undefined, ...strokeIds: string[]
 	return version === undefined ? serializePage(page) : serializePage(page, version);
 }
 
-/** Let queued promise callbacks run: twenty microtask turns, no timer. */
 const drain = async (): Promise<void> => {
 	for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
 type Fault = "throw" | "hang" | "hold";
 
-/**
- * A desktop with a real PDF store over the real page store, wired as PluginSettings wires it. `faults` takes the next
- * read of an id: it throws, never lands, or waits for `release`. Every other read is the page store's, of the bytes in
- * the fake vault.
- */
 function pdfDevice() {
 	const adapter = new FakeAdapter();
 	const store = new PageStore({ vault: { adapter } } as never);
@@ -202,7 +171,6 @@ function pdfDevice() {
 		},
 		put: (id: string, text: string): void => adapter.externalWrite(store.path(id), text),
 		bytes: (id: string): string | undefined => adapter.files.get(store.path(id)),
-		/** The stroke ids the file holds now; null with no file. */
 		inFile: (id: string): string[] | null => {
 			const text = adapter.files.get(store.path(id));
 			return text === undefined ? null : parsePage(text, id).data.strokes.map((s) => s.id);
@@ -211,7 +179,6 @@ function pdfDevice() {
 }
 type PdfDevice = ReturnType<typeof pdfDevice>;
 
-/** The first read finds the file damaged, then a stroke is drawn: owed, since nothing may be written. */
 async function owe(d: PdfDevice, id: string): Promise<void> {
 	d.put(id, DAMAGED_BYTES);
 	await d.pdfStore.ensureLoaded(id);
@@ -220,7 +187,6 @@ async function owe(d: PdfDevice, id: string): Promise<void> {
 	expect(d.pdfStore.lockedWithUnsavedInk(), "precondition: the stroke is owed").toContain(id);
 }
 
-/** The real finishPersistence, run past every deadline. What each file held at the moment it resolved. */
 async function unload(d: PdfDevice, ...ids: string[]): Promise<Record<string, string[] | null>> {
 	const atEnd: Record<string, string[] | null> = {};
 	const done = d.plugin.finishPersistence().then(() => {

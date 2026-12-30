@@ -3,21 +3,6 @@ import { InkOverlayPlugin, releaseTipModes, setPenReticle } from "./InkOverlay";
 import { Camera } from "../camera/Camera";
 import { HOVER_GHOST_MS, PEN_HOVER_CLASS } from "./PenCursor";
 
-// GitHub issue 53: writing on a note with equations hitches mid-stroke.
-//
-// The hover class on the note's scroller (PEN_HOVER_CLASS) is matched by a rule on every element under it, so adding
-// or removing it restyles the whole note; on a note with rendered equations that is a 184 to 263 ms task at 6x CPU
-// slowdown (measured in a performance trace of pen strokes on an equation note in Live Preview; the same restyle on a
-// plain note took 20 to 26 ms). A pen in contact sends no hover samples, so the one
-// second hover watchdog fired in the middle of every stroke longer than a second and took the class off: the note was
-// restyled mid-stroke, and the pointer the class hides could come back under the pen.
-//
-// The bound: during a pen contact the plugin changes no class
-// or style on the scroller; the watchdog still hides a reticle left by a pen that went away, after the contact. These
-// cells drive the reticle methods directly on an Object.create rig, the idiom of HoverWatchdogRearm.test.ts, with the
-// router reduced to the two contact questions the overlay can ask of it: `isStroking` (a contact claimed in this pane)
-// and `anyPenDown()` (a contact claimed in any pane).
-
 const STEP_MS = 50;
 
 function rig() {
@@ -85,8 +70,6 @@ describe("issue 53: the hover watchdog leaves the scroller alone while a pen is 
 		r.contact.here = true;
 		r.advance(3000);
 		expect(r.scrollerWrites.slice(before), "the scroller was written during the pen contact").toEqual([]);
-		// The screen half (bound 3): the class is what hides the mouse pointer under the pen; it is still on at the end
-		// of the stroke, so the pointer did not come back mid-stroke.
 		expect(r.scroller.has(PEN_HOVER_CLASS), "the class that hides the pointer came off during the stroke").toBe(true);
 	});
 
@@ -108,8 +91,6 @@ describe("issue 53: the hover watchdog leaves the scroller alone while a pen is 
 		r.advance(500);
 		expect(r.inst.penCursorShown, "hidden less than half a second after the lift").toBe(true);
 		r.advance(HOVER_GHOST_MS - 500);
-		// The hide is the ring alone: a pen that only goes away keeps the class, since taking it off and back at the next
-		// approach restyles the whole note twice.
 		expect(r.scroller.has(PEN_HOVER_CLASS), "the class came off when the pen only went away").toBe(true);
 		expect(r.inst.penCursorShown, "the ghost reticle was left on screen").toBe(false);
 		expect(r.inst.hoverWatchdog, "a timer was left running after the ghost was hidden").toBe(null);
@@ -135,11 +116,6 @@ describe("issue 53: the hover watchdog leaves the scroller alone while a pen is 
 		expect(r.timers() - before, "the watchdog polled the contact too often").toBeLessThanOrEqual(12);
 	});
 
-	// Whatever the phase of the lift against the watchdog's own timer, the pen is still marked hovering half a second
-	// after it. A watchdog that simply re-arms for a whole second while the pen is down passes cell 3 (its one phase
-	// hides 950 ms after the lift) but fails here: its first tick after the lift finds no time left and hides anywhere
-	// from 0 to 1000 ms after it. That hide takes the ring down; a pen that only goes away keeps the class, so the cell
-	// reads the ring, and the class as well.
 	it("whatever the phase of the lift, the pen is still marked hovering half a second after it", () => {
 		const early: string[] = [];
 		for (let len = 3000; len < 4000; len += STEP_MS) {
@@ -155,10 +131,6 @@ describe("issue 53: the hover watchdog leaves the scroller alone while a pen is 
 		expect(early, "hidden less than half a second after the lift, at these contact lengths").toEqual([]);
 	});
 
-	// The router's contact flag has seven ways home (InlinePenRouter.ts:886-890) and a disposed router leaves the set
-	// `anyPenDown()` reads (:701), so the watchdog needs no cap of its own: a cap would take the class off in the middle
-	// of a real long contact. What it does need is to hide once the flag clears, even when the clear comes with no lift
-	// sample and no hover after it (the abandon path).
 	it("a contact the router abandons is hidden within a second of the flag clearing, with no timer left", () => {
 		const stranded: string[] = [];
 		const dropped: string[] = [];
@@ -180,13 +152,6 @@ describe("issue 53: the hover watchdog leaves the scroller alone while a pen is 
 	});
 });
 
-// The drags that keep the ring alive in contact (a lasso, an insert-space drag, a snapped shape being steered) call
-// showPenCursor on their samples (InkOverlayPenPath.ts:483, :490, :518, :525; InkOverlayLassoSpace.ts:461, :902), and
-// showPenCursor adds the class when it is missing (InkOverlayCursors.ts:195). A contact that starts with the class off
-// (a pen that sent no hover first, or one back from out of range with no hover on the way in) puts the class on at its
-// first drag sample. That add stays, a known limit: leaving the class off would show the pointer it hides next to the
-// ring. So in contact the add is the one scroller write: no second add, no remove, no style. The three wrappers are
-// pass-throughs (InkOverlayCursors.ts:413-415, :507-509, :524-526), so the rig's mode does not route them.
 describe("issue 53: a drag that keeps the ring alive in contact writes the scroller once", () => {
 	it("a snap, lasso and space drag with no hover before it adds the class once and writes nothing else to the scroller", () => {
 		const r = rig();

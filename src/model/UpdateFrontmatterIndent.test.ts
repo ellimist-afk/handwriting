@@ -3,7 +3,6 @@ import { claimMarkdown, reassignMarkdown } from "../inline/InlineClaim";
 import { FM_PAGE_ID, FM_VERSION, MD_VERSION, composeMarkdownPage, parseMarkdownPage, updateFrontmatter } from "./MarkdownPage";
 import { BODY_BOX_ID, PageDocument } from "./PageDocument";
 
-// Our keys in a frontmatter block indented as a whole, through every caller that writes them.
 const ID = "a1b2c3d4-0000-4000-8000-0000000000e1";
 const OTHER = "a1b2c3d4-0000-4000-8000-0000000000e2";
 const EOLS: [label: string, eol: string][] = [
@@ -17,12 +16,10 @@ function fmLines(text: string): string[] {
 	return lines.slice(1, lines.indexOf("---", 1));
 }
 
-/** Content lines that do not start at the block's indent: a YAML parse error after an indented first key. */
 const offIndent = (fm: string[], pad: string): string[] =>
 	fm.filter((l) => l.trim() !== "" && !l.trim().startsWith("#") && !l.startsWith(pad));
 const idLines = (fm: string[]): string[] => fm.filter((l) => l.trim().replace(/^["']|["']?\s*:.*$/g, "") === FM_PAGE_ID);
 
-/** updateFrontmatter as it stood before indented blocks kept their indent; blocks with no indent must match it byte for byte. */
 function updateFrontmatterBefore(existing: string[], pageId: string, opts: { version?: boolean } = {}): string[] {
 	const ours = new Map<string, string>();
 	if (opts.version !== false) ours.set(FM_VERSION, String(MD_VERSION));
@@ -89,7 +86,6 @@ describe("an indented block keeps our keys at its indent", () => {
 				expect(r.changed).toBe(true);
 				expect(offIndent(out, pad)).toEqual([]);
 				expect(idLines(out)).toEqual([`${pad}${FM_PAGE_ID}: ${ID}`]);
-				// Only the id line was added; the user's lines and line endings are as they were.
 				expect(out.slice(0, fm.length)).toEqual(fm);
 				expect(r.content.split(eol).length).toBe(note(eol, fm).split(eol).length + 1);
 				expect(parseMarkdownPage(r.content).pageId).toBe(ID);
@@ -100,12 +96,13 @@ describe("an indented block keeps our keys at its indent", () => {
 			});
 		}
 
-		it(`reassignMarkdown moves a column-0 id line in an indented block to the indent (${label})`, () => {
-			const r = reassignMarkdown(note(eol, ["  title: A", `${FM_PAGE_ID}: ${ID}`]), OTHER);
-			const out = fmLines(r.content);
+		it(`reassignMarkdown keeps a column-zero ID beneath an indented title (${label})`, () => {
+			const text = note(eol, ["  title: A", `${FM_PAGE_ID}: ${ID}`]);
+			expect(parseMarkdownPage(text).pageId).toBe(ID);
+			const r = reassignMarkdown(text, OTHER);
 			expect(r.changed).toBe(true);
-			expect(offIndent(out, "  ")).toEqual([]);
-			expect(idLines(out)).toEqual([`  ${FM_PAGE_ID}: ${OTHER}`]);
+			expect(r.content).toBe(text.replace(ID, OTHER));
+			expect(idLines(fmLines(r.content))).toEqual([`${FM_PAGE_ID}: ${OTHER}`]);
 			expect(parseMarkdownPage(r.content).pageId).toBe(OTHER);
 		});
 

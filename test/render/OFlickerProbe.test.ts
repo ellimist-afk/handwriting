@@ -1,25 +1,3 @@
-/**
- * PROBE: WHICH ORDERS OF A NEW NOTE'S FIRST FRONTMATTER WRITE PAINT A FRAME WITH THE INK DROPPED.
- *
- * In 1.5.0, with Properties in document set to Visible, the drawn O on a new note dropped down at the next pen down and
- * came back in under a second. The first stroke on a note with no page id wrote the id frontmatter; Obsidian then drew a
- * Properties block above the text, and the plugin's id-only class, added a frame after its observer saw the block, was
- * what hid it. While the block showed, the text and the ink under it sat lower by its height.
- *
- * The page (oFlickerProbePage.ts) runs the reported steps on a new note, once per order of editor text, block and row (see the
- * Order type there), and samples every frame after paint. This is a probe: it records which orders paint a dropped frame
- * and gates only its own instrument.
- *  - inlineHidden (control): the block hidden by inline style never shows, so no frame may drop.
- *  - userRow (plant): a block with a user row stays shown, so its height must be in the layout (scroll top change plus the
- *    text's move is 46 px, within 1 px) and the frames after it must read the block shown. A probe that reads nothing here is blind.
- * Every other order is reported, not gated: per order the dropped frames (a frame after the claim, block shown, where the
- * O's drawn top or `.cm-content` top is 1 px or more off its settled value), the largest drop and how long the drop lasts.
- * It cannot say which order Obsidian uses; only the live run in real Obsidian says that.
- *
- * Rows go to HW_O_FLICKER_PROBE_REPORT when set.
- *
- * Run: npx vitest run --config vitest.render.mts OFlickerProbe
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -63,7 +41,6 @@ async function fresh(): Promise<Page> {
 	const page = await browser.newPage({ viewport: { width: PANE.w, height: PANE.h }, deviceScaleFactor: 1 });
 	page.on("pageerror", (e) => errors.push(e.message));
 	await page.setContent("<!doctype html><html><body></body></html>");
-	// Host rules first, then the shipped sheet, as Obsidian loads a plugin's styles after its own.
 	await page.addStyleTag({ content: hostCss });
 	await page.addStyleTag({ content: css });
 	await page.addScriptTag({ content: bundle });
@@ -71,7 +48,6 @@ async function fresh(): Promise<Page> {
 }
 const call = (page: Page, fn: string, arg: unknown) => page.evaluate(([f, a]) => (window as any)[f](a), [fn, arg] as const) as Promise<any>;
 
-/** Per order: the rest and settled tops, and every frame after the claim where the block shows and a top is off settled. */
 function summarise(run: Run) {
 	const s = run.samples, claimAt = run.times.claimAt ?? -1;
 	const rest = [...s].reverse().find((x) => x.mark === "rest") ?? s[0]!;

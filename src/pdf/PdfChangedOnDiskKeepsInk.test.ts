@@ -6,8 +6,6 @@ import { PdfInkStore } from "./PdfInkStore";
 import { familyOf } from "./PdfIdentity";
 import type { InkStroke } from "../ink/Stroke";
 
-// What the plugin told the user through Obsidian's Notice. The stub's Notice is an empty class, so it is
-// replaced here; the production module and this file share the mock.
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -19,14 +17,10 @@ vi.mock("obsidian", async (importOriginal) => {
 	return { ...actual, Notice };
 });
 
-// The notice for a PDF that changed on disk while it had ink, when the ink stays in the old ink file.
 const KEPT_NOTICE = "Handwriting: this PDF changed on disk. Ink drawn before the change is kept in its old ink file; new ink goes to a new one.";
-// The notice when the ink drawn before the change was copied into the new ink file.
 const CARRIED_NOTICE = "Handwriting: this PDF changed on disk. Your ink was carried over to its new version.";
 const changeNotices = () => shown.filter((m) => m.startsWith("Handwriting: this PDF changed on disk."));
 
-// Synthetic storage only. Production identity, PDF store and PageStore execute;
-// these cells do not reproduce Obsidian rendering.
 beforeEach(() => {
 	vi.stubGlobal("window", globalThis);
 	vi.useFakeTimers();
@@ -55,7 +49,6 @@ function vault() {
 		files: [...adapter.files.keys()].filter((p) => p.startsWith(folder + "/") && !p.slice(folder.length + 1).includes("/")),
 		folders: [],
 	});
-	// More than 64 KiB separates a length-only change from a head change.
 	const bytes = new TextEncoder().encode("%PDF-1.4\n" + "x".repeat(70000) + "\n%%EOF\n");
 	return { adapter, pdfs: new Map([["Paper.pdf", bytes]]) };
 }
@@ -96,7 +89,6 @@ function session(v: ReturnType<typeof vault>) {
 		expect(id, "production resolution must bind a PDF identity").toMatch(/^pdf-[0-9a-f]+(?:-\d+)?$/);
 		return { root, id, controller };
 	}
-	/** Close a pane the way syncPdfControllers does: drop its maps, then release its id. */
 	function close(root: HTMLElement) {
 		leaves.splice(leaves.findIndex((l) => l.view.containerEl === root), 1);
 		const was = plugin.pdfIds.get(root);
@@ -110,11 +102,6 @@ function session(v: ReturnType<typeof vault>) {
 
 const ids = (strokes: readonly InkStroke[]) => strokes.map((s) => s.id);
 
-/**
- * Every identification pass the plugin starts, the retry its timer starts included, so a cell can wait for the retry
- * itself to finish rather than for a number of timer steps: the retry reads the file and hashes it, which is real async
- * work the fake clock does not drive.
- */
 function recordPasses(plugin: { onPdfModified: unknown }): Promise<void>[] {
 	const passes: Promise<void>[] = [];
 	const onPdfModified = plugin.onPdfModified as (...args: unknown[]) => Promise<void>;
@@ -126,7 +113,6 @@ function recordPasses(plugin: { onPdfModified: unknown }): Promise<void>[] {
 	return passes;
 }
 
-/** A held pane's retry is due within the plugin's settle time (1 s, PdfClaims.ts): it runs once, and this waits for it to end. */
 async function heldRetry(passes: Promise<void>[]): Promise<void> {
 	const before = passes.length;
 	await vi.advanceTimersByTimeAsync(1000);
@@ -134,14 +120,8 @@ async function heldRetry(passes: Promise<void>[]): Promise<void> {
 	await passes[passes.length - 1];
 }
 
-// Taken before any cell fakes the clock: the late digest below waits on the real one.
 const realTimeout = globalThis.setTimeout;
 
-/**
- * Make the platform digest land `ms` of real time late, as a loaded machine's thread pool can. A PDF's
- * identity is a SHA-256 the platform computes off the main thread, so it resolves in real time, which the
- * fake clock does not move.
- */
 function lateDigest(ms: number) {
 	const subtle = globalThis.crypto.subtle;
 	const digest = subtle.digest.bind(subtle);
@@ -172,7 +152,6 @@ it("A0 control: unchanged bytes retain identity, both pages, and saved ink after
 	expect(changeNotices(), "same id after the change: nothing to tell").toEqual([]);
 });
 
-/** Change the PDF the way each mutation names: a head byte (a re-export) or one byte appended (an incremental save). */
 function mutate(v: ReturnType<typeof vault>, mutation: "head" | "length-only") {
 	const before = v.pdfs.get("Paper.pdf")!;
 	const after = mutation === "head" ? before.slice() : new Uint8Array(before.length + 1);
@@ -193,7 +172,6 @@ for (const mutation of ["head", "length-only"] as const) {
 		const oldPath = s.store.path(opened.id);
 		const oldBytes = v.adapter.files.get(oldPath);
 		mutate(v, mutation);
-		// The production method calls releasePdfId and resolvePdfId. No substituted id chooser.
 		await s.plugin.onPdfModified("Paper.pdf");
 		const bound = s.plugin.pdfIds.get(opened.root) as string;
 		const visible = ids(s.pdfStore.strokesOnPage(bound, 1));
@@ -203,7 +181,6 @@ for (const mutation of ["head", "length-only"] as const) {
 		expect(v.adapter.files.get(oldPath)).toBe(oldBytes);
 		s.pdfStore.commit(bound, stroke("after-change"));
 		await s.store.flush();
-		// Saved ink never changes look: the carried stroke is written field for field as the old file holds it.
 		expect(JSON.stringify(disk(v, s.store.path(bound)).strokes[0])).toBe(JSON.stringify(disk(v, oldPath).strokes[0]));
 		const restarted = session(v);
 		const reopened = await restarted.open();
@@ -390,7 +367,6 @@ it("A-released: the old record is forgotten before the new id lands, and its ink
 	s.pdfStore.commit(opened.id, stroke("before-change"));
 	await s.store.flush();
 	mutate(v, "head");
-	// A real head read takes time; the release of the old id runs detached meanwhile and can finish first.
 	const read = s.plugin.app.vault.readBinary;
 	s.plugin.app.vault.readBinary = async (file: { path: string }) => {
 		await vi.advanceTimersByTimeAsync(5000);
@@ -445,7 +421,6 @@ it("B control: identical copy gets separate ink without stealing the original's 
 	expect(disk(v, s.store.path(original.id)).pdfPaths).toEqual(["Paper.pdf"]);
 	expect(disk(v, s.store.path(copy.id)).pdfPaths).toEqual(["Copy.pdf"]);
 	const restarted = session(v);
-	// Reverse allocation order so missing persisted claims cannot pass by chance.
 	const copyAgain = await restarted.open("Copy.pdf");
 	const originalAgain = await restarted.open();
 	expect(originalAgain.id).toBe(original.id);
@@ -491,7 +466,7 @@ for (const failure of ["damaged", "read-throws"] as const) {
 		expect(v.adapter.files.get(path)).toBe(diskBefore);
 		expect(s.notices.length).toBeGreaterThan(0);
 		injection?.mockRestore();
-		v.adapter.files.set(path, bytes); // Restore synthetic storage, then start fresh memory.
+		v.adapter.files.set(path, bytes);
 		const restarted = session(v);
 		await restarted.pdfStore.ensureLoaded(fixedId);
 		expect(ids(restarted.pdfStore.strokesOnPage(fixedId, 1))).toEqual(["disk-ink"]);
@@ -502,8 +477,6 @@ it("D-null control: false-negative existence returns null; actual save preserves
 	const { v, path, bytes } = await seeded();
 	const exists = v.adapter.exists.bind(v.adapter);
 	const stat = v.adapter.stat.bind(v.adapter);
-	// Explicit fault injection: an existing live sidecar is reported absent during load by both looks, `exists` and
-	// `stat`. This proves the consequence of that input, not that any real adapter does this.
 	const injection = vi.spyOn(v.adapter, "exists").mockImplementation(async (p) => p === path ? false : exists(p));
 	const statInjection = vi.spyOn(v.adapter, "stat").mockImplementation(async (p) => p === path ? null : stat(p));
 	const s = session(v);

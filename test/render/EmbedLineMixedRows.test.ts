@@ -1,32 +1,3 @@
-/**
- * READING VIEW ROWS FOR A LINE THAT HOLDS A PICTURE AND TEXT, AND FOR A LINE THAT HOLDS ONLY A PLAIN PICTURE. LOG ONLY.
- *
- * A paragraph's rows are read from each source line's first character (src/inline/EmbedInkMeasure.ts lineStarts):
- * row k is the paragraph's content top plus the k-th line's first character's top less the first line's. An embed's
- * span is skipped there. A line that holds a picture embed and then a caption has a start, the caption's first
- * character; beside a picture taller than the text that character sits low in its row, near the baseline. A line that
- * holds only a plain picture (an img the renderer writes for an external picture or a raw img, with no embed span) has
- * no start. These cells say, in px, where such lines' ink is painted and where their lines are. They assert nothing
- * about the rows: each logs the want, the painted y, the difference, the even share and the first-character estimate.
- *
- * Cells, one paragraph each, one stroke per run:
- *  - a picture embed then a caption on the first line, then two text lines; ink on line two, and ink on line three.
- *    Want: the text line's row top, the paragraph's content bottom less the text rows from that line down (the text
- *    rows hold no picture and do not wrap, one line height each).
- *  - a text line, then a picture embed then a caption; ink on that second line. Want: the picture's top, the tallest
- *    box on the row, so the row's top.
- *  - a text line, then a line of only a plain picture; ink on the picture's line. Want: the picture's top.
- *  - a line of only a plain picture, then a text line; ink on the text line. Want: the content bottom less one line
- *    height.
- *  One control, three text lines joined by hard breaks, ink on line two, measured the same way as the first cell's
- *  line two. The control alone is asserted, within 0.5 px, so the instrument is shown to read a middle row.
- *
- * The painted y is the alpha-weighted centre of the layer's painted pixels, page px. The offset is the stroke's centre
- * below its anchor line's top. The pictures are data-URI svgs of 200 x 100 with their width and height set. The view's
- * rules are EmbedLineReadingView.test.ts's.
- *
- * Run: npm run test:render -- EmbedLineMixedRows --reporter=default --silent=false.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
@@ -54,7 +25,6 @@ const PICTURE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' wi
 const EMBED = "![[Photo.png]]";
 const PLAIN = '<img src="plain.png">';
 
-// The note, 1-based as the editor numbers it; a blank line between paragraphs.
 const NOTE = [
 	EMBED + " caption beside it", "second line under the picture", "third line under the picture", "",
 	"text line above the picture", EMBED + " caption beside it", "",
@@ -63,7 +33,6 @@ const NOTE = [
 	"control first line", "control second line", "control third line",
 ];
 const TEXT = NOTE.join("\\n");
-// 0-based first and last line of each paragraph.
 const PARAS = [[0, 2], [4, 5], [7, 8], [10, 11], [13, 15]];
 const EDITOR_LINE = 24;
 const editorTop = line => (line - 1) * EDITOR_LINE;
@@ -71,7 +40,6 @@ const editorTop = line => (line - 1) * EDITOR_LINE;
 const frame = () => new Promise(r => requestAnimationFrame(() => r()));
 const r2 = v => v === null ? null : Math.round(v * 100) / 100;
 
-/** One horizontal stroke whose centre is off px under 1-based line's top in the editor, anchored to that line. */
 function strokeFor(line, off) {
 	const y = editorTop(line) + off, pad = 4;
 	const points = Array.from({ length: 12 }, (_, j) => ({ x: 60 + j * 8, y, pressure: 0.5, t: j * 9 }));
@@ -89,7 +57,6 @@ function pictureImg() {
 	return img;
 }
 
-/** A picture embed's span as Obsidian makes it. */
 function embedSpan() {
 	const span = document.createElement("span");
 	span.className = "internal-embed media-embed image-embed is-loaded";
@@ -99,10 +66,6 @@ function embedSpan() {
 	return span;
 }
 
-/**
- * One source line's nodes, and its first character that is not white space outside an embed (null for none), and its
- * picture (null for none).
- */
 function lineOf(src) {
 	if (src === PLAIN) {
 		const img = pictureImg();
@@ -118,7 +81,6 @@ function lineOf(src) {
 	return { nodes: [t], start: [t, 0], img: null };
 }
 
-/** A paragraph's p: its source lines, a br and a line feed between each, as the renderer writes a hard break. */
 function paraOf(first, last) {
 	const p = document.createElement("p");
 	const lines = [];
@@ -131,7 +93,6 @@ function paraOf(first, last) {
 	return { p, lines };
 }
 
-/** The client top of one character, as the measure reads it. */
 function charTop(node, at) {
 	const range = document.createRange();
 	range.setStart(node, at);
@@ -140,7 +101,6 @@ function charTop(node, at) {
 	return rect ? rect.top : null;
 }
 
-/** The alpha-weighted vertical centre of every painted pixel in root's ink layers, page px; null with none painted. */
 function paintedY(root) {
 	let sum = 0, weight = 0;
 	for (const layer of root.querySelectorAll(":scope > canvas.handwriting-embed-ink")) {
@@ -154,10 +114,6 @@ function paintedY(root) {
 	return weight > 0 ? sum / weight : null;
 }
 
-/**
- * Reading view's shape (view > sizer > pusher, header, one div per section), each section post-processed with its own
- * section info, one stroke anchored to 1-based line, off px under it; then where it is painted and where it belongs.
- */
 window.mixedRow = async (c) => {
 	teardownEmbedInk();
 	document.body.replaceChildren();
@@ -191,11 +147,8 @@ window.mixedRow = async (c) => {
 	const lh = parseFloat(getComputedStyle(p).lineHeight);
 	const k = c.line - 1 - sec.lineStart, n = sec.lineEnd - sec.lineStart + 1;
 	const line = sec.para.lines[k], line0 = sec.para.lines[0];
-	// The text rows from this line to the paragraph's last, one line height each, up from the content bottom.
 	const fromBottom = pr.bottom - (n - k) * lh;
 	const pictureTop = line.img ? line.img.getBoundingClientRect().top : null;
-	// Second readings, logged only: the rows above, all text, down from the content top; the line's first character's
-	// box centred in its line height.
 	const fromTop = pr.top + k * lh;
 	let charRowTop = null;
 	if (line.start) {
@@ -205,7 +158,6 @@ window.mixedRow = async (c) => {
 		const cr = range.getBoundingClientRect();
 		charRowTop = cr.top - (lh - cr.height) / 2;
 	}
-	// The first-character estimate: the content top plus this line's first character's top less the first line's.
 	const ct = line.start ? charTop(line.start[0], line.start[1]) : null;
 	const ct0 = line0.start ? charTop(line0.start[0], line0.start[1]) : null;
 	const firstCharRow = ct !== null && ct0 !== null ? pr.top + (ct - ct0) : null;
@@ -223,7 +175,6 @@ window.mixedRow = async (c) => {
 };
 `;
 
-/** One cell: its 1-based anchor line, the stroke's offset under it, and which row is the line's own. */
 interface Cell { line: number; off: number; want: "picture" | "bottom" }
 
 const CELLS: Array<[string, Cell]> = [

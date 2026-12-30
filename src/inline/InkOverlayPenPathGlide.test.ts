@@ -1,4 +1,3 @@
-/** Pen only, editor: a scroll drag lifted at speed glides on with the finger flick's glide, through the router. */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
@@ -15,11 +14,8 @@ import { setPenInk } from "./PenInk";
 import type { PenSample } from "../input/PointerRouter";
 import { fakeEl, installFakeWindow, penEvent, rafCallbacks, recorder } from "../../test/routerHarness";
 
-/** Where every drag starts: deep inside a 20000 px range, so no glide here meets an end. */
 const START = 5000;
-/** A flick: 12 moves of 20 px, 16 ms apart, so 1.25 px/ms. */
 const FAST = 20;
-/** A slow drag: 2 px per 16 ms, under the speed that starts a glide. */
 const SLOW = 2;
 
 interface Proto {
@@ -36,7 +32,6 @@ interface Rig {
 	el: El;
 	router: InlinePenRouter;
 	inked: () => number;
-	/** Each sample the router handed the overlay's pen down. */
 	downs: PenSample[];
 }
 
@@ -45,11 +40,6 @@ let undoWindow: () => void;
 const routers: InlinePenRouter[] = [];
 const gates: object[] = [];
 
-/**
- * A real overlay's pen path behind a real router on one scroller, column 200 to 600 of a pane 0 to 800. The fields
- * are the ones its pen down, moves and lift read; what the lift runs ahead of its pan branch is stubbed, none of it
- * under test here.
- */
 function rig(canvasOn: boolean): Rig {
 	resetPenToolsForTest();
 	const noop = (): void => undefined;
@@ -137,11 +127,9 @@ function rig(canvasOn: boolean): Rig {
 		},
 		() => 1,
 	);
-	// The overlay hands the router its canvas answer at mount: on, the glide runs on the canvas curve.
 	router.setCanvasMomentumDisabled(canvasOn);
 	v.router = router;
 	routers.push(router);
-	// The edge strips: a pane 0 to 800 wide, the canvas answer the overlay's own.
 	const pane = new RigEl("div", new RigDocument(), "workspace-leaf-content");
 	const strip = { host: () => pane as unknown as HTMLElement, canvasOn: () => v.canvasMode === true };
 	(mountPenOnlyGate as unknown as (...args: unknown[]) => void)(v, el, new RigWin(), () => false, strip);
@@ -163,7 +151,6 @@ function pen(r: Rig, type: string, x: number, y: number): PointerEvent {
 	return ev;
 }
 
-/** A pen row with its own pressure and buttons: pressure 0 with no contact bit is the hover row of a lift that sent no pointerup. */
 function penRow(r: Rig, type: string, x: number, y: number, pressure: number, buttons: number): void {
 	clock += 16;
 	fire(r, penEvent(type, clock, { pointerId: 7, pointerType: "pen", x, y, pressure, buttons }));
@@ -175,7 +162,6 @@ function finger(r: Rig, type: string, x: number, y: number): void {
 	fire(r, penEvent(type, clock, { pointerId: 31, pointerType: "touch", x, y, pressure: 0, buttons: end ? 0 : 1 }));
 }
 
-/** Lands at (x, 400), moves up `step` px twelve times, 16 ms apart, then ends with `end`. Returns the scroll at the end. */
 function drag(r: Rig, by: typeof pen | typeof finger, x: number, step: number, end = "pointerup"): number {
 	by(r, "pointerdown", x, 400);
 	for (let i = 1; i <= 12; i++) by(r, "pointermove", x, 400 - i * step);
@@ -183,7 +169,6 @@ function drag(r: Rig, by: typeof pen | typeof finger, x: number, step: number, e
 	return r.el.scrollTop;
 }
 
-/** Runs waiting frames, 16 ms apart, up to `max`; the scroll after each. */
 function frames(r: Rig, max = 2000): number[] {
 	const tops: number[] = [];
 	for (let i = 0; i < max && rafCallbacks.size > 0; i++) {
@@ -261,7 +246,6 @@ describe("pen only, editor: a scroll drag lifted at speed glides on", () => {
 			const tops = frames(r);
 			expect(rafCallbacks.size, `claim: the glide at x ${x} did not come to rest`).toBe(0);
 			const rest = (tops.at(-1) ?? lift) - lift;
-			// The finger's own curve off the canvas: travel about speed x 325 ms.
 			const want = (FAST / 16) * 325;
 			expect(Math.abs(rest - want), `claim: the glide at x ${x} went ${rest} px, about ${want} wanted`).toBeLessThanOrEqual(want * 0.05);
 		}

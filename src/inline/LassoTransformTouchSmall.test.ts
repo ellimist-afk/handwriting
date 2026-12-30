@@ -1,16 +1,7 @@
-/**
- * A finger on a small lasso selection (hitTransformHandle, "touch"). A finger's hit square per handle is 44 css px, so on a
- * box under that size the four corner squares cover the whole box and a drag from inside it always grabbed a corner: the
- * selection could be resized but never moved. Inside the drawn box a corner's square reaches in only as far as leaves a
- * finger's width in the middle for the move; outside the box it reaches as before, so every corner stays reachable. A box
- * with room for both is hit as before, and so is a box thin one way only (a lasso round one written line): its long side
- * already leaves a finger a band to move it by. A pen's or a mouse's hit test does not change at any size.
- */
 import { describe, expect, it } from "vitest";
 import { HANDLE_POINTER_PX, HANDLE_TOUCH_PX, handlePoints, hitTransformHandle, type HandleInput, type TransformHandle } from "./LassoTransform";
 import type { BBox } from "../ink/Stroke";
 
-/** The hit test as it was before the inside reach was bounded: a square of the input's size around each handle, nearest wins. */
 function squaresOnly(box: BBox, zoom: number, at: { x: number; y: number }, input: HandleInput, cssScale = 1): TransformHandle | null {
 	const half = (input === "touch" ? HANDLE_TOUCH_PX : HANDLE_POINTER_PX) / 2 / (zoom * cssScale);
 	const h = handlePoints(box, zoom, cssScale);
@@ -24,7 +15,6 @@ function squaresOnly(box: BBox, zoom: number, at: { x: number; y: number }, inpu
 	return best;
 }
 
-/** Points every `step` world units over the box grown by `margin` on each side. */
 function grid(box: BBox, margin: number, step: number): { x: number; y: number }[] {
 	const out: { x: number; y: number }[] = [];
 	for (let y = box.y - margin; y <= box.y + box.height + margin; y += step)

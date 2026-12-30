@@ -1,23 +1,6 @@
-/**
- * Production-path telemetry (v0.1.3).
- *
- * v0.1.2 reported down/up/recorded = 0 while ink was visibly drawing, which is
- * impossible if the counters and the ink share a code path. So the counters are
- * no longer view state read at stroke boundaries: this is a module-level
- * singleton written to from inside the exact functions that produce ink, and
- * rendered by an independent timer that cannot go stale.
- *
- * It survives view instances on purpose. If a second HandwritingView is ever created,
- * counts keep climbing while `viewInstances` goes above 1, which distinguishes
- * "the instrumentation is disconnected" from "you were reading a stale panel of
- * a different view".
- */
-
 export class Telemetry {
 	private counters = new Map<string, number>();
-	/** Number of HandwritingView instances constructed this session. */
 	viewInstances = 0;
-	/** Most recent thrown error from any instrumented handler. */
 	lastError = "";
 	lastErrorAt = 0;
 	errors = 0;
@@ -37,7 +20,6 @@ export class Telemetry {
 		console.error(`[handwriting] ${where}`, err);
 	}
 
-	/** Run fn, recording any throw instead of letting it kill the handler. */
 	guard<T>(where: string, fn: () => T): T | undefined {
 		try {
 			return fn();
@@ -53,7 +35,6 @@ export class Telemetry {
 		this.lastError = "";
 	}
 
-	/** Two compact lines for the on-canvas panel. */
 	panelText(): string {
 		const g = (k: string) => this.get(k);
 		const lines = [

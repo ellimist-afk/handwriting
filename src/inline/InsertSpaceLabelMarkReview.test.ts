@@ -1,15 +1,3 @@
-/**
- * Insert space, a label above a drawing: three more pages, first written as review cells.
- *
- *   RV1. Two labelled drawings and one handwritten word: a title over each figure, the word far below, the editor's letter
- *        size 24 handed in. A divider between the first title and its figure moves the first figure and leaves the first
- *        title.
- *   RV2. A dot-heavy page: four words of letter height, two dots over each, a divider between the dots and the words. Every
- *        dot goes with its word: a dot never leaves its letter. No letter size is handed in, and a letter size taken from the
- *        page's own groups would be a dot's height here.
- *   RV3. The rows cache reads the page again when the letter size it is handed changes: read once with none, then with 24,
- *        the title over the figure alone leaves the figure's row.
- */
 import { describe, expect, it } from "vitest";
 import { InsertSpaceRows, strokeIdsBelow } from "./InsertSpace";
 import { computeBBox, type InkPoint, type InkStroke } from "../ink/Stroke";
@@ -18,7 +6,6 @@ const pt = (x: number, y: number): InkPoint => ({ x, y, pressure: 0.5, t: 0 });
 const stroke = (id: string, points: InkPoint[]): InkStroke =>
 	({ id, tool: "pen", color: "#000", width: 2, points, bbox: computeBBox(points, 0), createdAt: 0 });
 
-// InsertSpaceLabelMark's title (50..140 x 40..80) and figure (0..300 x 100..400), shifted down by dy, ids prefixed.
 const title = (p: string, dy: number) => [0, 1, 2, 3].map(i => stroke(`${p}title-${i}`, [pt(50 + i * 24, 40 + dy), pt(56 + i * 24, 80 + dy), pt(62 + i * 24 + 6, 60 + dy)]));
 const figure = (p: string, dy: number) => [
 	stroke(`${p}fig-top`, [pt(0, 100 + dy), pt(300, 100 + dy)]),
@@ -27,7 +14,6 @@ const figure = (p: string, dy: number) => [
 	stroke(`${p}fig-left`, [pt(0, 400 + dy), pt(0, 100 + dy)]),
 	stroke(`${p}fig-diag`, [pt(0, 100 + dy), pt(300, 400 + dy)]),
 ];
-// One handwritten word of letter height 40, three strokes, 400..460 across.
 const word = (p: string, x0: number, y0: number) => [0, 1, 2].map(i => stroke(`${p}word-${i}`, [pt(x0 + i * 20, y0), pt(x0 + i * 20 + 6, y0 + 40), pt(x0 + i * 20 + 14, y0 + 20)]));
 
 describe("insert space, a label above a drawing: more pages", () => {

@@ -1,11 +1,3 @@
-/**
- * A stroke erased, a line break typed above where it was, the shift log folded, and the erase undone.
- *
- * fold() brings only the strokes of the last list read up to date and then empties the log. The erased stroke was not in
- * that list, so the changes logged while it was gone never reach its anchor: when the undo brings it back, resolve() starts
- * at the log's new floor and skips them. A changed list folds the log as well, so the case with no explicit fold is red
- * too. The control keeps the stroke in the list throughout and shows it where it was.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -27,11 +19,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 
 const lines = (n: number) => Text.of(Array.from({ length: n }, (_, i) => `line ${i + 1} words`));
 
-/**
- * The shared steps: ink on line 10 and line 15; line 1 measured 30 px taller, so both are shown 30 lower; then, with the
- * line 10 stroke in the list or erased from it, a line break typed at the end of line 1 and the log folded. Returns the
- * correction the line 10 stroke shows once it is in the list again.
- */
 function run(erased: boolean, folded = true): number {
 	const heights = Array.from({ length: 20 }, () => 40);
 	const before = lines(20);
@@ -46,13 +33,11 @@ function run(erased: boolean, folded = true): number {
 	const both = [s, t];
 	anchors.tracks(PATH, both);
 
-	// The line above is measured taller: both strokes follow their lines.
 	const taller = heights.map((h, i) => (i === 0 ? h + 30 : h));
 	state.layout = layoutOf(before, taller);
 	anchors.layoutChanged(PATH, both, "measure");
 	if (anchors.dyOf(s) !== 30) throw new Error(`premise: shown 30 lower before the erase, got ${anchors.dyOf(s)}`);
 
-	// The line 10 stroke is erased (or not), and a line break is typed at the end of line 1.
 	const list = erased ? [t] : both;
 	anchors.strokesFor(PATH, list);
 	const changes = ChangeSet.of({ from: before.line(1).to, insert: "\n" }, before.length);
@@ -62,10 +47,8 @@ function run(erased: boolean, folded = true): number {
 	anchors.drawn(anchors.changedLines.from, anchors.changedLines.to, false);
 	anchors.drawn(anchors.changedLines.from, anchors.changedLines.to, false, true);
 	anchors.layoutChanged(PATH, list, "measure");
-	// The log is folded: as on a full log, another note, or before a page is written.
 	if (folded) anchors.fold();
 
-	// Undo of the erase: the stroke is in the list again.
 	anchors.strokesFor(PATH, both);
 	anchors.layoutChanged(PATH, both);
 	return anchors.dyOf(s);

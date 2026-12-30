@@ -1,8 +1,3 @@
-/**
- * The lasso's two palette commands for attached ink: "Lasso: attach ink to text" and "Lasso: detach ink from text".
- * Listed only on a note, only while the selection allows each (the selection's chip state); running one calls the
- * overlay's own action. Attach that finds no text under the ink says so. On a bare plugin with a stub surface.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices: string[] = [];
@@ -59,7 +54,6 @@ describe("Lasso: attach ink to text / detach ink from text", () => {
 	});
 
 	it("Attach and Detach are listed on a lasso over two groups, loose ink in it or not, and Detach runs the overlay's Detach", () => {
-		// Defect: the palette hides Detach for two groups while the button shows it.
 		const two: AttachmentRecord[] = [group, { ...group, id: "g2", strokeIds: ["c"], probe: { id: "c", x: 0, y: 0 } }];
 		for (const ids of [["a", "c"], ["a", "c", "free"]]) {
 			const r = rig(ids, "inline", true, two);
@@ -77,7 +71,6 @@ describe("Lasso: attach ink to text / detach ink from text", () => {
 	});
 
 	it("run the overlay's own Attach and Detach and nothing more, no pick window; checking runs nothing", () => {
-		// Defect (1.5.0): Attach opens the timed pick window after it; the pin replaces the pick.
 		const r = rig(["a", "b"]);
 		r.attach.checkCallback(true);
 		r.detach.checkCallback(true);

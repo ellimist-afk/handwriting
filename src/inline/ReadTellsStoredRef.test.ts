@@ -1,4 +1,3 @@
-// A read through ensureLoaded tells the note's panes what it changed: strokes, groups, and the stored font reference.
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { InlineInkStore, type InlineInkHost } from "./InlineInkStore";
 import { onInkChanged, onInkReread } from "./InkEvents";
@@ -25,10 +24,8 @@ function page(ref: number, strokes: InkStroke[]): PageData {
 	return p;
 }
 
-/** A read that threw, a file, or no file. */
 type Answer = "throws" | PageData | null;
 
-/** A store over a host that answers each read in turn; `id` is the note's page id now; `disk` is what a reopen adopts. */
 function storeOver(answers: Answer[], opts: { id?: () => string | null; disk?: () => PageData | null } = {}): InlineInkStore {
 	const host: InlineInkHost = {
 		readPageId: (p) => (p === PATH ? (opts.id ? opts.id() : ID) : null),
@@ -76,7 +73,6 @@ it("a held note read again by the header's refresh tells its panes the strokes a
 	const store = storeOver(["throws", page(12, [stroke("a", 40), stroke("b", 80)])]);
 	await store.ensureLoaded(PATH);
 	expect(store.isDamagedLocked(PATH), "premise: the first read threw and holds the note").toBe(true);
-	// The open pane's measure latched its own size while the note was held.
 	expect(store.setFontRefPx(PATH, 10)).toBe(true);
 	forget();
 	const changed = await store.ensureLoaded(PATH);

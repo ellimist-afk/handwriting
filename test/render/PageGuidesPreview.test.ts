@@ -1,15 +1,3 @@
-// Page guides during a pinch preview: painted the whole time; on paper none the box adds at most 0.25 ms a preview step and a plant reads over that, on lined paper it adds at most 0.25 ms a step to the mean of the two no-box arms.
-/**
- * 2. COST (HW_PAPER_COST=1, a timing run, alone on the machine): on the held pinch preview of PaperPaintCost.test.ts
- *    (page deviceScaleFactor 2, lined paper, 30 steps, never lifted), main-thread Paint plus the renderer's RasterTask
- *    from the first mark to the end of the trace, median of N rounds per arm:
- *      absent   the box hidden by a test style (no box painted at all);
- *      present  the overlay's box, as shipped;
- *      painted  THE PLANT: a test style paints the box whatever class it carries (on lined paper, edge to edge).
- *
- * Run: npx vitest run --config vitest.render.mts test/render/PageGuidesPreview.test.ts
- *      HW_PAPER_COST=1 for the cost cells; HW_GUIDES_N=<rounds> (default 5); HW_GUIDES_OUT=<file> writes every row.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -22,30 +10,24 @@ let browser: Browser, viewportScript: string;
 
 const ROUNDS = Number(process.env.HW_GUIDES_N ?? 5);
 const STEPS = 30;
-/** The most the box may add to a held preview, ms per preview step, on both papers. */
 const STEP_MS = 0.25;
 const OUT = process.env.HW_GUIDES_OUT ?? "";
 const TRACE_CATEGORIES = "devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.stack,disabled-by-default-devtools.timeline.frame,blink.user_timing,blink".split(",");
 const GESTURES = [{ name: "down", from: 0.15, to: 0.1 }, { name: "up", from: 0.1, to: 0.15 }] as const;
 const ARMS = ["absent", "present", "painted", "absent-b"] as const;
-/** Lined paper, and paper none: no paper class on the body, so the scroller's previewing class never comes on. */
 const PAPERS = [{ name: "lines", bodyClass: "handwriting-paper-lines" }, { name: "none", bodyClass: "" }] as const;
 type Paper = typeof PAPERS[number];
 type Arm = typeof ARMS[number];
 const ABSENT_CSS = ".handwriting-page-guides { display: none !important; }";
-/** The plant's one layer over the whole box, whatever lists the box's rules carry. */
 const WHOLE_BOX = "background-size: auto !important; background-position: 0 0 !important; background-repeat: repeat !important;";
-/** The plant: the guides' own gradient, painted whatever class the box carries (more specific than the quiet rule). */
 const PAINTED_CSS = `body .markdown-source-view .cm-scroller > .handwriting-page-guides { background-image: repeating-linear-gradient(to bottom, transparent 0px, transparent calc(var(--handwriting-page-guide-pitch) - 1px), #777 calc(var(--handwriting-page-guide-pitch) - 1px), #777 var(--handwriting-page-guide-pitch)) !important; ${WHOLE_BOX} }`;
-/** The plant on lined paper: a gradient filling the whole box, the most a box can paint there. Its added ms is
- *  logged, not judged (see the cost cells): the paper's tile raster leaves it about 1 ms over a 26 ms preview. */
 const PAINTED_FULL_CSS = `body .markdown-source-view .cm-scroller > .handwriting-page-guides { background-image: linear-gradient(to bottom, rgba(119, 119, 119, 0.5), rgba(153, 153, 153, 0.5)) !important; ${WHOLE_BOX} }`;
 
 beforeAll(async () => {
 	const bv = await build({
 		entryPoints: [fileURLToPath(new URL("./noteViewportCameraPage.ts", import.meta.url))],
 		bundle: true, write: false, format: "iife", platform: "browser",
-		alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) },
+		alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) },
 	});
 	viewportScript = bv.outputFiles[0]!.text;
 	browser = await chromium.launch({ headless: true });
@@ -72,7 +54,6 @@ async function openRig(id: string, extraCss: string, from: number, paper: Paper)
 	return { page, errors, committed };
 }
 
-/** `previewing` is the overlay's own word (pinchPreview), so a class never set cannot hide that a preview lived. */
 const boxState = (page: Page, id: string) => page.evaluate(i => {
 	const b = document.querySelector(".cm-scroller > .handwriting-page-guides") as HTMLElement | null;
 	const s = document.querySelector(".cm-scroller") as HTMLElement;
@@ -82,14 +63,12 @@ const boxState = (page: Page, id: string) => page.evaluate(i => {
 	const cs = getComputedStyle(b);
 	return { present: true, image: cs.backgroundImage, display: cs.display, pitch: b.style.getPropertyValue("--handwriting-page-guide-pitch"), lines: b.style.getPropertyValue("--handwriting-page-guide-lines-position"), previewing, scrollerClass, ownClass: b.classList.contains("handwriting-page-guides-previewing"), scrollW: s.scrollWidth, scrollH: s.scrollHeight };
 }, id);
-/** Layers in a list: top-level commas plus one; 0 for an empty list. */
 function layerCount(s: string): number {
 	if (!s.trim()) return 0;
 	let depth = 0, n = 1;
 	for (const c of s) { if (c === "(") depth++; else if (c === ")") depth--; else if (c === "," && depth === 0) n++; }
 	return n;
 }
-/** One layer a line, no tile: the side lines, the top and a page end per page (the overlay's list less its top). */
 function expectLineLayers(st: { image: string; lines: string }, label: string) {
 	const pages = layerCount(st.lines) - 1;
 	expect(pages, `premise: the overlay wrote its line list ${label} ${st.lines}`).toBeGreaterThanOrEqual(1);
@@ -184,7 +163,6 @@ async function previewArm(arm: Arm, g: typeof GESTURES[number], round: number, p
 			const st = await boxState(page, id);
 			if (st.previewing) { previewSeen++; if (st.image && st.image !== "none") paintedInPreview++; }
 		}
-		// NEVER pointerup: the preview goes down with the page.
 		const events = parseTrace(await browser.stopTracing());
 		const main = new Set<string>();
 		for (const e of events) if (e.ph === "M" && e.name === "thread_name" && e.args?.name === "CrRendererMain") main.add(`${e.pid}:${e.tid}`);
@@ -205,7 +183,6 @@ async function previewArm(arm: Arm, g: typeof GESTURES[number], round: number, p
 
 for (const paper of PAPERS) for (const g of GESTURES) {
 	const key = `${paper.name}-${g.name}`;
-	// Paper none: plant reads over STEP_MS (the rig sees); lined: present minus the mean of both no-box arms, per present preview step, within STEP_MS, plant logged.
 	const seeing = paper.name === "none";
 	gated(`page guides on a held pinch preview, paper ${paper.name}, ${g.from} -> ${g.to}: ${seeing ? `present adds at most ${STEP_MS} ms a preview step to absent, plant painted reads over` : `present adds at most ${STEP_MS} ms a preview step to the mean of absent and absent-b, plant logged`}`, async () => {
 		const rows: Awaited<ReturnType<typeof previewArm>>[] = [];

@@ -77,6 +77,7 @@ src/recover/FindInk.ts	"{name}"	a tl() slot that keeps its own placeholder for d
 src/recover/FindInk.ts	"{name}"	a tl() slot that keeps its own placeholder for hasInkLine to fill; not words
 src/recover/FindInk.ts	"{name}"	a tl() slot that keeps its own placeholder for newNoteDoes to fill; not words
 src/recover/FindInk.ts	"{name}"	a tl() slot that keeps its own placeholder for restoreDoes to fill; not words
+src/recover/FindInk.ts	"{name}"	a tl() slot that keeps its own placeholder for rowHint to fill; not words
 src/recover/RecoverInk.ts	"{name}"	a tl() slot that keeps its own placeholder for notOpenedLine to fill; not words
 src/view/PenLabView.ts	"Clear"	diag: bound 4 - the pen lab view, title and body
 src/view/PenLabView.ts	"Reset view"	diag: bound 4 - the pen lab view, title and body

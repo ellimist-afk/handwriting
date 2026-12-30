@@ -1,4 +1,3 @@
-// Replace on a found row: where the ink goes, what happens to its file, what it asks, and when it writes nothing.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -23,7 +22,6 @@ const T = `${F}/trash`;
 const FOLDERS = [F, "handwriting"];
 const NOW = 9000;
 const OPEN_M = { path: "M.md", pageId: "M" };
-/** His question on a deleted-ink row: the row's day and time, then the name of the note or PDF it goes back to. */
 const askTo = (row: FoundRow, name: string): string => deletedAskText(row.date, name);
 const NOTE_HAS_INK = "This note already has ink. Handwriting can't overwrite your ink.";
 const PDF_HAS_INK = "This PDF already has ink. Handwriting can't overwrite your ink.";
@@ -66,25 +64,21 @@ const REPORT = pdfBytes("report");
 const OLD_P = "Papers/Report.pdf";
 const NEW_P = "Moved/Report.pdf";
 
-/** The report's family id, and a trash copy of its second copy's ink, named for it, that claims a path with no PDF now. */
 async function movedIds(): Promise<{ family: string; rowId: string; src: string }> {
 	const family = await pdfIdOf(REPORT);
 	const rowId = `${family}-2`;
 	return { family, rowId, src: `${T}/${rowId}-5000.json` };
 }
 
-/** The list's row for a path, as the list gives it. */
 async function listRow(r: Rig, path: string): Promise<FoundRow> {
 	return rowFor(await runFind(r.disk, FOLDERS, r.look), path);
 }
 
-/** A file gone from the disk with no call logged: a sync or a person removed it. */
 function drop(d: ReplaceDisk, path: string): void {
 	d.files.delete(path);
 	d.mtimes.delete(path);
 }
 
-/** The stroke ids a fresh store loads for the id, as a restart would. */
 async function strokesAfterRestart(d: ReplaceDisk, id: string): Promise<string[]> {
 	const fresh = new PageStore({ vault: { adapter: d } }, F, () => NOW + 1000);
 	const loaded = await fresh.load(id);
@@ -402,7 +396,6 @@ describe("Replace on PDF ink whose PDF is not at any path it claims", () => {
 		const family = await pdfIdOf(REPORT);
 		const rowId = `${family}-2`;
 		const src = `${F}/${rowId}.json`;
-		// The open PDF's own empty ink file claims its path.
 		const d = disk({ [src]: pdfPage(rowId, ["p1", "p2"], [OLD_P]), [`${F}/${family}.json`]: pdfPage(family, [], [NEW_P]) });
 		const r = rigOn(d, { pdfs: { [NEW_P]: REPORT }, openPdf: { path: NEW_P, pageId: family }, paneHolds: pdfPane(family, [], NEW_P) });
 		const row = await listRow(r, src);
@@ -458,7 +451,6 @@ describe("Replace refuses and writes nothing", () => {
 			const pageBytes = d.files.get(page);
 			const srcBytes = d.files.get(src);
 			const before = [...d.files.keys()];
-			// A move on the target starts once the copy's first write lands.
 			d.afterLand = (p) => {
 				if (p !== page) pending[id] = "wait";
 			};
@@ -575,7 +567,7 @@ describe("Replace refuses and writes nothing", () => {
 });
 
 describe("Replace ends live gestures first", () => {
-	it("an erase drag held at the click ends before the copy: the kept copy holds what was on screen, and the erased stroke is not put back", async () => {
+	it("an erase drag held at the click ends before the copy: the kept copy holds what was on screen, and a save that lands as it ends again stops the Replace", async () => {
 		const mod = await requireReplace();
 		const d = disk({ [`${F}/M.json`]: pageText("M", []), [`${T}/Z-5000.json`]: pageText("Z", ["z1"]) });
 		let store: PageStore | null = null;
@@ -587,14 +579,17 @@ describe("Replace ends live gestures first", () => {
 		const row = await listRow(r, `${T}/Z-5000.json`);
 		const logAt = d.log.length;
 		const result = await mod.replaceRow(row, r.host);
-		expect(result).toMatchObject({ replaced: true, pageId: "M" });
+		expect(result).toEqual({ replaced: false, reason: mod.REPLACE_WORDS.noteHasInk });
 		const ends = r.calls.filter((c) => c.startsWith("end M "));
 		expect(ends[0], "ended on the note before any write").toBe(`end M @${logAt}`);
 		expect(ends.length, `ended again once the copy is made, and no more: ${ends.join(", ")}`).toBe(2);
 		expect(Number(ends[1]?.split("@")[1]) > logAt, "the second end comes after the copy").toBe(true);
-		const kept = result.replaced ? result.kept : null;
-		expect(kept && (JSON.parse(d.files.get(kept) ?? "{}") as { noteCanvas?: boolean }).noteCanvas, "the copy holds what was on screen").toBe(true);
-		expect(strokesIn(d, `${F}/M.json`)).toEqual(["z1"]);
+		const kept = [...d.files.keys()].filter((p) => p.endsWith("-restore.json"));
+		expect(kept, "one spare copy").toHaveLength(1);
+		expect((JSON.parse(d.files.get(kept[0] ?? "") ?? "{}") as { noteCanvas?: boolean }).noteCanvas, "the copy holds what was on screen").toBe(true);
+		expect(strokesIn(d, `${F}/M.json`)).toEqual([]);
+		expect((JSON.parse(d.files.get(`${F}/M.json`) ?? "{}") as { noteCanvas?: boolean }).noteCanvas, "the note holds what was on screen").toBe(true);
+		expect(strokesIn(d, `${T}/Z-5000.json`), "the ink to put back is still there").toEqual(["z1"]);
 	});
 
 	it("on the PDF route an erase drag held at the click ends on the family's id before the pane is handed the ink: the kept copy holds what was on screen", async () => {
@@ -809,7 +804,6 @@ describe("what changes while the question is open", () => {
 			notes: { M: ["M.md"] },
 			open: OPEN_M,
 			answer: async () => {
-				// A sync or another pane writes the note while the question is up.
 				d.externalWrite(`${F}/M.json`, pageText("M", ["m1", "m2", "m3"]));
 				return true;
 			},
@@ -928,7 +922,6 @@ describe("Replace onto a PDF while a pane on its ink is mid-gesture", () => {
 		const r = rigOn(d, { pdfs: { [NEW_P]: REPORT }, openPdf: { path: NEW_P, pageId: family }, paneHolds: pdfPane(family, [], NEW_P), busyPdfIds: held });
 		const row = await listRow(r, src);
 		const before = [...d.files.keys()];
-		// The pen goes down on the PDF once the copy's first write lands.
 		d.afterLand = () => held.add(family);
 		expect(await mod.replaceRow(row, r.host)).toEqual({ replaced: false, reason: PDF_BUSY });
 		expect(r.calls.filter((c) => c.startsWith("pane ")), "the pane is not handed the ink").toEqual([]);
@@ -945,11 +938,9 @@ interface FreshRigOpts {
 	unreadableFrontmatter?: Set<string>;
 	answer?: boolean | ((question: string) => Promise<boolean>);
 	overrideClaim?: (path: string, proposedId: string) => Promise<{ pageId: string; futureVersion?: number }>;
-	/** The list and Replace read the plugin's own lookups, its waits included. */
 	realLookups?: boolean;
 }
 
-/** Real inline-store and plugin-claim rig for fresh notes without a page id. */
 function freshNoteRig(d: ReplaceDisk, opts: FreshRigOpts = {}) {
 	const store = new PageStore({ vault: { adapter: d } }, F, () => NOW);
 	const unreadable = opts.unreadableFrontmatter ?? new Set<string>();
@@ -988,7 +979,6 @@ function freshNoteRig(d: ReplaceDisk, opts: FreshRigOpts = {}) {
 		store,
 		pageIds: new PageIdIndex(),
 		pageIdWatchReady: opts.realLookups === true,
-		// The census is ready; this rig writes no owner settings.
 		settingsReadFailed: true,
 		settings: { partDoneFollows: {} },
 		declaimTimers: new Map<string, number>(),
@@ -1122,7 +1112,6 @@ describe("Replace refuses when the target holds something", () => {
 	});
 
 	it("an open note in front with strokes in memory and none in its file is refused with the note has-ink line; nothing is asked, copied or changed", async () => {
-		// A document for the host's presentation check, as the app has.
 		vi.stubGlobal("document", {});
 		const mod = await requireReplace();
 		const d1 = disk({
@@ -1240,7 +1229,6 @@ describe("Replace onto a fresh note with no page id", () => {
 		});
 		const f = freshNoteRig(d, { realLookups: true });
 		await inlineInk.ensureLoaded("Fresh.md");
-		// The note reads no id yet, as just after it is made.
 		f.plugin.declaimLater("Fresh.md");
 		expect(f.plugin.declaimTimers.has("Fresh.md"), "precondition: the note's path holds the timer").toBe(true);
 		const row = rowFor(await runFind(d, FOLDERS, f.look), `${T}/Z-5000.json`);
@@ -1265,7 +1253,6 @@ describe("Replace onto a fresh note with no page id", () => {
 		const f = freshNoteRig(d, { realLookups: true });
 		await inlineInk.ensureLoaded("Fresh.md");
 		f.plugin.declaimLater("Fresh.md");
-		// Another writer stamped E into the note after the session loaded it unclaimed; E's note is waiting to go to the trash.
 		d.externalWrite("Fresh.md", "---\nhandwriting-page-id: E\n---\n# Fresh\n");
 		f.plugin.pendingRecycle.set("E", 0 as never);
 		const row = rowFor(await runFind(d, FOLDERS, f.look), `${T}/Z-5000.json`);
@@ -1287,7 +1274,6 @@ describe("Replace onto a fresh note with no page id", () => {
 		});
 		const f = freshNoteRig(d);
 		await inlineInk.ensureLoaded("Fresh.md");
-		// Another writer stamped E into the note after the session loaded it unclaimed.
 		d.externalWrite("Fresh.md", "---\nhandwriting-page-id: E\n---\n# Fresh\n");
 		const row = rowFor(await runFind(d, FOLDERS, f.look), `${T}/Z-5000.json`);
 		const before = [...d.files.keys()];
@@ -1389,5 +1375,127 @@ describe("Replace onto a fresh note with no page id", () => {
 		const result = await mod.replaceRow(row, f.host);
 		expect(result).toMatchObject({ replaced: true, kept: null });
 		if (result.replaced) expect(strokesIn(d, `${F}/${result.pageId}.json`)).toEqual(["z1"]);
+	});
+});
+
+describe("PDF recovery closed put-back", () => {
+	const links = [{ id: "g", page: 1, strokeIds: ["p1"], target: { path: "Keep.md" } }];
+	const withField = (text: string, field: unknown) => JSON.stringify({ ...JSON.parse(text), pdfLinks: field });
+	async function setup(field: unknown, strokes = ["p1"], sourceLinks: unknown = links) {
+		const id = await pdfIdOf(REPORT), src = T + "/" + id + "-5000.json", live = F + "/" + id + ".json";
+		const source = withField(pdfPage(id, strokes, [OLD_P]), sourceLinks);
+		const blank = withField(pdfPage(id, [], [OLD_P]), field);
+		const d = disk({ [src]: source, [live]: blank });
+		const r = rigOn(d, { pdfs: { [OLD_P]: REPORT } });
+		const row = await listRow(r, src);
+		expect(row.canPutBack).toBe(true);
+		return { r, d, id, row, src, live, source, blank };
+	}
+
+	const later = { path: "Later.md" };
+	const both = [{ id: "g", page: 1, strokeIds: ["p1", "p2"], target: { path: "Keep.md" } }];
+	const kept: [string, string[], unknown, unknown[], unknown[]][] = [
+		["the same link", ["p1"], links, links, links],
+		["the same id on another note", ["p1"], links, [{ ...links[0], target: later }], [{ ...links[0], target: later }]],
+		["another id on the same stroke", ["p1"], links, [{ id: "h", page: 1, strokeIds: ["p1"], target: later }],
+			[{ id: "h", page: 1, strokeIds: ["p1"], target: later }]],
+		["another id on one of two strokes", ["p1", "p2"], both, [{ id: "h", page: 1, strokeIds: ["p1"], target: later }],
+			[{ id: "h", page: 1, strokeIds: ["p1"], target: later }, { ...both[0], strokeIds: ["p2"] }]],
+		["a link on no stroke of the page, with a field of its own", ["p1"], links, [{ id: "x", page: 2, strokeIds: ["q9"], target: later, extra: { n: 1 } }],
+			[{ id: "x", page: 2, strokeIds: ["q9"], target: later, extra: { n: 1 } }, ...links]],
+	];
+	it.each(kept.flatMap(([name, strokes, sourceLinks, liveLinks, wanted]) => [false, true].map((late) =>
+		[name, late ? "after" : "before", strokes, sourceLinks, liveLinks, wanted] as const)))("accept links with no stroke: %s, there %s load", async (_name, when, strokes, sourceLinks, liveLinks, wanted) => {
+		const mod = await requireReplace();
+		const { r, d, id, row, src, live, source, blank } = await setup(when === "before" ? liveLinks : undefined, strokes, sourceLinks);
+		const linked = withField(blank, liveLinks);
+		if (when === "after") {
+			const original = r.store.load.bind(r.store);
+			vi.spyOn(r.store, "load").mockImplementationOnce(async (...args) => {
+				const page = await original(...args);
+				d.externalWrite(live, linked);
+				return page;
+			});
+		}
+		const out = await mod.replaceRow(row, r.host);
+		expect(out.replaced, "a target with no stroke takes the page").toBe(true);
+		if (!out.replaced || !out.kept) throw Error("missing backup");
+		expect(d.files.get(out.kept), "the target as it was is copied first, its links in it").toBe(linked);
+		expect(d.files.get(src + ".put-back")).toBe(source);
+		expect(JSON.parse(d.files.get(live)!).strokes.map((s: { id: string }) => s.id)).toEqual(strokes);
+		expect(JSON.parse(d.files.get(live)!).pdfLinks, "the target's links are kept whole and win").toEqual(wanted);
+		const read = await new PageStore({ vault: { adapter: d } }, F, () => NOW + 1000).load(id, { restore: false });
+		expect(read?.data.pdfLinks, "and read back as links").toEqual(wanted);
+		expect(read?.data.pdfPaths).toEqual([OLD_P]);
+	});
+
+	it.each([["no link", undefined], ["a link", [{ id: "h", page: 1, strokeIds: ["t1"], target: later }]]] as const)("refuse a target with a stroke and %s", async (_name, field) => {
+		const mod = await requireReplace();
+		const { r, d, id, row, src, live, source } = await setup(undefined);
+		const inked = withField(pdfPage(id, ["t1"], [OLD_P]), field);
+		d.externalWrite(live, inked);
+		const copy = vi.spyOn(r.store, "preserve");
+		const save = vi.spyOn(r.store, "saveNow");
+		expect(await mod.replaceRow(row, r.host)).toEqual({ replaced: false, reason: PDF_HAS_INK });
+		expect(copy).not.toHaveBeenCalled();
+		expect(save).not.toHaveBeenCalled();
+		expect(d.files.get(live)).toBe(inked);
+		expect(d.files.get(src)).toBe(source);
+	});
+
+	it("refuse a links field that cannot be decoded, there after the copy", async () => {
+		const mod = await requireReplace();
+		const { r, d, row, src, live, source, blank } = await setup(links);
+		const opaque = withField(blank, { future: ["data"] });
+		const preserve = r.store.preserve.bind(r.store);
+		vi.spyOn(r.store, "preserve").mockImplementationOnce(async (...args) => {
+			const keptAt = await preserve(...args);
+			d.externalWrite(live, opaque);
+			return keptAt;
+		});
+		const save = vi.spyOn(r.store, "saveNow");
+		expect(await mod.replaceRow(row, r.host)).toEqual({ replaced: false, reason: PDF_HAS_INK });
+		expect(save).not.toHaveBeenCalled();
+		expect(d.files.get(live)).toBe(opaque);
+		expect(d.files.get(src)).toBe(source);
+	});
+
+	const held: [string, unknown][] = [["null", null], ["opaque", { future: ["data"] }]];
+	it.each(held.flatMap(([name, field]) => [false, true].map((late) =>
+		[name, late ? "after" : "before", field] as const)))("refuse %s %s load", async (_name, when, field) => {
+		const mod = await requireReplace();
+		const { r, d, row, src, live, source, blank } = await setup(when === "before" ? field : undefined);
+		const occupied = withField(blank, field);
+		const original = r.store.load.bind(r.store);
+		const load = vi.spyOn(r.store, "load");
+		if (when === "after") load.mockImplementationOnce(async (...args) => {
+			const page = await original(...args);
+			d.externalWrite(live, occupied);
+			return page;
+		});
+		const copy = vi.spyOn(r.store, "preserve");
+		const save = vi.spyOn(r.store, "saveNow");
+		expect(await mod.replaceRow(row, r.host), "protect a links field that cannot be decoded").toEqual({ replaced: false, reason: PDF_HAS_INK });
+		expect(load).toHaveBeenCalledTimes(when === "before" ? 0 : 1);
+		expect(copy).not.toHaveBeenCalled();
+		expect(save).not.toHaveBeenCalled();
+		expect(d.files.get(live)).toBe(occupied);
+		expect(d.files.get(src)).toBe(source);
+	});
+
+	it.each(["empty", "absent"])("accept %s", async (kind) => {
+		const mod = await requireReplace();
+		const { r, d, id, row, src, live, source, blank } = await setup(kind === "empty" ? [] : undefined);
+		const out = await mod.replaceRow(row, r.host);
+		expect(out.replaced).toBe(true);
+		if (!out.replaced || !out.kept) throw Error("missing backup");
+		expect(d.files.get(out.kept)).toBe(blank);
+		expect(d.files.get(src + ".put-back")).toBe(source);
+		expect(JSON.parse(d.files.get(live)!).pdfLinks).toEqual(links);
+		const again = new PageStore({ vault: { adapter: d } }, F, () => NOW + 1000);
+		const read = await again.load(id, { restore: false });
+		expect(read?.data.pdfLinks).toEqual(links);
+		expect(read?.data.pdfPaths).toEqual([OLD_P]);
+		expect(read?.data.strokes.map((s) => s.id)).toEqual(["p1"]);
 	});
 });

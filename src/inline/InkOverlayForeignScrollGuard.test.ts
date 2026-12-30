@@ -1,4 +1,3 @@
-/** GitHub issue 66: a scroll request the overlay did not issue, with an ink contact down or just lifted through the real router. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorSelection, EditorState, type SelectionRange } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -12,14 +11,10 @@ import { resetTipModeForTest } from "./TipMode";
 import { setMouseInk } from "./MouseInk";
 import { noteCameras } from "./NoteCamera";
 
-/** The film note's top before and after the caret reveal on body line 1. */
 const FILM_TOP = 1150;
 const REVEALED_TOP = 8.3;
-/** A left that is not 0. */
 const HELD_LEFT = 1000;
-/** Stand-in left for the editor's own reveal of a caret at the column start. */
 const REVEALED_LEFT = 35;
-/** The caret on body line 1 of the film note. */
 const CARET = 73;
 
 type Handler = Parameters<typeof EditorView.scrollHandler.of>[0];
@@ -41,7 +36,6 @@ let chain: readonly Handler[];
 let thrown: unknown[];
 let retired: string[];
 
-/** A fake editor whose overlay plugin is `mm`'s. */
 const viewOf = (mm: MountedOverlay) => ({ plugin: () => mm.o }) as unknown as EditorView;
 const views = new WeakMap<MountedOverlay, EditorView>();
 const view = (mm: MountedOverlay = m): EditorView => {
@@ -50,19 +44,13 @@ const view = (mm: MountedOverlay = m): EditorView => {
 	return v;
 };
 
-/** The real chain our extension puts on an editor, highest first; with the lifetime appended, our handler is listed twice. */
 function scrollChain(withLifetime = false): readonly Handler[] {
 	const extensions = withLifetime ? [inkOverlayExtension(), viewportScrollLifetime(view()).extension] : [inkOverlayExtension()];
 	return EditorState.create({ doc: "a\nb\nc", extensions }).facet(EditorView.scrollHandler);
 }
 
-/** A request as the editor holds it from the dispatch on (ScrollTarget, @codemirror/view 6.38.6). */
 const target = (range: SelectionRange): Target => ({ range, x: "nearest", y: "nearest", xMargin: 5, yMargin: 5 });
 
-/**
- * The editor's own request path (DocView.scrollIntoView, @codemirror/view 6.38.6): each handler in its own try/catch, a throw
- * logged and the next handler run; the first to answer true takes it; none, and the default scroll moves the page.
- */
 function run(t: Target, mm: MountedOverlay = m): boolean {
 	for (const h of chain) {
 		try {
@@ -77,7 +65,6 @@ function run(t: Target, mm: MountedOverlay = m): boolean {
 }
 const request = (range: SelectionRange, mm: MountedOverlay = m) => run(target(range), mm);
 
-/** The router's listener on a scroller for one event type. */
 function fire(type: string, ev: unknown, mm: MountedOverlay = m): void {
 	const l = seen.find((x) => x.el === mm.scrollDOM && x.type === type);
 	if (!l) throw new Error(`the router put no ${type} listener on the scroller`);
@@ -102,7 +89,6 @@ const rows = () =>
 		.split("\n")
 		.filter((line) => /ms {2}scroll-request-foreign /.test(line));
 
-/** A second note in its own pane, its own overlay and router. */
 function otherPane(path: string): MountedOverlay {
 	const o = mountOverlay(path);
 	for (const name of ["penDown", "penRaw", "penUp"]) o.o[name] = () => {};
@@ -111,7 +97,6 @@ function otherPane(path: string): MountedOverlay {
 	return o;
 }
 
-/** The pane opens another note: the overlay's own update() on an editor whose file changed (Obsidian reuses the editor). */
 function openInPane(path: string): void {
 	const v = m.o.view as { state: { field(): { file: { path: string } } } };
 	v.state.field().file = { path };
@@ -142,7 +127,6 @@ beforeEach(() => {
 		seen.push({ el: this, type: String(a[0]), fn: a[1] as (ev: unknown) => void });
 	});
 	m = mountOverlay("pen66/film.md");
-	// The overlay's own stroke (camera, tail, extent) needs a laid-out page the rig has none of; the router that claims it is real.
 	for (const name of ["penDown", "penRaw", "penUp"]) m.o[name] = () => {};
 	retired = [];
 	const retire = m.o.retirePanSettle as (reason: string) => void;
@@ -366,7 +350,6 @@ describe("issue 66: one row per request, and the row cannot change the answer", 
 });
 
 describe("as before: our own request, the settle retire, the pending receipt", () => {
-	// A pen-down retires a settle itself ("viewport input"), so each request's retires are read from just before it.
 	it("a request the overlay did not issue still retires a pending settle, kept or let through", () => {
 		const foreign = "a scroll request the overlay did not issue";
 		down();

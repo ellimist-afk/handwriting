@@ -1,9 +1,3 @@
-/**
- * One id, two presses: the palette's Keyboard on / off and the toolbar's Pen
- * button both name `inline-tool-pen`. The real registerCommands runs on a bare
- * plugin; the strip press is the three toolbar routes' own shape, filed action
- * first and the registry after.
- */
 import { beforeEach, describe, expect, it } from "vitest";
 
 import NOTE_ROUTE from "../inline/InkOverlayLifecycle.ts?raw";
@@ -29,7 +23,6 @@ type BarePlugin = {
 
 const PEN_ID = "handwriting:inline-tool-pen";
 
-/** main.ts's host with the chrome counted: pickPen is the pen pick and the four tip-mode exits. */
 function makeHost(start: { tool: string; tipMode: boolean }) {
 	const state = { ...start, picks: 0 };
 	const host: PenCommandHost = {
@@ -46,7 +39,6 @@ function makeHost(start: { tool: string; tipMode: boolean }) {
 	return { state, host };
 }
 
-/** Registers the real commands and hands back the palette press and the strip press. */
 function register(host: PenCommandHost) {
 	const registry = new Map<string, Cmd>();
 	const plugin = Object.create(HandwritingPlugin.prototype) as BarePlugin;
@@ -81,7 +73,6 @@ function register(host: PenCommandHost) {
 	};
 }
 
-/** Pen input on and a tool picked, or pen input off (which unpicks). */
 function startWith(penInk: boolean): void {
 	setPenInk(penInk);
 	if (penInk) markToolPicked();

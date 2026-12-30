@@ -1,14 +1,5 @@
-/**
- * A second editor can request ink while another reader owns its sidecar load.
- * Exercise the real store, loadInk, scheduleRepaint, resize, camera and draw
- * methods. Only the file read, editor DOM, canvas context and unrelated UI
- * hooks are faked. Paint callbacks are captured and delivered synchronously;
- * no browser frame, clock, timeout or timing assumption participates.
- */
 import { describe, expect, it, vi, afterEach } from "vitest";
 
-// The overlay reaches window through winRef; the node environment has none,
-// so mirror the other InkOverlay suites before the module graph is pulled in.
 (globalThis as { window?: unknown }).window = globalThis;
 
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
@@ -22,12 +13,9 @@ import { DEFAULT_PEN } from "../ink/PenStyle";
 import type { InkStroke } from "../ink/Stroke";
 
 let nextPath = 0;
-/** The scroller once Obsidian has laid the leaf out. */
 const SCROLLER_W = 900;
 const SCROLLER_H = 800;
-/** Where the text column sits, for the origin scan. */
 const COLUMN_LEFT = 60;
-/** A stroke near the top-left of the note, where the report was looking. */
 const STROKE_AT = { x: 100, y: 50 };
 
 type Fields = Record<string, unknown>;
@@ -58,7 +46,6 @@ function el(extra: Fields = {}): Fields {
 	};
 }
 
-/** One ordinary `.cm-line`, which is what the origin scan is looking for. */
 function cmLine(left: number): Fields {
 	return {
 		classList: { contains: (name: string) => name === "cm-line" },
@@ -75,9 +62,7 @@ function cmLine(left: number): Fields {
 }
 
 interface CanvasLog {
-	/** Every backing-size assignment on the committed canvas, in order. */
 	sizes: string[];
-	/** Every clearRect and draw op on the committed context, with the canvas size then. */
 	ops: string[];
 }
 
@@ -85,18 +70,12 @@ interface Rig {
 	overlay: Fields;
 	trace: string[];
 	canvas: CanvasLog;
-	/** The scroller as Obsidian sizes it; 0x0 until `layout()` is called. */
 	layout(w: number, h: number): void;
-	/** The host ResizeObserver's callback, verbatim: `() => this.handleResize()`. */
 	hostResized(): void;
-	/** Deliver captured paint callbacks synchronously and report their count. */
 	deliverPaintCallbacks(): number;
-	/** The committed canvas's current backing size. */
 	committedSize(): { width: number; height: number };
-	/** Draw ops logged since the last clearRect, i.e. what the canvas holds now. */
 	drawnSinceClear(): number;
 	band(): { left: number; top: number; width: number; height: number } | null;
-	/** Copy blits on the committed context: one per band carry, and nothing else draws with drawImage here. */
 	blits(): number;
 }
 
@@ -107,7 +86,6 @@ function makeRig(path: string): Rig {
 	const canvasLog: CanvasLog = { sizes: [], ops: [] };
 	let blitCount = 0;
 
-	// ---- the scroller, 0x0 until layout
 	const scrollDOM = el({
 		scrollLeft: 0,
 		scrollTop: 0,
@@ -119,8 +97,6 @@ function makeRig(path: string): Rig {
 		removeEventListener: () => undefined,
 	});
 
-	// ---- the band container: an absolutely positioned box whose measured
-	// size is whatever `syncBand` last wrote, and 0x0 before it writes.
 	const containerStyle = { left: 0, top: 0, width: 0, height: 0 };
 	const container = el({
 		setCssStyles: (styles: Record<string, string>) => {
@@ -138,13 +114,11 @@ function makeRig(path: string): Rig {
 			bottom: containerStyle.top + containerStyle.height,
 		}),
 	});
-	// Accessors, defined after `el()`: a spread would copy their values once.
 	Object.defineProperties(container, {
 		offsetWidth: { get: () => containerStyle.width },
 		offsetHeight: { get: () => containerStyle.height },
 	});
 
-	// ---- canvases: a fresh <canvas> is 300x150 until something sizes it.
 	const canvas = (name: string): Fields => {
 		let w = 300;
 		let h = 150;
@@ -170,7 +144,6 @@ function makeRig(path: string): Rig {
 	const committedCanvas = canvas("committed");
 	const sizeNow = () => `${committedCanvas.width as number}x${committedCanvas.height as number}`;
 
-	/** A 2d context that logs what lands on it. Draw ops are `stroke`/`fill`. */
 	const recordingCtx = (log: boolean): CanvasRenderingContext2D => {
 		const op = (name: string) => () => {
 			if (log) canvasLog.ops.push(`${name} @${sizeNow()}`);
@@ -203,20 +176,17 @@ function makeRig(path: string): Rig {
 			setTransform() {},
 			getImageData: () => ({ data: new Uint8ClampedArray(4) }),
 			fillRect() {},
-			// A band carry slides the painted pixels with a copy blit: it moves what is there and draws nothing new.
 			drawImage() {
 				if (log) blitCount++;
 			},
 		} as unknown as CanvasRenderingContext2D;
 	};
 
-	// ---- the scheduling boundary: no frame or clock runs in this test
 	const paintCallbacks: Array<() => void> = [];
 	const win = {
 		devicePixelRatio: 1,
 		getComputedStyle: () => ({ fontSize: "16px", paddingTop: undefined, position: "relative" }),
 		cancelAnimationFrame: () => undefined,
-		// Inert: the idle index rebuild never fires here, so a paint that leaves the index dirty has it rebuilt at the next read.
 		setTimeout: () => 0,
 		clearTimeout: () => undefined,
 		requestAnimationFrame: (fn: () => void) => {
@@ -245,7 +215,6 @@ function makeRig(path: string): Rig {
 		documentTop: 0,
 	};
 
-	// ---- state, as the field initializers leave it
 	o.camera = new Camera();
 	o.frame = new StrokeFrame();
 	o.container = container;
@@ -303,13 +272,12 @@ function makeRig(path: string): Rig {
 	o.lassoActive = false;
 	o.spaceLineY = null;
 
-	// ---- shadowed: needs an editor, the DOM or the file system; paints nothing
 	o.filePath = () => path;
+	o.lastPath = path;
 	o.updateHandwritingPageClass = () => undefined;
 	o.updateExtent = () => undefined;
 	o.repaintPath = () => undefined;
 
-	// ---- traced, NOT replaced: each wrapper calls the prototype"s method
 	const proto = InkOverlayPlugin.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
 	const through = (name: string, label?: (result: unknown, args: unknown[]) => string) => {
 		const real = proto[name];
@@ -378,7 +346,7 @@ function pendingLoad() {
 		notify: vi.fn(),
 	};
 	inlineInk.attachHost(host);
-	const loaded = vi.spyOn(inlineInk, "ensureLoaded"); // calls through unchanged
+	const loaded = vi.spyOn(inlineInk, "ensureLoaded");
 	return {
 		path, host, loaded,
 		async finish() {
@@ -402,6 +370,242 @@ function openOverlay(path: string): Rig {
 afterEach(() => vi.restoreAllMocks());
 
 describe("first paint while a shared sidecar read is pending", () => {
+	it("waits for the initiating file to return before finishing its read once", async () => {
+		const load = pendingLoad();
+		const rig = makeRig(load.path);
+		const o = rig.overlay as unknown as InkOverlayPlugin;
+		const initiating = { path: load.path };
+		const info = { file: initiating };
+		Object.assign(o.view, { state: { field: () => info } });
+		o.lastFile = initiating;
+		o.ownsMarkdownEditorRoot = () => true;
+		o.updateLineAnchors = vi.fn();
+		rig.layout(SCROLLER_W, SCROLLER_H);
+		rig.hostResized();
+		const anchors = vi.spyOn(o, "lineAnchorInkLoaded");
+		const update = () => o.update({ transactions: [], startState: o.view.state, state: o.view.state } as unknown as Parameters<typeof o.update>[0]);
+		o.loadInk(load.path);
+		rig.deliverPaintCallbacks();
+		info.file = { path: load.path };
+		update();
+		await load.finish();
+		await Promise.resolve();
+		rig.deliverPaintCallbacks();
+		expect([rig.drawnSinceClear(), anchors.mock.calls.length]).toEqual([0, 0]);
+		expect(o.inkOpening?.file).toBe(initiating);
+		info.file = initiating;
+		update();
+		update();
+		await Promise.resolve();
+		rig.deliverPaintCallbacks();
+		expect(load.host.loadSidecar).toHaveBeenCalledTimes(1);
+		expect([rig.drawnSinceClear() > 0, anchors.mock.calls.length]).toEqual([true, 1]);
+	});
+
+	it.each(["before completion", "after completion"])("holds a new pen and scribble in just the unconfirmed pane %s", async order => {
+		const { Text, EditorSelection } = await import("@codemirror/state");
+		const { mountOverlay } = await import("./mountRig.test.util");
+		const { setScribbleErase } = await import("./InkOverlayToolState");
+		const { setTipMode, resetTipModeForTest } = await import("./TipMode");
+		const load = pendingLoad();
+		const mounted = mountOverlay(load.path);
+		const o = mounted.o as unknown as InkOverlayPlugin;
+		const state = o.view.state;
+		const info = (state as unknown as { field(): { file: { path: string } } }).field();
+		const initiating = info.file;
+		const update = () => o.update({ transactions: [], state, startState: state } as unknown as Parameters<typeof o.update>[0]);
+		const down = { type: "pointerdown", pointerType: "pen", buttons: 1, button: 0, clientX: 100, clientY: 50 } as PointerEvent;
+		const point = { ...STROKE_AT, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 };
+		const draw = (scribble: boolean) => {
+			setScribbleErase(scribble);
+			o.penDown(point, down);
+			const accepted = !!o.builder;
+			for (let i = 1; i <= (scribble ? 90 : 1); i++) {
+				const x = point.x + (scribble ? 8 * (10 - Math.abs(i % 20 - 10)) : 80);
+				o.penRaw([{ ...point, x, timestamp: i * 5 }], { ...down, type: "pointermove", clientX: x } as PointerEvent);
+			}
+			o.penUp({ ...down, type: "pointerup", buttons: 0, clientX: 180 } as PointerEvent);
+			return accepted;
+		};
+		try {
+			setTipMode("nib");
+			Object.assign(state, { doc: Text.of([""]), selection: EditorSelection.single(0) });
+			Object.assign(o.view, { posAtCoords: () => null, lineBlockAt: () => ({ top: 0, bottom: 24 }), scaleY: 1, defaultLineHeight: 24 });
+			expect(o.inkOpening?.file).toBe(initiating);
+			info.file = { path: load.path };
+			if (order === "after completion") await load.finish();
+			update();
+			if (order === "before completion") await load.finish();
+			const saved = JSON.stringify(inlineInk.strokes(load.path));
+			expect(inlineInk.strokes(load.path).map(s => s.id)).toEqual(["saved"]);
+			const persist = vi.spyOn(inlineInk, "persist");
+			const nib = draw(false);
+			const scribble = draw(true);
+			expect([nib, scribble, mounted.dispatched.length, persist.mock.calls.length]).toEqual([false, false, 0, 0]);
+			expect(JSON.stringify(inlineInk.strokes(load.path))).toBe(saved);
+			expect(o.inkOpening?.file).toBe(initiating);
+			info.file = initiating;
+			update();
+			await Promise.resolve();
+			expect(draw(false)).toBe(true);
+			expect(mounted.dispatched).toHaveLength(1);
+			expect(inlineInk.strokes(load.path)).toHaveLength(2);
+		} finally {
+			setScribbleErase(false);
+			resetTipModeForTest();
+			mounted.destroy();
+			inlineInk.handleDelete(load.path);
+		}
+	});
+
+	it.each(["unchanged", "before completion", "after completion"])("first paint when a file at the same path is %s", async (order) => {
+		const load = pendingLoad();
+		const rig = makeRig(load.path);
+		const o = rig.overlay as unknown as InkOverlayPlugin;
+		const initiating = { path: load.path };
+		const info = { file: initiating };
+		Object.assign(o.view, { state: { field: () => info } });
+		o.lastFile = info.file;
+		o.ownsMarkdownEditorRoot = () => true;
+		o.updateLineAnchors = vi.fn();
+		rig.layout(SCROLLER_W, SCROLLER_H);
+		rig.hostResized();
+		const anchors = vi.spyOn(o, "lineAnchorInkLoaded");
+		o.loadInk(load.path);
+		rig.deliverPaintCallbacks();
+		expect(rig.drawnSinceClear()).toBe(0);
+		if (order !== "unchanged") info.file = { path: load.path };
+		if (order === "after completion") await load.finish();
+		o.update({ transactions: [], startState: o.view.state, state: o.view.state } as unknown as Parameters<typeof o.update>[0]);
+		expect(o.lastFile).toBe(info.file);
+		if (order !== "after completion") await load.finish();
+		await Promise.resolve();
+		rig.deliverPaintCallbacks();
+		expect(load.host.loadSidecar).toHaveBeenCalledTimes(1);
+		expect(inlineInk.strokes(load.path)).toHaveLength(1);
+
+		if (order !== "unchanged") {
+			expect(o.inkOpening?.file).toBe(initiating);
+			expect([rig.drawnSinceClear(), anchors.mock.calls.length]).toEqual([0, 0]);
+			const update = () => o.update({ transactions: [], startState: o.view.state, state: o.view.state } as unknown as Parameters<typeof o.update>[0]);
+			update();
+			await Promise.resolve();
+			rig.deliverPaintCallbacks();
+			expect([rig.drawnSinceClear(), anchors.mock.calls.length]).toEqual([0, 0]);
+			const peer = openOverlay(load.path);
+			peer.deliverPaintCallbacks();
+			expect(peer.drawnSinceClear()).toBeGreaterThan(0);
+			expect(rig.drawnSinceClear()).toBe(0);
+
+			const paints = vi.spyOn(o, "repaint");
+			info.file = initiating;
+			update();
+			update();
+			await Promise.resolve();
+			rig.deliverPaintCallbacks();
+			rig.deliverPaintCallbacks();
+			expect(paints).toHaveBeenCalledTimes(1);
+			expect(load.host.loadSidecar).toHaveBeenCalledTimes(1);
+		}
+		expect([rig.drawnSinceClear() > 0, anchors.mock.calls.length]).toEqual([true, 1]);
+	});
+
+	it.each(["queued before", "queued after", "resize before", "resize after", "scroll before", "scroll after"])("waits for the right file through a repaint with %s completion", async route => {
+		const load = pendingLoad();
+		const rig = makeRig(load.path);
+		const o = rig.overlay as unknown as InkOverlayPlugin;
+		const first = { path: load.path };
+		const info = { file: first };
+		Object.assign(o.view, { state: { field: () => info } });
+		delete rig.overlay.filePath;
+		o.lastFile = first;
+		o.ownsMarkdownEditorRoot = () => true;
+		o.updateLineAnchors = vi.fn();
+		rig.layout(SCROLLER_W, SCROLLER_H);
+		rig.hostResized();
+		const anchors = vi.spyOn(o, "lineAnchorInkLoaded");
+		const update = () => o.update({ transactions: [], startState: o.view.state, state: o.view.state } as unknown as Parameters<typeof o.update>[0]);
+		o.loadInk(load.path);
+		rig.deliverPaintCallbacks();
+		expect(rig.drawnSinceClear()).toBe(0);
+		if (route.startsWith("queued")) o.scheduleRepaint();
+		info.file = { path: load.path };
+		if (route.endsWith("after")) await load.finish();
+		update();
+		if (route.endsWith("before")) await load.finish();
+		await Promise.resolve();
+		rig.deliverPaintCallbacks();
+		if (route.startsWith("resize")) {
+			rig.layout(SCROLLER_W + 10, SCROLLER_H);
+			rig.hostResized();
+			rig.deliverPaintCallbacks();
+		}
+		if (route.startsWith("scroll")) {
+			for (const top of [1000, 0]) {
+				o.view.scrollDOM.scrollTop = top;
+				o.scheduleRepaint("scroll");
+				rig.deliverPaintCallbacks();
+			}
+		}
+		const held = [rig.drawnSinceClear(), anchors.mock.calls.length];
+		const paints = vi.spyOn(o, "paintCommittedWork");
+		info.file = first;
+		update();
+		update();
+		await Promise.resolve();
+		rig.deliverPaintCallbacks();
+		rig.deliverPaintCallbacks();
+		expect(held).toEqual([0, 0]);
+		expect(rig.drawnSinceClear()).toBeGreaterThan(0);
+		expect(paints).toHaveBeenCalledTimes(1);
+		expect(paints.mock.calls[0]?.[2].map(s => s.id)).toEqual(["saved"]);
+		expect(anchors).toHaveBeenCalledTimes(1);
+		expect(load.host.loadSidecar).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["update", "queued paint"])("hides retained ink on a file change caught by %s until a confirmed paint", async via => {
+		const load = pendingLoad();
+		const rig = makeRig(load.path);
+		const o = rig.overlay as unknown as InkOverlayPlugin;
+		const first = { path: load.path };
+		const info = { file: first };
+		Object.assign(o.view, { state: { field: () => info } });
+		delete rig.overlay.filePath;
+		o.lastFile = first;
+		o.ownsMarkdownEditorRoot = () => true;
+		o.updateLineAnchors = vi.fn();
+		rig.layout(SCROLLER_W, SCROLLER_H);
+		rig.hostResized();
+		const anchors = vi.spyOn(o, "lineAnchorInkLoaded");
+		const update = () => o.update({ transactions: [], startState: o.view.state, state: o.view.state } as unknown as Parameters<typeof o.update>[0]);
+		o.loadInk(load.path);
+		await load.finish();
+		rig.deliverPaintCallbacks();
+		expect(rig.drawnSinceClear()).toBeGreaterThan(0);
+		const surface = (visibility: string) => ({
+			style: { visibility },
+			setCssStyles(styles: Partial<CSSStyleDeclaration>) { Object.assign(this.style, styles); },
+		});
+		const layer = surface("");
+		const clip = surface("visible");
+		Object.assign(o, { inkLayer: layer, heldRasterClip: clip });
+		const paints = vi.spyOn(o, "paintCommittedWork");
+		if (via === "queued paint") o.scheduleRepaint();
+		info.file = { path: load.path };
+		if (via === "update") update();
+		rig.deliverPaintCallbacks();
+		expect([layer.style.visibility, clip.style.visibility]).toEqual(["hidden", "hidden"]);
+		expect(paints).not.toHaveBeenCalled();
+		info.file = first;
+		update();
+		await Promise.resolve();
+		rig.deliverPaintCallbacks();
+		expect(paints).toHaveBeenCalledTimes(1);
+		expect([layer.style.visibility, clip.style.visibility]).toEqual(["", "visible"]);
+		expect(anchors).toHaveBeenCalledTimes(1);
+		expect(load.host.loadSidecar).toHaveBeenCalledTimes(1);
+	});
+
 	it.each(["background", "visible"])("paints the visible note with an unselected same-note tab when the %s viewer starts the read", async (owner) => {
 		const load = pendingLoad();
 		const background = makeRig(load.path);
@@ -473,7 +677,7 @@ describe("first paint while a shared sidecar read is pending", () => {
 		rig.deliverPaintCallbacks();
 		const before = rig.canvas.ops.length;
 		rig.hostResized();
-		expect(rig.canvas.ops.length).toBe(before); // unchanged dimensions do not force paint
+		expect(rig.canvas.ops.length).toBe(before);
 		rig.layout(SCROLLER_W + 10, SCROLLER_H);
 		rig.hostResized();
 		expect(rig.canvas.ops.length).toBeGreaterThan(before);
@@ -498,9 +702,6 @@ describe("first paint while a shared sidecar read is pending", () => {
 		expect(load.host.loadSidecar).toHaveBeenCalledTimes(1);
 	});
 
-	// A band move at rest slides the painted pixels and owes only the strips it uncovers. That is right only while the
-	// raster holds what the store holds: ink that reached the store after the last paint, with no repaint asked for, is
-	// on no pixel, and a slide would keep it missing until something repainted the whole band.
 	const scrollBandTo = (rig: Rig, top: number) => {
 		(rig.overlay.view as { scrollDOM: { scrollTop: number } }).scrollDOM.scrollTop = top;
 		(rig.overlay.scheduleRepaint as (via: string) => void)("scroll");
@@ -511,7 +712,7 @@ describe("first paint while a shared sidecar read is pending", () => {
 		void inlineInk.ensureLoaded(load.path);
 		const rig = openOverlay(load.path);
 		await load.finish();
-		rig.deliverPaintCallbacks(); // the loaded ink is painted: raster and store agree
+		rig.deliverPaintCallbacks();
 		scrollBandTo(rig, 1000);
 		expect(rig.blits(), "the band moved and slid its pixels").toBeGreaterThan(0);
 	});
@@ -519,8 +720,8 @@ describe("first paint while a shared sidecar read is pending", () => {
 		const load = pendingLoad();
 		void inlineInk.ensureLoaded(load.path);
 		const rig = openOverlay(load.path);
-		rig.deliverPaintCallbacks(); // painted while the store was empty
-		await load.finish(); // the store now holds a stroke no paint has seen
+		rig.deliverPaintCallbacks();
+		await load.finish();
 		scrollBandTo(rig, 1000);
 		expect(rig.blits(), "a slide would have kept the loaded ink missing").toBe(0);
 		expect(rig.band()!.top, "the band did move").toBeGreaterThan(0);
@@ -530,10 +731,8 @@ describe("first paint while a shared sidecar read is pending", () => {
 		void inlineInk.ensureLoaded(load.path);
 		const rig = openOverlay(load.path);
 		await load.finish();
-		rig.deliverPaintCallbacks(); // the saved stroke is painted: raster and store agree
-		// A second stroke reaches the store with no repaint asked for (a shared load finishing after the first paint).
+		rig.deliverPaintCallbacks();
 		inlineInk.applyAdd(load.path, [stroke("late", { x: 100, y: 500 })]);
-		// Then the user draws one stroke: the frame repaints only that stroke's rect, and never reaches the late one.
 		const drawn = stroke("drawn", { x: 400, y: 50 });
 		inlineInk.applyAdd(load.path, [drawn]);
 		(rig.overlay.damage as { addRect(r: { x: number; y: number; width: number; height: number }): void }).addRect(drawn.bbox);

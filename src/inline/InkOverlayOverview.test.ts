@@ -1,9 +1,3 @@
-/**
- * The zoom-out overview picture, held by behaviour on a bare overlay: what a zoom preview's first frame holds up (heldRasterSource)
- * when no extent raster or stand-in is held, how it goes up (putUpHeldRaster: beside the pane's canvases, cut off the start view),
- * and the scale a landing builds it at (overviewScale, armOverviewBuild). The render suite holds the pixels; this file holds the
- * branches a render fixture reaches only at one zoom.
- */
 import { describe, expect, it, vi } from "vitest";
 import { Platform } from "obsidian";
 
@@ -25,7 +19,6 @@ function stroke(x: number, y: number, w: number, h: number, tool = "pen") {
 	return { tool, bbox: { x, y, width: w, height: h } } as never;
 }
 
-/** A bare overlay at start scale `from`, this frame at `now`, with the ink `strokes` and nothing held but what a cell adds. */
 function overlay(from: number, now: number, strokes: unknown[]) {
 	const o = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin & Record<string, unknown>;
 	const committed = canvas(1600, 1200), highlight = canvas(1600, 1200);
@@ -39,12 +32,10 @@ function overlay(from: number, now: number, strokes: unknown[]) {
 	return o;
 }
 
-/** winRef is a getter on the prototype with no setter, so a plain assignment throws: shadow it on the instance. */
 function shadowWin(o: object, win: Record<string, unknown>) {
 	Object.defineProperty(o, "winRef", { value: win, configurable: true });
 }
 
-/** An overview picture of `strokes` drawn at zoom `zoom`, side scale `s` of backing 2. */
 function picture(strokes: unknown[], zoom: number, s: number) {
 	return {
 		path: PATH, pen: canvas(4000, 9000), hl: null, at: { x: 0, y: 0, zoom }, backing: 2 * s, dpr: 2, look: inkLookKey(),
@@ -105,7 +96,6 @@ describe("what a zoom preview's first frame holds when no extent raster or stand
 		const ink = [stroke(0, 0, 50, 50)];
 		const o = overlay(0.85, 0.8, ink);
 		o.overview = picture(ink, 0.85, 1);
-		// k = 0.85 * 2: the camera sits half a device px below the raster's own grid, a whole 3 px across it.
 		const k = 0.85 * 2;
 		const ext = { pen: canvas(800, 800), hl: null, kx: 4, ky: 6, cam0: { x: 100 - 3 / k, y: 200 - 0.5 / k, zoom: 0.85 }, backing: 2, count: 1, generation: 0,
 			world: { x0: 100 - 3 / k + 4 / k, y0: 200 - 0.5 / k + 6 / k, x1: 100 - 3 / k + 804 / k, y1: 200 - 0.5 / k + 806 / k } };
@@ -137,25 +127,25 @@ describe("what a zoom preview's first frame holds when no extent raster or stand
 
 describe("the overview going up", () => {
 	it("goes up right after the scroller with the pane's canvases shown and one even-odd clip off the start view box", () => {
-		// The store holds no stroke for this path, so the held count the first write compares is 0.
 		const ink: unknown[] = [];
 		const o = overlay(4.5, 4.2, ink);
 		o.overview = picture(ink, 4.5, 0.55);
 		o.overviewHolds = () => true;
 		const inserted: unknown[] = [];
-		const innerStyle: Record<string, string> = {};
+		const innerStyle: Record<string, string> = {}, clipStyle: Record<string, string> = {};
 		const inner = { style: innerStyle, appendChild() {} };
-		const clip = { firstElementChild: inner, setCssStyles() {}, remove() {} };
+		const clip = { firstElementChild: inner, setCssStyles(s: Record<string, string>) { Object.assign(clipStyle, s); }, remove() {} };
 		const host = { style: {}, clientWidth: 900, clientHeight: 700, insertBefore: (el: unknown) => inserted.push(el) };
 		const scroller = { style: {}, parentElement: host, offsetTop: 0, clientTop: 0, offsetLeft: 0, clientLeft: 0, clientWidth: 900, clientHeight: 700, scrollLeft: 0, scrollTop: 0, nextSibling: null };
-		Object.assign(o, { view: { dom: host, scrollDOM: scroller }, heldRasterClip: clip, container: { style: { left: "0px", top: "0px", transform: "" } } });
+		Object.assign(o, { view: { dom: host, scrollDOM: scroller }, heldRasterClip: clip, container: { style: { left: "0px", top: "0px", transform: "" } }, hostZoomSupport: true, pinchScaleNow: 1.2, cssScale: 1.2, dpr: 1 });
 		o.putUpHeldRaster();
 		expect(o.heldRaster?.src).toBe(o.overview);
 		expect(inserted).toEqual([clip]);
 		expect(o.committedCanvas.style.visibility).toBe("");
 		expect(o.highlightCanvas.style.visibility).toBe("");
-		expect(innerStyle.clipPath).toContain("evenodd");
-		expect(innerStyle.clipPath).toContain("0px 0px, 0px 600px, 800px 600px, 800px 0px, 0px 0px");
+		expect([clipStyle.top, clipStyle.left, clipStyle.right, clipStyle.bottom, innerStyle.transform]).toEqual(["2px", "2px", "2px", "2px", "translate(-2px,-2px)"]);
+		expect(clipStyle.clipPath).toContain("evenodd");
+		expect(clipStyle.clipPath).toContain("-2px -2px, -2px 598px, 798px 598px, 798px -2px, -2px -2px");
 	});
 
 	it("a later frame's try puts up a clipped pick only: an extent raster at whole device px stays down", () => {
@@ -178,10 +168,6 @@ describe("the overview going up", () => {
 	});
 });
 
-/**
- * A gesture whose first frame is no zoom out, through the real applyPinchScale on a bare overlay: every other method it calls is a
- * no-op, and put-up records how it was asked and holds what heldRasterSource picks, on its own clip-only terms.
- */
 describe("a zoom preview that turns into a zoom out", () => {
 	function rig(withOverview: boolean) {
 		const ink = [stroke(5000, 5000, 555, 1458)];
@@ -262,10 +248,6 @@ describe("the overview let go", () => {
 		expect(ov.pen.width).toBe(0);
 	});
 
-	/**
-	 * The real unmount on a bare overlay whose every other method is a no-op, with no container: releaseBackings, which drops
-	 * the overview too, is then never reached, so only unmount's own drop can let it go.
-	 */
 	function unmounting(ink: unknown[]) {
 		const o = overlay(4.5, 4.5, ink);
 		const cleared: unknown[] = [];
@@ -331,7 +313,6 @@ describe("the overview let go", () => {
 describe("the scale a landing draws the overview at", () => {
 	it("the whole ink at scale 1 when it fits, else the largest scale under 1 that fits the extent caps", () => {
 		expect(overviewScale(3000, 4000)).toBe(1);
-		// The exam note at 4.5x: 65.6 million device px over the 20 million cap.
 		const s = overviewScale(5000, 13_120);
 		expect(s).toBeGreaterThan(0.5);
 		expect(s).toBeLessThan(0.6);
@@ -355,10 +336,6 @@ describe("the scale a landing draws the overview at", () => {
 	});
 });
 
-/**
- * The whole repaint that arms it (paintCommittedWork), on a bare overlay at 4.5x with no extent raster, no stand-in and no build:
- * the ink lies off the view, so the paint by path draws nothing, and the layers' context takes any call.
- */
 describe("the whole repaint that arms the overview", () => {
 	function painting(from: number) {
 		const ink = [stroke(5000, 5000, 555, 1458)];
@@ -399,13 +376,6 @@ describe("the whole repaint that arms the overview", () => {
 	});
 });
 
-/**
- * The build run to its picture: a whole repaint at 4.5x through paintCommittedWork, on the store's own stroke array (the real
- * committedStrokes over noteStrokes), a note whose extent raster does not fit, so the real armExtentBuild refuses and the overview
- * arms. The first piece waits for the frame queued on winRef, the next ones for the real MessageChannel. performance.now moves one
- * piece budget per read, so each piece draws one stroke. The layers are recording stand-ins: node has no canvas pixels, so "drawn"
- * is the pen layer's sized canvas and the drawing calls it took.
- */
 describe("the overview build run to its picture", () => {
 	function points(x: number, y: number): InkPoint[] {
 		return [{ x, y, pressure: 0.5, t: 0 }, { x: x + 12, y: y + 6, pressure: 0.6, t: 10 }, { x: x + 26, y: y + 4, pressure: 0.5, t: 22 }];
@@ -416,7 +386,6 @@ describe("the overview build run to its picture", () => {
 		return { id, tool: "pen", color: "#2f6de0", width: 2.2, points: p, bbox: computeBBox(p, 2.2), createdAt: 0 };
 	}
 
-	/** A canvas whose 2d context records every call; clones are recording canvases too, each with its own call list. */
 	function recordingCanvas(w: number, h: number, calls: string[] = []): HTMLCanvasElement & { calls: string[] } {
 		const props: Record<PropertyKey, unknown> = {};
 		const ctx = new Proxy(props, {
@@ -429,7 +398,6 @@ describe("the overview build run to its picture", () => {
 	}
 
 	it("a whole repaint at 4.5x where the extent does not fit draws the overview in pieces and a zoom out holds it, clipped", async () => {
-		// 555 x 1458 world at 4.5x and backing 2: 4,995 x 13,122 device px, over the 20 million cap.
 		const ink = [realStroke("a", 5000, 5000), realStroke("b", 5300, 5700), realStroke("c", 5529, 6436)];
 		const o = overlay(4.5, 4.5, ink);
 		delete (o as Record<string, unknown>).committedStrokes;
@@ -463,7 +431,6 @@ describe("the overview build run to its picture", () => {
 		expect(pen.width).toBeGreaterThan(0);
 		expect(pen.height).toBeGreaterThan(0);
 		expect(pen.calls.length).toBeGreaterThan(0);
-		// The zoom out: the preview's first frame at 4.2 from the landed 4.5.
 		Object.assign(o, { cssScale: 4.2, pinchScaleNow: 4.2 });
 		const pick = o.heldRasterSource(PATH, o.lastPaintCam!, o.committedStrokes(o.noteStrokes(PATH)));
 		expect(pick?.src).toBe(o.overview);
@@ -471,8 +438,6 @@ describe("the overview build run to its picture", () => {
 	});
 
 	it("a stroke index left dirty by the landing is rebuilt in the overview's first piece, before any stroke is drawn", async () => {
-		// The pieces run back to back as tasks, so an idle callback may not run before the next gesture; here the timer never fires,
-		// so only the build itself can clean the index before that gesture.
 		const ink = [realStroke("a", 5000, 5000), realStroke("b", 5300, 5700), realStroke("c", 5529, 6436)];
 		const o = overlay(4.5, 4.5, ink);
 		delete (o as Record<string, unknown>).committedStrokes;
@@ -510,8 +475,6 @@ describe("the overview build run to its picture", () => {
 	});
 
 	it("with one attached group in the note, the build runs on the free ink to its picture and a zoom out holds it, clipped", async () => {
-		// The store holds three free strokes and one attached member; the committed layers, the extent raster and the overview hold
-		// free ink only, so the repaint arms on committedStrokes(freeStrokes(path)) and every overview hold test reads that same list.
 		const free = [realStroke("a", 5000, 5000), realStroke("b", 5300, 5700), realStroke("c", 5529, 6436)];
 		const store = [...free, realStroke("g1", 5100, 5400)];
 		const o = overlay(4.5, 4.5, store);
@@ -549,10 +512,6 @@ describe("the overview build run to its picture", () => {
 		expect(pick?.clip).toBe(true);
 	});
 
-	/**
-	 * A pen commit, the way store() takes it (InkOverlayPenPath.ts): whether the picture or the build holds the store just before,
-	 * the store grows in place, then drawIntoOverview when it held. `drawIntoOverview?.` keeps a red an assertion where it is missing.
-	 */
 	function commitInto(o: InkOverlayPlugin, ink: InkStroke[], added: InkStroke[]) {
 		const held = o.overviewBuild ?? o.overview;
 		const was = !!held && o.overviewHolds(held, ink);
@@ -575,7 +534,6 @@ describe("the overview build run to its picture", () => {
 			committedCanvas: recordingCanvas(1600, 1200), committedCtx: ctx, highlightCtx: ctx, extentMayBuild: true, extentArmAsked: false,
 			extentBuild: null, inQueuedFrame: true, markCommittedPaint() {}, usableExtent: () => null, lastScrollAskAt: -Infinity,
 		});
-		// The commit lands between the first piece and the second, as a pen lift does between two tasks.
 		let midBuild: { next: number; count: number } | null = null;
 		const run = o.runOverviewPiece;
 		o.runOverviewPiece = function (this: InkOverlayPlugin) {
@@ -606,10 +564,8 @@ describe("the overview build run to its picture", () => {
 		expect(pick?.clip).toBe(true);
 	});
 
-	/** The calls on a recording layer that put paint down (a transform set alone draws nothing). */
 	const PAINT = /^(fill|stroke|fillRect|strokeRect|drawImage)$/;
 
-	/** At 4.5x, backing 1: the picture's world rect is (0, 0) to (1000, 1000); a build carries the same box as w and h. */
 	function held(kind: "picture" | "build", ink: InkStroke[], o: InkOverlayPlugin) {
 		const base = { path: PATH, at: { x: 0, y: 0, zoom: 4.5 }, backing: 1, dpr: 2, look: inkLookKey(), strokes: ink, count: ink.length, generation: inlineInk.generation(PATH) };
 		if (kind === "picture") o.overview = { ...base, pen: recordingCanvas(4500, 4500), hl: null };
@@ -644,10 +600,6 @@ describe("the overview build run to its picture", () => {
 		commitInto(o, ink, [hlStroke("e", 600, 600)]);
 		expect(read()).toEqual(took);
 	});
-	/**
-	 * The three-stroke note over the extent cap, landed at 4.5 with its overview whole. `land(z)` is a whole repaint at z, `finish()`
-	 * runs the build out, `restore()` puts performance.now back.
-	 */
 	async function landedWhole() {
 		const ink = [realStroke("a", 5000, 5000), realStroke("b", 5300, 5700), realStroke("c", 5529, 6436)];
 		const o = overlay(4.5, 4.5, ink);
@@ -673,7 +625,6 @@ describe("the overview build run to its picture", () => {
 		return { o, ink, frames, land, finish, restore: () => now.mockRestore() };
 	}
 
-	/** A zoom preview's first frame from `from` to `now`, the committed layer last painted at `from`. */
 	function previewAt(o: InkOverlayPlugin, from: number, now: number, ink: readonly InkStroke[]) {
 		Object.assign(o, { pinchAnchor: { fromScale: from }, pinchScaleNow: now, cssScale: now, lastPaintCam: { x: 0, y: 0, zoom: from } });
 		return o.heldRasterSource(PATH, o.lastPaintCam!, ink);
@@ -726,7 +677,6 @@ describe("the overview build run to its picture", () => {
 		const o = overlay(0.5, 0.5, ink);
 		const frames: unknown[] = [];
 		shadowWin(o, { requestAnimationFrame: (fn: unknown) => frames.push(fn), setTimeout: () => 1, clearTimeout() {} });
-		// 4000 x 9000 device px, over the pair cap alone; copied at 0.5 x 2 / (4.5 x 1), under the smallest factor.
 		const old = picture(ink, 4.5, 0.5);
 		o.overview = old;
 		o.armOverviewBuild({ x: 0, y: 0, zoom: 0.5 }, ink as never);
@@ -735,7 +685,6 @@ describe("the overview build run to its picture", () => {
 		expect(o.overviewBuild?.at.zoom).toBe(0.5);
 	});
 
-	/** A note under the cap with a whole picture at 3.0 (backing 2, scale 1), landed at 4.5: kept through the 4.5 build. */
 	function keptThroughBuild() {
 		const ink = [realStroke("a", 100, 100), realStroke("b", 200, 250), realStroke("c", 300, 350)];
 		const o = overlay(4.5, 4.5, ink);

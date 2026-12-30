@@ -1,34 +1,3 @@
-/**
- * Audit probe R5-L-paths-1 (1.4.21, tag 1a05f62c). Read-only audit file.
- *
- * Claim: on a note whose frontmatter Obsidian cannot parse, the first stroke's
- * claim writes the page id into that broken block (claimMarkdown uses the
- * plugin's own line parser), Obsidian's metadata cache still reports no
- * frontmatter, so checkPageIdentity arms declaimLater, and 2 s later
- * declaimNow drops the live record. The next stroke re-claims, adopts only
- * what reached disk and saveNow replaces the queued batch: strokes drawn
- * inside the debounce window are lost. A reopen then shows no ink.
- *
- * Everything under test is production code: HandwritingPlugin's own
- * notePageId / claimNotePageId / checkPageIdentity / declaimLater /
- * declaimNow / recentPageIdFor (called on a prototype-backed object, the
- * pattern DeleteAllLockedNotice.test.ts uses), the real inlineInk singleton
- * main.ts drives, the real PageStore over FakeAdapter, and the real
- * claimMarkdown. The host wiring copies main.ts:2033-2038.
- *
- * The only model is the Obsidian runtime: its metadata cache. Obsidian 1.13.7
- * (app.js uD / KT) parses the leading --- block with the bundled `yaml`
- * library and, on any parse error, KT returns null and uD sets NO
- * frontmatter. `obsidianFrontmatter` below models exactly that for the two
- * YAML errors the fixtures use. Obsidian fires metadataCache "changed" after
- * a modify; main.ts:3742-3744 routes it to checkPageIdentity, so the fake
- * vault.process does the same 20 ms after a content change.
- *
- * Assertions state the CORRECT behaviour: every stroke drawn stays on disk
- * and on screen, and a reopened note shows its saved ink. The valid-YAML
- * control runs the identical timeline.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -59,13 +28,6 @@ function stroke(id: string, x = 10): InkStroke {
 	} as InkStroke;
 }
 
-/**
- * Model of Obsidian 1.13.7's frontmatter read (app.js uD/KT): YAML between the
- * leading fences, and a YAML error means NO frontmatter at all. Modelled
- * errors: a plain scalar containing ": " (yaml: "Nested mappings are not
- * allowed in compact mappings"; YAML 1.2 section 7.3.3) and a duplicate key
- * ("Map keys must be unique").
- */
 function obsidianFrontmatter(text: string): Record<string, string> | undefined {
 	const lines = text.replace(/\r\n/g, "\n").split("\n");
 	if (lines[0] !== "---") return undefined;
@@ -124,7 +86,6 @@ function rig(noteText: string): Rig {
 					const after = fn(before);
 					note.text = after;
 					if (after !== before) {
-						// Obsidian re-parses, then fires metadataCache "changed".
 						window.setTimeout(() => r.plugin.checkPageIdentity(NOTE), 20);
 					}
 					return after;
@@ -142,7 +103,6 @@ function rig(noteText: string): Rig {
 		r.declaims++;
 		realDeclaimed(p);
 	});
-	// main.ts:2033-2038, verbatim in shape.
 	const host: InlineInkHost = {
 		readPageId: (path) => plugin.notePageId(path),
 		claimId: (path, proposedId) => plugin.claimNotePageId(path, proposedId),
@@ -182,7 +142,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** Overlay mount load, first stroke, then continuous writing across the 2 s mark. */
 async function writeAcrossTwoSeconds(r: Rig): Promise<{ id: string; diag: Record<string, unknown> }> {
 	await inlineInk.ensureLoaded(NOTE);
 	inlineInk.commit(NOTE, stroke("s1", 10));
@@ -195,12 +154,10 @@ async function writeAcrossTwoSeconds(r: Rig): Promise<{ id: string; diag: Record
 		notePageIdAfterClaim: r.plugin.notePageId(NOTE),
 		diskAfterFirstStroke: idsOnDisk(r, id),
 	};
-	// Strokes every 300 ms: never a 700 ms pause, so the debounce never fires.
 	for (let i = 2; i <= 7; i++) {
 		await vi.advanceTimersByTimeAsync(300);
 		inlineInk.commit(NOTE, stroke(`s${i}`, 10 * i));
 	}
-	// t = 1800. Declaim grace (armed at t = 20) ends at t = 2020.
 	await vi.advanceTimersByTimeAsync(400);
 	diag.declaimsBeforeS8 = r.declaims;
 	diag.recordPageIdBeforeS8 = inlineInk.pageIdOf(NOTE);
@@ -224,13 +181,6 @@ describe("R5-L-paths-1: first stroke on a note with frontmatter Obsidian cannot 
 		expect(inlineInk.strokes(NOTE).map((s) => s.id)).toEqual(ALL);
 	});
 
-	// The audit's two broken-YAML cases
-	// asked for the ink on disk under an id written into a block Obsidian
-	// cannot read, which no id read can ever see. The ruled behaviour instead:
-	// (1) no id is written into that block; (2) every stroke stays on screen
-	// and in memory across the declaim window; (3) one plain notice; (4) once
-	// Obsidian reads the frontmatter, the claim goes ahead and the held strokes
-	// save at once.
 	it("broken YAML: no id is written, every stroke stays on screen, one notice", async () => {
 		const r = rig(BROKEN);
 		await inlineInk.ensureLoaded(NOTE);
@@ -253,7 +203,6 @@ describe("R5-L-paths-1: first stroke on a note with frontmatter Obsidian cannot 
 		inlineInk.commit(NOTE, stroke("s2", 20));
 		await pastEveryTimer();
 		expect(idInNoteText(r)).toBeNull();
-		// The user fixes the frontmatter; Obsidian re-indexes and fires "changed".
 		r.note.text = VALID;
 		r.plugin.checkPageIdentity(NOTE);
 		await vi.advanceTimersByTimeAsync(0);

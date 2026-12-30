@@ -2,10 +2,6 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
-/**
- * Stable identity for the exact files esbuild and TypeScript consume. Git
- * metadata is intentionally excluded so a checkout and source archive agree.
- */
 export function canonicalBuildInputDigest(root = process.cwd()) {
 	const files = [];
 	function collect(relPath) {

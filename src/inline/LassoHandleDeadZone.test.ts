@@ -1,21 +1,3 @@
-/**
- * A TAP ON A LASSO HANDLE RECORDS NOTHING.
- *
- * Defect (TF-12): a pen set down on a corner handle or the knob and lifted moves a fraction of a px on the way. Any scale
- * other than 1 and any angle other than 0 is a step, so the lift rewrites the selected strokes, saves, and pushes a history
- * step that changes nothing the eye can see: the next undo seems to do nothing. A drag rounds to whole backing px first, so
- * the same jitter records no move.
- *
- * The bar: at backing 1 and zoom 1, a grab on the ne corner with one sample 0.3 px out along the grab's diagonal, or on the
- * knob with one sample 0.3 px to the side, then the lift, sends no history and leaves the store byte-equal. The control: a
- * 2 px pull on the same corner still records one transform step. Two more bars (addendum 30): the step the picture draws
- * through after a corner tap is already the identity before the lift (no floor at the lift alone, which would land the ink
- * off the picture); and at backing 8 the same 0.3 px tap moves a corner by 2.4 backing px, so it records one step (the
- * dead zone is half a backing px, not half a world px).
- *
- * The rig is InkOverlayLassoTransform.test.ts's: a bare overlay with the real selection model, the real line anchors and a
- * fake view; no DOM, no layout read, no paint.
- */
 import { describe, expect, it } from "vitest";
 import { Text, type TransactionSpec } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -33,7 +15,6 @@ const LINES = 40;
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 
 function strokeAt(id: string, x: number, y: number): InkStroke {
-	// Mixed segment lengths, so no axis can agree by accident.
 	const points = [0, 3, 10, 22, 31].map((d, i) => ({ x: x + d, y: y + 4 + (i % 2) * 7, pressure: 0.5, t: i * 8 }));
 	return { id, tool: "pen", color: "#111", width: 2, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
@@ -93,10 +74,8 @@ function rig(path: string, backing = 1) {
 		spaceSnapshot: null,
 		selection,
 	});
-	/** The step the picture draws through after each gesture's sample, before its lift. */
 	const seen: ({ scale: number; angle: number; shift?: { x: number; y: number } } | null)[] = [];
 	const stored = () => inlineInk.strokes(path).map((s) => ({ id: s.id, width: s.width, bbox: { ...s.bbox }, points: s.points.map((p) => ({ ...p })) }));
-	/** Grab `handle` on the selection, one sample at `to(handle centre, ink box)`, lift. True when the grab started a transform. */
 	const gesture = (handle: TransformHandle, to: (at: { x: number; y: number }, box: { x: number; y: number; width: number; height: number }) => { x: number; y: number }) => {
 		selection.selectExactly(["free"]);
 		const box = overlay.selectionBounds()!;
@@ -113,7 +92,6 @@ function rig(path: string, backing = 1) {
 }
 
 const ops = (spec: TransactionSpec): InkOp[] => [spec.effects ?? []].flat().map((e) => (e as { value: InkOp }).value);
-/** `d` px from the ne handle, outward along the line from the ink box's sw corner (the pivot) through the handle. */
 const outFromSw = (d: number) => (at: { x: number; y: number }, box: { x: number; y: number; width: number; height: number }) => {
 	const ux = at.x - box.x, uy = at.y - (box.y + box.height), len = Math.hypot(ux, uy);
 	return { x: at.x + (ux / len) * d, y: at.y + (uy / len) * d };
@@ -145,14 +123,12 @@ describe("a tap on a lasso handle", () => {
 	});
 
 	it("a corner tap's step under the pen is already the identity before the lift", () => {
-		// Defect: the floor sits at the lift alone, so the picture shows the jitter's scale and the lift lands the ink off it.
 		const { gesture, seen } = rig("handle-deadzone-picture.md");
 		expect(gesture("ne", outFromSw(0.3)), "the grab started a transform").toBe(true);
 		expect(seen, "the step the picture draws through after the tap").toEqual([{ scale: 1, angle: 0, shift: undefined }]);
 	});
 
 	it("at backing 8 a 0.3 px corner tap moves a corner past half a backing px and records one step", () => {
-		// Defect: the dead zone ignores the backing and swallows a step the screen shows.
 		const { sent, stored, gesture } = rig("handle-deadzone-backing-8.md", 8);
 		const was = stored();
 		expect(gesture("ne", outFromSw(0.3)), "the grab started a transform").toBe(true);

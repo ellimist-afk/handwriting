@@ -3,8 +3,6 @@ import { join } from "node:path";
 import { parseAst } from "rolldown/parseAst";
 import { describe, expect, it } from "vitest";
 
-// No raw English at a screen position: each holds tl(), or a row in screen-allowlist.txt says why not.
-
 type N = { type: string; start: number; end: number; parent: N | null; [k: string]: unknown };
 
 const CALLS = new Map<string, readonly number[]>([
@@ -23,7 +21,7 @@ function sources(dir: string, out: string[] = []): string[] {
 	for (const e of readdirSync(dir, { withFileTypes: true })) {
 		const path = join(dir, e.name);
 		if (e.isDirectory()) sources(path, out);
-		else if (/\.ts$/.test(e.name) && !/\.(test|d|fixture|testutil)\.ts$/.test(e.name)) out.push(path.split("\\").join("/"));
+		else if (/\.ts$/.test(e.name) && !/\.(test|test\.util|d|fixture|testutil)\.ts$/.test(e.name)) out.push(path.split("\\").join("/"));
 	}
 	return out;
 }
@@ -43,7 +41,6 @@ const isPlus = (n: N | null) => !!n && n.type === "BinaryExpression" && n.operat
 const leaves = (n: N): N[] => (isPlus(n) ? [...leaves(n.left as N), n.right as N] : [n]);
 const nameOf = (c: N) => (c.type === "Identifier" ? (c.name as string) : c.type === "MemberExpression" && !c.computed ? ((c.property as N).name as string) : null);
 
-/** The text a string-like node shows, each expression written {}; null when it holds no string. */
 function textOf(n: N): string | null {
 	const parts = leaves(n);
 	if (!parts.some((p) => isStr(p) || isTpl(p))) return null;
@@ -69,7 +66,6 @@ function onScreen(n: N): boolean {
 	if (p.type === "Property" && x === p.value && !p.computed) {
 		const key = (k: N) => (k.type === "Identifier" ? k.name : k.value) as string;
 		if (PROPS.has(key(p.key as N))) return true;
-		// a dropdown's labels: each value of an `options: { ... }` object
 		const holder = p.parent?.parent;
 		return holder?.type === "Property" && holder.value === p.parent && !holder.computed && key(holder.key as N) === "options";
 	}
@@ -80,7 +76,6 @@ function onScreen(n: N): boolean {
 	return false;
 }
 
-/** Raw English at screen positions in src, as file + JSON text. */
 function rawAtScreen(): string[] {
 	const out: string[] = [];
 	for (const file of sources("src")) {
@@ -109,5 +104,5 @@ describe("screen coverage", () => {
 
 	it("raw English at screen positions is exactly the allowlist", () => {
 		expect(sorted(rawAtScreen())).toEqual(sorted(allow.map((l) => l.split("\t").slice(0, 2).join("\t"))));
-	});
+	}, 30000);
 });

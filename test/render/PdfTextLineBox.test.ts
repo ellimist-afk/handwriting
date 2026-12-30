@@ -1,13 +1,3 @@
-/**
- * A PDF text highlight's band sits on the printed glyphs.
- *
- * probe-text.pdf (Helvetica 14 pt, twelve lines "L01 .." to "L12 ..") rendered by Obsidian's own pdf.js
- * from the asar at the viewer's scales 1 and 1.5 (css px, 4/3 per point). For each line, the band the highlight writes
- * (fontItemBox through the page viewport, then fitLineToFont on that line) against the line's dark pixels on the
- * rendered page: top and bottom each within 1 px. The text item's height in place of the font's ascent and descent is
- * 4 to 8 px off and fails this.
- * Env: HW_OBSIDIAN_ASAR (required; the cell skips without it).
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { existsSync, readFileSync } from "node:fs";

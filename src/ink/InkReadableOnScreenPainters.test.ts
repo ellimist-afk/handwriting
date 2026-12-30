@@ -1,4 +1,3 @@
-// The readable-ink switch through the real painters: wet, head, tail, the unribboned and the committed paths.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as InkTheme from "./InkTheme";
 import { resetInkTheme, withInkDestination } from "./InkTheme";
@@ -17,7 +16,6 @@ function switchTo(on: boolean): void {
 	theme.setInkReadableOnScreen!(on);
 }
 
-/** The body's theme; `reads` counts every look at it. */
 let reads = 0;
 function bodyTheme(dark: boolean): void {
 	vi.stubGlobal("document", {
@@ -34,7 +32,6 @@ const GREY = "#9e9e9e";
 const LIGHT_INK = "#E6E6E6";
 const CAM: CameraState = { x: 0, y: 0, zoom: 1 };
 
-/** A canvas whose context keeps the colour of every fill and stroke, in order. */
 function recorder(): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; colours: string[] } {
 	const colours: string[] = [];
 	const state: Record<string, unknown> = { fillStyle: "", strokeStyle: "", globalAlpha: 1, lineWidth: 1 };
@@ -67,7 +64,6 @@ function strokeOf(color: string, tool: InkTool): InkStroke {
 	return { id: `s-${tool}-${color}`, tool, color, width: 3, points: POINTS, bbox: computeBBox(POINTS, 3), createdAt: 0 };
 }
 
-/** Every colour one live stroke and its commit paint, by painter. */
 function paintAll(color: string, tool: InkTool, opts: { asSaved?: boolean } = {}): Record<string, string[]> {
 	const style = styleOf(color, tool);
 	const flat = tool === "highlighter";
@@ -89,7 +85,6 @@ function paintAll(color: string, tool: InkTool, opts: { asSaved?: boolean } = {}
 	const predicted = recorder();
 	new TailRenderer(predicted.canvas).draw(160, 215, [{ x: 170, y: 218, pressure: 0.5, t: 50 } as never], color, 3);
 	out.tail = predicted.colours;
-	// No live stroke held as saved from here: a committed highlighter stays as saved by its own tool.
 	InkTheme.setLiveInkAsSaved(false);
 	const unribboned = recorder();
 	drawStroke(unribboned.ctx, CAM, strokeOf(color, tool), undefined, false, false);

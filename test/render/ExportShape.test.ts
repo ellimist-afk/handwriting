@@ -1,20 +1,3 @@
-/**
- * THE PAGE SHAPE OF AN EXPORT TO PDF OF "UNTITLED 1", WITH AND WITHOUT THE EDITOR'S COLUMN. A measurement cell: it
- * changes nothing.
- *
- * Alan's Orion export of Untitled 1 at package-bd74a192 printed 5 Letter pages, the ink at full size and cut at the
- * right; the same note at 355ff932 printed one page, text and ink shrunk together (the 10-21 rule). The print fits the
- * note only when a column width is known (columnWidthFor), and the column comes from the editor showing the note. In
- * Reading view the editor is hidden.
- *
- * The note's text (lines after the frontmatter, one block each) and its 5,795 strokes are printed in the Export to PDF
- * shape: the screen call at beforeprint, then the media flips to print (the print-media call), then page.pdf() on
- * Letter with no margin, as the paper provider says. Three times: the editor's column given (700 px, the rig's width);
- * none and no view of the note; none with the note's own Reading view shown at a 700 px column (Alan's 10-23 export).
- *
- * Input: HW_SHAPE_DIR holds `Untitled 1.md` and `sidecar.json`. Output: HW_SHAPE_OUT (results.json, one pdf per case).
- * Run: npm run test:render -- ExportShape.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -29,10 +12,6 @@ const HAVE = IN !== "" && OUT !== "" && existsSync(`${IN}/Untitled 1.md`) && exi
 const TEXT = HAVE ? readFileSync(`${IN}/Untitled 1.md`, "utf8") : "";
 const SIDECAR = HAVE ? readFileSync(`${IN}/sidecar.json`, "utf8") : "";
 
-/**
- * Obsidian's print rules, verbatim from app.css 1.13.7 :3125-3150 (637090 bytes, sha256 f612f1e8...). At print media
- * everything but the print container is hidden: the editor and the Reading view both read width 0 then.
- */
 const OBSIDIAN_PRINT_CSS = `
 @media print {
   html,
@@ -68,7 +47,6 @@ let page: Page;
 const errors: string[] = [];
 const results: Record<string, unknown> = {};
 
-/** The text lines after the frontmatter, tabs dropped: the blocks Reading view prints. */
 function bodyLines(text: string): string[] {
 	const lines = text.replace(/\r\n/g, "\n").split("\n");
 	let i = 0;
@@ -78,7 +56,6 @@ function bodyLines(text: string): string[] {
 	return lines.slice(i).map((l) => l.replace(/\t/g, "")).filter((l) => l.length > 0);
 }
 
-/** Pages in a Chromium PDF: page objects, not the page tree. */
 function pageCount(pdf: Uint8Array): number {
 	return (new TextDecoder("latin1").decode(pdf).match(/\/Type\s*\/Page(?![s\w])/g) ?? []).length;
 }
@@ -102,7 +79,6 @@ afterAll(async () => {
 	await browser?.close();
 });
 
-/** The unpinched editor's export: a Reading view export must lay the page out exactly as it does. */
 let unpinched: { pages: number; screen: any; print: any } | null = null;
 const shape = (read: any) => ({ zoom: read.zoom, width: read.width, paddingLeft: read.paddingLeft, paddingTop: read.paddingTop, minHeight: read.minHeight, rootBox: read.rootBox, layer: read.layer });
 
@@ -149,10 +125,7 @@ it.skipIf(!HAVE)("exported from Reading view (editor hidden, its column null): o
 	const r = await exportCase("reading-view", null, true);
 	expect(r.pages).toBe(1);
 	expect(r.print.zoom).not.toBe("");
-	// Read after the media flipped: the Reading view is hidden then, so the fallback has no answer at the print-media call.
 	expect(r.screen.readingColumnFor).toBe(700);
-	// The same layout as the editor's export at the same column, at both calls: the zoom, the reach padding that keeps
-	// ink left of and above the text on the page, the container's box and the layer.
 	expect(unpinched).not.toBeNull();
 	expect(shape(r.screen)).toEqual(shape(unpinched!.screen));
 	expect(shape(r.print)).toEqual(shape(unpinched!.print));

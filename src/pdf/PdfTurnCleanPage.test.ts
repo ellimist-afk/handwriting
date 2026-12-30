@@ -1,19 +1,3 @@
-/**
- * A PDF page with no ink yet, after the viewer turns it.
- *
- * A turned page refuses new ink: the stroke would be stored in the upright
- * page's frame at the turned screen's numbers, and painted back through the
- * turn somewhere else. A page that has ink knows it is turned once it is
- * painted or the viewer's writes reach the observer. A page with no ink is
- * never painted and never measured, so nothing marks it turned, and the
- * first pen on it after the turn has to be refused all the same.
- *
- * These cells drive the real controller through `mount()`: the viewer probe
- * and the strip are stubbed, and the mutation observer is captured so the
- * cell can fire it the way the viewer's own DOM writes would. No frame or
- * timer is ever flushed, so no repaint runs between the turn and the pen.
- * The rig is PdfTurnMidStroke.test.ts's, with no measuring call.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InkOp } from "../inline/InkHistory";
 import { InkStroke, computeBBox } from "../ink/Stroke";
@@ -84,13 +68,9 @@ interface Rig {
 	pen: { penDown(s: PenSample): void; penRaw(s: PenSample[]): void; penUp(): void };
 	ops: InkOp[];
 	notices: string[];
-	/** Turn the page as the viewer would: the turn source answers it and a quarter turn swaps the box. */
 	turn(deg: 0 | 90 | 180 | 270): void;
-	/** Fire the observer with the attribute writes the viewer makes on a turn. */
 	viewerWrites(): void;
-	/** The size the page was measured at by a repaint, as `paint` records it. */
 	measured(): void;
-	/** Whether the pan tool started a pan at the last pen-down. */
 	panStarted(): boolean;
 	addedPoints(): Array<{ x: number; y: number }>;
 }
@@ -104,7 +84,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** One page at the top left of the scroller, one css px per point. */
 function rig(pageW: number, pageH: number, opts: { unreadableTurn?: boolean; strokes?: InkStroke[] } = {}): Rig {
 	resetTipModeForTest();
 	let notify: ((records: MutationRecord[]) => void) | null = null;
@@ -132,8 +111,6 @@ function rig(pageW: number, pageH: number, opts: { unreadableTurn?: boolean; str
 		getAttribute: () => null,
 		querySelector: () => null,
 		querySelectorAll: () => [],
-		// The wet pair `attachPair` builds at pen-down; a canvas whose context
-		// takes every call, as in PdfInkController.test.ts.
 		createEl: () => fakeCanvas(pageEl),
 		appendChild: () => {},
 		setCssStyles: () => {},
@@ -175,12 +152,10 @@ function rig(pageW: number, pageH: number, opts: { unreadableTurn?: boolean; str
 	const win = {
 		devicePixelRatio: 1,
 		navigator: { userAgent: "test", platform: "", maxTouchPoints: 0 },
-		// Captured and never run: no repaint happens inside a cell.
 		setTimeout: () => 0,
 		clearTimeout: () => {},
 		requestAnimationFrame: () => 0,
 		cancelAnimationFrame: () => {},
-		// The page div is already positioned, as the viewer leaves it.
 		getComputedStyle: () => ({ position: "relative" }),
 		getSelection: () => null,
 	};
@@ -196,7 +171,6 @@ function rig(pageW: number, pageH: number, opts: { unreadableTurn?: boolean; str
 		() => {},
 		(message) => notices.push(message)
 	);
-	// An unreadable turn is a source that throws: the viewer's attribute is gone or not a number.
 	setViewTurnSource(controller, () => {
 		if (opts.unreadableTurn) throw new Error("no turn attribute");
 		return deg;
@@ -240,7 +214,6 @@ describe("a clean PDF page, never painted, after the viewer turns", () => {
 	for (const d of [180, 90, 270] as const) {
 		it(`turn ${d}: a pen on a page with no ink and no repaint since the turn is refused`, () => {
 			const r = rig(600, 800);
-			// The page has no ink, so no paint ever measured it.
 			expect(r.controller.isRotated(1), "premise: the page starts unmeasured and upright").toBe(false);
 			r.turn(d);
 			r.viewerWrites();
@@ -293,7 +266,6 @@ describe("a clean PDF page, never painted, after the viewer turns", () => {
 	});
 
 	it("control: an upright view of a landscape page, never measured, draws on the marks", () => {
-		// A page whose box is wider than tall is not a turned page while the view reads 0.
 		const r = rig(800, 600);
 		r.viewerWrites();
 		r.pen.penDown(sample(100, 100));
@@ -304,7 +276,6 @@ describe("a clean PDF page, never painted, after the viewer turns", () => {
 	});
 
 	it("control: the pan tool on a clean page still pans while the view is turned, with no ink notice", () => {
-		// A pan saves no stroke and maps nothing through the page's frame: it moves the scroller.
 		const r = rig(600, 800);
 		setTipMode("pan");
 		r.turn(180);
@@ -319,7 +290,6 @@ describe("a clean PDF page, never painted, after the viewer turns", () => {
 	});
 
 	it("the pan tool inside a held selection on an unpainted page pans while the view is turned, and moves no ink", () => {
-		// Pasted ink is selected and saved before the page is first painted, so the page is not yet in `rotated`.
 		const points = [0, 1, 2].map((i) => ({ x: 100 + i * 10, y: 100 + i * 10, pressure: 0.5, t: i * 8 }));
 		const pasted: InkStroke = { id: "p-1", tool: "pen", color: "#202020", width: 3, points, bbox: computeBBox(points, 3), createdAt: 0, page: 1 };
 		const r = rig(600, 800, { strokes: [pasted] });
@@ -339,7 +309,6 @@ describe("a clean PDF page, never painted, after the viewer turns", () => {
 	});
 
 	it("turned, refused, turned back upright: the next pen on the clean page draws on the marks", () => {
-		// The upright pen reads the page as the view shows it now, with no repaint in between.
 		const r = rig(600, 800);
 		r.turn(180);
 		r.viewerWrites();
@@ -371,7 +340,6 @@ describe("a clean PDF page, never painted, after the viewer turns", () => {
 		r.turn(180);
 		r.viewerWrites();
 		pen(100);
-		// Turned back upright with no pen in between: the viewer's writes alone end the turned spell.
 		r.turn(0);
 		r.viewerWrites();
 		r.turn(180);

@@ -1,19 +1,3 @@
-/**
- * The v0.8.1 acceptance suite, letter for letter (Alan's list after the
- * v0.8.0 audit). Everything automatable at the model level lives here; what
- * needs a running Obsidian is marked and verified on the test Surface:
- *
- *   B (write ORDERING on disk), D (a real link rename firing through the
- *   vault), H (two live views), and mtime assertions.
- *
- * The two rules this file enforces are written into the project decisions:
- *
- *   1. An unclaimed note is identified by the file currently loaded in the
- *      view. Absence of a page id is never evidence the document changed.
- *   2. The reference must exist before the referent: the Markdown page id is
- *      persisted before any sidecar keyed by it.
- */
-
 import { describe, expect, it } from "vitest";
 import { BODY_BOX_ID, PageDocument } from "./PageDocument";
 import { parseMarkdownPage } from "./MarkdownPage";
@@ -59,8 +43,6 @@ describe("A: open, look around, close", () => {
 		const doc = open(UNTOUCHED);
 		expect(doc.compose()).toBe(UNTOUCHED);
 		expect(doc.markdownDirty).toBe(false);
-		// The view's sidecar and camera gates both key off this: false means
-		// no sidecar file and no camera entry can be created by viewing.
 		expect(doc.hasSpatialState).toBe(false);
 	});
 });
@@ -77,13 +59,8 @@ describe("B: first stroke claims identity before any sidecar (model half)", () =
 		doc.claimIdentity();
 		const out = doc.compose();
 		expect(parseMarkdownPage(out).pageId).toBe(doc.pageId);
-		// Reopen: the stroke's sidecar key is recoverable from the file.
 		expect(open(out).pageId).toBe(doc.pageId);
 	});
-	// The on-disk ordering (id write AWAITED before store.schedule) lived in
-	// the canvas page view's scheduleSidecar, verified on the test Surface.
-	// That view was deleted; the ordering rule itself is the inline
-	// surface's now (InlineInkStore's claim-then-write path).
 });
 
 describe("C: external edit while ink is on the page", () => {
@@ -93,7 +70,6 @@ describe("C: external edit while ink is on the page", () => {
 		const pageId = doc.pageId;
 
 		const edited = UNTOUCHED.replace("- bullet", "- bullet\n- added elsewhere");
-		// The view-level guard: no id in the file is NOT a different document.
 		expect(doc.isSameDocument(undefined)).toBe(true);
 		const result = doc.reconcile(edited, { defaultWidth: WIDTH });
 
@@ -120,7 +96,6 @@ describe("D: Obsidian rewrites a link under us (model half)", () => {
 		expect(result.dirty).toBe(true);
 		expect(doc.textOf(BODY_BOX_ID)).toContain("[[Renamed Note]]");
 		expect(doc.page.strokes).toHaveLength(1);
-		// And the round trip does not resurrect the old link.
 		doc.claimIdentity();
 		expect(doc.compose()).toContain("[[Renamed Note]]");
 		expect(doc.compose()).not.toContain("[[Some Note]]");
@@ -144,7 +119,6 @@ describe("E: accidental finger tap, then blur", () => {
 	it("the same on an empty note, including tapping into the empty body", () => {
 		for (const md of ["", "---\ntags: x\n---\n"]) {
 			const doc = open(md);
-			// Tap in, tap out: the empty body box is auto-deleted on blur.
 			doc.removeBox(BODY_BOX_ID);
 			expect(doc.markdownDirty).toBe(false);
 			expect(doc.compose()).toBe(md);
@@ -156,22 +130,22 @@ describe("F: create a second box, type, then undo it", () => {
 	it("typing is what materialises; undoing it restores the original bytes", () => {
 		const doc = open(UNTOUCHED);
 		doc.addBox({ id: "tb-2", x: 400, y: 0, width: WIDTH, z: 1 }, "");
-		expect(doc.bodyMode).toBe(true); // still ephemeral
+		expect(doc.bodyMode).toBe(true);
 
 		doc.setText("tb-2", "aside");
-		expect(doc.bodyMode).toBe(false); // now it needs an anchor
+		expect(doc.bodyMode).toBe(false);
 		const marked = doc.compose();
 		expect(marked).toContain("<!-- handwriting:textbox id=handwriting-body -->");
 		expect(marked).toContain("aside");
 
 		doc.removeBox("tb-2");
-		expect(doc.bodyMode).toBe(true); // back to body form
-		expect(doc.compose()).toBe(UNTOUCHED); // and to the original bytes
+		expect(doc.bodyMode).toBe(true);
+		expect(doc.compose()).toBe(UNTOUCHED);
 	});
 
 	it("with a claimed identity, undo returns to original plus only the id line", () => {
 		const doc = open(UNTOUCHED);
-		doc.claimIdentity(); // ink existed, sidecar written — id is legitimate
+		doc.claimIdentity();
 		doc.addBox({ id: "tb-2", x: 400, y: 0, width: WIDTH, z: 1 }, "aside");
 		doc.removeBox("tb-2");
 		const out = doc.compose();
@@ -232,18 +206,15 @@ describe("G: the nasty frontmatter corpus survives first ink", () => {
 			doc.claimIdentity();
 			const out = doc.compose();
 
-			// Every distinctive body line appears exactly once.
 			const lines = md.replace(/\r\n/g, "\n").split("\n");
 			for (const line of lines) {
 				if (line.trim().length < 4 || line.trim() === "---") continue;
 				const count = out.split(line.trim()).length - 1;
 				expect(count, `"${line}" duplicated or lost in:\n${out}`).toBe(1);
 			}
-			// The id is recoverable and a reopen shows the same body content.
 			const again = open(out);
 			expect(again.pageId).toBe(doc.pageId);
 			expect(again.textOf(BODY_BOX_ID)).toBe(doc.textOf(BODY_BOX_ID));
-			// And a second save changes nothing further.
 			expect(again.compose()).toBe(out);
 		});
 	}
@@ -262,15 +233,12 @@ describe("H: two views of one note (model half)", () => {
 		a.claimIdentity();
 		const saved = a.compose();
 
-		// View B opened the same unclaimed file earlier and now sees A's save.
 		const b = open(UNTOUCHED);
-		expect(b.isSameDocument(a.pageId)).toBe(false); // triggers a reopen…
-		const b2 = open(saved); // …which adopts A's identity
+		expect(b.isSameDocument(a.pageId)).toBe(false);
+		const b2 = open(saved);
 		expect(b2.pageId).toBe(a.pageId);
 		expect(b2.identityClaimed).toBe(true);
 	});
-	// Live two-view editing is the promoted public-alpha blocker; full fix is
-	// a shared document per page id, tracked in status.
 });
 
 describe("deleting the implicit body container tells the truth", () => {
@@ -281,7 +249,7 @@ describe("deleting the implicit body container tells the truth", () => {
 		expect(doc.markdownDirty).toBe(true);
 		const out = doc.compose();
 		expect(out).not.toContain("# Lecture notes");
-		expect(out).toContain("tags: [lecture]"); // frontmatter survives
+		expect(out).toContain("tags: [lecture]");
 	});
 
 	it("undo restores the body and the original bytes", () => {
@@ -311,7 +279,7 @@ describe("external materialisation while editing the body", () => {
 		].join("\n");
 		doc.reconcile(materialised, {
 			defaultWidth: WIDTH,
-			editingId: BODY_BOX_ID, // mid-keystroke in the body container
+			editingId: BODY_BOX_ID,
 		});
 		const out = doc.compose();
 		expect(out.split("# Lecture notes").length - 1).toBe(1);

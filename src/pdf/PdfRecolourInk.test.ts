@@ -1,4 +1,3 @@
-// A recolour on a PDF: the controller's call, its undo ring and the store's op path, with the painter and the exports.
 import { describe, expect, it } from "vitest";
 import { PdfInkController } from "./PdfInkController";
 import { applyOp } from "./PdfInkHistory";
@@ -34,13 +33,11 @@ function rig(initial: InkStroke[]) {
 	};
 	return {
 		c, modes, ink: () => ink, colours: () => ink.map((s) => `${s.id}=${s.color}`),
-		/** The document's ink as another pane's write or an adopted file left it. */
 		nowHolds(s: InkStroke[]) { ink = s; },
 		synthetic(on: boolean) { synthetic = on; },
 	};
 }
 
-/** Every call and style write a painter makes on a 2d context, in order. */
 function recorder() {
 	const log: string[] = [];
 	const t: Record<string, unknown> = { fillStyle: "", strokeStyle: "", globalAlpha: 1, lineWidth: 0, lineCap: "", lineJoin: "" };
@@ -78,7 +75,6 @@ describe("a colour change that arrives in a PDF's ink file", () => {
 		const page = { canvas: {}, paintedScale: 1, paintedCount: 1, paintedBand: null };
 		c.overlays.set(1, page);
 		h.state.strokes = [hl("a", PINK)];
-		// The poll repaints a pane on true alone (PluginOnloadReload refreshPendingPdfPanes: controller.refresh()).
 		if (await h.store.reloadExternal("pdf-1")) pane.refresh();
 		expect(page.paintedCount, "the page is drawn again though its stroke count is the same").toBe(-1);
 		const drawn = recorder();
@@ -177,7 +173,6 @@ describe("a recolour on a PDF leaves by the controller's one door", () => {
 describe("PDF ink another build wrote with a tool this build does not know", () => {
 	it("is left alone by both colours", () => {
 		const r = rig([pen("m1", BLACK), pen("p1", BLACK, 300), hl("h1", YELLOW, 500)]);
-		// The pane is told which strokes the document's file holds with a tool this build reads as its fallback.
 		(r.c as unknown as { unknownTool: (id: string) => boolean }).unknownTool = (id) => id === "m1";
 		expect(r.c.recolourInk(["m1", "p1"], "pen", RED)).toBe(true);
 		expect(r.c.recolourInk(["m1", "h1"], "highlighter", BLUE)).toBe(true);

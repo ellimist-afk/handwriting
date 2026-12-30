@@ -1,15 +1,3 @@
-/**
- * The long-frame observer a pen stroke starts must be stopped when the plugin unloads.
- *
- * Every stroke's metrics read long animation frames through one shared PerformanceObserver, started at the first
- * pen-down (StrokeMetrics `begin`). Nothing stopped it, so a user who turns the plugin off, reloads or updates it kept
- * the old copy's observer, its callback and the module it closes over alive until Obsidian restarts, one more per
- * off and on. onunload now stops it.
- *
- * WHAT RUNS FOR REAL: the plugin's onload and onunload, and the shared StrokeMetrics every surface uses. Harness from
- * MainThreadProbeUnload.test.ts. PerformanceObserver is a stand-in that offers "long-animation-frame" and counts the
- * observers connected for that type.
- */
 import { describe, expect, it } from "vitest";
 import { installFakeWindow } from "../test/routerHarness";
 
@@ -41,7 +29,6 @@ Object.assign(window, {
 	getComputedStyle: () => ({ getPropertyValue: () => "" }),
 });
 
-/** Observers connected for long animation frames, and every one ever made for that type. */
 let connected = 0;
 let made = 0;
 (globalThis as Record<string, unknown>).PerformanceObserver = class {
@@ -138,13 +125,12 @@ async function loadPlugin(): Promise<Plugin> {
 describe("the long-frame observer at unload", () => {
 	it("is disconnected by onunload after a pen stroke started it", async () => {
 		const plugin = await loadPlugin();
-		metrics.begin("pen", 0); // pen-down
+		metrics.begin("pen", 0);
 		expect(connected, "premise: the first stroke connected the long-frame observer").toBe(1);
 		plugin.onunload();
 		expect(connected, "the long-frame observer is still connected after onunload").toBe(0);
 	});
 
-	// The one observer is shared: a PDF page's own metrics use the same source, so the same unload stops it.
 	it("is the one observer every surface's metrics share", async () => {
 		const plugin = await loadPlugin();
 		const before = made;

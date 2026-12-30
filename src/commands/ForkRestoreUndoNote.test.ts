@@ -1,8 +1,3 @@
-// "Fix ink de-sync" puts a kept version onto an open note through the plugin's own fork host: an Undo pressed after it
-// does not bring ink from the page before back onto the page the restore wrote, and a step made after it still undoes.
-//
-// The rig is ReplaceInkNoteUndo.test.ts's: the real store, applyInkOp and CodeMirror history, host I/O in memory. The
-// fork host is the forkHostFor call in RegisterCommands.ts, sliced out as FlushConflictFork.test.ts does.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
 import { history, redo, undo } from "@codemirror/commands";
@@ -42,10 +37,9 @@ const inlinePage = (id: string, strokes: InkStroke[]): PageData => {
 	return p;
 };
 
-/** The plugin's fork host: the forkHostFor call in RegisterCommands.ts, run with `this` stood in. */
 function pluginHost(self: unknown): ForkHost {
 	const from = "const host: ForkHost = forkHostFor({";
-	const to = "// Every folder a page can be served from";
+	const to = "runDetached(\n\t\t\t\t\t(async () => {\n\t\t\t\t\t\tfor (const folder of this.store.inkFolders()) await refreshForks(host, folder);";
 	const source = commandsSource.replace(/\r\n/g, "\n");
 	expect(source.split(from), "the fork host is built once in RegisterCommands.ts").toHaveLength(2);
 	const at = source.indexOf(from);
@@ -61,10 +55,8 @@ function pluginHost(self: unknown): ForkHost {
 	) as ForkHost;
 }
 
-/** The members of the note's pane this rig calls or sets. */
 type Pane = { applyInkOp(op: InkOp): void; dispatchInk(op: InkOp): void; view: unknown };
 
-/** One open note with its editor history, and the plugin's fork host over the same ink store. */
 async function rig() {
 	const path = `fork-restore-undo-${++serial}.md`;
 	paths.add(path);
@@ -112,12 +104,9 @@ async function rig() {
 		lastWrite: () => written[written.length - 1] ?? null,
 		undo: () => undo({ state, dispatch }),
 		redo: () => redo({ state, dispatch }),
-		/** The note's text. */
 		doc: () => state.doc.toString(),
-		/** Text typed at the end of the note: an editor step of its own. */
 		type(text: string) { dispatch({ changes: { from: state.doc.length, insert: text } }); },
 		draw(s: InkStroke) { inlineInk.commit(path, s); overlay.dispatchInk({ type: "add", path, strokes: [s] }); },
-		/** The eraser's lift on a stroke it took whole. */
 		wholeErase(s: InkStroke) {
 			inlineInk.takeLive(path, [s.id]);
 			inlineInk.save(path);
@@ -128,7 +117,6 @@ async function rig() {
 			inlineInk.save(path);
 			overlay.dispatchInk({ type: "remove", path, strokes: removed.map((r) => r.stroke), indices: removed.map((r) => r.index) });
 		},
-		/** The fork host's own restore of a kept version: the copy first, then the open note takes the page. */
 		async restoreWith(strokes: InkStroke[]) {
 			if (host.restore === undefined) throw new Error("the plugin's fork host has no restore");
 			await host.restore(pageId, inlinePage(pageId, strokes));
@@ -140,7 +128,6 @@ async function rig() {
 type Rig = Awaited<ReturnType<typeof rig>>;
 const S = stroke("whole");
 const R = [stroke("r1", 40), stroke("r2", 70)];
-/** Each way one step takes a whole stroke off the note. */
 const TAKES: Record<string, (r: Rig) => void> = {
 	"a whole-stroke erase": (r) => r.wholeErase(S),
 	"a lasso delete": (r) => r.lassoDelete(S),
@@ -149,7 +136,6 @@ const TAKES: Record<string, (r: Rig) => void> = {
 describe("a kept version restored onto an open note, through the plugin's fork host", () => {
 	for (const [name, take] of Object.entries(TAKES)) {
 		it(`${name} on the open note, then the restore, then Undo: the stroke taken does not come back, in the note or in its write`, async () => {
-			// Control, with no restore: this Undo is live and brings the stroke back.
 			const c = await rig();
 			c.draw(S);
 			take(c);
@@ -186,7 +172,6 @@ describe("a kept version restored onto an open note, through the plugin's fork h
 	});
 
 	it("a stroke drawn on the open note, Undo, then the restore, then Redo: the note and its write stay as restored", async () => {
-		// Control, with no restore: this Redo is live and brings the stroke back.
 		const c = await rig();
 		c.draw(S);
 		expect(c.undo(), "control: Undo has the draw").toBe(true);

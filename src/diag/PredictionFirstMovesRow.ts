@@ -3,10 +3,8 @@ import { BROWSER_GUESS_MIN_REAL } from "../ink/Prediction";
 import { diagnosticsEnabled } from "./DiagSwitch";
 import { tr } from "../inline/InlinePenRouterTrace";
 
-/** The pen-trace row type for the browser's guessed points at a stroke's first moves. */
 export const PRED_FIRST_MOVES_ROW = "pred-first-moves";
 
-/** One stroke's first moves so far; `real` is the stroke's own sample array, new at each pen down. */
 interface FirstMoves {
 	real: readonly PenSample[];
 	events: number;
@@ -21,7 +19,6 @@ const strokes = new WeakMap<object, FirstMoves>();
 
 const key = (p: PenSample): string => `${p.x},${p.y},${p.timestamp}`;
 
-/** One event's browser points up to the stroke's fourth real point; the row goes out at the event that reaches it. */
 export function tracePredFirstMoves(
 	owner: object,
 	real: readonly PenSample[],
@@ -61,6 +58,6 @@ export function tracePredFirstMoves(
 			`zoom ${Math.round(scale * 100)}%, events ${s.events} to real point ${BROWSER_GUESS_MIN_REAL}: points ${s.dropped + s.taken}, dropped ${part(s.dropped, s.droppedFar)}, taken ${part(s.taken, s.takenFar)}, px on screen`
 		);
 	} catch {
-		// A failed row never reaches the pen path.
+		/* empty */
 	}
 }

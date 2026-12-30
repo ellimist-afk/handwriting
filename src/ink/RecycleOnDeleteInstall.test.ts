@@ -1,27 +1,10 @@
-/**
- * The delete and recycle handlers live in ink/RecycleOnDelete.ts and are
- * installed on HandwritingPlugin.prototype when main.ts loads. Two things a
- * type check cannot see are held here.
- *
- * LOAD ORDER. main.ts imports the install function and RECYCLE_GRACE_MS;
- * RecycleOnDelete.ts imports only types from main, so there is no cycle. This
- * file imports the recycle file first, and one cell loads main first in a
- * fresh module graph, so a value import added back from main fails here, in
- * either order, at load and not on a device.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the module augmentation declares it, and would only
- * fail when a file was deleted.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { RECYCLE_GRACE_MS, installRecycleOnDelete } from "./RecycleOnDelete";
 import { HandwritingPlugin } from "../main";
 
-const MOVED = ["onFileDeleted", "scheduleRecycle", "recycleIfStillGone", "stemTwinExists"] as const;
+const MOVED = ["onFileDeleted", "scheduleRecycle", "recycleIfStillGone", "stemTwinExists", "onBoardRenamed", "onBoardCreated"] as const;
 
-/** The field stemTwinExists reads, on a plugin built without its constructor. */
 type BarePlugin = {
 	app: { vault: { getFiles(): { path: string; extension: string }[] } };
 	stemTwinExists(deletedPath: string): boolean;

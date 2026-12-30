@@ -1,9 +1,3 @@
-/**
- * A palm whose lift never arrived holds nothing once the browser says a new touch is the only one on the glass: the next
- * finger within reach of where the palm was taps, pans and draws as it would with no palm. A palm that is still down keeps
- * the hand rule. With pen input off a finger near a resting palm is an ordinary touch, and so is one already down when a palm
- * lands or grows beside it, and a live pinch goes on. Sizes are radii; a pointer's width and height are twice that.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
@@ -40,7 +34,6 @@ const FINGER: Size = { rx: 31.5, ry: 32 };
 const PALM: Size = { rx: 21.5, ry: 42 };
 const START_TOP = 1000;
 const PALM_AT: Spot = { x: 400, y: 300 };
-/** 200 px from the palm: inside the 350 px hand reach. */
 const NEAR: Spot = { x: 600, y: 300 };
 
 function rig(more: object = {}) {
@@ -88,10 +81,8 @@ function rig(more: object = {}) {
 			stopPropagation() {},
 		} as unknown as Event);
 	}
-	/** Pointer ids down, and which one is primary: the first contact made while no other touch is down. */
 	const pointersDown = new Set<number>();
 	let primaryId: number | null = null;
-	/** Pointer events the router kept from the browser, as "type id". */
 	const prevented = new Set<string>();
 	function pointer(type: string, id: number): void {
 		clock += 8;
@@ -123,13 +114,11 @@ function rig(more: object = {}) {
 		pointer("pointerup", id);
 		native("touchend", [id]);
 	};
-	/** The contact stays where it is and its size changes. */
 	const grow = (id: number, s: Size) => {
 		sizes.set(id, s);
 		pointer("pointermove", id);
 		native("touchmove", [id]);
 	};
-	/** The contact leaves the glass and no event of its lift reaches the page: no pointerup, no touchend. */
 	const lose = (id: number) => {
 		pointersDown.delete(id);
 		if (primaryId === id) primaryId = null;
@@ -241,7 +230,6 @@ describe("Keyboard mode (pen input off): a palm down, a finger within reach", ()
 });
 
 describe("Keyboard mode (pen input off): a finger already down when a palm lands within reach", () => {
-	/** A finger lands 200 px from where the palm will land and drags 60 px; the palm lands; the finger drags 60 px more. */
 	function panThenPalm(h: ReturnType<typeof rig>): { beforePalm: number; afterPalm: number } {
 		h.land(2, NEAR, FINGER);
 		for (let i = 1; i <= 3; i++) h.move(2, NEAR.x, NEAR.y + i * 20);
@@ -290,7 +278,6 @@ describe("Keyboard mode (pen input off): a finger already down when a palm lands
 });
 
 describe("Keyboard mode (pen input off): a finger already down when a contact beside it grows to palm size", () => {
-	/** A finger lands; a second contact lands finger-sized 200 px away and grows to palm size where it is; the finger drags 60 px. */
 	function fingerThenGrownPalm(h: ReturnType<typeof rig>): void {
 		h.land(2, NEAR, FINGER);
 		h.land(3, PALM_AT, FINGER);
@@ -317,7 +304,6 @@ describe("Keyboard mode (pen input off): a finger already down when a contact be
 });
 
 describe("Keyboard mode (pen input off): a pinch already live when a palm lands within reach", () => {
-	/** Two fingers 120 px apart spread 40 px; a palm lands 200 px from the first; the fingers spread 60 px more. Phases after the palm. */
 	function pinchThenPalm(h: ReturnType<typeof rig>, phases: string[]): string[] {
 		h.land(2, NEAR, FINGER);
 		h.land(4, { x: NEAR.x, y: NEAR.y + 120 }, FINGER);

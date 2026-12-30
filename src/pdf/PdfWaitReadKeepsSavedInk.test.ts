@@ -1,4 +1,3 @@
-/** A PDF moved by a sync; ink drawn and saved on its new name; another device's older save takes the ink file, naming the old name; the ink is read again. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => [] as string[]);
@@ -24,7 +23,6 @@ import type { InkStroke } from "../ink/Stroke";
 const OLD = "Old.pdf";
 const NEW = "New.pdf";
 
-// The production host registration, run as written.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -49,7 +47,6 @@ function stroke(x: number, id: string): InkStroke {
 	};
 }
 
-/** The bytes of one small document. */
 function doc(tag: string): Uint8Array {
 	return new TextEncoder().encode(`%PDF-1.4\n% ${tag}\n1 0 obj << /Type /Catalog >> endobj\n` + "x".repeat(5000) + "\n%%EOF\n");
 }
@@ -70,7 +67,6 @@ afterEach(() => {
 
 type Vault = ReturnType<typeof vault>;
 
-/** One device's vault: its PDFs, its ink folder `ink` and its local storage. */
 function vault(ink: string) {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -89,7 +85,6 @@ function vault(ink: string) {
 	const files = new Map<string, Uint8Array>();
 	const local = new Map<string, unknown>();
 	const stat = (path: string) => ({ size: files.get(path)?.length ?? 0, mtime: 1, ctime: 0 });
-	/** Every place on this device that holds `strokeId`: any file the adapter has, any folder, and local storage. */
 	function anywhere(strokeId: string): string[] {
 		const needle = JSON.stringify(strokeId);
 		const out: string[] = [];
@@ -97,7 +92,6 @@ function vault(ink: string) {
 		for (const [k, value] of local) if (JSON.stringify(value ?? null).includes(needle)) out.push(`local:${k}`);
 		return out.sort();
 	}
-	/** The strokes and the names one ink file holds. */
 	function page(file: string): string {
 		const text = adapter.files.get(file);
 		if (text === undefined) return "no file";
@@ -117,13 +111,11 @@ function pdfFile(v: Vault, path: string) {
 	});
 }
 
-/** A turn of the event loop, on the fake clock while it runs. */
 async function tick() {
 	if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
 	else await new Promise((r) => setTimeout(r, 0));
 }
 
-/** One plugin session over a device's vault, with the plugin's own vault events, opens and closes. */
 function session(v: Vault) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never, v.ink);
 	const workspace = { layoutReady: true, onLayoutReady: (f: () => void) => f() };
@@ -166,7 +158,6 @@ function session(v: Vault) {
 	plugin.onloadVaultEvents();
 	plugin.attachPdfPendingDeletes();
 	workspace.onLayoutReady(() => plugin.notePdfPathsListed());
-	/** Background saves and let-goes run to their end. */
 	async function drain() {
 		for (let i = 0; i < 5; i++) {
 			await tick();
@@ -187,7 +178,6 @@ function session(v: Vault) {
 		await store.flush();
 		return { root, id: plugin.pdfIds.get(root) as string | undefined, failed };
 	}
-	/** The pane closes as main.ts closes one. */
 	async function close(root: HTMLElement) {
 		(root as unknown as { isConnected: boolean }).isConnected = false;
 		const id = plugin.pdfIds.get(root) as string | undefined;
@@ -213,7 +203,6 @@ function session(v: Vault) {
 
 type Session = ReturnType<typeof session>;
 
-/** The fake clock runs `ms` on; each retirement it started is waited for, and the store flushed. */
 async function clock(s: Session, ms: number) {
 	const seen = retirements.mock.results.length;
 	await vi.advanceTimersByTimeAsync(ms);
@@ -226,7 +215,6 @@ async function clock(s: Session, ms: number) {
 	}
 }
 
-/** A sync move of `from` to `to`: a delete, a create of the same bytes 2 s later, then `ms` more. */
 async function syncMove(s: Session, from: string, to: string, ms: number) {
 	await s.deleteFile(from);
 	await clock(s, 2_000);
@@ -234,7 +222,6 @@ async function syncMove(s: Session, from: string, to: string, ms: number) {
 	await clock(s, ms);
 }
 
-/** Ink-0 saved on OLD and closed in a first session: the vault, the session, the ink file's path. */
 async function inkedOld() {
 	const v = vault(SYNCED_INK_FOLDER);
 	v.files.set(OLD, doc("notes"));
@@ -248,7 +235,6 @@ async function inkedOld() {
 	return { v, s, id, file, live: file.slice(SYNCED_INK_FOLDER.length + 1) };
 }
 
-/** Another device's save from before this device's stroke: ink-0 and its own ink-2, naming the old name. */
 function olderSaveFromAnotherDevice(v: Vault, file: string) {
 	const page = JSON.parse(v.adapter.files.get(file)!) as { strokes: InkStroke[]; pdfPaths?: string[] };
 	const first = page.strokes.find((s) => s.id === "ink-0")!;
@@ -257,7 +243,6 @@ function olderSaveFromAnotherDevice(v: Vault, file: string) {
 	v.adapter.files.set(file, JSON.stringify(page));
 }
 
-/** The same older save, with ink-0 erased on that device: only its own ink-2, naming the old name. */
 function olderSaveThatErased(v: Vault, file: string) {
 	olderSaveFromAnotherDevice(v, file);
 	const page = JSON.parse(v.adapter.files.get(file)!) as { strokes: InkStroke[] };
@@ -267,15 +252,10 @@ function olderSaveThatErased(v: Vault, file: string) {
 
 const held = (s: Session, id: string) => s.pdfStore.strokes(id).map((x) => x.id);
 
-/**
- * Ink-0 on OLD; a sync moves OLD to NEW; NEW opened in a pane, `waitOn`: inside the claim move's wait, else after it;
- * ink-1 drawn and its save landed; another device's older save replaces the ink file; the ink of the id read again.
- */
 async function road(label: string, waitOn: boolean, theirSave = olderSaveFromAnotherDevice) {
 	const { v, s, id, file, live } = await inkedOld();
 	vi.useFakeTimers();
 	await syncMove(s, OLD, NEW, 28_000);
-	// The control runs the clock on, 10 s at a time, until the wait is over (at most 600 s after the create).
 	let sinceCreate = 28_000;
 	const waitAt28s = s.pdfStore.claimWaiting(id);
 	while (!waitOn && s.pdfStore.claimWaiting(id) && sinceCreate < 600_000) {
@@ -290,11 +270,9 @@ async function road(label: string, waitOn: boolean, theirSave = olderSaveFromAno
 	const atSave = { file: v.page(file), saveOut: s.store.hasQueuedWrite(id), readOut: s.pdfStore.readOut(id), wait: s.pdfStore.claimWaiting(id), held: held(s, id) };
 	theirSave(v, file);
 	const replaced = v.page(file);
-	// The read again, as an open or a re-identification of the id asks it; no clock runs between the replace and it.
 	await s.pdfStore.ensureLoaded(id);
 	const atRead = { held: held(s, id), kept: v.anywhere("ink-1"), wait: s.pdfStore.claimWaiting(id), file: v.page(file) };
 	const ink1 = atRead.held.includes("ink-1") ? "in record" : atRead.kept.length > 0 ? "kept copy" : "lost";
-	// The live-reload poll's steps for a PDF a pane shows.
 	const changed = await s.store.externallyChanged(id);
 	const adoption = !changed ? "not seen changed" : s.store.hasQueuedWrite(id) ? "save out" : (await s.pdfStore.adoptExternal(id, () => !s.store.hasQueuedWrite(id))).outcome;
 	const atPoll = { adoption, held: held(s, id), kept: v.anywhere("ink-1") };
@@ -309,7 +287,6 @@ async function road(label: string, waitOn: boolean, theirSave = olderSaveFromAno
 	return seen;
 }
 
-/** What each road must have reached before its read again means anything. */
 function reached(seen: Awaited<ReturnType<typeof road>>) {
 	return {
 		paneId: seen.paneId,
@@ -322,7 +299,6 @@ function reached(seen: Awaited<ReturnType<typeof road>>) {
 	};
 }
 
-/** Where a road ends: the poll's answer, what the record holds once the wait is over, the ink file's strokes, and whether a conflict copy holds ink-1. */
 function ended(seen: Awaited<ReturnType<typeof road>>) {
 	return {
 		adoption: seen.atPoll.adoption,
@@ -332,7 +308,6 @@ function ended(seen: Awaited<ReturnType<typeof road>>) {
 	};
 }
 
-/** Another device's next save: ink-0, its ink-2 and ink-3, naming the old name. */
 function nextSaveFromAnotherDevice(v: Vault, file: string) {
 	olderSaveFromAnotherDevice(v, file);
 	const page = JSON.parse(v.adapter.files.get(file)!) as { strokes: InkStroke[] };
@@ -341,11 +316,6 @@ function nextSaveFromAnotherDevice(v: Vault, file: string) {
 	v.adapter.files.set(file, JSON.stringify(page));
 }
 
-/**
- * Ink-0 on OLD; a sync moves OLD to NEW; NEW opened inside the claim move's wait; another device's save lands and the
- * ink is read again, but that device's next save is mid-sync when the read runs, so the record is locked; ink-1 is
- * drawn under the lock; the next save lands whole; the live-reload poll re-reads the locked record of a shown PDF.
- */
 async function lockRoad(label: string) {
 	const { v, s, id, file } = await inkedOld();
 	vi.useFakeTimers();
@@ -362,7 +332,6 @@ async function lockRoad(label: string) {
 		v.adapter.files.set(file, sound);
 		return { next, damaged: next.slice(0, Math.floor(next.length / 2)) };
 	})();
-	// The next save starts to land between the wait's look at the file and the read of it.
 	const proto = PdfInkStore.prototype as never as { fileLook(...a: unknown[]): Promise<unknown> };
 	const look = proto.fileLook;
 	let armed = true;
@@ -386,7 +355,6 @@ async function lockRoad(label: string) {
 	};
 	v.adapter.files.set(file, half.next);
 	const replaced = v.page(file);
-	// The poll's steps for a shown PDF whose record is locked (PluginOnloadReload).
 	const changed = await s.store.externallyChanged(id);
 	const reread = s.pdfStore.inkReady(id) === false ? await s.pdfStore.reloadExternal(id) : "not locked";
 	await s.drain();

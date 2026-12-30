@@ -1,19 +1,3 @@
-/**
- * A pdf page that hosts the wet ink must keep it while the pen is down.
- *
- * `sync` evicts every overlay whose page the viewer no longer renders
- * (PdfInkBand.ts, the evict loop before `syncBand`). The two other places that
- * drop an overlay - the empty-page branch and the off-band branch of `paint` -
- * first ask `owns(page)`, so a live gesture keeps its canvas and its pair. The
- * evict loop did not ask. When pdf.js let go of the page under the nib while
- * the stroke was still being drawn, the pair was un-parented mid-stroke: the
- * wet ink went with it and nothing showed until pen-up.
- *
- * Driven through the controller's own pen callbacks and its own `sync`, over a
- * fake viewer the probe reports. The pair and the page's overlay are injected,
- * as PdfWetShape.test.ts does, because the fake scroller has no page divs.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import { InkOp } from "../inline/InkHistory";
 import { computeBBox, InkStroke } from "../ink/Stroke";
@@ -22,7 +6,6 @@ import { resetTipModeForTest, setTipMode } from "../inline/TipMode";
 import { WetInkRenderer } from "../ink/WetInkRenderer";
 import { TailRenderer } from "../ink/TailRenderer";
 
-/** The gesture path constructs observers; node has none and none is needed. */
 class NoopObserver {
 	observe(): void {}
 	unobserve(): void {}
@@ -40,7 +23,6 @@ import { applyOp } from "./PdfInkHistory";
 
 const SCALE = 2;
 
-/** A canvas that answers every 2d call with a no-op and notes its removal. */
 function fakeCanvas(): HTMLCanvasElement & { removed: number } {
 	const ctx = new Proxy(
 		{},
@@ -62,7 +44,6 @@ function fakeCanvas(): HTMLCanvasElement & { removed: number } {
 		getContext: () => ctx,
 		setCssProps: () => {},
 		setCssStyles: () => {},
-		// `dressWet` toggles the over-wash class on the page's overlay.
 		toggleClass: () => {},
 		remove() {
 			c.removed++;
@@ -91,7 +72,6 @@ type Priv = {
 	penUp(): void;
 };
 
-/** The viewer's report: page 1 rendered or not, page 2 always rendered. */
 function report(scroller: unknown, page1Rendered: boolean): unknown {
 	return {
 		scroller,
@@ -173,14 +153,10 @@ describe("a pdf page that hosts the wet ink keeps it while the pen is down", () 
 		const { priv, scroller, wetCanvas, headCanvas, page1 } = rig();
 		priv.penDown(sample(200, 200, 0), { pointerType: "pen" } as PointerEvent);
 		priv.penRaw([sample(240, 250, 16)]);
-		// Precondition: the gesture is on page 1 and the pair is parented there.
 		expect(priv.owns(1)).toBe(true);
 		expect(priv.wetHostPage).toBe(1);
 
-		// pdf.js lets go of page 1 under the nib.
 		probe.current = report(scroller, false);
-		// The viewer's own observers drop the cached probe on its writes; without
-		// this `sync` reads the cached report and never sees the page go.
 		priv.invalidateProbe();
 		const reads = priv.probeReads;
 		priv.sync();
@@ -201,8 +177,6 @@ describe("a pdf page that hosts the wet ink keeps it while the pen is down", () 
 		expect(priv.owns(1)).toBe(false);
 
 		probe.current = report(scroller, false);
-		// The viewer's own observers drop the cached probe on its writes; without
-		// this `sync` reads the cached report and never sees the page go.
 		priv.invalidateProbe();
 		const reads = priv.probeReads;
 		priv.sync();
@@ -213,9 +187,6 @@ describe("a pdf page that hosts the wet ink keeps it while the pen is down", () 
 		expect(priv.wetHostPage).toBe(0);
 	});
 
-	// Only the gesture's own page is kept. A gesture on page 1 does not hold
-	// the canvas of a page 2 the viewer let go of: that page goes at once, so
-	// a long stroke does not keep every passed page's backing store alive.
 	it("evicts another page the viewer drops while a gesture is on page 1", () => {
 		const { priv, scroller, page1 } = rig();
 		const page2 = fakeCanvas();
@@ -225,7 +196,6 @@ describe("a pdf page that hosts the wet ink keeps it while the pen is down", () 
 		expect(priv.owns(1), "precondition: the gesture is on page 1").toBe(true);
 		expect(priv.overlays.has(2), "precondition: page 2 has an overlay").toBe(true);
 
-		// pdf.js lets go of page 2; page 1 stays rendered under the nib.
 		const r = report(scroller, true) as { pages: { pageNumber: number; hasCanvas: boolean }[] };
 		r.pages = r.pages.map((p) => (p.pageNumber === 2 ? { ...p, hasCanvas: false } : p));
 		probe.current = r;
@@ -242,28 +212,8 @@ describe("a pdf page that hosts the wet ink keeps it while the pen is down", () 
 	});
 });
 
-/**
- * The same law for every gesture that draws on the wet layer, over a page div
- * that keeps a real list of its children.
- *
- * A lasso loop, a selection drag and an insert-space move draw on the one wet
- * pair as a stroke does. When the viewer let go of their page, the evict loop
- * took the overlay and un-parented the pair, so the loop, the box or the
- * divider was gone while the pen was down - and after the lift the selection
- * was held with no box drawn round it, because the page was rebuilt while the
- * gesture was live and the outline restore refuses then.
- *
- * And the evict loop is not the only door: `paint` rebuilds an overlay the
- * viewer took out of the page div, and it took the pair off the page with it,
- * gesture or not.
- *
- * Nothing is injected here: pen-down attaches the pair through the page div
- * the scroller hands back, and the rig's first sync paints the page's overlay.
- */
-
 type Kid = {
 	parentElement: FakePage | null;
-	/** Every 2d context call made on this canvas, by name. */
 	calls: string[];
 	remove(): void;
 };
@@ -285,7 +235,6 @@ class FakePage {
 		return this.appendChild(trackedCanvas());
 	}
 	setCssStyles(): void {}
-	/** The viewer replacing the page div's children: ours go with them. */
 	takeChildren(): void {
 		for (const kid of this.children) kid.parentElement = null;
 		this.children = [];
@@ -345,7 +294,6 @@ type DomPriv = Omit<Priv, "pair" | "overlays"> & {
 type Gesture = "stroke" | "lasso" | "drag" | "space" | "pan";
 
 const pen = { pointerType: "pen" } as PointerEvent;
-/** The pen's side button: a lasso whatever the strip's mode. */
 const barrel = { buttons: 2, button: 2, pointerType: "pen" } as PointerEvent;
 
 function domRig() {
@@ -403,7 +351,6 @@ function domRig() {
 	priv.mounted = true;
 	priv.boundScroller = scroller;
 	priv.pageSize.set(1, { wPt: 300, hPt: 400 });
-	/** The viewer's report changes and its observers drop the cached probe, then a sync. */
 	const resync = (page1Rendered: boolean) => {
 		probe.current = report(scroller, page1Rendered);
 		priv.invalidateProbe();
@@ -415,7 +362,6 @@ function domRig() {
 	const overlay = priv.overlays.get(1)?.canvas;
 	expect(overlay?.parentElement, "precondition: the first sync painted page 1's overlay").toBe(page1);
 
-	/** Put the pen down for one gesture on page 1 and move it, leaving it down. */
 	const start = (kind: Gesture) => {
 		if (kind === "stroke") {
 			priv.penDown(sample(200, 200, 0), pen);
@@ -435,7 +381,6 @@ function domRig() {
 			expect(priv.dragFrom, "precondition: a selection drag is live").toBeTruthy();
 		} else if (kind === "space") {
 			setTipMode("space");
-			// Above the stroke, so the divider has ink below it.
 			priv.penDown(sample(300, 100, 0), pen);
 			priv.penRaw([sample(300, 120, 16)]);
 			expect(priv.spaceLineY, "precondition: a space move is live").not.toBeNull();
@@ -449,7 +394,6 @@ function domRig() {
 		}
 	};
 
-	/** The pair is on page 1: hosted there, both canvases its children, over the overlay. */
 	const expectPairOnPage1 = (why: string) => {
 		const pair = priv.pair;
 		expect(priv.wetHostPage, why).toBe(1);
@@ -472,7 +416,6 @@ describe("a pdf page keeps the wet pair for a lasso, a drag and a space move too
 		(kind) => {
 			const r = domRig();
 			r.start(kind);
-			// pdf.js lets go of page 1 with the pen still down.
 			r.resync(false);
 			expect(r.priv.overlays.has(1), "the evict loop took the gesture's page").toBe(true);
 			expect(r.overlay.parentElement, "the page's overlay left the page mid-gesture").toBe(r.page1);

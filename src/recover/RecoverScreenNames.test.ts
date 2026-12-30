@@ -1,4 +1,3 @@
-// New note's names: Lecture notes.recover, then .recover-2, .recover-3; no file that is there is written; the list names the next one, read only.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installFakeWindow } from "../../test/routerHarness";
 import { ListingAdapter, pageText, rowFor, runFind, snapshot, type FoundRow } from "../../test/recover/findHarness";
@@ -36,7 +35,6 @@ async function listRow(r: RecoverRig, path: string): Promise<FoundRow> {
 	return rowFor(await runFind(r.disk, FOLDERS, r.host.lookups), path);
 }
 
-/** Every file with its bytes and time. */
 const filesOf = (d: ListingAdapter): Map<string, string> => new Map([...d.files].map(([p, t]) => [p, `${d.mtimes.get(p)} ${t}`]));
 
 describe("New note's names", () => {

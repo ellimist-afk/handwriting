@@ -1,4 +1,3 @@
-// Replace onto a note with an id whose ink starts loading while Replace makes its copy: refused, the live file untouched.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inlineInk } from "../inline/InkOverlay";
 import type { InlineInkHost } from "../inline/InlineInkStore";
@@ -48,7 +47,6 @@ describe("Replace onto a note whose ink starts loading during Replace's copy", (
 		inlineInk.attachHost({
 			readPageId: (p) => (p === NOTE ? "X" : null),
 			claimId: async () => ({ pageId: "X" }),
-			// The file is read, then the load waits before it hands the page to the note.
 			loadSidecar: async (id) => {
 				const page = await store.load(id);
 				await held.promise;
@@ -74,7 +72,6 @@ describe("Replace onto a note whose ink starts loading during Replace's copy", (
 		const row = rowFor(await runFind(d, FOLDERS, look), COPY);
 		expect(row, "precondition: the note's own kept copy, which the list can put back").toMatchObject({ kind: "conflict", pageId: "X", canPutBack: true, notes: [NOTE] });
 		expect(inlineInk.byPath.get(NOTE), "precondition: no load before Replace").toBeUndefined();
-		// The note's load begins once the copy is made, and is still in flight when the copy returns.
 		let loading: Promise<unknown> = Promise.resolve();
 		let atCopy: string | undefined;
 		const copy = store.preserve.bind(store);

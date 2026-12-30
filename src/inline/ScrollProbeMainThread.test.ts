@@ -2,13 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { diagnosticsEpoch, endRecordingForReport, endRecordingIfCurrent, setDiagnosticsEnabled } from "../diag/DiagSwitch";
 import { clearScrollProbe, formatScrollProbe, scrollProbeSchedule } from "./ScrollProbe";
 
-/**
- * The main-thread probe in the diagnostics capture: a GAP line for every gap timer run more than 20 ms after it was
- * due, a LONGTASK line for every long task Chromium reports, and nothing at all while diagnostics are off: no timer,
- * no observer, no entry. Timers are faked, the clock is stubbed and the observer is a stand-in, so every number below
- * is exact.
- */
-
 let now = 0;
 let made = 0;
 let live = 0;
@@ -57,14 +50,14 @@ afterEach(() => {
 describe("scroll probe main-thread gap line", () => {
 	it("prints one GAP line for a timer run more than 20 ms late, from the time it was due, and none for 20 ms", () => {
 		rig();
-		setDiagnosticsEnabled(true); // the gap timer is due at 1010
-		scrollProbeSchedule("gap-test"); // the timeline's zero, at 1000
+		setDiagnosticsEnabled(true);
+		scrollProbeSchedule("gap-test");
 		now = 1030;
-		vi.advanceTimersByTime(10); // ran 20 ms late: not a gap; next due 1040
+		vi.advanceTimersByTime(10);
 		now = 1075;
-		vi.advanceTimersByTime(10); // ran 35 ms late: a gap from 1040; next due 1085
+		vi.advanceTimersByTime(10);
 		now = 1085;
-		vi.advanceTimersByTime(10); // on time
+		vi.advanceTimersByTime(10);
 		const lines = linesOf(/ GAP {6}/);
 		expect(lines, formatScrollProbe()).toHaveLength(1);
 		expect(lines[0]).toMatch(/^ +75\.0 {2}GAP {6}start=40\.0 len=35\.0ms$/);

@@ -5,10 +5,6 @@ import type { CameraState } from "../camera/coordinates";
 import { DEFAULT_PEN, HIGHLIGHTER_PEN, widthForPressure } from "./PenStyle";
 import type { InkPoint } from "./Stroke";
 
-/**
- * A 2d context that answers every call with a no-op and remembers clearRect.
- * The renderer's drawing is exercised for real; only the pixels are fake.
- */
 type Rect = [number, number, number, number];
 
 function fakeCanvas(): { canvas: HTMLCanvasElement; clears: Rect[] } {
@@ -34,14 +30,6 @@ function fakeCanvas(): { canvas: HTMLCanvasElement; clears: Rect[] } {
 const cam: CameraState = { x: 100, y: 200, zoom: 2 };
 const style = DEFAULT_PEN;
 
-/**
- * Records paths in the renderer's logical CSS/layout coordinates. This checks
- * per-draw geometry and lifecycle, not backing pixels or compositor damage.
- * Canvas clipping never shrinks the recorded path: a small clip must not hide
- * an oversized path submission. The independent renderer tests cover backing
- * transforms; this recorder retains the transform for device-alignment reads.
- * The independent browser fixture owns those acceptance measurements.
- */
 function pathCanvas() {
 	interface Box { x0: number; y0: number; x1: number; y1: number }
 	const paints: Box[] = [];
@@ -293,28 +281,23 @@ describe("WetInkRenderer.clearStroke", () => {
 	it("clears only the box the stroke painted, in screen px, padded by its width", () => {
 		const { canvas, clears } = fakeCanvas();
 		const wet = new WetInkRenderer(canvas, false);
-		// world (110,210) -> screen (20,20); world (160,240) -> screen (120,80)
 		wet.beginStroke({ x: 110, y: 210, pressure: 0.5, t: 0 }, style);
 		wet.appendPoint(cam, style, { x: 160, y: 240, pressure: 0.5, t: 1 });
 		wet.clearStroke(800, 600);
 		expect(clears).toHaveLength(1);
 		const [x, y, w, h] = clears[0]!;
-		// contains the segment
 		expect(x).toBeLessThanOrEqual(20);
 		expect(y).toBeLessThanOrEqual(20);
 		expect(x + w).toBeGreaterThanOrEqual(120);
 		expect(y + h).toBeGreaterThanOrEqual(80);
-		// and is nowhere near the whole canvas
 		expect(w).toBeLessThan(200);
 		expect(h).toBeLessThan(150);
-		// padding is bounded by the stroke width at this zoom, plus a couple px
 		expect(20 - x).toBeLessThanOrEqual(style.baseWidth * cam.zoom + 3);
 	});
 
 	it("clamps the box to the canvas", () => {
 		const { canvas, clears } = fakeCanvas();
 		const wet = new WetInkRenderer(canvas, false);
-		// screen (-10,-10) -> (10,10): box starts off-canvas
 		wet.beginStroke({ x: 95, y: 195, pressure: 0.5, t: 0 }, style);
 		wet.appendPoint(cam, style, { x: 105, y: 205, pressure: 0.5, t: 1 });
 		wet.clearStroke(800, 600);
@@ -343,17 +326,6 @@ describe("WetInkRenderer.clearStroke", () => {
 	});
 });
 
-/**
- * The wet layer must make the SAME two decisions the committed renderer makes
- * (StrokeRenderer.drawStroke): shaped width only for a non-flat tool on a
- * shaping device with the switch on, and a smoothed centerline only when
- * `centerlineSmoothed` says so. Both were inferred from `shape`, which is a
- * device-and-layer fact, so a mouse stroke read as "flat" and a shared wet
- * pair could not tell its two tools apart at all.
- *
- * `head()` is the seam: it is the raw stub between the settled curve and the
- * nib, and it exists only on a smoothed centerline.
- */
 describe("WetInkRenderer takes the tool's flatness from the stroke", () => {
 	afterEach(() => setInkShaping(true));
 
@@ -374,14 +346,11 @@ describe("WetInkRenderer takes the tool's flatness from the stroke", () => {
 	});
 
 	it("keeps the highlighter smoothed on a layer dressed for the pen", () => {
-		// The PDF's case: one wet pair, `shape` permanently true, both tools.
 		setInkShaping(false);
 		expect(drive({ shape: true, flat: true }).head()).toBeDefined();
 	});
 
 	it("draws a mouse stroke raw when smoothing is off", () => {
-		// `shape` false is the MOUSE, which is unshaped and not flat. Inferred
-		// flatness made it smoothed here and raw at pen-up.
 		setInkShaping(false);
 		expect(drive({ shape: false, flat: false }).head()).toBeUndefined();
 	});
@@ -395,9 +364,6 @@ describe("WetInkRenderer takes the tool's flatness from the stroke", () => {
 	});
 
 	it("shapes the width only for a non-flat tool on a shaping device", () => {
-		// liveWidthPx reports the shaper's half-width doubled when shaping is
-		// on for the stroke, and the raw pressure width when it is not. Drive
-		// one sample to exercise velocity thinning as well as the start taper.
 		const raw = widthForPressure(style, 0.5);
 		const at = (shape: boolean, flat: boolean) => {
 			const { canvas } = fakeCanvas();
@@ -414,13 +380,6 @@ describe("WetInkRenderer takes the tool's flatness from the stroke", () => {
 	});
 });
 
-/**
- * The live head is drawn on a layer above this one and has to be the same
- * width as the ribbon it continues. `liveHalfWidth` is how it asks, and the
- * unit is the one thing that can go wrong: `liveWidthPx` is a FULL width in
- * css px, so a head derived from it needs `/ cam.zoom / 2`, and dropping
- * either half of that ships a head at two or four times the ribbon.
- */
 describe("WetInkRenderer.liveHalfWidth", () => {
 	afterEach(() => setInkShaping(true));
 
@@ -441,9 +400,6 @@ describe("WetInkRenderer.liveHalfWidth", () => {
 			const wet = at({ shape, flat: false });
 			const half = wet.liveHalfWidth(style, 0.5);
 			const px = wet.liveWidthPx(cam, style, 0.5);
-			// Precondition: zoom is not 1 and the two numbers are not the
-			// same, so a call that forgot either conversion fails here
-			// rather than passing by coincidence.
 			expect(cam.zoom).toBe(2);
 			expect(half).not.toBeCloseTo(px, 6);
 			expect(half).toBeCloseTo(px / cam.zoom / 2, 10);
@@ -451,11 +407,6 @@ describe("WetInkRenderer.liveHalfWidth", () => {
 	});
 
 	it("reads the shaper only on the shaped branch, never a stale one", () => {
-		// `shape` and `smooth` are different switches: a MOUSE stroke and a
-		// HIGHLIGHTER both run unshaped with the centerline still smoothed,
-		// so head() fires and this is asked for a width - while the shaper
-		// was never reset for that stroke and still holds the last shaped
-		// one's. It must come from pressure there.
 		const { canvas } = fakeCanvas();
 		const wet = new WetInkRenderer(canvas, false);
 		wet.smooth = true;
@@ -467,8 +418,6 @@ describe("WetInkRenderer.liveHalfWidth", () => {
 		}
 		const shaped = wet.liveHalfWidth(style, 1);
 		const rawAt = widthForPressure(style, 0.2) / 2;
-		// Precondition: the shaper holds a value the pressure branch cannot
-		// produce, so "stale shaper" and "correct answer" are distinguishable.
 		expect(shaped).toBeGreaterThan(rawAt * 1.5);
 
 		wet.shape = false;
@@ -478,14 +427,6 @@ describe("WetInkRenderer.liveHalfWidth", () => {
 	});
 });
 
-/**
- * The pen-down dot is the only head draw that is not gated on `head()`, and
- * for a TAP it is the entire visible mark: the wet layer has painted nothing
- * yet and the shaper has just reset to the tip floor, 12% of nominal. Handed
- * the bare live width it draws a sliver. Alan's ruling, 2026-09-02: it takes
- * the shaped width like everything else, with a floor at the nib's own base
- * width, so a tap looks like the nib rather than like the start of a stroke.
- */
 describe("WetInkRenderer.contactHalfWidth", () => {
 	afterEach(() => setInkShaping(true));
 
@@ -500,15 +441,11 @@ describe("WetInkRenderer.contactHalfWidth", () => {
 
 	it("holds the tap at the nib when the shaped width is at the tip floor", () => {
 		const wet = atPenDown({ shape: true, flat: false, pressure: 0.5 });
-		// A line begins at the historical tip floor; a tap stays visible at
-		// one nominal nib.
 		expect(wet.liveHalfWidth(style, 0.5)).toBeLessThan(style.baseWidth / 2 / 4);
 		expect(wet.contactHalfWidth(style, 0.5)).toBeCloseTo(style.baseWidth / 2, 10);
 	});
 
 	it("floors the raw branch too - Boox and mouse still draw this dot", () => {
-		// Smoothing off takes the five gated head sites dark; this one keeps
-		// drawing, so the floor has to hold on the pressure branch as well.
 		setInkShaping(false);
 		const wet = atPenDown({ shape: true, flat: false, pressure: 0.2 });
 		const raw = widthForPressure(style, 0.2) / 2;
@@ -518,10 +455,6 @@ describe("WetInkRenderer.contactHalfWidth", () => {
 	});
 
 	it("is the nib of the tool in hand, not of the pen", () => {
-		// The floor is `style.baseWidth`, so a highlighter tap is a
-		// highlighter-sized dot. It is also a FULL width: the floor on a
-		// half-width is baseWidth/2, and flooring at baseWidth itself would
-		// draw every tap at twice the nib.
 		const wet = atPenDown({ shape: true, flat: true, pressure: 0.5 });
 		expect(HIGHLIGHTER_PEN.baseWidth).toBeGreaterThan(style.baseWidth);
 		expect(wet.contactHalfWidth(HIGHLIGHTER_PEN, 0.5)).toBeCloseTo(
@@ -531,8 +464,6 @@ describe("WetInkRenderer.contactHalfWidth", () => {
 	});
 
 	it("never falls below the nib whatever the pressure sample says", () => {
-		// The pressure curve tops out at baseWidth. Contact dots stay at one
-		// nominal nib even when a line starts at the geometric tip floor.
 		for (const pressure of [0, 0.25, 0.5, 0.75, 1]) {
 			const wet = atPenDown({ shape: true, flat: false, pressure });
 			expect(wet.contactHalfWidth(style, pressure)).toBeCloseTo(style.baseWidth / 2, 10);
@@ -560,13 +491,6 @@ describe("WetInkRenderer.contactHalfWidth", () => {
 	});
 });
 
-/**
- * The wet tile's size across note zoom, on the tablet pane the zoom pins use (ZoomLayersPins.test.ts). Band, grid
- * and tile sizes up to 200 percent are the ones the real overlay printed in Chromium at those rows; they are literals
- * here so a changed size law cannot carry its own expectation. Above 200 percent the tile is never larger on screen
- * than it is at 200 percent, so it stays a small share of the band and stays on at 800 percent, where 256 css px
- * times the backing is wider than the band and used to turn the tile off.
- */
 const ODD_RATIO = 1.8257418870925903;
 type TileRow = { dpr: number; zoom: number; band: [number, number]; grid: number; size: [number, number] };
 const TILE_ROWS: TileRow[] = [
@@ -592,7 +516,6 @@ const TILE_ROWS: TileRow[] = [
 	{ dpr: ODD_RATIO, zoom: 8, band: [3257, 2512], grid: 1, size: [935, 935] },
 ];
 
-/** A canvas whose window reports the device ratio and supports translate; its pixels are fake. */
 function ratioCanvas(dpr: number): HTMLCanvasElement {
 	const ctx = new Proxy({} as CanvasRenderingContext2D, {
 		get(_t, prop) {
@@ -620,4 +543,97 @@ describe("the wet tile's size across note zoom", () => {
 			expect(tile.width * tile.height, "the tile covers more than half the band").toBeLessThanOrEqual(row.band[0] * row.band[1] / 2);
 		});
 	}
+});
+
+describe("the last px of the layer, past the last place of the wet tile", () => {
+	const BACKING = 3.125, WIDTH = 1894, HEIGHT = 1559, still: CameraState = { x: 0, y: 0, zoom: 1 };
+	it.each([["right", 1, 0], ["bottom", 0, 1]] as const)("a line over the %s edge: no piece is cut off by the tile, and the lift clears them all", (_, dx, dy) => {
+		const full = pathCanvas(), small = pathCanvas(), { wet } = full;
+		const tile = Object.assign(small.ctx.canvas, { style: {}, ownerDocument: { defaultView: { devicePixelRatio: 1.25 } } }) as unknown as HTMLCanvasElement;
+		wet.applyDpr(BACKING);
+		wet.configureWetTile(tile, WIDTH / BACKING, HEIGHT / BACKING, BACKING, 2.5, true);
+		expect([wet.tileGrid, tile.width, tile.height], "premise: the grid and the tile").toEqual([25, 650, 650]);
+		wet.smooth = true;
+		const at = (i: number): InkPoint => ({ x: 300 + dx * i * 6, y: 200 + dy * i * 6, pressure: 0.5, t: i * 8 });
+		wet.beginStroke(at(0), style);
+		for (let i = 1; i <= 60; i++) {
+			const onTile = small.paints.length, place = wet.tileOrigin;
+			full.paints.length = 0;
+			wet.appendPoint(still, style, at(i));
+			const now = wet.tileOrigin!;
+			for (const p of small.paints.slice(onTile)) {
+				expect(Math.min(p.x1 * BACKING, WIDTH), `piece ${i}: its right end on the tile`).toBeLessThanOrEqual(now.x + 650);
+				expect(Math.min(p.y1 * BACKING, HEIGHT), `piece ${i}: its lower end on the tile`).toBeLessThanOrEqual(now.y + 650);
+			}
+			if (full.paints.length) expect(now, `piece ${i}, drawn on the layer itself: the tile stays`).toEqual(place);
+			else if (i > 1 && small.paints.length === onTile) expect.fail(`piece ${i} was drawn nowhere`);
+		}
+		expect(wet.tileFallbackTotal, "pieces drawn on the layer itself").toBeGreaterThan(0);
+		expect(small.paints.length, "pieces drawn on the tile").toBeGreaterThan(20);
+		wet.clearStroke(WIDTH / BACKING, HEIGHT / BACKING);
+		const [x, y, w, h] = full.clears[full.clears.length - 1]!;
+		expect(Math.max(x - 300, y - 200), "px of the line before what the lift clears").toBeLessThanOrEqual(0);
+		expect(dx ? x + w : y + h, "the lift clears as far as the layer's edge").toBeCloseTo((dx ? WIDTH : HEIGHT) / BACKING, 6);
+	});
+});
+
+describe("WetInkRenderer.repaintUncovered, the layer moved sideways by 200 px under a live line", () => {
+	function moved(shift: number, line: readonly [number, number][]) {
+		const rec = pathCanvas(), { wet } = rec;
+		Object.assign(rec.ctx.canvas, { width: 1000, height: 600 });
+		wet.smooth = true;
+		const draw = (camera: CameraState): void => line.forEach(([x, y], i) => {
+			const p = { x, y, pressure: 0.5, t: i * 8 };
+			if (i) wet.appendPoint(camera, style, p); else wet.beginStroke(p, style);
+		});
+		draw({ x: 0, y: 0, zoom: 1 });
+		wet.carry(shift, 0);
+		rec.paints.length = 0;
+		wet.repaintUncovered(shift, 0, () => draw({ x: -shift, y: 0, zoom: 1 }));
+		return rec.paints;
+	}
+	it.each([["right", -200, 800, 890], ["left", 200, 100, 200]])("what comes in at the %s is painted", (_, shift, from, to) => {
+		const paints = moved(shift, Array.from({ length: 61 }, (_, i) => [-100 + i * 20, 300]));
+		expect(paints.length, "pieces painted").toBeGreaterThan(0);
+		expect(Math.min(...paints.map((p) => p.x0)), "where they start").toBeLessThanOrEqual(from);
+		expect(Math.max(...paints.map((p) => p.x1)), "where they end").toBeGreaterThanOrEqual(to);
+	});
+	it("a line that leaves what came in and comes back to it: nothing is painted across, from where it left to where it came back", () => {
+		const go = (n: number, at: (i: number) => [number, number]): [number, number][] => Array.from({ length: n }, (_, i) => at(i));
+		const paints = moved(-200, [...go(20, (i) => [1100 - i * 20, 100]), ...go(20, (i) => [700, 100 + i * 20]), ...go(20, (i) => [700 + i * 20, 500])]);
+		expect([paints.some((p) => p.y1 < 150), paints.some((p) => p.y0 > 450)], "premise: painted where it left, and where it came back").toEqual([true, true]);
+		expect(Math.max(...paints.map((p) => p.y1 - p.y0)), "the tallest piece").toBeLessThan(60);
+	});
+});
+
+describe("WetInkRenderer device scale per axis", () => {
+	it("applyDpr(s) draws as applyDpr(s, s): the same transform, carry and clears", () => {
+		const one = pathCanvas();
+		const two = pathCanvas();
+		one.wet.applyDpr(2);
+		two.wet.applyDpr(2, 2);
+		const blank: boolean[][] = [[], []];
+		[one, two].forEach((r, i) => {
+			r.wet.carry(1.5, -2.25);
+			r.wet.clear(10, 10);
+			blank[i]!.push(r.wet.provenBlank);
+			r.wet.clear(60000, 60000);
+			blank[i]!.push(r.wet.provenBlank);
+		});
+		expect(two.calls).toEqual(one.calls);
+		expect(blank[1]).toEqual(blank[0]);
+		expect(blank[0]).toEqual([false, true]);
+	});
+
+	it("applyDpr(sx, sy): the transform, a carry and the full-clear test each take their own axis", () => {
+		const r = pathCanvas();
+		r.wet.applyDpr(2, 3);
+		expect(r.calls[r.calls.length - 1]).toEqual(["setTransform", 2, 0, 0, 3, 0, 0]);
+		r.wet.carry(1.5, 2);
+		expect(r.calls.filter((c) => c[0] === "drawImage")).toEqual([["drawImage", 3, 6]]);
+		r.wet.clear(60000, 39999);
+		expect(r.wet.provenBlank).toBe(false);
+		r.wet.clear(60000, 40000);
+		expect(r.wet.provenBlank).toBe(true);
+	});
 });

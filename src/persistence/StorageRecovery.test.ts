@@ -1,11 +1,3 @@
-/**
- * Recovery, conflict and recycle paths on the sidecar store, driven from the
- * fake adapter with faults injected: an interrupted save left in the folder
- * the page was served from (not the configured one), a stat that fails while
- * reads and writes still work, and a pinned path that sync has moved or
- * removed by the time the note is deleted.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
@@ -52,8 +44,6 @@ describe("an interrupted save is recovered from the folder it was made in", () =
 		expect(a.files.has(".handwriting/p.json")).toBe(true);
 		expect(a.files.has(".handwriting/p.json.tmp")).toBe(false);
 		expect(a.files.has("handwriting/p.json")).toBe(false);
-		// And the recovered file is where the next save goes, not the
-		// configured folder: one live sidecar, in the folder sync carries.
 		await store.saveNow("p", page("p", "next"));
 		expect(a.files.get(".handwriting/p.json")).toContain("next");
 		expect(a.files.has("handwriting/p.json")).toBe(false);
@@ -87,8 +77,6 @@ describe("an interrupted save is recovered from the folder it was made in", () =
 		const store = new PageStore({ vault: { adapter: a } }, ".handwriting");
 		expect(strokeOf(await store.load("p"))).toBe("configured");
 		expect(a.files.has(".handwriting/p.json")).toBe(true);
-		// The loser is left exactly where it was: nothing chooses between
-		// two complete pages by discarding one.
 		expect(a.files.has("handwriting/p.json.tmp")).toBe(true);
 		expect(a.files.has("handwriting/p.json")).toBe(false);
 	});
@@ -157,7 +145,6 @@ describe("deleting a note whose pinned sidecar has moved", () => {
 		a.externalWrite("handwriting/p.json", serializePage(page("p", "old")));
 		const store = new PageStore({ vault: { adapter: a } }, ".handwriting");
 		await store.load("p");
-		// Sync deletes the file under the open note; a stroke is still queued.
 		await a.remove("handwriting/p.json");
 		store.schedule("p", page("p", "queued"));
 		await store.remove("p");

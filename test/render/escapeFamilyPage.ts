@@ -15,6 +15,10 @@ import HandwritingPlugin from "../../src/main";
 import { setInkColorHex } from "../../src/ink/InkColor";
 import { DEFAULT_PEN } from "../../src/ink/PenStyle";
 
+Object.defineProperty(Document.prototype, "win", {
+	configurable: true, get(this: Document) { return this.defaultView; },
+});
+
 const w = window as any;
 let overlay: any;
 let pop: Window | null = null;
@@ -53,14 +57,12 @@ w.escapeFamily = {
 		setPenToolsMode("show");
 		await w.viewportFixture.setup("escape", "point");
 		overlay = w.viewportFixture.overlay("escape");
-		// Exercise the same lifecycle installation main.onload uses. On the old base it is absent.
 		lifecycle = (HandwritingPlugin.prototype as any).installEscapeWindows?.call({
 			pdfInk, pdfIds: new Map(), pdfFiles: new Map(), releasePdfId: () => {},
 			register: (dispose: () => void) => disposers.push(dispose),
 			app: {workspace: {onLayoutReady: (fn: () => void) => fn(), iterateAllLeaves: (fn: (leaf: unknown) => void) => fn({view: {containerEl: overlay.view.dom}})}},
 		}) ?? null;
 		overlay.view.focus();
-		// Match the mouse tool's explicit armed state, not just the tip-mode value.
 		setMouseInk(true);
 		setTipMode(kind === "space" ? "space" : "pan");
 		if (kind === "cursor-control") { setTipMode("nib"); releaseMouseInkQuietly(); }
@@ -69,7 +71,6 @@ w.escapeFamily = {
 			pop = window.open("about:blank", "escape-popout", "width=500,height=400");
 			if (!pop) throw new Error("popout did not open");
 			lifecycle?.open(pop);
-			// Obsidian installs its element helpers in each window. Copy only those helpers.
 			for (const key of Object.getOwnPropertyNames(HTMLElement.prototype)) {
 				if (!(key in (pop as any).HTMLElement.prototype)) {
 					Object.defineProperty((pop as any).HTMLElement.prototype, key, Object.getOwnPropertyDescriptor(HTMLElement.prototype, key)!);
@@ -84,7 +85,6 @@ w.escapeFamily = {
 			await w.viewportFixture.settle();
 			if (!overlayForPath("escape-popout.md")) throw new Error("popout overlay missing");
 			popView.focus();
-			// The window-close route must retire its overlays even before CodeMirror tears down.
 			lifecycle?.close(pop);
 			popRetiredAtClose = !overlayForPath("escape-popout.md");
 			pop.document.body.dispatchEvent(new (pop as any).KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
@@ -103,24 +103,25 @@ w.escapeFamily = {
 		if (kind === "fold-order-drag") {
 			settings = document.body.appendChild(document.createElement("div"));
 			settings.className = "modal";
-			fold = new FoldOrderControl(settings, {order: () => normalizeFoldOrder([]), apply: () => {}, corner: () => "top-right", previewHost: overlay.mobileTools.host});
-			// Model only the host settings shell; the drag consumer is production code.
+			fold = new FoldOrderControl(settings, {order: () => normalizeFoldOrder([]), blocks: () => null, apply: () => {}, corner: () => "top-right", previewHost: overlay.mobileTools.host});
 			settings.addEventListener("keydown", ev => {
 				if (ev.key !== "Escape" || ev.defaultPrevented) return;
 				ev.preventDefault(); ev.stopPropagation();
 				fold.destroy(); settings!.remove(); overlay.view.focus();
 			});
-			const grip = settings.querySelector<HTMLElement>(".handwriting-fold-grip")!;
-			if (!grip) throw new Error("fold grip missing");
-			grip.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, pointerId: 71, button: 0}));
-			if (!fold.drag) throw new Error("fold drag did not start");
+			const block = settings.querySelector<HTMLElement>(".is-row > button.handwriting-blocks-block");
+			if (!block) throw new Error("no movable toolbar button");
+			const { left, top } = block.getBoundingClientRect();
+			const press = { bubbles: true, cancelable: true, pointerId: 71, button: 0, clientX: left + 8, clientY: top + 8 };
+			block.dispatchEvent(new PointerEvent("pointerdown", press));
+			document.dispatchEvent(new PointerEvent("pointermove", { ...press, clientX: left + 48 }));
+			if (!fold.drag || !block.classList.contains("is-dragging")) throw new Error("button was not lifted");
 		}
 		if (kind === "pdf-selection") {
 			const root = document.body.appendChild(document.createElement("div"));
 			root.tabIndex = 0;
 			pdf = new PdfInkController(root, window, () => [], () => "escape-pdf", () => []);
 			pdfInk.set(root, pdf);
-			// Use the controller's real selection/key handler; no PDF renderer is needed for deselection.
 			pdf.selected = ["pdf-ink"]; pdf.selectionPage = 1;
 			root.addEventListener("keydown", pdf.handleKeyDown, {capture: true});
 			root.focus();

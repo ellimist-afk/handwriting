@@ -7,12 +7,10 @@ describe("PageIdIndex — ownership ledger for duplicate detection", () => {
 		const r = idx.rebuild([
 			{ path: "a.md", id: "A" },
 			{ path: "b.md", id: "B" },
-			{ path: "b copy.md", id: "B" }, // duplicated while the app was closed
+			{ path: "b copy.md", id: "B" },
 		]);
 		expect(r.registered).toBe(1);
 		expect(idx.owner("A")).toBe("a.md");
-		// Deciding between b.md and "b copy.md" here would be iteration
-		// order — the exact evidence source that is forbidden.
 		expect(idx.owner("B")).toBeUndefined();
 		expect(r.collisions.get("B")).toEqual(["b.md", "b copy.md"]);
 	});
@@ -23,7 +21,6 @@ describe("PageIdIndex — ownership ledger for duplicate detection", () => {
 		expect(idx.register("orig.md", "X").kind).toBe("same");
 		const v = idx.register("orig copy.md", "X");
 		expect(v).toEqual({ kind: "duplicate", ownerPath: "orig.md" });
-		// The duplicate verdict is NOT destructive: ownership did not move.
 		expect(idx.owner("X")).toBe("orig.md");
 	});
 
@@ -47,7 +44,7 @@ describe("PageIdIndex — ownership ledger for duplicate detection", () => {
 	it("release only lets go when the path actually owns the id", () => {
 		const idx = new PageIdIndex();
 		idx.register("a.md", "X");
-		idx.release("b.md", "X"); // not the owner — no-op
+		idx.release("b.md", "X");
 		expect(idx.owner("X")).toBe("a.md");
 		idx.release("a.md", "X");
 		expect(idx.owner("X")).toBeUndefined();

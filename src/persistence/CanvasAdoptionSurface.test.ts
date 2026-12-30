@@ -8,7 +8,6 @@ describe("explicit canvas adoption authority", () => {
 		const adapter = new FakeAdapter(), store = new PageStore({ vault: { adapter } } as never, ".handwriting");
 		expect(await store.load("p1")).toBeNull();
 		await adapter.write(".handwriting/p1.json", serializePage(emptyPage("p1")));
-		// A completed missing load is already a tracked release-line baseline.
 		expect(await store.externallyChanged("p1")).toBe(true);
 		expect(await store.externallyChanged("p1", true)).toBe(true);
 		expect(await store.externallyChanged("p1", true)).toBe(true);

@@ -1,4 +1,3 @@
-/** A recorded lasso move, its undo and a zoom write lasso, undo and zoom rows, each with the store and painted counts. */
 import { afterEach, describe, expect, it } from "vitest";
 import { undo } from "@codemirror/commands";
 import type { Transaction } from "@codemirror/state";
@@ -14,7 +13,6 @@ import type { PenSample } from "../input/PointerRouter";
 
 type P = { x: number; y: number };
 
-/** Three strokes under the pane's centre, in note px. */
 function stroke(i: number): InkStroke {
 	const points = [0, 1, 2, 3].map((j) => ({ x: 360 + i * 20 + j * 4, y: 380 + (j % 2) * 6, pressure: 0.5, t: j * 8 }));
 	return { id: `s${i}`, tool: "pen", color: `#a0000${i}`, width: DEFAULT_PEN.baseWidth, points, bbox: computeBBox(points, DEFAULT_PEN.baseWidth), createdAt: i };
@@ -29,7 +27,6 @@ const rows = (type: string): string[] =>
 		.split("\n")
 		.filter((line) => new RegExp(`ms {2}${type} `).test(line));
 
-/** The rig's pen, as the lasso mix cell drives it: down, a frame per move, up. */
 function pen(rig: MixRig) {
 	const o = rig.overlay as Record<string, any>;
 	let t = 0;
@@ -53,7 +50,6 @@ function pen(rig: MixRig) {
 	};
 }
 
-/** A ring around `b`, four points a side. */
 function ring(b: BBox): P[] {
 	const out: P[] = [];
 	for (let i = 0; i <= 4; i++) out.push({ x: b.x + (b.width * i) / 4, y: b.y });
@@ -63,7 +59,6 @@ function ring(b: BBox): P[] {
 	return out;
 }
 
-/** The editor's undo through the overlay's own update, on the note it last saw, its root check answered yes. */
 function undoThroughUpdate(rig: MixRig): boolean {
 	const o = rig.overlay as Record<string, any>;
 	const view = o.view as Record<string, unknown>;
@@ -83,7 +78,6 @@ function undoThroughUpdate(rig: MixRig): boolean {
 	}
 }
 
-/** The zoom bar on fake elements, over the rig's overlay; returns a click on the named button. */
 function zoomBar(rig: MixRig): { click(label: string): void; destroy(): void } {
 	const o = rig.overlay as Record<string, any>;
 	const clicks = new Map<string, () => void>();
@@ -134,11 +128,9 @@ afterEach(() => {
 	open = null;
 });
 
-/** Loop the three strokes, drag them, undo the drag, then one tap of the zoom bar's +. */
 async function moveUndoZoom(): Promise<{ rig: MixRig; selected: number; undone: boolean; zoomed: [number, number] }> {
 	const rig = (open = await openMixRig([0, 1, 2].map(stroke)));
 	const o = rig.overlay as Record<string, any>;
-	// The real selection redraw, with no insert space preview, in place of the rig's.
 	delete o.redrawSelectionUI;
 	o.spacePreview = null;
 	o.spacePlan = null;

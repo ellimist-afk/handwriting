@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Blocks new real-timer waits and polling loops in *.test.ts under src/ and test/.
-// Fake-timer files are out of scope. The allowlist is a burn-down list: it only shrinks.
-// Usage: node scripts/check-no-sleep-tests.mjs [--root <dir>] [--list <file>]
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,12 +13,10 @@ const root = flag('--root') ?? join(here, '..');
 const listPath = flag('--list') ?? join(here, 'no-sleep-allowlist.txt');
 
 const SCAN_DIRS = ['src', 'test'];
-// (a) real sleep: await new Promise(... => setTimeout(...)) or setTimeout(resolve|r|res|done, ...)
 const SLEEP = [
 	/\bawait\s+new\s+Promise\b[\s\S]{0,300}?\bsetTimeout\s*\(/,
 	/\bsetTimeout\s*\(\s*(resolve|r|res|done)\s*,/,
 ];
-// (b) polling loop: a while/for block body that awaits a timer or a requestAnimationFrame promise
 const LOOP_HEAD = /\b(?:while|for)\s*\(/g;
 function loopAwaitsTimer(src) {
 	for (const head of src.matchAll(LOOP_HEAD)) {
@@ -43,7 +38,6 @@ function loopAwaitsTimer(src) {
 			}
 			body = src.slice(start, close);
 		} else {
-			// unbraced body: one statement, ends at the first ';' outside brackets or at the enclosing close
 			let depth = 0;
 			let end = start;
 			for (; end < src.length; end++) {
@@ -55,7 +49,6 @@ function loopAwaitsTimer(src) {
 			}
 			body = src.slice(start, end);
 		}
-		// a loop that declares tests (it/test/describe) only registers them; its awaits run later, inside each test
 		if (/(?<![.$A-Za-z0-9_])(?:it|test|describe)(?:\.\w+)?\s*\(/.test(body)) continue;
 		if (/\bawait\b[^;]{0,300}?\b(?:setTimeout|requestAnimationFrame)\b/.test(body)) return true;
 	}

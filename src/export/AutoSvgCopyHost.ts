@@ -1,19 +1,25 @@
-/** The automatic svg copy's view of the plugin, and the saves that mark a page owed a copy. */
-import { TFile } from "obsidian";
+import { TFile, type App } from "obsidian";
+import { isBoardInkId } from "../board/BoardId";
 import type { HandwritingPlugin } from "../main";
 import { inlineInk } from "../inline/InkOverlay";
 import { pageIdForPath } from "../inline/NoteChoiceHint";
 import { isPdfInkId } from "../pdf/PdfIdentity";
 import { SLIDES_SIDECAR_SUFFIX } from "../slides/SlidesInkSurface";
+import { isBlockPageId } from "../blocks/BlockIdentity";
 import type { PageStore } from "../persistence/PageStore";
 import { SVG_COPY_OWED_KEY, type AutoSvgCopy, type AutoSvgCopyHost } from "./AutoSvgCopy";
 
-/** How long a wait for the pen's lift goes before the copier looks at the pen again. */
 const PEN_LOOK_AGAIN_MS = 1000;
 
-/** The copy writes .svg files only: any other path is refused before a write. */
 function svgOnly(path: string): void {
 	if (!path.endsWith(".svg")) throw new Error(`the svg copy writes only .svg files, not ${path}`);
+}
+
+export async function writeOverSvg(app: App, path: string, text: string): Promise<void> {
+	svgOnly(path);
+	const file = app.vault.getAbstractFileByPath(path);
+	if (file instanceof TFile) await app.vault.modify(file, text);
+	else await app.vault.adapter.write(path, text);
 }
 
 export function svgCopyHost(plugin: HandwritingPlugin, enabled: () => boolean): AutoSvgCopyHost {
@@ -24,7 +30,6 @@ export function svgCopyHost(plugin: HandwritingPlugin, enabled: () => boolean): 
 		pathForPageId: (pageId) => inlineInk.pathForPageId(pageId),
 		pageIdForPath: (path) => pageIdForPath(app, path),
 		noteExists: (path) => app.vault.getAbstractFileByPath(path) instanceof TFile,
-		// What "Export ink as SVG" writes: attached ink where the open pane shows it.
 		strokes: (path) => (inlineInk.isLoaded(path) ? plugin.exportedStrokes(path) : null),
 		noteInk: (path) => (inlineInk.isLoaded(path) ? inlineInk.strokes(path) : null),
 		readOnly: (path) => inlineInk.isHeldReadOnly(path),
@@ -32,7 +37,6 @@ export function svgCopyHost(plugin: HandwritingPlugin, enabled: () => boolean): 
 		hasQueuedWrite: (pageId) => store().hasQueuedWrite(pageId),
 		watchPens: () => store().watchPens(),
 		pensDown: () => (store().pensDown?.size ?? 0) > 0,
-		// Woken with the saves held for the pen (PageStore.parked): at the last lift, a blur or a flush.
 		untilPensUp: () =>
 			new Promise<void>((resolve) => {
 				const parked = (store().parked ??= new Set());
@@ -55,22 +59,17 @@ export function svgCopyHost(plugin: HandwritingPlugin, enabled: () => boolean): 
 			await app.vault.create(path, text);
 		},
 		modify: async (path, text) => {
-			svgOnly(path);
-			const file = app.vault.getAbstractFileByPath(path);
-			if (file instanceof TFile) await app.vault.modify(file, text);
-			else await app.vault.adapter.write(path, text);
+			await writeOverSvg(app, path, text);
 		},
 		loadOwed: () => app.loadLocalStorage(SVG_COPY_OWED_KEY) as unknown,
 		saveOwed: (ids) => app.saveLocalStorage(SVG_COPY_OWED_KEY, JSON.stringify(ids)),
 	};
 }
 
-/** A note's page: not a deck's (`<note id>.slides`) and not a PDF's. */
 export function isNotePageId(pageId: string): boolean {
-	return !pageId.endsWith(SLIDES_SIDECAR_SUFFIX) && !isPdfInkId(pageId);
+	return !pageId.endsWith(SLIDES_SIDECAR_SUFFIX) && !isPdfInkId(pageId) && !isBoardInkId(pageId) && !isBlockPageId(pageId);
 }
 
-/** Each save this device asks of a note's page marks it owed a copy, before the save is asked. */
 export function markOwedOnSaves(store: PageStore, copier: AutoSvgCopy): void {
 	const schedule = store.schedule.bind(store);
 	const saveNow = store.saveNow.bind(store);
@@ -91,7 +90,6 @@ export function markOwedOnSaves(store: PageStore, copier: AutoSvgCopy): void {
 	};
 }
 
-/** Each readable read of a note's page, and each adoption of a synced one, tells the copier the ink read; the read's own answer is returned as it is. */
 export function tellInkReads(store: PageStore, copier: AutoSvgCopy): void {
 	const accept = store.acceptExternalAdoption.bind(store);
 	store.acceptExternalAdoption = (prepared) => {

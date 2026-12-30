@@ -1,8 +1,3 @@
-/**
- * Shape snap on a PDF, at the lift: a pen held still at the end of a stroke lands the clean shape in place of the freehand.
- * The shape shows at the hold and the lift lands it as shown, as on a note (PdfSnapPreview.test.ts holds the showing and
- * the drag). The pane's timers run on the test's clock, and every lift lands at the pinned clock, so saved bytes compare.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InkOp } from "../inline/InkHistory";
 import { InkStroke } from "../ink/Stroke";
@@ -33,7 +28,6 @@ import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
 import { snapRows } from "../diag/SnapTryRow.testutil";
 import { clearInlinePenTrace } from "../inline/InlinePenRouterTrace";
 
-/** Saved bytes of each non-snap road at base 1a02de19 (ids numbered, clock pinned). */
 const BASE_BYTES: Record<string, string> = {
 	mouse: "fee0c999dcede3f8d95503475f5ac655daea68fbaa9aea5f719e98895714cb62",
 	finger: "4fa9347b584c32075c74d558bf249d6b1505d1f77dfa03ff386e9779f7ccb584",
@@ -44,7 +38,6 @@ const BASE_BYTES: Record<string, string> = {
 };
 
 const T0 = 100000;
-/** The wall clock every lift lands at. */
 const PIN = new Date("2026-12-01T18:00:00Z").getTime();
 const PAGE_W = 612;
 const PAGE_H = 792;
@@ -68,7 +61,6 @@ function sample(x: number, y: number, timestamp: number): PenSample {
 	return { x, y, pressure: 0.5, timestamp, tiltX: 0, tiltY: 0 };
 }
 
-/** A controller on two pages at `zoom` css px per page unit; the pane window's timers are the test's. */
 function rig(zoom = 2) {
 	let ink: InkStroke[] = [];
 	const log: string[] = [];
@@ -124,10 +116,8 @@ function rig(zoom = 2) {
 	pen.cameraFor = () => ({ x: 0, y: 0, zoom });
 	pen.pageElement = (_scroller, page) => ({ page });
 	pen.backingFor = () => ({ backing: 1 });
-	// The wet pair is the stand-in above; nothing is put on these stand-in pages.
 	pen.attachPair = () => {};
 	pen.ensureOverlay = () => {};
-	/** Ink another pane added: in the store, not in this pane's undo. */
 	const other = (s: InkStroke): void => {
 		ink = [...ink, s];
 	};
@@ -136,25 +126,15 @@ function rig(zoom = 2) {
 
 type Draw = {
 	pointerType?: string;
-	/** Lift this long after the last line sample. */
 	heldMs?: number;
-	/** Samples during the hold, as offsets from the line's end with their time after it. */
 	hold?: Array<[number, number, number]>;
-	/** Where the pen leaves the glass, as an offset from the line's end. */
 	lift?: [number, number];
 	up?: "pointerup" | "pointercancel";
-	/** First sample's position in css px. */
 	from?: [number, number];
-	/** The drawn body; a wobbly line when absent. */
 	body?: Array<[number, number]>;
-	/** False: the lift is stamped `heldMs` later, but the wall clock does not wait for it. */
 	wait?: boolean;
 };
 
-/**
- * A wobbly line (or `body`), 16 ms a sample, then the hold samples and the lift. The wall clock moves with the event
- * clock from the line's end, and the lift lands at PIN.
- */
 function draw(pen: Pen, d: Draw = {}): void {
 	const pointerType = d.pointerType ?? "pen";
 	const [x0, y0] = d.from ?? [40, 100];
@@ -180,7 +160,6 @@ function draw(pen: Pen, d: Draw = {}): void {
 	} as PointerEvent);
 }
 
-/** Largest distance of any point from the segment between the stroke's ends, in page units. */
 function wobble(stroke: InkStroke): number {
 	const a = stroke.points[0]!;
 	const b = stroke.points[stroke.points.length - 1]!;
@@ -191,22 +170,18 @@ function wobble(stroke: InkStroke): number {
 const isShape = (s: InkStroke | undefined): boolean => s !== undefined && wobble(s) < 1e-6;
 const isFreehand = (s: InkStroke | undefined): boolean => s !== undefined && wobble(s) > 0.5;
 
-/** The saved strokes with ids numbered, hashed: what the store would write. */
 async function bytes(ink: readonly InkStroke[]): Promise<string> {
-	// The ink generation key is left out, so the pins stay the base's bytes for every other field.
 	const text = JSON.stringify(ink.map((s, i) => ({ ...s, id: `s${i}`, gen: undefined })));
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 	return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** The saved bytes match the base's for this road. */
 async function sameAsBase(ink: readonly InkStroke[], road: string): Promise<void> {
 	expect(ink.map((s) => s.gen), "every saved stroke carries ink generation 1").toEqual(ink.map(() => 1));
 	const got = await bytes(ink);
 	expect(got, `saved bytes ${got}`).toBe(BASE_BYTES[road]);
 }
 
-/** Every field but the id and the geometry. */
 function fields(s: InkStroke): Record<string, unknown> {
 	const { id: _id, points: _points, bbox: _bbox, ...rest } = s;
 	return rest;
@@ -290,7 +265,6 @@ describe("shape snap on a PDF, at the lift (issue 72)", () => {
 				expect(still.ink().length).toBe(1);
 				expect(isShape(still.ink()[0]), "3 px of wander is a hold").toBe(true);
 				const moved = rig(zoom);
-				// The lift is within 4 px of both the end and the moved point, so only the hold's restart can refuse it.
 				draw(moved.pen, { hold: [[5, 0, 200]], lift: [2, 0], heldMs: HELD });
 				expect(moved.ink().length).toBe(1);
 				expect(isFreehand(moved.ink()[0]), "a 5 px move restarts the hold").toBe(true);

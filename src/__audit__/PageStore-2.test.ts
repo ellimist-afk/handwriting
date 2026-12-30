@@ -1,17 +1,3 @@
-/**
- * Audit probe PageStore-2 (1.4.21, 1a05f62c). Read-only verification.
- *
- * Claim: flushDispatch (the visibilitychange/pagehide path) writes only
- * `<id>.json.tmp`. load() recovers a .tmp only when there is NO live sidecar
- * or the live one is damaged. For a page that already has a readable
- * sidecar, a freeze + kill after the sweep leaves old live file + newer tmp,
- * and load() returns the old live file, dropping the last batch.
- *
- * This asserts the CORRECT behaviour (the newer batch comes back), so it goes
- * red only if the bug is real. Preconditions are asserted so a green means
- * the trigger was actually driven.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -21,7 +7,6 @@ vi.mock("obsidian", () => ({
 import { PageStore } from "../persistence/PageStore";
 import { PageData, emptyPage, parsePage } from "../model/PageData";
 
-// Same fake filesystem shape as src/persistence/PageStore.test.ts.
 class FakeAdapter {
 	files = new Map<string, string>();
 	mtimes = new Map<string, number>();
@@ -102,7 +87,6 @@ function pageWith(id: string, labels: string[]): PageData {
 	return p;
 }
 
-/** The disk exactly as a freeze left it: a fresh adapter no frozen chain can reach. */
 function snapshot(src: FakeAdapter): FakeAdapter {
 	const disk = new FakeAdapter();
 	for (const [p, t] of src.files) disk.files.set(p, t);
@@ -129,7 +113,6 @@ afterEach(() => {
 
 describe("PageStore-2: background-flush .tmp beside an existing sidecar", () => {
 	it("a relaunch after freeze+kill returns the batch the background flush put in the .tmp", async () => {
-		// Session A: the page already has ink on disk (its first save landed).
 		const diskA = new FakeAdapter();
 		const a = new PageStore({ vault: { adapter: diskA } }, ".handwriting", () => trashClock);
 		a.schedule("p1", pageWith("p1", ["old"]));
@@ -137,8 +120,6 @@ describe("PageStore-2: background-flush .tmp beside an existing sidecar", () => 
 		expect(diskA.files.has(".handwriting/p1.json")).toBe(true);
 		expect(parsePage(diskA.files.get(".handwriting/p1.json")!, "p1").data.strokes.map((s) => s.id)).toEqual(["old"]);
 
-		// Session B: app launched, note opened (load pins the path), user draws
-		// a new stroke, and the app is backgrounded inside the debounce.
 		const diskB = snapshot(diskA);
 		const b = new PageStore({ vault: { adapter: diskB } }, ".handwriting", () => trashClock);
 		const loaded = await b.load("p1");
@@ -147,13 +128,8 @@ describe("PageStore-2: background-flush .tmp beside an existing sidecar", () => 
 		b.schedule("p1", pageWith("p1", ["old", "new"]));
 		diskB.writeStarts.length = 0;
 		b.flushDispatch();
-		// The freeze: not one await between the sweep and the snapshot.
 		const frozen = snapshot(diskB);
 
-		// PRECONDITION: the trigger state the finding describes - a readable,
-		// OLD live sidecar plus a complete, NEWER .tmp beside it.
-		// The freeze writes its own carrier,
-		// <sidecar>.flush = { flushBase, page }, not the shared .tmp.
 		expect(diskB.writeStarts).toEqual([".handwriting/p1.json.flush"]);
 		expect(frozen.files.has(".handwriting/p1.json")).toBe(true);
 		expect(frozen.files.has(".handwriting/p1.json.flush")).toBe(true);
@@ -164,16 +140,13 @@ describe("PageStore-2: background-flush .tmp beside an existing sidecar", () => 
 		expect(tmpOnDisk.damaged).toBeFalsy();
 		expect(tmpOnDisk.data.strokes.map((s) => s.id)).toEqual(["old", "new"]);
 
-		// Session C: the OS killed the frozen app; relaunch, open the note.
 		const c = new PageStore({ vault: { adapter: frozen } }, ".handwriting", () => trashClock);
 		const relaunched = await c.load("p1");
 		expect(relaunched?.damaged).toBeFalsy();
-		// CORRECT behaviour: the batch the background flush saved comes back.
 		expect(relaunched?.data.strokes.map((s) => s.id)).toContain("new");
 	});
 
 	it("the next save does not destroy the only copy of the background batch", async () => {
-		// Same trigger state, then the user draws once more after relaunch.
 		const diskA = new FakeAdapter();
 		const a = new PageStore({ vault: { adapter: diskA } }, ".handwriting", () => trashClock);
 		a.schedule("p1", pageWith("p1", ["old"]));
@@ -196,7 +169,6 @@ describe("PageStore-2: background-flush .tmp beside an existing sidecar", () => 
 		c.schedule("p1", next);
 		await settle();
 
-		// CORRECT behaviour: stroke "new" still exists somewhere on disk.
 		const anywhere = [...frozen.files.entries()]
 			.filter(([p]) => p.startsWith(".handwriting/") && p.includes("p1"))
 			.some(([, text]) => {

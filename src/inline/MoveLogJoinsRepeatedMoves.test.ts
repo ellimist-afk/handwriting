@@ -1,15 +1,3 @@
-/**
- * A lasso drag with no lasso picture moves the store once per pen sample (lassoMove, then moveLive, then the store's
- * moveStrokes), so one contact calls the store's move hundreds of times over the same strokes. The versions kept without
- * a copy of their points read them back through the note's log of moves, so the log must take those calls as one: as
- * many entries as one call, however many calls, while no version is kept between them. A call that keeps a new version
- * (the first change of a stroke after a save) gets an entry of its own, so the versions it keeps read only the moves from
- * it on; a call over other strokes gets one too.
- *
- * Real InlineInkStore (the plugin's), the host and the file as in MoveKeepsVersionsAsStood.test.ts: saves are handed to
- * a list and none lands. Each version is read once, after the last call. Its x and y are compared within 1e-6 (the bar
- * after many moves); its id, createdAt, tool, colour, width and each point's pressure and time exactly.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inlineInk } from "./InkOverlay";
 import type { InlineInkHost } from "./InlineInkStore";
@@ -22,10 +10,8 @@ import type { InkPoint, InkStroke } from "../ink/Stroke";
 const N = "MoveLog.md";
 const PID = "move-log-page";
 const FILE = `.handwriting/${PID}.json`;
-/** Within this a rebuilt x or y after many moves is the number it stood at. */
 const NEAR = 1e-6;
 
-/** A stroke of 101 samples at uneven, non-integer places. */
 function stroke(id: string, createdAt: number, x0 = 5.3, y0 = 100.37): InkStroke {
 	const points: InkPoint[] = [];
 	for (let i = 0; i <= 100; i++) points.push({ x: x0 + i * 2.07, y: y0 + (i % 5) * 0.13, pressure: 0.25 + (i % 3) * 0.25, t: i * 4 });
@@ -42,11 +28,9 @@ function strokes(n: number): InkStroke[] {
 	return Array.from({ length: n }, (_, i) => stroke(`m${i}`, 10 + i, 5.3, 100.37 + i * 9));
 }
 
-/** Pen sample i's step: small, uneven, never zero. */
 const dxOf = (i: number): number => -0.73 + (i % 13) * 0.171;
 const dyOf = (i: number): number => -0.29 + (i % 7) * 0.083;
 
-/** The version is the stroke as it stood: exact in all but x and y, which are within NEAR. Returns the farthest point. */
 function expectStood(v: InkStroke | null | undefined, was: InkStroke, label: string): number {
 	expect(v, `${label}: a version is kept`).toBeTruthy();
 	const got = v!;
@@ -88,12 +72,10 @@ function rig(fileStrokes: readonly InkStroke[]) {
 	return { handed, rec, live, stood };
 }
 
-/** `calls` moves of the store over `ids`, the steps of pen samples `from` on. */
 function drag(ids: readonly string[], calls: number, from = 0): void {
 	for (let i = from; i < from + calls; i++) inlineInk.moveStrokes(N, ids, dxOf(i), dyOf(i));
 }
 
-/** The handed versions of `id`, oldest save first. */
 const handedOf = (r: ReturnType<typeof rig>, id: string): InkStroke[] => handedBefore(r.rec()).filter(([k]) => k === id).map(([, v]) => v);
 
 beforeEach(() => {

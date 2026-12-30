@@ -1,26 +1,3 @@
-/**
- * A computed-style check that `.handwriting-note-viewport-controls.is-inking`
- * resolves to `opacity: 0` and `pointer-events: none` under the real
- * stylesheet (no visibility change: a visibility transition cannot run on the
- * compositor and repainted the whole window at every pen edge, lane LAG), that
- * the controls stay unhittable through the 160ms return delay after a lift,
- * and that "hide" resolves to `display: none` with no button
- * able to take focus. The unit suite (`MobileTools.test.ts`) has no real CSS
- * engine (`FakeEl` is a class-list stand-in), so this is the only place
- * either resolves.
- *
- * The baseline fact - that the group EXISTS at all when `noteViewport` is set
- * - is asserted first, since `MobileTools.test.ts`'s own `fakeHost()` (line
- * 132) never sets it and nothing else in this repo built this group before.
- *
- * Each test opens its own page (a fresh bundle, so fresh module state - no
- * Node-side reset can reach a browser page's own module instance, and none
- * is needed here) and closes it in `afterEach`, not `afterAll`: a page left
- * open past its own test leaks a browser tab per test in this file.
- *
- * Run: npm run test:render. Deliberately NOT in `npx vitest run` - see
- * `harness.ts` for what this can and cannot answer.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Browser } from "playwright";
 import { launch, openNoteZoomStrip, type NoteZoomHarness } from "./harness";
@@ -42,8 +19,6 @@ describe("note zoom controls, computed style", () => {
 		await h?.close();
 	});
 
-	// BASELINE, on a real engine. Everything below is meaningless without
-	// this.
 	it("the group exists when noteViewport is set", async () => {
 		const r = await h.probe({ mode: "auto", inking: false });
 		expect(r.exists).toBe(true);
@@ -51,7 +26,6 @@ describe("note zoom controls, computed style", () => {
 		expect(r.firstButtonFocusable).toBe(true);
 	});
 
-	// The actual computed values, not just the class name.
 	it("auto + inking resolves to opacity 0 and pointer-events none, visibility untouched", async () => {
 		const at_rest = await h.probe({ mode: "auto", inking: false });
 		expect(at_rest.opacity).toBe("1");
@@ -64,10 +38,6 @@ describe("note zoom controls, computed style", () => {
 		expect(pe).toBe("none");
 	});
 
-	// Shipped hit-test semantics: while the controls are invisible they are not
-	// there for the pen. Visibility used to carry that through the 160ms return
-	// delay; is-stepping-back carries it now. A pen landing there inside the
-	// delay reaches the page, and after the delay it reaches the button.
 	it("a lift leaves the controls unhittable for 160ms, then hittable", async () => {
 		await h.probe({ mode: "auto", inking: true });
 		const during = await h.page.evaluate(() => {
@@ -96,12 +66,6 @@ describe("note zoom controls, computed style", () => {
 		expect(r.visibility).toBe("visible");
 	});
 
-	// Hide is display:none, which is what actually makes "no zoom button may
-	// be focusable or announced" true - a display:none ancestor removes
-	// every descendant from the tab order and the accessibility tree without
-	// touching the DOM (the nodes are still there; querySelectorAll would
-	// still find them - the browser's own focus algorithm is the honest
-	// check, not a node count).
 	it("hide is display:none and no zoom button can take focus", async () => {
 		const r = await h.probe({ mode: "hide", inking: false });
 		expect(r.display).toBe("none");

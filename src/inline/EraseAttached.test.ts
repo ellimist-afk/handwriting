@@ -1,10 +1,3 @@
-/**
- * The eraser over attached ink. Membership is the family: a partly erased member's pieces
- * join its group and the erased original stays listed, so the undo and redo of the erase (the replace op: takeLive plus
- * applyAddLive) touch no record and nothing jumps. A piece erased again in the same session is dropped when its own
- * pieces join, so a long erase leaves the present members plus the session's originals. The ring cuts where the group
- * is shown, x and y. The record still equals its trimmed copy on disk. The real eraseAt on a bare overlay: no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { InkOverlayPlugin, inlineEraserRadiusPx } from "./InkOverlay";
@@ -21,10 +14,8 @@ import { applyForkDecision, recordFork, resetForks, type ForkHost, type ForkReco
 const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const doc = Text.of(Array.from({ length: 40 }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
-/** The groups are read 40 right and 12 down of their records (mixed, trap 1). */
 const READ = { x: 40, y: 92 };
 
-/** A horizontal line from x0 to x1 at y, a point every 2 world units. */
 function line(id: string, x0: number, x1: number, y: number): InkStroke {
 	const points = Array.from({ length: (x1 - x0) / 2 + 1 }, (_, i) => ({ x: x0 + i * 2, y, pressure: 0.5, t: i }));
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 1), createdAt: 1 };
@@ -63,7 +54,6 @@ function rig(path: string, strokes: InkStroke[], groups: AttachmentRecord[], who
 	};
 	const members = (id: string) => (inlineInk.attachments(path).find((a) => a.id === id) as AttachmentRecord).strokeIds;
 	const erased = () => overlay.erased as Array<{ stroke: InkStroke; index: number }>;
-	/** The gesture's replace op as history applies it: undo takes the pieces and puts the originals back. */
 	const undo = (pieces: string[]) => {
 		inlineInk.takeLive(path, pieces);
 		inlineInk.applyAddLive(path, erased().map((e) => e.stroke), erased().map((e) => e.index));
@@ -79,7 +69,6 @@ const ids = (path: string) => inlineInk.strokes(path).map((s) => s.id);
 
 describe("the eraser over attached ink", () => {
 	it("(a) partial erase of a member: its pieces are members; undo puts the original back in its group, redo the pieces, nothing jumps", () => {
-		// Defect: the pieces are free ink, shown 40 left and 12 up of where the group shows them.
 		const path = "erase-attached-a.md";
 		const r = rig(path, [line("s1", 10, 90, 100), line("free", 10, 90, 300)], [record("att-1", ["s1"], "line 3 words")]);
 		const before = r.shown().get("s1")!.points[0]!;
@@ -99,7 +88,6 @@ describe("the eraser over attached ink", () => {
 	});
 
 	it("(b) two groups erased in one pass: each group's pieces join its own group only", () => {
-		// Defect: the pieces of one group's member land in both groups, or in the other.
 		const path = "erase-attached-b.md";
 		const r = rig(path, [line("s1", 10, 90, 100), line("s2", 10, 90, 106)], [record("att-1", ["s1"], "line 3 words"), record("att-2", ["s2"], "line 5 words")]);
 		r.erase(50 + READ.x, 103 + READ.y - 80);
@@ -109,7 +97,6 @@ describe("the eraser over attached ink", () => {
 	});
 
 	it("(c) a long erase over a group: the record holds the present members and the original, no intermediate piece", () => {
-		// Defect: every piece made and erased again during the drag stays listed.
 		const path = "erase-attached-c.md";
 		const r = rig(path, [line("s1", 10, 130, 100)], [record("att-1", ["s1"], "line 3 words")]);
 		for (const x of [40, 50, 60, 70, 80]) r.erase(x + READ.x, 100 + READ.y - 80);
@@ -129,7 +116,6 @@ describe("the eraser over attached ink", () => {
 	});
 
 	it("(e) a group shown 40 right: the ring cuts at the place shown, not 40 to its right", () => {
-		// Defect: the cut corrects y only, so the ring at shown x 90 cuts stored x 90 instead of 50.
 		const path = "erase-attached-e.md";
 		const r = rig(path, [line("s1", 10, 110, 100)], [record("att-1", ["s1"], "line 3 words")]);
 		r.erase(50 + READ.x, 100 + READ.y - 80);
@@ -140,7 +126,6 @@ describe("the eraser over attached ink", () => {
 	});
 
 	it("(f) save and reload after a partial erase: no divergence, the merge and the fork read-back keep the session's record", async () => {
-		// Defect: the session record with the erased original listed reads as a lost record against its trimmed copy.
 		const path = "erase-attached-f.md";
 		const r = rig(path, [line("s1", 10, 90, 100)], [record("att-1", ["s1"], "line 3 words")]);
 		r.erase(50 + READ.x, 100 + READ.y - 80);
@@ -153,7 +138,6 @@ describe("the eraser over attached ink", () => {
 		expect(outgoingDiverges(page, disk)).toBe(false);
 		const merged = mergePages(disk, page);
 		expect(merged.attachments!.filter((a) => !isOpaqueAttachment(a)).map((a) => a.id)).toEqual(["att-1"]);
-		// The fork read-back: the live file is the session's write; "Take the other" with that same revision writes nothing.
 		resetForks();
 		const pageId = page.pageId, rec: ForkRecord = { pageId, path, outgoingPath: ".handwriting/p.conflict-external-t-outgoing.json", incomingPath: ".handwriting/p.conflict-external-t-incoming.json", at: 5 };
 		const files = new Map([[rec.outgoingPath, written], [rec.incomingPath, written], [`.handwriting/${pageId}.json`, written]]);

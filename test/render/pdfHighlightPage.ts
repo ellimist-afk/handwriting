@@ -1,10 +1,3 @@
-/**
- * A PDF page stand-in under the real PdfInkController: one page div holding an
- * opaque canvas with glyph pixels, as pdf.js lays a page out, and the shipped
- * stylesheet (injected by the test). The controller's own sync, paint, wet pair
- * and snip run on it; strokes are saved straight into its store, and live
- * strokes go through its own pen callbacks. Nothing of the plugin is stubbed.
- */
 import { PdfInkController } from "../../src/pdf/PdfInkController";
 import { computeBBox, type InkStroke } from "../../src/ink/Stroke";
 import { setInlineTool } from "../../src/inline/InkOverlay";
@@ -17,10 +10,11 @@ import type { PenSample } from "../../src/input/PointerRouter";
 import { frames, HIGHLIGHTER_HEX, installHostDom, sample, type Pt } from "./penMarks";
 
 installHostDom();
+Object.defineProperty(Document.prototype, "win", {
+	configurable: true, get(this: Document) { return this.defaultView; },
+});
 
-/** The page, in css px and in points (scale 1). */
 export const PAGE = { w: 600, h: 800 };
-/** The glyph: an opaque block of text colour on the page canvas. */
 export const GLYPH = { x: 200, y: 285, w: 60, h: 30 };
 
 let controller: PdfInkController | null = null;
@@ -29,9 +23,7 @@ let pageEl: HTMLElement | null = null;
 let strokes: InkStroke[] = [];
 let clock = 0;
 let ids = 0;
-/** What the reader declares of the page, read live by the controller at every ask. */
 let assumptionNow: PdfPageAssumption = "darken";
-/** The held stroke's last sample, for `holdTo`. */
 let heldAt: Pt | null = null;
 
 function line(a: Pt, b: Pt, step = 10): Pt[] {
@@ -44,7 +36,6 @@ function saved(tool: "pen" | "highlighter", a: Pt, b: Pt, color: string, width: 
 	return { id: `s${++ids}`, tool, color, width, points, bbox: computeBBox(points, width), createdAt: 0, page: 1 };
 }
 
-/** Build the page. `dark`: a dark page with light glyphs, as a dark slide deck is. */
 async function open(dark: boolean, assumption: PdfPageAssumption): Promise<void> {
 	controller?.unmount();
 	root?.remove();
@@ -88,7 +79,6 @@ async function open(dark: boolean, assumption: PdfPageAssumption): Promise<void>
 	await frames(4);
 }
 
-/** Save strokes into the store and let the controller repaint, as an adoption from disk does. */
 async function save(list: Array<{ tool: "pen" | "highlighter"; a: Pt; b: Pt; color?: string; width?: number }>): Promise<void> {
 	for (const s of list) {
 		strokes = [...strokes, saved(s.tool, s.a, s.b, s.color ?? (s.tool === "highlighter" ? HIGHLIGHTER_HEX : "#000000"), s.width ?? (s.tool === "highlighter" ? 24 : 6))];
@@ -101,7 +91,6 @@ type Pen = { penDown(s: PenSample, ev?: unknown): void; penRaw(s: PenSample[], e
 const pen = (): Pen => controller as unknown as Pen;
 const at = (p: Pt): PenSample => ({ x: p.x, y: p.y, pressure: 0.5, timestamp: (clock += 16), tiltX: 0, tiltY: 0 });
 
-/** A live stroke through the controller's own pen callbacks, held at its last point (no lift). */
 async function hold(tool: "pen" | "highlighter", a: Pt, b: Pt, color?: string): Promise<void> {
 	setInlineTool(tool);
 	if (color) setInkColorHex(tool, color);
@@ -116,7 +105,6 @@ async function hold(tool: "pen" | "highlighter", a: Pt, b: Pt, color?: string): 
 	await frames(3);
 }
 
-/** The held stroke carried on from where it is held to b, 20 px a sample, still held. No dressing of the pair runs here. */
 async function holdTo(b: Pt): Promise<void> {
 	if (!heldAt) throw new Error("no stroke held");
 	for (const p of line(heldAt, b, 20).slice(1)) {
@@ -127,7 +115,6 @@ async function holdTo(b: Pt): Promise<void> {
 	await frames(3);
 }
 
-/** A change of the reader's declaration with no event behind it (as a theme flip reads before its repaint lands). */
 function setAssumption(a: PdfPageAssumption): void {
 	assumptionNow = a;
 }
@@ -135,10 +122,6 @@ function setAssumption(a: PdfPageAssumption): void {
 type RibbonEnd = { x: number; y: number; hw: number };
 type LiveWet = { lastRibbon?: RibbonEnd; head(): { from: Pt; to: Pt; pressure: number } | undefined; liveHalfWidth(style: unknown, pressure: number): number };
 
-/**
- * The strip's end disc and the head on screen, placed by the page's camera (PdfInkPenPath.ts cameraFor: origin at the
- * page's corner, zoom = the page's css width over its width in points), in client px.
- */
 function place(): {
 	zoom: number;
 	last: (Pt & { hwWorld: number }) | null;
@@ -169,7 +152,6 @@ function place(): {
 	};
 }
 
-/** The screenshot's RGB in a box, row by row, three numbers a pixel. */
 async function region(b64: string, x0: number, y0: number, w: number, h: number): Promise<number[]> {
 	const img = new Image();
 	img.src = `data:image/png;base64,${b64}`;
@@ -184,7 +166,6 @@ async function region(b64: string, x0: number, y0: number, w: number, h: number)
 	return out;
 }
 
-/** The live pair's head canvas (the tail) hidden or shown again, nothing else touched: the strip alone, same frame. */
 async function tailHidden(on: boolean): Promise<string> {
 	const c = controller as unknown as { pair: { headCanvas: HTMLCanvasElement } | null };
 	if (!c.pair) return "no pair";
@@ -198,7 +179,6 @@ async function lift(): Promise<void> {
 	await frames(4);
 }
 
-/** The page's own elements, for the record each cell logs. */
 function layers(): Array<{ tag: string; cls: string; opacity: string; blend: string; parent: string }> {
 	return [...(pageEl?.querySelectorAll<HTMLElement>(".handwriting-pdf-ink") ?? [])].map((el) => ({
 		tag: el.tagName.toLowerCase(),
@@ -209,7 +189,6 @@ function layers(): Array<{ tag: string; cls: string; opacity: string; blend: str
 	}));
 }
 
-/** Select every saved stroke and snip; the PNG and where page point (0, 0) and one point land in it. */
 async function snip(): Promise<{ b64: string; x0: number; y0: number; scale: number }> {
 	const c = controller as unknown as {
 		selected: string[];
@@ -223,7 +202,6 @@ async function snip(): Promise<{ b64: string; x0: number; y0: number; scale: num
 	if (!b) throw new Error("nothing selected");
 	const result = await c.snipSelection();
 	if (!result.ok) throw new Error(`snip refused: ${result.reason}`);
-	// The same crop the snip took: the viewer's canvas is 1 backing px per point here.
 	const vp = snipViewport(b, 8, PAGE.w, PAGE.h, 1, 8_000_000);
 	if (!vp) throw new Error("no snip viewport");
 	let s = "";

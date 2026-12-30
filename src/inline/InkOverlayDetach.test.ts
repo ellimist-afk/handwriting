@@ -1,10 +1,3 @@
-/**
- * Detach of attached ink: the members' stored points settle by the group's correction,
- * x and y, the record goes, and each member's own line anchor is taken again where it is shown, so nothing moves on the
- * writer pane or on a second pane of the same width. One ink effect, the attach step to none with its settle: one undo
- * shows the group where it was with its record, one redo detaches again; a step whose members moved since is spent.
- * The lasso's Detach acts on a selection inside one group only. A bare overlay, a fake view: no DOM, no layout read.
- */
 import { describe, expect, it } from "vitest";
 import { Text, type TransactionSpec } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -20,7 +13,6 @@ const LINES = 40;
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
 const word = "line 3 words";
-/** The group is read 6 right and 12 down of its record (mixed, trap 1); the members' own anchors read 80 down. */
 const READ = { x: 6, y: 92 };
 const OWN_SHIFT = 80;
 
@@ -93,7 +85,6 @@ const close = (got: { id: string; x: number; y: number }[], want: { id: string; 
 
 describe("detach of attached ink", () => {
 	it("moves nothing on the writer pane: points settle by x and y, the record goes, own anchors read 0", () => {
-		// Defect: the members keep their stored points (shown 6 left, 12 up), or keep their own anchor's 80 (shown 80 down).
 		const { a, shown, path } = rig("detach-writer.md");
 		const before = shown(a);
 		expect(before[0]!.x, "the group is shown at its correction").toBeCloseTo(10 + READ.x, 9);
@@ -106,7 +97,6 @@ describe("detach of attached ink", () => {
 	});
 
 	it("leaves two panes of one width pixel-equal", () => {
-		// Defect: the pane that did not detach reads the members' old own anchors and shows them 80 down.
 		const { a, b, shown, path } = rig("detach-two-panes.md");
 		const before = shown(b);
 		a.overlay.detachAttachment(path, "att-1");
@@ -115,7 +105,6 @@ describe("detach of attached ink", () => {
 	});
 
 	it("is one ink effect: the attach step to none, settling each member by the group's correction from its first point", () => {
-		// Defect: two history entries (one undo shows the group detached at its own anchors), or a settle without `from`.
 		const { a, path } = rig("detach-one-step.md");
 		a.overlay.detachAttachment(path, "att-1");
 		expect(a.sent).toHaveLength(1);
@@ -129,7 +118,6 @@ describe("detach of attached ink", () => {
 	});
 
 	it("one undo shows the group where it was, with its record; one redo detaches again and nothing moves", () => {
-		// Defect: the undone group is seeded at its record's place (6 left, 12 up) until the next measure; or the redo moves.
 		const { a, shown, path } = rig("detach-undo.md");
 		const attached = shown(a);
 		a.overlay.detachAttachment(path, "att-1");
@@ -145,8 +133,6 @@ describe("detach of attached ink", () => {
 	});
 
 	it("an undo whose members another pane moved since the step: it applies, the record returns, each member where it is shown", () => {
-		// Defect: the step is spent because the members no longer stand where it left them, so the group stays detached;
-		// or it moves them by its recorded move a second time.
 		const { a, shown, path } = rig("detach-stale-from.md");
 		a.overlay.detachAttachment(path, "att-1");
 		const step = ops(a.sent[0]!);
@@ -158,8 +144,6 @@ describe("detach of attached ink", () => {
 	});
 
 	it("attach ink shown 80 below its points, lines grow above, detach, undo, undo: nothing moves at either undo", () => {
-		// Defect: an undo re-takes the members' own anchors from a place other than where the group showed before
-		// the step, so the last undo lands the ink 80 up.
 		const { a, shown, path, state } = rig("detach-five-step.md");
 		inlineInk.setAttachments(path, [], false);
 		a.anchors.follow.setList([]);
@@ -186,7 +170,6 @@ describe("detach of attached ink", () => {
 	});
 
 	it("the undo of an Attach shown at no correction leaves the members where they are, not on their old anchors", () => {
-		// Defect: the history's detach keeps each member's old own-anchor correction, so the ink drops 80 when Attach is undone.
 		const { a, shown, path } = rig("detach-undo-attach.md");
 		a.anchors.follow.attached(record(), 80);
 		const attached = shown(a);
@@ -197,7 +180,6 @@ describe("detach of attached ink", () => {
 	});
 
 	it("a Detach settles its members in one store pass, not one per member", () => {
-		// Defect: one moveStrokes per member, each a scan of every stroke of the note: members x strokes.
 		const { a, path } = rig("detach-one-pass.md");
 		const own = inlineInk.moveStrokes;
 		const calls: string[][] = [];
@@ -211,7 +193,6 @@ describe("detach of attached ink", () => {
 	});
 
 	it("the lasso's Detach acts only when every selected stroke is in the one group", () => {
-		// Defect: Detach runs on a selection holding free ink, or on no group, and drops a record the user did not pick.
 		const { a, path } = rig("detach-lasso.md");
 		const sel = (a.overlay as unknown as { selection: { strokeIds: Set<string> } }).selection;
 		sel.strokeIds = new Set(["s1", "free"]);

@@ -1,27 +1,9 @@
-/**
- * The strip's button table, fold order and faces live in MobileToolsButtons.ts
- * and MobileTools.ts re-exports the names other files import, so every importer
- * keeps its import line. Three things a type check cannot see are held here.
- *
- * LOAD. This file imports the new module first. MobileTools.ts reads the table
- * while it loads (the default fold order and a filter over the buttons), so the
- * new file must not import a value back from MobileTools.ts: if it did, loading
- * it first would read the table before it existed and throw here, at load. The
- * new file imports only the MobileToolsHost type, which is erased at build.
- *
- * ONE COPY. Each re-exported name must be the very same function, array or
- * string from both files, not a second definition that happens to behave alike.
- *
- * BEHAVIOUR. A few calls through the re-export, so a name that came across
- * empty or wired to the wrong body fails here and not on a device.
- */
 import { describe, expect, it } from "vitest";
 
 import * as buttons from "./MobileToolsButtons";
 import * as strip from "./MobileTools";
 import { markPenHardwareSeen } from "./PenToolsMode";
 
-/** Exported by the new file and re-exported, under the same name, by MobileTools.ts. */
 const MOVED = [
 	"PEN_INK_TOGGLE",
 	"DEFAULT_FOLD_ORDER",
@@ -33,7 +15,6 @@ const MOVED = [
 	"nibInkColor",
 ] as const;
 
-/** A strip host that answers only the reads `nibIsLit` makes. */
 const fakeHost = (over: Record<string, unknown> = {}): strip.MobileToolsHost =>
 	({
 		eraserOn: () => false,
@@ -59,8 +40,8 @@ describe("MobileTools.ts re-exports the strip's button table from MobileToolsBut
 		expect(fromStrip).toBe(fromButtons);
 	});
 
-	it("the table has its thirteen buttons", () => {
-		expect(buttons.BUTTONS.length).toBe(13);
+	it("the table has its fourteen buttons", () => {
+		expect(buttons.BUTTONS.length).toBe(14);
 	});
 
 	it("normalizeFoldOrder repairs a bad list to every default id once", () => {

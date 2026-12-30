@@ -1,11 +1,3 @@
-/**
- * A page id YAML reads as something other than text is
- * not adopted at claim. Obsidian's cache hands such a value to the id reads
- * as a boolean, null or number, and every read rejects it, so ink saved under
- * it was never found again. The claim writes a fresh id instead, the same rule
- * as a numeric id (Job1B_E_49 part B). The same value in quotes is text and
- * is kept. One cell per kind.
- */
 import { describe, expect, it } from "vitest";
 import { claimMarkdown } from "./InlineClaim";
 import { parseMarkdownPage } from "../model/MarkdownPage";

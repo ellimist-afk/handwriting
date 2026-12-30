@@ -1,8 +1,3 @@
-/**
- * Ink attached to text, A14 and the load rules: the `attachments` key of a page sidecar. Written only when a note has groups, so a
- * note without them keeps its bytes; a record this build cannot read goes back as it came; a damaged version 1 record
- * is dropped and counted; a group whose strokes are all gone is dropped at load.
- */
 import { describe, expect, it } from "vitest";
 import { emptyPage, parsePage, serializePage } from "./PageData";
 import { emptyDecodeLoss, migratePageData, wasLossy } from "./PageMigrate";
@@ -29,7 +24,6 @@ describe("attachments in the sidecar", () => {
 		expect(Object.keys(out).indexOf("attachments")).toBe(Object.keys(out).indexOf("textBoxes") + 1);
 	});
 	it("A14: a version 2 record loads opaque and is written back byte-identical", () => {
-		// Plant p-v2-drop: a record of another version is dropped instead of kept.
 		const raw = { v: 2, id: "att-9", strokeIds: ["s1"], anchor: { line: 3, kind: "future" }, z: [1, 2.5] };
 		const page = parsePage(file([raw]), "p1").data;
 		expect(page.attachments!.every(isOpaqueAttachment)).toBe(true);

@@ -1,8 +1,3 @@
-/**
- * Fit at the lift: a pen's freehand stroke settles onto a smooth curve, every point under the tolerance from where it
- * was drawn, ends, pressure, time and tilt kept. Anything that goes wrong keeps the stroke as drawn: a point or a
- * tolerance that is not a finite number, depth or work over its cap, or a throw.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 let bboxThrows = false;
@@ -26,7 +21,6 @@ const { fitAtLift, fitStrokeAtLift } = Fit;
 const finite = (p: { x: number; y: number }) => Number.isFinite(p.x) && Number.isFinite(p.y);
 const gap = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
 
-/** A hand-like line: a slow wave with a 0.4 unit tremor, pressure, time and tilt that all change along it. */
 function wavy(n = 120, step = 1.5): InkPoint[] {
 	return Array.from({ length: n }, (_, i) => ({
 		x: 10 + i * step,
@@ -38,7 +32,6 @@ function wavy(n = 120, step = 1.5): InkPoint[] {
 	}));
 }
 
-/** A zigzag whose swing grows along the line, so every range's worst miss is its last inner point: one-sided splits. */
 function oneSided(n: number): InkPoint[] {
 	return Array.from({ length: n }, (_, i) => ({ x: i, y: (i % 2 ? 1 : -1) * (i + 1) * 0.5, pressure: 0.5, t: i * 8 }));
 }
@@ -64,7 +57,6 @@ describe("the fit keeps every point under the tolerance", () => {
 		});
 		expect(fit.points[0]).toEqual(raw[0]);
 		expect(fit.points.at(-1)).toEqual(raw.at(-1));
-		// Proof of reach: the tremor was taken out, so the fit ran.
 		expect(moved).toBeGreaterThan(tol / 10);
 	});
 
@@ -100,7 +92,6 @@ describe("a safe lift: anything that goes wrong keeps the stroke as drawn", () =
 		expect(fit.work.evals).toBe(0);
 		expect(fit.points).toBe(pts);
 		expect(fitStrokeAtLift(s, 1)).toBe(s);
-		// Only the drawn point itself is not finite.
 		expect(fit.points.filter((p) => !finite(p))).toHaveLength(1);
 	});
 

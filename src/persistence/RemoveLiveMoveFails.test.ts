@@ -1,12 +1,3 @@
-/**
- * A note deleted while a save of its ink is still queued: the queued page goes to the trash as the newest generation,
- * then the live file is moved there too. When that move fails (a sync tool or a virus scanner holding the file, a
- * storage error on a phone), the restored note must still open the newest page, not the older live file. The move is
- * tried again only while the live file is the bytes the failed move found; a second delete in that wait makes the move
- * itself, as the try would, and never files the live file as the newest page.
- *
- * In-memory adapter with a folder listing, fake timers, the real PageStore.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore, WRITE_ATTEMPTS, WRITE_RETRY_MS } from "./PageStore";
@@ -32,7 +23,6 @@ function pageOf(...labels: string[]): PageData {
 	return p;
 }
 
-/** The vault, with the folder listing a restore needs; a rename can be made to fail a number of times. */
 class VaultAdapter extends FakeAdapter {
 	failRename: ((from: string, to: string) => boolean) | null = null;
 	failRenameLeft = 0;
@@ -45,7 +35,6 @@ class VaultAdapter extends FakeAdapter {
 		return super.rename(from, to);
 	}
 
-	/** A read of one path can be made to fail a number of times. */
 	failRead: ((path: string) => boolean) | null = null;
 	failReadLeft = 0;
 
@@ -69,14 +58,12 @@ function freshStore(fake: FakeAdapter): PageStore {
 	return new PageStore({ vault: { adapter: fake } } as never, ".handwriting", () => 5000);
 }
 
-/** Everything the store has waiting runs: its timers, its retries, its queue. */
 async function settle(store: PageStore): Promise<void> {
 	for (let i = 0; i < 30; i++) await vi.advanceTimersByTimeAsync(2000);
 	await store.flush();
 	for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(2000);
 }
 
-/** What the note opens once it is restored, read by a store that never saw it (a restart, or another device). */
 async function restored(fake: FakeAdapter): Promise<string[]> {
 	const r = await freshStore(fake).load("X");
 	return r?.data.strokes.map((s) => s.id) ?? [];
@@ -130,26 +117,24 @@ describe("a delete with a save queued, whose move of the live file into the tras
 	});
 });
 
-/** Stroke ids of every plain trash generation of X, `<id>-<stamp>[-<n>].json`: the ones a restore can open. */
 function plainGenerations(fake: FakeAdapter): string[][] {
 	return [...fake.files]
 		.filter(([p]) => p.startsWith(TRASH) && /\/X-\d+(-\d+)?\.json$/.test(p))
 		.map(([, text]) => parsePage(text, "X").data.strokes.map((s) => s.id));
 }
 
-/** The stroke ids of every trash file of X whose name ends in `-<tag>.json`. */
 function tagged(tag: string): string[][] {
 	return [...fake.files]
 		.filter(([p]) => p.startsWith(TRASH) && p.endsWith(`-${tag}.json`))
 		.map(([, text]) => parsePage(text, "X").data.strokes.map((s) => s.id));
 }
 
-/** The live file X.json holds s1 and is read; the page with s1 and s2 is queued; the move of the live file fails `times`. */
-async function deletedWithMoveFailing(times: number): Promise<{ store: PageStore; base: string }> {
+async function deletedWithMoveFailing(times: number, afterLoad?: () => void): Promise<{ store: PageStore; base: string }> {
 	const base = serializePage(pageOf("s1"));
 	fake.externalWrite(LIVE, base);
 	const store = freshStore(fake);
 	await store.load("X");
+	afterLoad?.();
 	store.schedule("X", pageOf("s1", "s2"));
 	fake.failRename = (from, to) => from === LIVE && to.startsWith(TRASH);
 	fake.failRenameLeft = times;
@@ -160,8 +145,7 @@ async function deletedWithMoveFailing(times: number): Promise<{ store: PageStore
 
 describe("a delete whose move of the live file failed tries it again, and moves only what is still the delete's", () => {
 	it("a .tmp an earlier save left beside the live file goes to the trash once the move lands; the restore opens the newest page", async () => {
-		fake.externalWrite(`${LIVE}.tmp`, serializePage(pageOf("t1")));
-		const { store } = await deletedWithMoveFailing(1);
+		const { store } = await deletedWithMoveFailing(1, () => fake.externalWrite(`${LIVE}.tmp`, serializePage(pageOf("t1"))));
 
 		await settle(store);
 
@@ -243,7 +227,6 @@ describe("a delete whose move of the live file failed tries it again, and moves 
 		try {
 			plugin.onunload();
 		} catch {
-			// A bare plugin lacks what later steps of the unload read; the store's step comes before them.
 		}
 		await settle(store);
 
@@ -307,7 +290,6 @@ describe("a try again moves the live file only while it is the bytes the failed 
 		fake.failRead = (path) => path === LIVE;
 		fake.failReadLeft = 1;
 
-		// The next try only: the one after it waits another WRITE_RETRY_MS.
 		await vi.advanceTimersByTimeAsync(WRITE_RETRY_MS);
 		for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(100);
 		expect(fake.files.get(LIVE), "a try moved bytes it could not read").toBe(base);
@@ -328,7 +310,6 @@ describe("a second delete of the page while the first one's move still waits mak
 		await settle(store);
 
 		expect(fake.files.has(LIVE), "the live file is still there for the deleted note").toBe(false);
-		// Read before the restore, which takes the generation it opens out of the trash.
 		expect(plainGenerations(fake), "the older live file was filed as a page the restore opens").toEqual([["s1", "s2"]]);
 		expect(await restored(fake), "the restored note opens the older live file, not the newest page").toEqual(["s1", "s2"]);
 	});
@@ -399,8 +380,7 @@ describe("a second delete of the page while the first one's move still waits mak
 	});
 
 	it("a .tmp an earlier save left beside the live file goes to the trash with the move the second delete makes", async () => {
-		fake.externalWrite(`${LIVE}.tmp`, serializePage(pageOf("t1")));
-		const { store } = await deletedWithMoveFailing(1);
+		const { store } = await deletedWithMoveFailing(1, () => fake.externalWrite(`${LIVE}.tmp`, serializePage(pageOf("t1"))));
 
 		await store.remove("X");
 		await settle(store);

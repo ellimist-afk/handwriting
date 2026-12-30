@@ -1,8 +1,3 @@
-/**
- * The mouse filter, judged on the two things that justify its existence: the
- * integer staircase comes out, and nothing a hand meant goes with it.
- */
-
 import { describe, expect, it } from "vitest";
 import { PenSample } from "./PointerRouter";
 import { MouseTrail } from "./MouseTrail";
@@ -11,21 +6,14 @@ function sample(x: number, y: number, t = 0): PenSample {
 	return { x, y, pressure: 0.5, timestamp: t, tiltX: 1, tiltY: 2 };
 }
 
-/** A diagonal as a mouse reports it: whole pixels, alternating jogs. */
 function staircase(n: number): PenSample[] {
 	const out: PenSample[] = [];
 	for (let i = 0; i < n; i++) {
-		// The true line is y = x/2; the grid forces y to whole numbers.
 		out.push(sample(i, Math.round(i / 2), i * 8));
 	}
 	return out;
 }
 
-/**
- * The wobble alone. Rounding half-up biases every residual a quarter pixel
- * the same way, and a uniform shift is invisible; what the eye catches is the
- * oscillation around it, so the mean is subtracted before the worst is taken.
- */
 function deviation(samples: PenSample[]): number {
 	const res = samples.map((s) => s.y - s.x / 2);
 	const mean = res.reduce((a, b) => a + b, 0) / res.length;
@@ -36,11 +24,6 @@ describe("the mouse trail", () => {
 	it("takes most of the grid out of a diagonal", () => {
 		const trail = new MouseTrail();
 		const smoothed = staircase(40).map((s) => trail.push(s));
-		// Judged past the ramp-in: the first few outputs average a partial
-		// window on purpose, so the stroke stays anchored to the click.
-		// Beyond it, the even window cancels the period-two staircase almost
-		// outright; a window of three left a third of it, which is what this
-		// bound is set to refuse.
 		expect(deviation(smoothed.slice(6))).toBeLessThan(deviation(staircase(40)) / 3);
 	});
 
@@ -71,7 +54,6 @@ describe("the mouse trail", () => {
 			sample(20, 30),
 		];
 		const out = path.map((s) => trail.push(s));
-		// The trailing points have converged back onto the vertical leg.
 		expect(out[5]!.x).toBe(20);
 	});
 

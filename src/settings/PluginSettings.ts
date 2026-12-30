@@ -1,12 +1,6 @@
-/**
- * Settings persistence: loading data.json, merging another device's saves, the debounced write queue, applying the
- * settings to the live surfaces, Boox mode and the ink-folder move. They are methods of HandwritingPlugin, installed on
- * its prototype when main.ts loads (installPluginSettings at its bottom). Bodies moved unchanged from the class. This
- * file imports only types from main.
- */
 import { installMethods } from "../inline/InstallMethods";
 import { Notice, Platform } from "obsidian";
-import { inlineInk, refreshPenToolsAll, refreshAllStrips, repaintAllInkOverlays, setEraserRadiusPx, setEraserWholeStrokes, setInkSizeMult, setPenReticle, setPersistEraserMode, setPersistEraserRadius, setPersistInkSize, setPersistToolbarCorner, setScribbleErase, setShapeSnap, setToolbarCorner, setScrollExpansionEnabled } from "../inline/InkOverlay";
+import { inlineInk, refreshPenToolsAll, refreshAllStrips, repaintAllInkOverlays, setEraserRadiusPx, setEraserWholeStrokes, setInkSizeMult, setPenReticle, setPersistEraserMode, setPersistEraserRadius, setPersistInkSize, setPersistToolbarCorner, setScribbleErase, setShapeSnap, setToolbarCorner, setRegularNoteZoomEnabled, setScrollExpansionEnabled } from "../inline/InkOverlay";
 import { setAutoAttach } from "../inline/AutoAttach";
 import { clampInkSize } from "../ink/InkSize";
 import { DEFAULT_ERASER_RADIUS_PX, clampEraserRadius } from "../ink/EraserSize";
@@ -25,17 +19,27 @@ import { normalizePaperStyle } from "../inline/Paper";
 import { normalizePdfPageAssumption } from "../ink/InkPdf";
 import { embedInkRepaintAll } from "../inline/EmbedInk";
 import { normalizePenToolsMode, persistPenHardwareSeenToStore, restorePenHardwareEverSeenFromStore, setPenToolsMode, setPersistPenHardwareSeen } from "../inline/PenToolsMode";
-import { normalizeNoteZoomControlsMode, setNoteZoomControlsMode, setZoomBarCanvasEnabled } from "../inline/NoteZoomControlsMode";
+import {
+	normalizeNoteZoomControlsMode,
+	normalizeRegularNoteZoomBarMode,
+	setNoteZoomControlsMode,
+	setRegularNoteZoomBarMode,
+	setZoomBarCanvasEnabled,
+} from "../inline/NoteZoomControlsMode";
 import { normalizeBarsRestore } from "../inline/BarsToggle";
-import { normalizeFoldOrder, refreshNoteZoomControlsAll, setStripFoldOrder } from "../inline/MobileTools";
+import { normalizeFoldOrder, refreshNoteZoomControlsAll, setStripFoldOrder, setToolbarBlocks } from "../inline/MobileTools";
+import { normalizeToolbarBlocks } from "../inline/MobileToolsButtons";
+import { LINK_RENAME_CAP, recordLinkRename } from "../inline/LassoLink";
 import { runDetached } from "../util/Detached";
 import { isSafePageId } from "../model/PageData";
-import type { PartDoneFollow } from "./SettingsModel";
+import { isBoardInkId, isBoardPath } from "../board/BoardId";
+import type { BoardDeleted, PartDoneFollow } from "./SettingsModel";
 import { adoptInkFolder, changeFolder, DEFAULT_INK_FOLDER, inkFolderSyncs, migrateInkFolder, normalizeInkFolder, SYNCED_INK_FOLDER } from "../persistence/InkFolder";
 import { normalizeToolbarCorner } from "../inline/ToolbarCorner";
 import { AUTO_ATTACH_SHIPS, AUTO_SVG_COPY_SHIPS, SCRIBBLE_ERASE_SHIPS, SYNC_ALL_TYPES_HINT } from "./HandwritingSettingTab";
 import { isPlainObject, paletteSlots, pressureChoiceFrom, type HandwritingSettings } from "./SettingsModel";
 import { lockOnSwitch, NO_FILE, takeLegacyPressureLock } from "./LegacyPressureLock";
+import { updatePreferencesChanged } from "../update/UpdateNotice";
 import { blockNotice } from "../view/Notices";
 import type { HandwritingPlugin } from "../main";
 import { tl } from "../i18n/tl";
@@ -51,17 +55,12 @@ declare module "../main" {
 		applyRuntimeSettings(): void;
 		onExternalSettingsChange(): Promise<void>;
 		inkShapingKey(): string;
-		/** What unmarked ink draws under on this device (LegacyPressureLock.ts); null or unset: it follows the switch. */
 		legacyInkPressure?: boolean | null;
-		/** Set at the one launch that first marks the 1.4.20 cohort pending on this device: its toast shows then. */
 		legacyPressureNoticeDue?: boolean;
 		setPressureSwitch(on: boolean): void;
 		takeMergedSettings(merged: HandwritingSettings): void;
 		refreshSettingSurfaces(): void;
-		mergeSettings(fresh: Partial<HandwritingSettings> | null | undefined): {
-			merged: HandwritingSettings;
-			localChanges: boolean;
-		};
+		mergeSettings(fresh: Partial<HandwritingSettings> | null | undefined, omitRenames?: boolean): SettingsMerge;
 		applyBooxMode(): void;
 		saveSettingsNow(): void;
 		persistSettings(onHide?: boolean): Promise<void>;
@@ -69,37 +68,264 @@ declare module "../main" {
 	}
 }
 
-	/** Whether the settings row must keep its Turn on / Turn off button disabled. */
+interface StartupRenames {
+	prefix: string | undefined;
+	events: [string, string][];
+	clock?: number;
+	refresh?: object;
+	timer?: number;
+	registered?: boolean;
+	running?: Promise<void>;
+	held?: boolean;
+	attempt?: StartupAttempt;
+}
+
+interface StartupAttempt {
+	readonly base: string;
+	readonly sent: string;
+	readonly count: number;
+	readonly values: Record<string, unknown>;
+	live: Record<string, unknown>;
+	readonly resets: Set<string>;
+	resetsSettled?: boolean;
+	failedRefresh?: object;
+	overlap: boolean;
+	observed?: string;
+	acknowledged?: boolean;
+}
+const startupRenames = new WeakMap<HandwritingPlugin, StartupRenames>();
+
+const settingsFileState = new WeakMap<HandwritingPlugin, "blank" | "seen">();
+const deferredSettings = new WeakSet<HandwritingPlugin>();
+const retrySettingsAtSend = new WeakMap<HandwritingPlugin, string>();
+
+interface SettingsOrder {
+	started: number;
+	taken: number;
+	saved: number;
+	refreshed: number;
+}
+const settingsOrders = new WeakMap<HandwritingPlugin, SettingsOrder>();
+function settingsOrder(plugin: HandwritingPlugin): SettingsOrder {
+	let order = settingsOrders.get(plugin);
+	if (!order) {
+		order = { started: 0, taken: 0, saved: 0, refreshed: 0 };
+		settingsOrders.set(plugin, order);
+	}
+	return order;
+}
+
+type Rename = [string, string];
+
+interface PendingRenames {
+	base: Rename[];
+	events: Rename[];
+	attempt?: { history: Rename[]; count: number };
+	hidden?: { before: Rename[]; written: Rename[] };
+}
+
+interface SettingsMerge {
+	merged: HandwritingSettings;
+	localChanges: boolean;
+	renameHeld?: Rename[];
+	confirmed?: PendingRenames["attempt"];
+}
+
+const pendingRenames = new WeakMap<HandwritingPlugin, PendingRenames>();
+
+function renameOverlap(base: Rename[], disk: Rename[]): number | undefined | null {
+	if (!base.length) return 0;
+	let match: number | undefined;
+	const last = disk.length === LINK_RENAME_CAP ? base.length - 1 : 0;
+	for (let start = 0; start <= last; start++) {
+		const length = base.length - start;
+		if (length > disk.length) continue;
+		if (base[start]![0] !== disk[0]![0]) continue;
+		if (!base.slice(start).every(([a, b], i) => disk[i]![0] === a && disk[i]![1] === b)) continue;
+		if (start === 0 && length === disk.length) return length;
+		if (match !== undefined) return null;
+		match = length;
+	}
+	return match;
+}
+
+function mergedRenames(pending: PendingRenames, disk: Rename[]): { history: Rename[]; confirmed?: PendingRenames["attempt"]; held?: Rename[] } | undefined {
+	const { attempt, events, base } = pending;
+	const original = renameOverlap(base, disk);
+	const sent = attempt && renameOverlap(attempt.history, disk);
+	const unchanged = original === disk.length && base.length === disk.length;
+	const landed = attempt && sent === disk.length && attempt.history.length === disk.length;
+	if (!unchanged && !landed) {
+		if (original === null || sent === null) return undefined;
+		if (attempt && sent !== undefined && original !== undefined && sent < original + attempt.count) return undefined;
+	}
+	const delivered = landed || (!unchanged && sent !== undefined);
+	const overlap = delivered ? sent : original;
+	if (overlap == null) return undefined;
+	const additions = attempt && delivered ? events.slice(attempt.count) : events;
+	const peer = disk.slice(overlap);
+	for (const [from, to] of additions) {
+		let path = from;
+		for (const [a, b] of peer) if (a === path) path = b;
+		if (path !== from && path !== to && peer.some(([a, b]) => a === from && b !== to)) {
+			const unrelated = peer.filter(([a]) => !additions.some(([key]) => key === a));
+			const held = [...disk.slice(0, overlap), ...unrelated, ...additions].slice(-LINK_RENAME_CAP);
+			return { history: disk, held };
+		}
+	}
+	const history = additions.slice(-LINK_RENAME_CAP).reduce((list, [from, to]) => recordLinkRename(list, from, to), disk);
+	return { history, confirmed: attempt && delivered ? { history: disk, count: attempt.count } : undefined };
+}
+
+function keepStartupResets(plugin: HandwritingPlugin, attempt: StartupAttempt, merged: HandwritingSettings): void {
+	if (attempt.resetsSettled || startupRenames.get(plugin)?.attempt !== attempt) return;
+	const live = plugin.settingsSnapshot(plugin.settings);
+	const target = merged as unknown as Record<string, unknown>;
+	const reset = (path: string, prior: unknown, sent: unknown, current: unknown, next: unknown): boolean => {
+		const written = JSON.stringify(sent), value = JSON.stringify(current), incoming = JSON.stringify(next);
+		if (value === written || (incoming !== written && incoming !== value)) {
+			attempt.resets.delete(path);
+			return false;
+		}
+		if (value !== JSON.stringify(prior)) attempt.resets.add(path);
+		return incoming === written && attempt.resets.has(path);
+	};
+	for (const key of Object.keys(live)) {
+		if (key === "linkRenames") continue;
+		const prior = attempt.live[key], sent = attempt.values[key], current = live[key], next = target[key];
+		if (isPlainObject(prior) && isPlainObject(sent) && isPlainObject(current) && isPlainObject(next)) {
+			let entries: Record<string, unknown> | undefined;
+			for (const name of new Set([...Object.keys(prior), ...Object.keys(current), ...Object.keys(sent)])) {
+				if (!reset(JSON.stringify([key, name]), prior[name], sent[name], current[name], next[name])) continue;
+				entries ??= { ...next };
+				if (name in current) entries[name] = current[name];
+				else delete entries[name];
+			}
+			if (entries) target[key] = entries;
+		} else if (reset(JSON.stringify([key]), prior, sent, current, next)) target[key] = current;
+	}
+	attempt.live = plugin.settingsSnapshot(merged);
+}
+
+function renamePrefix(raw: unknown): string | undefined {
+	if (!isPlainObject(raw)) return;
+	const pairs = raw.linkRenames;
+	if (pairs === undefined) return "[]";
+	if (!Array.isArray(pairs) || pairs.length > LINK_RENAME_CAP) return;
+	const valid = linkRenamesFrom(pairs);
+	if (valid.length === pairs.length) return JSON.stringify(valid);
+}
+
+function stopStartupTimer(batch: StartupRenames): void {
+	if (batch.timer !== undefined) window.clearTimeout(batch.timer);
+	batch.timer = undefined;
+}
+
+function holdStartup(batch: StartupRenames): void {
+	stopStartupTimer(batch);
+	batch.held = true;
+}
+
+function heldAttempt(batch: StartupRenames | undefined): StartupAttempt | undefined {
+	return batch?.held && !batch.attempt?.acknowledged ? batch.attempt : undefined;
+}
+
+function matchesStartup(batch: StartupRenames, fresh: unknown): boolean {
+	if (batch.held || fresh === null || fresh === undefined || batch.prefix === undefined) return false;
+	if (renamePrefix(fresh) === batch.prefix) return true;
+	holdStartup(batch);
+	return false;
+}
+
+function observeStartup(batch: StartupRenames, attempt: StartupAttempt, fresh: unknown): void {
+	const prefix = renamePrefix(fresh);
+	if (prefix === attempt.base && !attempt.observed && !attempt.acknowledged) return;
+	const prior = attempt.observed ?? attempt.sent;
+	if (prefix === prior) {
+		attempt.observed = prefix;
+		return;
+	}
+	if (!prefix || batch.events.length !== attempt.count || !prefix.startsWith(prior.slice(0, -1) + ",")) {
+		holdStartup(batch);
+		return;
+	}
+	const history = JSON.parse(prefix) as [string, string][];
+	const start = (JSON.parse(prior) as [string, string][]).length;
+	const used = new Set(history.slice(0, start).flat());
+	for (const [from, to] of history.slice(start)) {
+		if (used.has(from) || used.has(to) || from === to) {
+			holdStartup(batch);
+			return;
+		}
+		used.add(from);
+		used.add(to);
+	}
+	attempt.observed = prefix;
+}
+
+function drainStartup(plugin: HandwritingPlugin, batch: StartupRenames): Promise<void> {
+	stopStartupTimer(batch);
+	if (batch.running) return batch.running;
+	const drain = async (): Promise<void> => {
+		while (startupRenames.get(plugin) === batch && batch.events.length && !batch.held) {
+			if (plugin.settingsWriting) {
+				await plugin.settingsWriting;
+				continue;
+			}
+			if (plugin.settingsReadFailed || batch.prefix === undefined) return;
+			const before = batch.prefix;
+			await persistSettings.call(plugin, false, batch);
+			if (batch.prefix === before) return;
+		}
+	};
+	batch.running = drain().finally(() => { batch.running = undefined; });
+	return batch.running;
+}
+
+function debounceLinkSave(plugin: HandwritingPlugin, batch?: StartupRenames): void {
+	if (!batch) {
+		if (plugin.settingsTimer !== null) window.clearTimeout(plugin.settingsTimer);
+		plugin.settingsTimer = window.setTimeout(() => runDetached(plugin.flushSettings(), "save settings"), 2000);
+		return;
+	}
+	if (plugin.unloaded || batch.held || batch.running || batch.prefix === undefined) return;
+	if (!batch.registered) {
+		plugin.register(() => stopStartupTimer(batch));
+		batch.registered = true;
+	}
+	stopStartupTimer(batch);
+	batch.timer = window.setTimeout(() => {
+		batch.timer = undefined;
+		if (plugin.unloaded || plugin.settingsReadFailed || startupRenames.get(plugin) !== batch) return;
+		runDetached(drainStartup(plugin, batch), "save settings");
+	}, 2000);
+}
+
+export function rememberLinkRename(plugin: HandwritingPlugin, from: string, to: string): void {
+	let batch = startupRenames.get(plugin);
+	if (plugin.settingsReadFailed || batch?.events.length) {
+		if (!batch) {
+			batch = { prefix: undefined, events: [] };
+			startupRenames.set(plugin, batch);
+		}
+		batch.events.push([from, to]);
+		if (!plugin.settingsReadFailed) debounceLinkSave(plugin, batch);
+		return;
+	}
+	const pending: PendingRenames = pendingRenames.get(plugin) ?? { base: plugin.settings.linkRenames ?? [], events: [] };
+	pending.events.push([from, to]);
+	pendingRenames.set(plugin, pending);
+	plugin.settings.linkRenames = recordLinkRename(plugin.settings.linkRenames ?? [], from, to);
+	plugin.settingsDirty = true;
+	debounceLinkSave(plugin);
+}
+
 	function inkFolderMoving(this: HandwritingPlugin): boolean {
 		return this.inkFolderMoveInFlight || this.store.movingFolder;
 	}
 
-	/**
-	 * Point the ink at a different folder, moving what is already there.
-	 *
-	 * Order matters: settle pending writes, MOVE the files, then repoint the
-	 * store, then persist. Repointing first would send reads to a folder the
-	 * files have not reached; moving without settling could race a debounced
-	 * write into the folder being emptied.
-	 *
-	 * HOW MUCH AN INTERRUPTION COSTS, corrected 2026-09-05 - the sentence
-	 * here used to promise that it cost nothing, and named a `readPath` that
-	 * has not existed for some time. The truth is narrower and depends on
-	 * where the ink was going. Between the TWO WELL-KNOWN folders, an
-	 * interruption anywhere still leaves every page readable, because
-	 * resolution searches both. To a CUSTOM folder it does not: resolution
-	 * searches the configured folder and the two well-known ones, so if the
-	 * files reach `assets/ink` and the settings save never lands, the next
-	 * launch is still configured for the old folder, finds nothing, and shows
-	 * empty pages. NOTHING IS LOST - the sidecars are sitting in the folder
-	 * the move put them in - and setting the folder to that destination in
-	 * Settings brings every page back. See `changeFolder` (InkFolder.ts) for
-	 * the same statement beside the code that does the moving.
-	 */
 	async function changeInkFolder(this: HandwritingPlugin, raw: string): Promise<void> {
 		const next = normalizeInkFolder(raw);
-		// With the settings file unreadable the plugin writes none of it, so a
-		// move now would be undone at the next start with the ink left behind.
 		if (this.settingsReadFailed) {
 			new Notice(
 				tl("Handwriting: the ink folder was not changed. The plugin settings could not be read at startup; restart Obsidian and try again.")
@@ -108,36 +334,20 @@ declare module "../main" {
 		}
 		const previous = this.store.inkFolder();
 		let saveFailed = false;
-		// Set BEFORE the first await and cleared however the move ends: until the move holds writes, the
-		// store does not report it, and a settings row rebuilt in that span offered a second move.
 		this.inkFolderMoveInFlight = true;
 		let outcome: Awaited<ReturnType<typeof changeFolder>>;
 		try {
 			outcome = await changeFolder(
 				{
-					// The inline store's claims AND the sidecar store's own queue.
-					// Only the first was settled, so a debounced save could still
-					// be sitting in its timer when the move began - and land in
-					// the folder migrateInkFolder had just finished emptying,
-					// where nothing would ever read it again.
 					settle: async () => {
 						if (!(await inlineInk.settle())) return false;
 						await this.store.flush();
 						return !this.store.busy;
 					},
-					// Settling drains the queue ONCE. The move that follows spans a
-					// list plus a rename per file with the store still pointed at
-					// the old folder, so a stroke landing in that window used to
-					// recreate the sidecar in the folder being emptied - and the
-					// repoint then made the older migrated copy the one that loads.
-					// Held writes requeue and land in the DESTINATION instead.
 					holdWrites: () => this.store.holdWrites(),
 					releaseWrites: () => this.store.releaseWrites(),
-					migrate: (from, to) => migrateInkFolder(this.app.vault.adapter, from, to),
+					migrate: async (from, to) => { await this.keptAtHideLanded(); return migrateInkFolder(this.app.vault.adapter, from, to); },
 					repoint: (to) => this.store.useInkFolder(to),
-					// The move stays whatever the save does: the files are already
-					// in the new folder. A failed save leaves the setting in memory
-					// and marked unsaved, so the next save or unload writes it.
 					persist: async (to) => {
 						this.settings.inkFolder = to;
 						try {
@@ -177,24 +387,11 @@ declare module "../main" {
 	}
 
 	async function loadSettings(this: HandwritingPlugin): Promise<void> {
-		// A file that is missing reads as null; one that exists but could not be
-		// read or parsed (locked, truncated, not JSON) reads as undefined. Built
-		// on as if empty, that became defaults, and the next automatic save put
-		// the defaults over the user's settings. Read again a few times first;
-		// if it still fails, run on defaults and write nothing (see
-		// settingsReadFailed).
 		let raw = (await this.loadData()) as Partial<HandwritingSettings> | null | undefined;
 		for (let attempt = 0; raw === undefined && attempt < 3; attempt++) {
 			await new Promise<void>((resolve) => window.setTimeout(resolve, 200));
 			raw = (await this.loadData()) as Partial<HandwritingSettings> | null | undefined;
 		}
-		// An empty file is no settings, not a file that could not be read. It
-		// parses as nothing, like a truncated one, but holds nothing a write
-		// could lose. Taken as a failed read it stayed empty for good: every
-		// change was lost at the next launch and the notice showed at every
-		// start. Text that is empty or only whitespace loads as an empty object
-		// and saves normally; any other text that does not parse stays a failed
-		// read.
 		const blank = raw === undefined && (await this.settingsFileIsBlank());
 		if (blank) raw = {};
 		this.settingsReadFailed = raw === undefined;
@@ -204,104 +401,28 @@ declare module "../main" {
 				15000
 			);
 		}
-		// No settings file at all means nobody has ever run this plugin here.
-		// An update always leaves one behind, so this - not a missing
-		// lastSeenVersion - is what tells a new user from an updating one.
 		this.freshInstall = raw === null;
-		// EVERY KEY THIS BUILD DOES NOT KNOW RIDES THROUGH (auditor, 1.4.12).
-		// The literal below is the WHOLE object `persistSettings` writes -
-		// `saveData(this.settings)`, not a merge - so a key the literal does
-		// not mention was not merely unread here, it was ERASED from data.json
-		// by the first save of anything. A vault synced between a newer build
-		// and this one, or between two parallel branches, lost the other
-		// build's settings that way: the older build silently reset them.
-		//
-		// So the raw file is spread FIRST and every key this build does know
-		// is written OVER it below. That order is the whole guarantee: a raw
-		// value can never shadow a normalised one, so each known key keeps
-		// exactly the normalisation it has here, and only keys with no line
-		// below survive from `raw` untouched.
-		//
-		// Guarded, because `loadData` returns whatever the file parsed to. A
-		// missing file (null), an array or a bare primitive is not a settings
-		// object and carries nothing forward - spreading a string would spill
-		// its characters in under numeric keys.
+		if (blank && !settingsFileState.has(this)) settingsFileState.set(this, "blank");
+		else if (raw !== null) settingsFileState.set(this, "seen");
 		this.settings = this.settingsFrom(raw);
 		this.settingsBaseline = this.settingsSnapshot(this.settings);
-		// Android pulls its notification shade from the very top of the glass,
-		// and that gesture wins over anything underneath it: a top-corner
-		// toolbar sitting 8px down had its taps eaten outright (boox go 6,
-		// 2026-08-30, reported by a user who could not press a single tool).
-		// Marked here rather than handled in CSS alone, because the clearance
-		// must NOT apply on ios, where the same 8px is correct and a shifted
-		// toolbar would be a regression for everyone already using it.
 		const { restoreSideButtonErases } = await import("../inline/TipMode");
 		restoreSideButtonErases();
 		if (Platform.isAndroidApp) document.body.classList.add("handwriting-android");
-		// No data.json means the folder choice is gone, not that the ink is.
-		// A vault synced in compatibility mode carries `handwriting/` and not
-		// this file, so a second device would start on `.handwriting`, read
-		// nothing, and fork a second sidecar per page. Adopt the folder the
-		// vault is visibly already using. Only when there is nothing to ask:
-		// a stored choice, including the default, is always obeyed.
-		// An unreadable file has lost the choice for this session just as a
-		// missing one has, so the folder is looked up the same way (a read).
-		// An empty file has lost the choice too. What is looked up is kept as a
-		// change of this device's and saved, as on a first install.
-		// A file that parses but names no folder has lost the choice the same way.
 		const folderName: unknown = isPlainObject(raw) ? (raw as Record<string, unknown>).inkFolder : undefined;
 		const namesFolder = typeof folderName === "string" && folderName.trim() !== "";
 		if (this.freshInstall || this.settingsReadFailed || blank || !namesFolder) {
 			this.settings.inkFolder = await adoptInkFolder(this.app.vault.adapter);
 		}
-		// With the file unreadable, what was just looked up is not a change the
-		// user made: a later clean read must not treat it as one and write it
-		// over the choice the file holds.
 		if (this.settingsReadFailed) this.settingsBaseline = this.settingsSnapshot(this.settings);
-		// The pressure old ink draws under on this device, locked from the file at the first launch of this build that
-		// reads one, so the update changes nothing on screen. Device-local, never data.json: nothing to save here, and no
-		// synced file can move it. No file or an empty one: this device waits for the user's own set (the file this launch
-		// saves holds only defaults). Unreadable: no lock yet.
 		const readFile = !this.freshInstall && !this.settingsReadFailed && !blank && isPlainObject(raw);
 		const noFile = this.freshInstall || blank;
 		this.legacyInkPressure = takeLegacyPressureLock(readFile ? (raw as Partial<HandwritingSettings>) : noFile ? NO_FILE : null, () => {
 			this.legacyPressureNoticeDue = true;
 		});
-		// THE PEN LATCH, RESTORED, and restored HERE - inside the awaited
-		// `loadSettings`, which `onload` awaits before
-		// `registerEditorExtension(inkOverlayExtension())`. That ordering is
-		// the whole feature: `ButtonSpec.shownOn` is read ONCE per strip, so a
-		// restore that arrived after the first strip was built would leave a
-		// pen device without its Keyboard button until something else happened
-		// to rebuild the strip - exactly the defect the persistence is for.
-		//
-		// `restorePenHardwareEverSeenFromStore`, deliberately NOT
-		// `markPenHardwareSeen`: a load is not a contact. It sets the latch
-		// alone, leaving the present-tense flags (`penHardware`, `penSeen`)
-		// untouched and firing no first-contact announcement. PenToolsMode.ts
-		// spells out why each of those matters.
-		//
-		// It reads the DEVICE's local store, not `this.settings`: the latch
-		// left data.json on 2026-09-05 because that file syncs. A synced
-		// `penHardwareEverSeen: true` from another machine is ignored here.
 		restorePenHardwareEverSeenFromStore();
-		// The stored mouse setting, once, at load. Later only a changed stored
-		// value is applied (takeMergedSettings): re-applying it on every settings
-		// change turned off the arm that lasts only for this session.
 		setMouseInk(this.settings.mouseInk);
-		// Every setting a module reads at runtime, pushed in before any surface
-		// builds its first strip (see applyRuntimeSettings).
 		this.applyRuntimeSettings();
-		// The store is constructed before settings are read, so it starts on
-		// the default folder and is pointed at the real one here - before any
-		// note is opened, so nothing ever reads from the wrong place.
-		// The desired folder can sync before this device starts. Merely
-		// repointing then leaves its existing hidden ink pinned by fallback,
-		// while the settings button already says compatibility is enabled.
-		// Reconcile that explicit saved choice before any surface is opened.
-		// Never overwrite collisions; retire the source as recovery data so a
-		// later startup cannot republish it after a synced removal. Genuine
-		// failures and newly arrived source files remain retryable.
 		if (!this.freshInstall && this.settings.inkFolder === SYNCED_INK_FOLDER) {
 			this.store.holdWrites();
 			try {
@@ -322,7 +443,6 @@ declare module "../main" {
 		} else {
 			this.store.useInkFolder(this.settings.inkFolder);
 		}
-		// The strip's eraser slider persists through here on release.
 		setPersistEraserRadius((px) => {
 			this.settings.eraserRadiusPx = px;
 			runDetached(this.persistSettings(), "save the eraser size");
@@ -331,20 +451,10 @@ declare module "../main" {
 			this.settings.eraserMode = on ? "stroke" : "reticle";
 			runDetached(this.persistSettings(), "save the eraser mode");
 		});
-		// Drag-to-anchor's half of the placement (1.4.12). The strip can move
-		// itself now, so the setting has a writer that is not the settings
-		// tab, and `applyToolbarPlacement` calls this one for BOTH of them -
-		// the dropdown included, which is why its case in `setControlValue`
-		// no longer writes the field itself.
 		setPersistToolbarCorner((corner) => {
 			this.settings.toolbarCorner = corner;
 			runDetached(this.persistSettings(), "save the toolbar placement");
 		});
-		// No writer for mouse ink beside these four, and its absence is the
-		// rule rather than an omission: a quiet arm is for this session only
-		// (2026-09-04) and the one place that DOES write it - the
-		// mouse-ink toggle command; the settings switch went in 1.4.20 -
-		// writes `settings.mouseInk` itself. See MouseInk.ts.
 		setPersistInkColor((tool, hex) => {
 			this.settings.inkColors[tool] = hex;
 			runDetached(this.persistSettings(), "save the ink color");
@@ -353,28 +463,7 @@ declare module "../main" {
 			this.settings.inkSizes[tool] = clampInkSize(mult, tool);
 			runDetached(this.persistSettings(), "save the ink size");
 		});
-		// The pen latch's writer. NOT data.json any more: it writes this
-		// DEVICE's local store, because the file syncs and the fact does not
-		// travel (see `setPenHardwareStore` in `onload`).
-		//
-		// Reached from a `setTimeout(0)` that PenToolsMode schedules on the
-		// first pen contact this device ever makes, never from the pen-down
-		// itself - see `schedulePersistPenHardwareSeen` there. Registered
-		// during `loadSettings`, which `onload` awaits before any surface
-		// exists, so no contact can arrive before this seam is filled.
-		//
-		// No early return and no Notice, and neither is an omission. The write
-		// is a synchronous local-store save rather than a vault file, so there
-		// is nothing to await, nothing to conflict with, and nothing a reader
-		// could act on if it failed. The once-per-session guard that the early
-		// return used to provide lives where it always really lived: a device
-		// already latched by the restore never reaches here, because
-		// `schedulePersistPenHardwareSeen` fires on the false-to-true edge
-		// only.
 		setPersistPenHardwareSeen(persistPenHardwareSeenToStore);
-		// The pdf store writes through the same PageStore as notes: same
-		// debounce, same conflict guard, same trash, same ink folder. Only the
-		// id shape and the surface tag differ.
 		this.pdfStore.attachHost({
 			load: (id, options) => this.store.load(id, options),
 			schedule: (id, data) => this.store.schedule(id, data),
@@ -389,9 +478,6 @@ declare module "../main" {
 			if (this.unloaded) return;
 			this.applyPaper(this.settings.paperStyle);
 		});
-		// Quick pens: the three actions the chips call. The bodies live in
-		// InkPresetHost.ts (design §4); all this owns is the settings copy and
-		// the save. The list itself goes in with the other runtime settings.
 		installInkPresetActions({
 			list: () => this.settings.penPresets,
 			save: (next) => {
@@ -399,23 +485,27 @@ declare module "../main" {
 				runDetached(this.persistSettings(), "save the ink presets");
 			},
 		});
-		// Pushed in ONCE, here, and deliberately not again from the settings
-		// toggle: the `devDiagnostics` row promises "Takes effect after the
-		// plugin reloads", so a live read would break its own promise. See
-		// RoutineNotices.ts.
 		setRoutineNoticesVisible(this.settings.devDiagnostics);
 	}
 
-	/**
-	 * The settings object for a raw data.json value, normalised. Pure: it reads
-	 * nothing but `raw` and changes nothing.
-	 */
+	function linkRenamesFrom(raw: unknown): [string, string][] {
+		const pairs: [string, string][] = [];
+		if (!Array.isArray(raw)) return pairs;
+		for (let i = raw.length - 1; i >= 0 && pairs.length < LINK_RENAME_CAP; i--) {
+			const pair: unknown = raw[i];
+			if (!Array.isArray(pair) || pair.length !== 2) continue;
+			const [from, to] = pair as unknown[];
+			if (typeof from === "string" && from && typeof to === "string" && to) pairs.push([from, to]);
+		}
+		return pairs.reverse();
+	}
+
 	function settingsFrom(this: HandwritingPlugin, raw: Partial<HandwritingSettings> | null | undefined): HandwritingSettings {
 		const carried = raw !== null && raw !== undefined && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
 		return {
 			...carried,
-			// The retired canvas page's named views: carried through untouched, so an older build still finds them.
 			savedViews: Array.isArray(raw?.savedViews) ? raw.savedViews : [],
+			linkRenames: linkRenamesFrom(raw?.linkRenames),
 			cameras: raw?.cameras && typeof raw.cameras === "object" ? raw.cameras : {},
 			inkSizes: {
 				pen: clampInkSize(raw?.inkSizes?.pen ?? 1, "pen"),
@@ -425,48 +515,21 @@ declare module "../main" {
 				pen: normalizeInkColor("pen", raw?.inkColors?.pen),
 				highlighter: normalizeInkColor("highlighter", raw?.inkColors?.highlighter),
 			},
-			// Slot by slot: a bad slot gets that slot's default, the rest are kept.
 			penPalette: paletteSlots(normalizeInkPalette("pen", raw?.penPalette)),
 			highlighterPalette: paletteSlots(normalizeInkPalette("highlighter", raw?.highlighterPalette)),
-			// Vaults written before the rename carry `inkShaping`, which drove the
-			// same toggle. Honour it once so nobody's choice is silently reset.
-			//
-			// 1.4.20 pinned this to `true` and the tab lost the row, so a vault
-			// that had chosen off redrew every saved stroke under the pressure
-			// law - up to 3.2 times wider on firm samples, reported as ink that
-			// had become illegible. The stored value is read again, and the row
-			// is back, because 1.4.20 also rewrote a stored `false` to `true` on
-			// the next save: for those vaults the row is the only way back.
 			pressureSensitivity: pressureChoiceFrom(raw),
 			pressureChoice: pressureChoiceFrom(raw),
-			// Its own key, deliberately not the legacy `inkShaping` one: that
-			// key belonged to the pressure toggle it was renamed into, and
-			// reading it here would make one old choice silently set a
-			// different thing.
 			inkSmoothing: raw?.inkSmoothing !== false,
-			// `=== true`, NOT `!== false`: a vault with no stored value must come
-			// back OFF to match the default above. `!== false` reads absence as
-			// ON, which is how this shipped on by default.
 			inkAdaptsToTheme: raw?.inkAdaptsToTheme === true,
-			// Off unless stored true; the old key above never turns it on.
 			inkReadableOnScreen: raw?.inkReadableOnScreen === true,
-			// `!== false`, NOT `=== true`: this one ships ON, so a vault with no
-			// stored value must come back ON to match its default. The line above
-			// is the same decision with the opposite sign, and the pair is why
-			// both spellings appear in this object rather than one house style.
 			inkReadableInExports: raw?.inkReadableInExports !== false,
-			// `=== true`: ships OFF, so only a stored true turns the svg copy on.
 			autoSvgCopy: raw?.autoSvgCopy === true,
-			// An ENUM, so the boolean trap above becomes a different one: the
-			// check is "anything I do not recognise is the default", which
-			// covers the absent key AND a value from a newer version or a
-			// hand-edited config. `normalizePdfPageAssumption` owns that
-			// single answer so it cannot drift from the type.
 			inkPdfColorMode: normalizePdfPageAssumption(raw?.inkPdfColorMode),
 			pageOwners:
 				raw?.pageOwners && typeof raw.pageOwners === "object" ? raw.pageOwners : {},
-			// Read entry by entry: a bad entry, or one naming an id that cannot
-			// be a path name (isSafePageId), is dropped, never repaired.
+			boardOwners: boardOwnersFrom(raw?.boardOwners),
+			boardReleased: boardReleasedFrom(raw?.boardReleased),
+			boardDeleted: boardDeletedFrom(raw?.boardDeleted),
 			partDoneFollows: partDoneFollowsFrom(raw?.partDoneFollows),
 			eraserRadiusPx: clampEraserRadius(raw?.eraserRadiusPx ?? DEFAULT_ERASER_RADIUS_PX),
 			mouseInk: raw?.mouseInk === true,
@@ -475,122 +538,61 @@ declare module "../main" {
 			einkHintOffered: raw?.einkHintOffered === true,
 			scribbleHintOffered: raw?.scribbleHintOffered === true,
 			paperStyle: normalizePaperStyle(raw?.paperStyle),
-			// `=== true`: ships OFF, so only a stored true shows the guides.
 			pageGuides: raw?.pageGuides === true,
 			extendCanvasWhileScrolling: raw?.extendCanvasWhileScrolling === true,
-			// `=== true`, NOT `!== false`: this ships OFF, so a vault that has
-			// never stored the key - every vault that ever ran 1.4.19, where the
-			// hiding was unconditional - must come back with the status bar
-			// VISIBLE. Reading absence as on would re-ship the defect.
 			hideStatusBarOnInkedNotes: raw?.hideStatusBarOnInkedNotes === true,
 			penTools: normalizePenToolsMode(raw?.penTools),
 			noteZoomControls: normalizeNoteZoomControlsMode(raw?.noteZoomControls),
+			zoomRegularNotes: raw?.zoomRegularNotes === true,
+			noteZoomControlsRegular: normalizeRegularNoteZoomBarMode(raw?.noteZoomControlsRegular),
 			barsRestore: normalizeBarsRestore(raw?.barsRestore),
-			// A fresh key on purpose: the old boolean keys carried the OLD
-			// default in every data.json (full-object saves), so reading
-			// them pinned the whole fleet to reticle and the stroke default
-			// reached nobody. Reticle is chosen from here on, never inherited.
 			eraserMode: raw?.eraserMode === "reticle" ? "reticle" : "stroke",
 			penReticle: raw?.penReticle !== false,
 			shapeSnap: raw?.shapeSnap !== false,
-			// `=== true`, NOT `!== false`: this ships OFF, so a vault with no
-			// stored value must come back OFF to match the default. `!== false`
-			// reads absence as ON and would leave the default line decorative.
 			scribbleErase: raw?.scribbleErase === true,
 			autoAttach: raw?.autoAttach === true,
+			checkForUpdates: raw?.checkForUpdates !== false,
 			devDiagnostics: raw?.devDiagnostics === true,
-			// `!== false`, so a vault that has never heard of slides ink - and
-			// every vault written by a build without it - gets the feature.
-			// The old `slidesInkProbe` key is deliberately not read: it carried
-			// the PROTOTYPE's off-by-default, and inheriting it would leave
-			// slides ink dark on every machine that ever ran the probe.
 			slidesInk: raw?.slidesInk !== false,
 			colorSizeCommands: raw?.colorSizeCommands === true,
-			// Not trusted a byte: `normalizeInkPresets` drops entries it
-			// cannot read, clamps the two fields that have real fallbacks,
-			// and caps each tool at its four slots.
 			penPresets: normalizeInkPresets(raw?.penPresets),
-			// There is deliberately no `penHardwareEverSeen` here any more. The
-			// pen latch is a fact about a DEVICE and data.json syncs, so it
-			// moved to this device's local store (`setPenHardwareStore` in
-			// `onload`) on 2026-09-05: a Surface's pen was teaching a
-			// mouse-only desktop that it had one. An old data.json that still
-			// carries `penHardwareEverSeen: true` is IGNORED here - it may be
-			// another machine's.
-			//
-			// IGNORED IS NOT DELETED, and since the `...carried` spread at the
-			// top of this literal that distinction is real on disk too: the
-			// key rides through from `raw` untouched and `persistSettings()`
-			// writes it straight back, so this device's next save PRESERVES
-			// it. That is what the spread is for - a machine still running a
-			// build that DOES read the old key keeps its latch when this build
-			// saves the file, instead of having it dropped by a build that
-			// never wanted it. (Earlier drafts of this comment said the
-			// opposite, correctly for the code as it then stood: the literal
-			// was built field-by-field with nothing carried through, so the
-			// next save of anything overwrote data.json with an object that
-			// never had the key.)
-			//
-			// Carrying it costs this device nothing, because nothing here
-			// reads it back: the local store is the only source
-			// `restorePenHardwareEverSeenFromStore` trusts, and no other
-			// reader of the key exists in this build.
 			toolbarCorner: normalizeToolbarCorner(raw?.toolbarCorner),
-			// Not trusted a byte, and it cannot be: a fold order is the one
-			// setting whose value names buttons, so a file from another build
-			// can name one this build does not have or miss one it does.
 			stripFoldOrder: normalizeFoldOrder(raw?.stripFoldOrder),
+			toolbarBlocks: normalizeToolbarBlocks(raw?.toolbarBlocks),
 			inkFolder: normalizeInkFolder(raw?.inkFolder),
 			lastSeenVersion: typeof raw?.lastSeenVersion === "string" ? raw.lastSeenVersion : null,
 		};
 	}
 
-	/** data.json's text is empty or only whitespace. False when it holds anything else or cannot be read. */
-	async function settingsFileIsBlank(this: HandwritingPlugin): Promise<boolean> {
+	async function settingsFileIsBlank(this: HandwritingPlugin, startup = true): Promise<boolean> {
 		const dir = this.manifest.dir;
 		if (!dir) return false;
 		try {
-			return (await this.app.vault.adapter.read(`${dir}/data.json`)).trim() === "";
+			const text = (await this.app.vault.adapter.read(`${dir}/data.json`)).trim();
+			if (!text) return true;
+			if (!startup) return false;
+			const prefix = renamePrefix(JSON.parse(text));
+			startupRenames.set(this, { prefix, events: [] });
+			return false;
 		} catch {
 			return false;
 		}
 	}
 
-	/** A deep copy of settings, for comparing against later. */
 	function settingsSnapshot(this: HandwritingPlugin, settings: HandwritingSettings): Record<string, unknown> {
 		return JSON.parse(JSON.stringify(settings)) as Record<string, unknown>;
 	}
 
-	/**
-	 * Push the settings into the modules that read them at runtime. Called at
-	 * load, before any surface builds its first strip, and again when another
-	 * device's settings arrive, so the two can never apply different lists.
-	 */
 	function applyRuntimeSettings(this: HandwritingPlugin): void {
 		setPenToolsMode(this.settings.penTools);
 		setNoteZoomControlsMode(this.settings.noteZoomControls);
+		setRegularNoteZoomBarMode(this.settings.noteZoomControlsRegular);
+		setRegularNoteZoomEnabled(this.settings.zoomRegularNotes);
 		setToolbarCorner(this.settings.toolbarCorner);
-		// Beside the corner, and for the same reason: both are strip facts the
-		// settings own, and both must be in place before a surface builds its
-		// first strip - a fold order applied after the fact would leave the
-		// first pane of the session folding in the default order.
 		setStripFoldOrder(this.settings.stripFoldOrder);
-		// applyPaper's iterateAllLeaves walks the workspace's restored layout;
-		// called here, during onload before layout is restored, it would see
-		// none of the popouts a reload is about to bring back (Obsidian plugin
-		// guidelines: don't call iterateAllLeaves before onLayoutReady). The
-		// plugin already gates the equivalent case for maybeSwapView, whose
-		// own onLayoutReady registration sits beside the file-open handler, so
-		// mirror that: stamp the main document now - it must never sit bare
-		// while layout comes back - then run applyPaper in full once the
-		// layout is restored. (The first version of this comment cited line
-		// numbers for both, and both had moved by the time anyone read it.)
+		setToolbarBlocks(this.settings.toolbarBlocks);
 		this.applyPaperTo(document, this.settings.paperStyle);
 		setScrollExpansionEnabled(this.settings.extendCanvasWhileScrolling);
-		// The zoom bar answers to Infinite Canvas as well as to
-		// its own row. The strip cannot read the setting (it does not import
-		// InkOverlay), so this file tells it, here at load and again at every
-		// flip of the row - the two call sites MobileTools.test.ts pins.
 		setZoomBarCanvasEnabled(this.settings.extendCanvasWhileScrolling);
 		setInkSizeMult("pen", this.settings.inkSizes.pen);
 		setInkSizeMult("highlighter", this.settings.inkSizes.highlighter);
@@ -600,11 +602,8 @@ declare module "../main" {
 		setInkThemeAdaptation(this.settings.inkAdaptsToTheme);
 		setInkReadableOnScreen(this.settings.inkReadableOnScreen);
 		setInkExportReadability(this.settings.inkReadableInExports);
-		// Compatibility call retained for callers from the former cached-theme
-		// implementation; `refreshInkTheme` is now a no-op.
 		refreshInkTheme(document);
 		this.applyBooxMode();
-		// The palette first: a bad selected colour falls back to the live slot 0.
 		setInkPalette("pen", this.settings.penPalette);
 		setInkPalette("highlighter", this.settings.highlighterPalette);
 		setInkColorHex("pen", this.settings.inkColors.pen);
@@ -612,49 +611,67 @@ declare module "../main" {
 		setEraserRadiusPx(this.settings.eraserRadiusPx);
 		setEraserWholeStrokes(this.settings.eraserMode === "stroke");
 		setShapeSnap(this.settings.shapeSnap);
-		// Held off while they do not ship; the stored choices are kept, not read here.
 		setScribbleErase(SCRIBBLE_ERASE_SHIPS && this.settings.scribbleErase);
 		setAutoAttach(AUTO_ATTACH_SHIPS && this.settings.autoAttach);
 	}
 
-	/**
-	 * THE SETTINGS FILE CHANGED ON DISK, usually because another device's save
-	 * synced in. Obsidian calls this only if the plugin defines it; without it
-	 * the file was read once, and this device's next save - often an automatic
-	 * one - wrote its stale copy back over the other device's change.
-	 *
-	 * The file's values are taken for every key this device has not changed
-	 * since it last read or wrote the file; its own changes are kept and then
-	 * saved. A file that cannot be read now changes nothing.
-	 */
 	async function onExternalSettingsChange(this: HandwritingPlugin): Promise<void> {
-		const fresh = (await this.loadData()) as Partial<HandwritingSettings> | null | undefined;
+		const batch = startupRenames.get(this);
+		const order = settingsOrder(this);
+		const number = ++order.started, saved = order.saved;
+		const ticket = {};
+		if (batch) {
+			batch.refresh = ticket;
+			if (batch.attempt) batch.attempt.overlap = true;
+		}
+		let fresh: Partial<HandwritingSettings> | null | undefined;
+		try {
+			fresh = (await this.loadData()) as Partial<HandwritingSettings> | null | undefined;
+			if (batch && batch.refresh !== ticket) return;
+		} finally {
+			if (batch?.refresh === ticket) {
+				batch.refresh = undefined;
+				const held = heldAttempt(batch);
+				if (held) held.failedRefresh = fresh === null || fresh === undefined ? ticket : undefined;
+			}
+		}
+		if (!batch) {
+			if (saved !== order.saved) {
+				if (order.refreshed === order.saved) return;
+				order.refreshed = order.saved;
+				return this.onExternalSettingsChange();
+			}
+			if (number < order.taken) return;
+			if (fresh != null) order.taken = number;
+		}
 		if (fresh === undefined || fresh === null) return;
-		// A clean read: the file is readable again, so saving is safe again.
+		if (batch) {
+			batch.clock = (batch.clock ?? 0) + 1;
+			if (batch.attempt) observeStartup(batch, batch.attempt, fresh);
+		}
 		this.settingsReadFailed = false;
-		const { merged, localChanges } = this.mergeSettings(fresh);
+		settingsFileState.set(this, "seen");
+		const { merged, localChanges, renameHeld } = this.mergeSettings(fresh);
+		if (renameHeld) {
+			merged.linkRenames = renameHeld;
+			this.settingsDirty = true;
+		}
+		if (batch?.attempt) keepStartupResets(this, batch.attempt, merged);
 		this.takeMergedSettings(merged);
 		this.settingsBaseline = this.settingsSnapshot(this.settingsFrom(fresh));
 		this.applyRuntimeSettings();
 		this.applyPaper(this.settings.paperStyle);
 		if (localChanges) this.saveSettingsNow();
+		if (batch && !batch.events.length) startupRenames.delete(this);
+		else if (batch && (batch.attempt ? batch.attempt.acknowledged : matchesStartup(batch, fresh))) debounceLinkSave(this, batch);
 	}
 
-	/**
-	 * The settings that change how saved ink draws: the pressure unmarked ink draws under, smoothing, Boox mode, theme
-	 * adaptation. That pressure is the device's lock once taken, and the switch only until then: once locked, a flip
-	 * sets new strokes only and redraws nothing.
-	 */
 	function inkShapingKey(this: HandwritingPlugin): string {
 		const s = this.settings;
 		const unmarked = this.legacyInkPressure ?? `switch ${s.pressureSensitivity}`;
 		return `${unmarked}|${s.inkSmoothing}|${s.booxMode}|${s.inkAdaptsToTheme}|${s.inkReadableOnScreen}`;
 	}
 
-	/**
-	 * The settings row's switch. Sets new strokes; for the 1.4.20 cohort, remembers this choice for the next launch to lock
-	 * from (LegacyPressureLock.ts); redraws only when what unmarked ink draws under moved, which once locked it never does.
-	 */
 	function setPressureSwitch(this: HandwritingPlugin, on: boolean): void {
 		const before = this.inkShapingKey();
 		this.settings.pressureSensitivity = on;
@@ -668,16 +685,6 @@ declare module "../main" {
 		}
 	}
 
-	/**
-	 * Take merged settings into this.settings, and act on the two that cannot
-	 * wait: the ink folder the store writes to, and the stored mouse setting.
-	 * Both the change report and a save's merge come through here, because a
-	 * save can be the first to read another device's file; the change report
-	 * that follows then sees nothing changed. The mouse is set only when the
-	 * stored value changed, so the arm that lasts only for this session
-	 * survives a sync that does not touch it. No ink file moves here: startup
-	 * does that. Synchronous, so the save's hide path stays free of awaits.
-	 */
 	function takeMergedSettings(this: HandwritingPlugin, merged: HandwritingSettings): void {
 		const folderBefore = this.settings.inkFolder;
 		const mouseBefore = this.settings.mouseInk;
@@ -689,28 +696,17 @@ declare module "../main" {
 		Object.assign(this.settings, merged);
 		if (this.settings.inkFolder !== folderBefore) this.store.useInkFolder(this.settings.inkFolder);
 		if (this.settings.mouseInk !== mouseBefore) setMouseInk(this.settings.mouseInk);
-		// Here and not in the change report: a save that read the file first takes
-		// another device's value through this method, and the report that follows
-		// then finds nothing changed. The hide path merges over the file as last
-		// read, so it changes no value and does no extra work. Every key counts:
-		// whatever another device changed is applied and refreshed as the settings tab does.
-		// A refresh that throws must not stop the save that took the values or the
-		// change report that moves the baseline: report it and carry on.
 		if (JSON.stringify(this.settingsSnapshot(this.settings)) !== before) {
 			try {
 				this.applyRuntimeSettings();
 				this.refreshSettingSurfaces();
-				// Saved strokes are shaped and coloured at draw time: whichever of a
-				// save or the change report takes another device's value, it redraws.
 				if (this.inkShapingKey() !== shapedBefore) {
 					repaintAllInkOverlays();
 					embedInkRepaintAll();
 				} else if (this.settings.autoAttach !== autoAttachBefore) {
-					// Link icons show or hide by this setting: repaint the overlays, as the settings row does.
 					repaintAllInkOverlays();
 				}
 				if (this.settings.slidesInk !== slidesBefore) this.applySlidesInk(this.settings.slidesInk);
-				// The svg copy turned on or off on another device: nothing owed carries over, as at the row's toggle.
 				if (this.settings.autoSvgCopy !== svgCopyBefore) this.svgCopy?.turnedOff();
 			} catch (err) {
 				console.error("[handwriting] refreshing the screens after a synced setting failed", err);
@@ -718,42 +714,31 @@ declare module "../main" {
 		}
 	}
 
-	/** What the settings tab refreshes after it flips a row, for a value that arrived from another device. */
 	function refreshSettingSurfaces(this: HandwritingPlugin): void {
 		refreshNoteZoomControlsAll();
 		this.refreshHeaderActions();
 		refreshPenToolsAll();
 		this.applyStatusBarVisibility();
 		this.applyGatedCommandRegistration();
+		updatePreferencesChanged();
 	}
 
-	/**
-	 * This device's changes laid over the file's current contents: every key
-	 * whose in-memory value differs from `settingsBaseline` is this device's;
-	 * every other key is the file's. A setting that is itself a map merges one
-	 * level down the same way: the file's entries kept, except where this
-	 * device added, changed or removed one.
-	 */
-	function mergeSettings(this: HandwritingPlugin, fresh: Partial<HandwritingSettings> | null | undefined): {
-		merged: HandwritingSettings;
-		localChanges: boolean;
-	} {
-		const disk = this.settingsFrom(fresh) as unknown as Record<string, unknown>;
+	function mergeSettings(this: HandwritingPlugin, fresh: Partial<HandwritingSettings> | null | undefined, omitRenames?: boolean): SettingsMerge {
+		const current = this.settingsFrom(fresh);
+		const disk = current as unknown as Record<string, unknown>;
+		const pending = pendingRenames.get(this);
 		const base = this.settingsBaseline;
 		const mine = this.settings as unknown as Record<string, unknown>;
 		const out: Record<string, unknown> = { ...disk };
 		let localChanges = false;
 		const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 		for (const key of Object.keys(mine)) {
+			if (key === "linkRenames" && pending) continue;
 			if (same(mine[key], base[key])) continue;
 			localChanges = true;
 			const ours = mine[key];
 			const theirs = disk[key];
-			// A setting that is itself a map (colours per tool, sizes per tool,
-			// page owners, saved cameras) merges entry by entry, so two devices
-			// changing different entries both keep theirs. Arrays and plain
-			// values are one setting and go whole.
-			if (isPlainObject(ours) && isPlainObject(theirs)) {
+			if (key !== "toolbarBlocks" && isPlainObject(ours) && isPlainObject(theirs)) {
 				const was = isPlainObject(base[key]) ? base[key] : {};
 				const entries: Record<string, unknown> = { ...theirs };
 				for (const inner of new Set([...Object.keys(was), ...Object.keys(ours)])) {
@@ -766,129 +751,292 @@ declare module "../main" {
 				out[key] = ours;
 			}
 		}
-		return { merged: out as unknown as HandwritingSettings, localChanges };
+		const merged = out as unknown as HandwritingSettings;
+		if (pending && !omitRenames) {
+			const hidden = pending.hidden;
+			if (hidden && same(current.linkRenames, hidden.written) && !same(hidden.before, hidden.written)) {
+				merged.linkRenames = hidden.before;
+				localChanges = true;
+			}
+			const result = mergedRenames(pending, merged.linkRenames);
+			if (!result || result.held) return { merged, localChanges, renameHeld: result?.held ?? this.settings.linkRenames };
+			merged.linkRenames = result.history;
+			return { merged, localChanges: true, confirmed: result.confirmed };
+		}
+		return { merged, localChanges };
 	}
 
-	/**
-	 * Boox mode: the slice of e-ink latency the plugin owns. E-ink pays per
-	 * redraw, so everything that redraws for polish goes quiet while it is
-	 * on - prediction (draws ahead, then corrects), ink smoothing (reshapes
-	 * behind the nib) and the chrome's animations (via body class). Runtime
-	 * overrides, never setting rewrites: toggling off restores the user's
-	 * own choices exactly.
-	 */
 	function applyBooxMode(this: HandwritingPlugin): void {
 		const on = this.settings.booxMode;
-		// A mode CHANGE invalidates hint evidence in both directions, and it is
-		// cleared HERE rather than at the next tick because a user can toggle on
-		// and off entirely between two ten-second checks: samples taken while
-		// e-ink mode was on describe a different render path, and a partial run
-		// from before the change describes a machine since reconfigured.
-		// Reapplying the SAME mode - which the settings tab does for the toggles
-		// next to this one - changes nothing and must not throw away a valid run.
-		// The offer latch is never cleared here: told once is once.
 		if (this.booxModeApplied !== on) {
 			this.booxModeApplied = on;
 			discardHintSamples();
 			resetEinkHintProgress();
 		}
 		document.body.classList.toggle("handwriting-boox", on);
-		// Prediction is EXTENDED on e-ink, not paused: the first NoteAir
-		// trace (2026-09-01) measured the webview delivering pen events
-		// 58-103ms late - the one delay prediction can mask, and the 12ms
-		// default horizon vanishes inside it. Boox mode runs prediction
-		// with e-ink caps; the user's own toggle returns when it is off.
 		setPredictionEink(on);
 		setPrediction(on || this.settings.strokePrediction);
 		setInkShaping(this.settings.inkSmoothing && !on);
-		// The reticle is a dot repainted under the pen on every event: a
-		// second damaged region per frame, which e-ink pays for.
 		setPenReticle(this.settings.penReticle && !on);
-		// The settings tab's penReticle toggle routes through here, same as
-		// Boox mode - without this, a showing PDF dot cleared only via the
-		// 1s hide timer or the next unrelated fan-out (Z addendum).
 		refreshAllStrips();
 	}
 
-	/** Settings-tab writes: persist now, quietly. */
 	function saveSettingsNow(this: HandwritingPlugin): void {
 		runDetached(this.persistSettings(), "save settings");
 	}
 
-	/**
-	 * The one path to data.json. Until 2026-09-02 two paths wrote it: a
-	 * debounced one (settingsDirty + settingsTimer -> flushSettings,
-	 * awaiting one write at a time) and a direct one - fourteen call sites
-	 * doing `runDetached(this.saveData(...), ...)` or a bare
-	 * `await this.saveData(...)` on the settings object - that touched
-	 * neither the dirty flag nor the timer. A direct write while a flush
-	 * was pending raced it on the same data.json, and a direct write never
-	 * cleared settingsDirty, so the flush that followed was a redundant
-	 * third write of the same object. Obsidian's saveData is not
-	 * documented atomic; overlapping writes of data.json is how the file
-	 * gets truncated. See audit-fixes-design.md section 5d (E1), verified
-	 * 2026-09-02.
-	 *
-	 * Every write goes through here now, serialized by a one-deep "write
-	 * again after" latch rather than a queue: the payload passed to the
-	 * adapter is always `this.settings`, the whole object, so whatever is
-	 * current when a write finishes is the right thing to write next -
-	 * there is nothing to queue.
-	 *
-	 * THE FREEZE RULE, same lesson as PageStore.flushDispatch (Slice B,
-	 * commit fc08583): iOS and Android can freeze the webview on
-	 * backgrounding with no further JS, so the write that has to beat the
-	 * freeze is the one dispatched synchronously, with no await in front
-	 * of it anywhere in the call path from flushOnHide down to here. The
-	 * latch check below is synchronous and falls straight through to the
-	 * adapter call with nothing awaited first; only the "write again
-	 * after" continuation, chained with `.then`, awaits.
-	 */
-	function persistSettings(this: HandwritingPlugin, onHide = false): Promise<void> {
+	function persistSettings(this: HandwritingPlugin, onHide = false, startup?: StartupRenames): Promise<void> {
+		const owed = this.settingsDirty;
 		if (this.settingsTimer !== null) {
 			window.clearTimeout(this.settingsTimer);
 			this.settingsTimer = null;
 		}
 		this.settingsDirty = false;
-		// The file could not be read at launch: write nothing (settingsReadFailed).
 		if (this.settingsReadFailed) return Promise.resolve();
-		// At hide the write goes over the settings as last read, with no time to
-		// read first. With no change of this device's own it can only put back
-		// an older value of a setting another device synced in: write nothing.
-		if (onHide && !this.mergeSettings(this.settingsBaseline).localChanges) return Promise.resolve();
-		if (this.settingsWriting) {
-			this.settingsWriteAgain = true;
-			return this.settingsWriting;
+		if (onHide && !owed && this.settingsWriting && deferredSettings.has(this) && settingsFileState.get(this) === "seen") {
+			if (this.settingsReading || retrySettingsAtSend.get(this) === JSON.stringify(this.settings)) {
+				return this.settingsWriting;
+			}
 		}
-		// WHAT IS WRITTEN is this device's changes over the file as it is now,
-		// never the whole in-memory object: another device's change that synced
-		// in since the last read survives this device's save of something else.
-		// On hide there is no time to read first (the freeze rule above), so the
-		// changes go over the file as last read; the next ordinary save
-		// reconciles.
-		const payload = (fresh: Partial<HandwritingSettings> | null | undefined): HandwritingSettings => {
-			const { merged } = this.mergeSettings(fresh ?? this.settingsBaseline);
-			this.takeMergedSettings(merged);
-			return merged;
-		};
-		// The baseline is what went to the disk, snapshotted BEFORE the write:
-		// `data` shares its colour and size maps with the live settings (the
-		// merge assigns shallow), so a pick during the write would otherwise
-		// enter the baseline without reaching the disk, and the next save would
-		// read it as no change and write the old value back.
-		const send = (data: HandwritingSettings): Promise<void> => {
+		if (onHide && deferredSettings.has(this) && (!this.settingsWriting || this.settingsReading)) {
+			this.settingsDirty = true;
+			return Promise.resolve();
+		}
+		const hidePending = onHide && (!this.freshInstall || settingsFileState.has(this)) ? pendingRenames.get(this) : undefined;
+		const hide = onHide ? this.mergeSettings(this.settingsBaseline, !!hidePending) : undefined;
+		if (hide && !hide.localChanges && !hidePending) return Promise.resolve();
+		const send = (data: HandwritingSettings, accepted?: (sent: Record<string, unknown>) => Promise<void>): Promise<void> => {
 			const sent = this.settingsSnapshot(data);
+			if (deferredSettings.has(this)) retrySettingsAtSend.set(this, JSON.stringify(this.settings));
 			return this.saveData(data).then(() => {
+				settingsOrder(this).saved++;
+				settingsFileState.set(this, "seen");
+				deferredSettings.delete(this);
+				retrySettingsAtSend.delete(this);
+				if (accepted) return accepted(sent);
 				this.settingsBaseline = sent;
 			});
 		};
-		const writeOnce = (): Promise<void> =>
-			onHide
-				? send(payload(undefined))
-				: this.loadData().then((fresh) => send(payload(fresh as Partial<HandwritingSettings> | null | undefined)));
+		const hideSend = (data: HandwritingSettings, snapshot?: Promise<void>): Promise<void> => {
+			const write = send(data);
+			const sent = snapshot ? Promise.allSettled([write, snapshot]).then(results => {
+				for (const result of results) if (result.status === "rejected") throw result.reason;
+			}) : write;
+			this.settingsHideWrite = sent;
+			this.settingsHideSent = (this.settingsHideSent ?? 0) + 1;
+			const done = (): void => {
+				if (this.settingsHideWrite === sent) this.settingsHideWrite = null;
+			};
+			sent.then(done, done);
+			return sent;
+		};
+		const saveMerged = (fresh: Partial<HandwritingSettings> | null | undefined, hiding = false): Promise<void> => {
+			const { merged, localChanges, renameHeld, confirmed } = this.mergeSettings(fresh ?? this.settingsBaseline);
+			if (renameHeld) {
+				this.settingsDirty = true;
+				this.takeMergedSettings({ ...merged, linkRenames: renameHeld });
+				if (localChanges) return send(merged);
+				this.settingsBaseline = this.settingsSnapshot(merged);
+				return Promise.resolve();
+			}
+			this.takeMergedSettings(merged);
+			const write = hiding ? hideSend : send;
+			const pending = pendingRenames.get(this);
+			if (!pending) return write(merged);
+			if (confirmed) {
+				pending.base = confirmed.history;
+				pending.events.splice(0, confirmed.count);
+			}
+			const count = pending.events.length;
+			pending.attempt = { history: merged.linkRenames, count };
+			return write(merged).then(() => {
+				pending.base = merged.linkRenames;
+				pending.events.splice(0, count);
+				pending.attempt = undefined;
+				pending.hidden = undefined;
+				if (!pending.events.length) pendingRenames.delete(this);
+			});
+		};
+		const dispatchHide = (): Promise<void> => {
+			if (!hidePending || !hide) return saveMerged(undefined, true);
+			if (!hide.localChanges) {
+				if (this.settingsReading) this.settingsHideSent = (this.settingsHideSent ?? 0) + 1;
+				return this.settingsWriting ?? Promise.resolve();
+			}
+			const written = hide.merged.linkRenames;
+			const snapshot = this.loadData().then((raw) => {
+				if (isPlainObject(raw)) hidePending.hidden = { before: linkRenamesFrom(raw.linkRenames), written };
+			}).catch(() => {});
+			return hideSend(hide.merged, snapshot);
+		};
+		let deferred = false;
+		const defer = (): void => {
+			deferred = true;
+			settingsFileState.set(this, "seen");
+			deferredSettings.add(this);
+		};
+		const confirm = (batch: StartupRenames, attempt: StartupAttempt, current: unknown): void => {
+			if (batch.attempt !== attempt || !attempt.acknowledged || batch.held) return;
+			if (current === null || current === undefined) return defer();
+			observeStartup(batch, attempt, current);
+			if (batch.held || !attempt.observed) return;
+			batch.prefix = attempt.observed;
+			batch.events.splice(0, attempt.count);
+			batch.attempt = undefined;
+			if (!batch.events.length) startupRenames.delete(this);
+		};
+		const reconcile = (batch: StartupRenames, attempt: StartupAttempt, raw: unknown): void => {
+			if (raw === null || raw === undefined) return defer();
+			const fresh = raw as Partial<HandwritingSettings>;
+			const { merged } = this.mergeSettings(fresh);
+			keepStartupResets(this, attempt, merged);
+			this.takeMergedSettings(merged);
+			this.settingsBaseline = this.settingsSnapshot(this.settingsFrom(fresh));
+			confirm(batch, attempt, fresh);
+			if (!batch.attempt) deferredSettings.delete(this);
+		};
+		const retry = async (batch: StartupRenames, raw: unknown): Promise<void> => {
+			if (raw === null || raw === undefined) return defer();
+			if (batch.attempt) {
+				if (batch.attempt.acknowledged) reconcile(batch, batch.attempt, raw);
+				return;
+			}
+			if (!matchesStartup(batch, raw) || !matchesStartup(batch, this.settings)) {
+				if (owed) this.settingsDirty = true;
+				return;
+			}
+			const data = this.mergeSettings(raw).merged;
+			const count = batch.events.length;
+			if (data.linkRenames.length + count > LINK_RENAME_CAP) {
+				holdStartup(batch);
+				if (owed) this.settingsDirty = true;
+				return;
+			}
+			const history = [...data.linkRenames, ...batch.events].map(([from, to]): [string, string] => [from, to]);
+			const outgoing = { ...data, linkRenames: history };
+			const attempt: StartupAttempt = {
+				base: batch.prefix!, sent: JSON.stringify(history), count, overlap: !!batch.refresh,
+				values: this.settingsSnapshot(outgoing), live: this.settingsSnapshot(this.settings),
+				resets: new Set<string>(),
+			};
+			batch.attempt = attempt;
+			batch.refresh = undefined;
+			try {
+				await send(outgoing, async sent => {
+					if (batch.attempt !== attempt) return;
+					attempt.acknowledged = true;
+					if (!attempt.overlap) {
+						const { merged } = this.mergeSettings(raw);
+						keepStartupResets(this, attempt, merged);
+						this.takeMergedSettings(merged);
+						this.settingsBaseline = sent;
+						this.settings.linkRenames = history;
+						confirm(batch, attempt, sent);
+						return;
+					}
+					batch.refresh = undefined;
+					const clock = batch.clock;
+					const current: unknown = await this.loadData();
+					if (clock !== batch.clock || batch.refresh) return defer();
+					reconcile(batch, attempt, current);
+				});
+			} catch (error) {
+				if (!attempt.acknowledged) holdStartup(batch);
+				throw error;
+			}
+		};
+		let rereadHeld = false;
+		const readThenSend = (): Promise<void> => {
+			const order = settingsOrder(this);
+			const number = ++order.started, saved = order.saved;
+			this.settingsReading = true;
+			const seen = this.settingsHideSent ?? 0;
+			const heldBatch = startupRenames.get(this);
+			const held = heldAttempt(heldBatch);
+			const failedRefresh = held?.failedRefresh;
+			const version = (startup ?? heldBatch)?.clock;
+			return this.loadData().then(
+				(fresh) => {
+					this.settingsReading = false;
+					const hide = this.settingsHideWrite;
+					if (hide) return hide.then(readThenSend, readThenSend);
+					if ((this.settingsHideSent ?? 0) !== seen) return readThenSend();
+					if (!startup && !heldBatch) {
+						if (saved !== order.saved || number < order.taken) return readThenSend();
+						if (fresh != null) order.taken = number;
+					}
+					if (fresh !== null && fresh !== undefined) settingsFileState.set(this, "seen");
+					if (startup) {
+						if (version !== startup.clock) return readThenSend();
+						const batch = startup;
+						startup = undefined;
+						return retry(batch, fresh);
+					}
+					const current = startupRenames.get(this);
+					if (held !== heldAttempt(current)) return defer();
+					if (held && heldBatch) {
+						if (current !== heldBatch || heldBatch.refresh || (held.failedRefresh && held.failedRefresh !== failedRefresh)) return defer();
+						if (version !== heldBatch.clock) {
+							if (rereadHeld) return defer();
+							rereadHeld = true;
+							return readThenSend();
+						}
+					}
+					if (fresh === null && (!this.freshInstall || settingsFileState.has(this))) return defer();
+					if (fresh === undefined) {
+						if (settingsFileState.get(this) !== "blank") return defer();
+						deferredSettings.add(this);
+						this.settingsReading = true;
+						return settingsFileIsBlank.call(this, false).then((blank) => {
+							this.settingsReading = false;
+							const pending = this.settingsHideWrite;
+							if (pending) return pending.then(readThenSend, readThenSend);
+							if ((this.settingsHideSent ?? 0) !== seen) return readThenSend();
+							if (!blank || settingsFileState.get(this) !== "blank") return defer();
+							return saveMerged(undefined);
+						});
+					}
+					if (held && !held.resetsSettled && fresh !== null) {
+						const { merged } = this.mergeSettings(fresh as Partial<HandwritingSettings>);
+						keepStartupResets(this, held, merged);
+						this.takeMergedSettings(merged);
+						return send(merged).then(() => {
+							if (startupRenames.get(this)?.attempt === held) held.resetsSettled = true;
+						});
+					}
+					return saveMerged(fresh as Partial<HandwritingSettings> | null | undefined);
+				},
+				(err: unknown) => {
+					this.settingsReading = false;
+					throw err;
+				}
+			);
+		};
+		if (onHide && this.settingsHideWrite) {
+			this.settingsDirty = owed;
+			return this.settingsHideWrite;
+		}
+		if (this.settingsWriting) {
+			if (onHide && this.settingsReading) return dispatchHide();
+			this.settingsWriteAgain = true;
+			return this.settingsWriting;
+		}
+		const writeOnce = (): Promise<void> => {
+			if (!onHide) return readThenSend();
+			const dispatched = dispatchHide();
+			onHide = false;
+			if (!hidePending) return dispatched;
+			return dispatched.then(readThenSend);
+		};
 		const write = (): Promise<void> =>
 			writeOnce().then(
 				() => {
+					if (deferred) {
+						this.settingsDirty = true;
+						this.settingsWriteAgain = false;
+						this.settingsWriting = null;
+						return;
+					}
 					if (!this.settingsWriteAgain) {
 						this.settingsWriting = null;
 						return;
@@ -898,11 +1046,9 @@ declare module "../main" {
 					return this.settingsWriting;
 				},
 				(err: unknown) => {
+					retrySettingsAtSend.delete(this);
 					this.settingsWriting = null;
 					this.settingsWriteAgain = false;
-					// Nothing reached the disk, and dirty was cleared before
-					// the write: without this a change waiting on the latch
-					// is forgotten, and the flush at quit or hide skips it.
 					this.settingsDirty = true;
 					throw err;
 				}
@@ -912,15 +1058,59 @@ declare module "../main" {
 	}
 
 	async function flushSettings(this: HandwritingPlugin, onHide = false): Promise<void> {
+		const batch = startupRenames.get(this);
+		if (!onHide && batch?.events.length && !this.settingsReadFailed && !batch.held && batch.prefix !== undefined) {
+			return drainStartup(this, batch);
+		}
 		if (this.settingsTimer !== null) {
 			window.clearTimeout(this.settingsTimer);
 			this.settingsTimer = null;
 		}
-		if (!this.settingsDirty) return;
+		if (!this.settingsDirty && !(onHide && this.settingsWriting)) return;
 		return this.persistSettings(onHide);
 	}
 
-/** The part-done page id moves a data.json holds, each entry checked field by field; a bad one is dropped. */
+export function boardOwnersFrom(raw: unknown): Record<string, string> {
+	const out: Record<string, string> = {};
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+	for (const [id, path] of Object.entries(raw as Record<string, unknown>)) {
+		if (!isSafePageId(id) || !isBoardInkId(id)) continue;
+		if (typeof path !== "string" || !isBoardPath(path)) continue;
+		out[id] = path;
+	}
+	return out;
+}
+
+export function boardReleasedFrom(raw: unknown): Record<string, true> {
+	const out: Record<string, true> = {};
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+	for (const [id, mark] of Object.entries(raw as Record<string, unknown>)) {
+		if (!isSafePageId(id) || !isBoardInkId(id) || mark !== true) continue;
+		out[id] = true;
+	}
+	return out;
+}
+
+export function boardDeletedFrom(raw: unknown): Record<string, BoardDeleted> {
+	const out: Record<string, BoardDeleted> = {};
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+	const sound = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+	for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+		if (!isSafePageId(id) || !isBoardInkId(id) || !value || typeof value !== "object" || Array.isArray(value)) continue;
+		const { path, deletedAt, mtime, size, ink, reused } = value as Record<string, unknown>;
+		if (typeof path !== "string" || !isBoardPath(path)) continue;
+		if (typeof deletedAt !== "number" || !Number.isFinite(deletedAt) || deletedAt <= 0) continue;
+		out[id] = {
+			path,
+			deletedAt,
+			...(sound(mtime) && sound(size) ? { mtime, size } : {}),
+			...(typeof ink === "string" && ink !== "" && ink.length <= 64 ? { ink } : {}),
+			...(reused === true ? { reused } : {}),
+		};
+	}
+	return out;
+}
+
 function partDoneFollowsFrom(raw: unknown): Record<string, PartDoneFollow> {
 	const out: Record<string, PartDoneFollow> = {};
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
@@ -938,7 +1128,6 @@ function partDoneFollowsFrom(raw: unknown): Record<string, PartDoneFollow> {
 	return out;
 }
 
-/** A part-done copy's copied stamps, each a page id to a string; anything else reads as none. */
 function copiedFrom(raw: unknown): Record<string, string> | undefined {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const entries = Object.entries(raw as Record<string, unknown>);
@@ -946,7 +1135,6 @@ function copiedFrom(raw: unknown): Record<string, string> | undefined {
 	return Object.fromEntries(entries) as Record<string, string>;
 }
 
-/** Whether "Auto-save ink as SVG" is on: the automatic svg copy reads it at each step. Off while it does not ship. */
 function svgCopyOn(this: HandwritingPlugin): boolean {
 	return AUTO_SVG_COPY_SHIPS && this.settings?.autoSvgCopy === true;
 }

@@ -1,25 +1,3 @@
-/**
- * The inline ink store's adoption, save and vault methods live in
- * InlineInkStorePersist.ts and are installed on InlineInkStore.prototype when
- * InlineInkStore.ts loads. Four things a type check cannot see are held here,
- * as the install tests of the other split files hold them for theirs.
- *
- * LOAD ORDER. InlineInkStore.ts imports the install function, and the persist
- * file imports the class back, so the two modules form a cycle. Every other test
- * imports InlineInkStore.ts first. This file imports the persist file first, so a
- * cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the
- * descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when that
- * save or vault path ran on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * persist file declares each once, so a half-finished move cannot pass with the
- * old copy still shadowing the new one.
- *
- * ONE DOOR. The persist file names nothing of the store beyond the list below.
- */
 import { describe, expect, it } from "vitest";
 
 import { installInlineInkStorePersist } from "./InlineInkStorePersist";
@@ -57,7 +35,6 @@ const MOVED = [
 	"scheduleLoaded",
 ] as const;
 
-/** Every name the persist file takes from the store, and nothing else. */
 const FROM_STORE = [
 	"ADOPTION_QUIET_MS",
 	"ADOPTION_RUN_GAP_MS",
@@ -73,7 +50,6 @@ const FROM_STORE = [
 const storeSrc = storeRaw.replace(/\r\n/g, "\n");
 const persistSrc = persistRaw.replace(/\r\n/g, "\n");
 
-/** A store with no host of its own: the prototype, an own byPath and a recording host. */
 function bareStore(): { store: InlineInkStore; said: string[] } {
 	const store = Object.create(InlineInkStore.prototype) as InlineInkStore;
 	Object.defineProperty(store, "byPath", { value: new Map<string, NoteRecord>() });

@@ -1,5 +1,4 @@
-/** Zoom, the lasso and undo mixed on one note: seeded random steps on the real overlay, every check after every step. */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { areaOutside, fakeCanvas, openMixRig, type DeviceRect, type MixRig } from "./overlayRig.testutil";
 import { committedFloorFor, inlineInk } from "./InkOverlayRegistry";
 import { drawCommitted, drawRegion } from "../ink/StrokeRenderer";
@@ -29,25 +28,18 @@ export type Step =
 	| { k: "undo" }
 	| { k: "redo" }
 	| { k: "tap"; at: P }
-	// Undo taken with the pen still down, after `after` of the gesture's four moves.
 	| { k: "undo mid"; of: Drag | Pull; after: number };
 
-/** Seeds kept as their own cases. */
 const REPLAY: Array<{ name: string; seed: number; steps: Step[] }> = [
-	// Ink pulled past the backing's right edge.
 	{ name: "seed 115: four corner pulls bigger, then a turn", seed: 115, steps: [{ k: "loop", x: 343.45, y: 371.83, w: 78.37, h: 61.33 }, { k: "pull", corner: "se", f: 2.15 }, { k: "pull", corner: "se", f: 2.01 }, { k: "pull", corner: "ne", f: 2.11 }, { k: "pull", corner: "se", f: 1.69 }, { k: "turn", deg: 94.86 }] },
 ];
 
 const SEEDS = Number(process.env.MIX_SEEDS ?? 200);
 const FIRST_SEED = Number(process.env.MIX_SEED_FROM ?? 1);
 const STEPS = 40;
-/** The zoom bar taps toward these, a tap at a time, and stops on its own step nearest each. */
 const ZOOMS = [0.25, 1, 4, 8];
-/** Where the ink and the gestures are, in note px: under the pane's centre, which the zoom bar holds. */
 const AREA = { x: 345, y: 365, w: 90, h: 70 };
-/** Device px a drawn box may stand off its stroke's box. */
 const TOL = 2;
-/** Device px² a cover compare may be off by. */
 const COVER_EPS = 1e-6;
 
 function rng(seed: number): () => number {
@@ -104,7 +96,6 @@ export function stepsFor(seed: number, n = STEPS): Step[] {
 	});
 }
 
-/** A colour no other stroke has, and its stroke's index back. */
 const colourOf = (i: number): string => `#a0${i.toString(16).padStart(4, "0")}`;
 
 function seedStrokes(seed: number): InkStroke[] {
@@ -135,12 +126,9 @@ const red = (check: string, detail: string): never => {
 type Store = Map<string, string>;
 const storeOf = (path: string): Store => new Map(inlineInk.strokes(path).map((s) => [s.id, JSON.stringify(s)]));
 const orderOf = (path: string): string => inlineInk.strokes(path).map((s) => s.id).join(",");
-/** Place numbers this close count as equal; MIX_EPS=0 asks for byte for byte. */
 const EPS = Number(process.env.MIX_EPS ?? 1e-9);
-/** The place numbers: a point's x and y, the box, the line anchor's y. Every other number is exact. */
 const GEOMETRY = /^\.(points\.\d+\.[xy]|bbox\.(x|y|width|height)|lineAnchor\.y)$/;
 
-/** The first place two values differ, and by how much. */
 function firstDiff(a: unknown, b: unknown, at = "", eps = EPS): string | null {
 	if (typeof a === "number" && typeof b === "number") return a === b || (GEOMETRY.test(at) && Math.abs(a - b) <= eps) ? null : `${at} ${a} -> ${b} (by ${b - a})`;
 	if (a && b && typeof a === "object" && typeof b === "object") {
@@ -175,16 +163,14 @@ const rectsBox = (rects: DeviceRect[]): DeviceRect => ({
 	x1: Math.max(...rects.map((r) => r.x1)), y1: Math.max(...rects.map((r) => r.y1)),
 });
 
-/** What the seeds did, so a green run says it reached the steps it claims. */
+const wallNow = Date.now.bind(Date);
+
 const counts = new Map<string, number>();
 const count = (key: string): void => void counts.set(key, (counts.get(key) ?? 0) + 1);
-/** Every scale a zoom step landed on. */
 const zooms = new Set<number>();
 
-/** One seed's note: the rig, the gestures as a pen makes them, and the checks. */
 class Run {
 	private t = 0;
-	/** The store after each history step from the start; null where a gesture wrote more than one step. */
 	private shadow: Array<Store | null>;
 	private pos = 0;
 	private colours = new Map<string, string>();
@@ -205,11 +191,9 @@ class Run {
 		const s = this.o.camera.worldToScreen(w.x, w.y) as P;
 		return { x: s.x, y: s.y, pressure: 0.5, timestamp: ++this.t * 8, tiltX: 0, tiltY: 0 };
 	}
-	/** The frames a pen move is followed by, on the rig's clock. */
 	settle(): void {
 		for (let i = 0; i < 20 && this.rig.mix.frame() > 0; i++);
 	}
-	/** A lasso contact: down at `from`, through `path` a frame apart, up; undo before move `undoAt`. True when that undo took a step. */
 	private gesture(from: P, path: P[], undoAt = -1): boolean {
 		this.o.mode = "lasso";
 		this.o.lassoDown(this.sample(from), "pen");
@@ -233,14 +217,12 @@ class Run {
 		const to = (k: number): P => ({ x: pivot.x + (at.x - pivot.x) * k, y: pivot.y + (at.y - pivot.y) * k });
 		return [at, [1, 2, 3, 4].map((i) => to(1 + ((step.f - 1) * i) / 4))];
 	}
-	/** The user's pause: `ms` pass on the rig's clock, with every frame, timer and task due in it. */
 	private async drain(ms: number): Promise<void> {
 		await this.rig.mix.wait(ms);
 	}
 	private box(): BBox | null {
 		return this.selection.isEmpty ? null : (this.o.selectionBounds() as BBox | null);
 	}
-	/** The pen layer a whole repaint draws now: the store on a fresh fake at the layer's backing, camera and floor. */
 	wholePaint(): Map<string, DeviceRect[]> {
 		const o = this.o, el = this.rig.canvases.committed.el, ref = fakeCanvas([]);
 		ref.el.width = el.width;
@@ -255,12 +237,10 @@ class Run {
 		return handlePoints(box, this.o.camera.snapshot.zoom, this.o.cssScale);
 	}
 
-	/** Run one step; true when it was an undo with the pen down that took a step. */
 	async apply(step: Step): Promise<boolean> {
 		const box = this.box();
 		switch (step.k) {
 			case "zoom": {
-				// The bar's + or −, a tap at a time, while the next tap brings the note nearer `z`.
 				const far = (at: number): number => Math.abs(Math.log(at / step.z));
 				for (let taps = 0; taps < 40; taps++) {
 					const at = this.o.pinchScaleNow as number, dir = step.z > at ? 1 : -1;
@@ -269,7 +249,6 @@ class Run {
 						count("zoom tap refused");
 						break;
 					}
-					// The next tap a quick hand makes.
 					await this.drain(200);
 				}
 				return false;
@@ -322,7 +301,6 @@ class Run {
 		}
 	}
 
-	/** One step and every check after it. */
 	async step(step: Step): Promise<void> {
 		const path = this.rig.path;
 		const before = storeOf(path), held = [...this.selection.strokeIds], written = this.rig.mix.written;
@@ -330,7 +308,6 @@ class Run {
 		await this.drain(1000);
 		const after = storeOf(path), wrote = this.rig.mix.written - written;
 		const changed = sameStore(before, after) !== null;
-		// An undo with the pen down that took a step is an undo; one that found nothing let the gesture run to its lift.
 		const kind = step.k === "undo mid" ? (undoneMid ? "undo" : step.of.k) : step.k;
 		count(`${step.k}${step.k === "undo mid" ? ` ${step.of.k}${undoneMid ? " undid" : " lifted"}` : ""}${held.length ? " held" : ""}${changed ? " changed" : ""}`);
 		count(`selection after ${step.k}${held.length ? " held" : ""}: ${this.selection.isEmpty ? "none" : "some"}`);
@@ -340,7 +317,6 @@ class Run {
 			count(`zoom at ${z}, css ${this.o.cssScale}, backing ${this.o.committedBacking}`);
 		}
 
-		// a and b: ids come and go only by a write, its undo or its redo; ink outside the selection stays byte-equal.
 		if (kind === "undo" || kind === "redo") {
 			if (wrote > 0) red("a", `${step.k} wrote ${wrote} history steps`);
 			const to = kind === "undo" ? this.pos - 1 : this.pos + 1;
@@ -380,14 +356,12 @@ class Run {
 		await this.checkHistory(after);
 	}
 
-	/** d: the last page handed to the save, written and read back, holds the store's strokes. */
 	checkSaved(when: string): void {
 		const page = this.rig.saved.at(-1);
 		if (!page) {
 			if (sameStore(this.shadow[0]!, storeOf(this.rig.path))) red("d", `${when}: the store changed and nothing was saved`);
 			return;
 		}
-		// Both sides through the same write and read.
 		const back = parsePage(serializePage(page), page.pageId).data.strokes;
 		const store = parsePage(serializePage({ ...page, strokes: [...inlineInk.strokes(this.rig.path)] }), page.pageId).data.strokes;
 		if (back.map((s) => s.id).join(",") !== store.map((s) => s.id).join(",")) red("d", `${when}: the saved file holds [${back.map((s) => s.id).join(",")}], the store [${store.map((s) => s.id).join(",")}]`);
@@ -396,13 +370,11 @@ class Run {
 		});
 	}
 
-	/** e: the pen layer holds the store's strokes where they are, none more, none missing; the box is the selection's. */
 	checkPaint(when: string): void {
 		const o = this.o, committed = this.rig.canvases.committed;
 		const scene = committed.scene();
 		const store = inlineInk.strokes(this.rig.path);
 		const cam = o.camera.snapshot as { x: number; y: number; zoom: number };
-		// Device px per layout px: the backing the product picked at this zoom.
 		const k = o.committedBacking as number;
 		const W = committed.el.width, H = committed.el.height;
 		const want = new Map<string, DeviceRect>();
@@ -433,7 +405,6 @@ class Run {
 			if (inView && !scene.has(s.color)) red("e", `${when}: ${s.id} is in the store and in view but not drawn (zoom ${o.cssScale})`);
 			count(inView ? "paint: stroke in view, drawn" : "paint: stroke past the view edge, not asked");
 		}
-		// Each stroke's pieces cover what a whole repaint draws for it, and no more, within TOL both ways.
 		const whole = this.wholePaint(), near = (rs: DeviceRect[]) => rs.map((r) => ({ x0: r.x0 - TOL, y0: r.y0 - TOL, x1: r.x1 + TOL, y1: r.y1 + TOL }));
 		for (const s of store) {
 			const full = whole.get(s.color) ?? [], got = scene.get(s.color) ?? [];
@@ -442,7 +413,6 @@ class Run {
 			if (extra > COVER_EPS) red("e", `${when}: ${s.id} shows ${Math.round(extra)} device px² past what a whole repaint draws (zoom ${o.cssScale}, copies ${committed.copies})`);
 			if (full.length > 0) count("paint: stroke covered");
 		}
-		// The layers over and under the pen layer hold nothing once the page settles.
 		const c = this.rig.canvases;
 		const others: Array<[string, { scene(): Map<string, DeviceRect[]> } | null]> = [["wet", c.wet], ["wet tile", c.wetTile], ["tail", c.tail], ["highlight", c.highlight], ["highlight wet", c.highlightWet], ["attached pen", c.attachedPen], ["attached highlight", c.attachedHl], ...c.tiles.map((t, i): [string, typeof t] => [`tile ${i}`, t])];
 		for (const [name, layer] of others) {
@@ -454,7 +424,6 @@ class Run {
 		if (JSON.stringify(frame?.box ?? null) !== JSON.stringify(sel)) red("e", `${when}: the box is ${JSON.stringify(frame?.box ?? null)}, the selection's bounds ${JSON.stringify(sel)}`);
 	}
 
-	/** c: undo to the start gives the start store byte for byte; redo gives it back. */
 	async checkHistory(now: Store): Promise<void> {
 		const path = this.rig.path, order = orderOf(path), held = [...this.selection.strokeIds];
 		let undos = 0;
@@ -464,7 +433,6 @@ class Run {
 		const start = sameStore(this.shadow[0]!, storeOf(path));
 		if (start) red("c", `undo to the start (${undos} steps) is not the start store: ${start}`);
 		this.checkSaved("at the start");
-		// Redo as many as were undone: the steps the user had undone before the walk stay undone.
 		for (let i = 0; i < undos; i++) if (!this.rig.mix.redo()) red("c", `redo ${i + 1} of ${undos} found nothing to take`);
 		await this.drain(1000);
 		const back = sameStore(now, storeOf(path));
@@ -472,7 +440,6 @@ class Run {
 		if (orderOf(path) !== order) red("c", `redo of the ${undos} steps undone gives the strokes in another order`);
 		this.checkSaved("after the redo");
 		this.checkPaint("after the redo");
-		// The selection goes back to what the user held.
 		const live = held.filter((id) => inlineInk.strokes(path).some((s) => s.id === id));
 		if (live.length !== held.length || this.selection.size !== held.length) this.selection.selectExactly(live);
 	}
@@ -493,7 +460,6 @@ async function play(steps: Step[], seed: number): Promise<Red | null> {
 	return null;
 }
 
-/** The fewest steps that stay red with the same check, cutting one step at a time. */
 async function shortest(steps: Step[], seed: number, first: Red): Promise<{ steps: Step[]; red: Red }> {
 	let best = steps.slice(0, first.at + 1), last = first;
 	for (let i = best.length - 2; i >= 0; i--) {
@@ -509,8 +475,16 @@ async function shortest(steps: Step[], seed: number, first: Red): Promise<{ step
 }
 
 describe("zoom, lasso and undo mixed on one note", () => {
+	beforeEach(() => {
+		const epoch = Date.now();
+		vi.spyOn(Date, "now").mockImplementation(() => epoch + Math.floor(performance.now()));
+	});
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
 	it(`${SEEDS} seeds of ${STEPS} steps hold every check after every step`, async () => {
-		const t0 = Date.now();
+		const t0 = wallNow();
 		for (let seed = FIRST_SEED; seed < FIRST_SEED + SEEDS; seed++) {
 			const steps = stepsFor(seed);
 			const r = await play(steps, seed);
@@ -520,9 +494,7 @@ describe("zoom, lasso and undo mixed on one note", () => {
 			console.log(`RED seed ${seed} step ${r.at} ${r.check}: ${r.detail}\nSHORTEST ${cut.steps.length} steps, red at ${cut.red.check}: ${cut.red.detail}\nREPLAY ${print}`);
 			expect.fail(`seed ${seed}: ${r.check} at step ${r.at} (${JSON.stringify(r.step)}): ${r.detail}\nshortest: ${print}`);
 		}
-		console.log(`GREEN ${SEEDS} seeds from ${FIRST_SEED}, ${STEPS} steps each, ${Date.now() - t0} ms, eps ${EPS}`);
 		console.log([...counts].sort().map(([k, n]) => `COUNT ${k}: ${n}`).join("\n"));
-		// Each gesture kind changed the store, a pen-down undo both undid and found nothing, the bar reached each zoom's step.
 		for (const k of ["pen", "drag", "pull", "turn", "undo", "redo", "undo mid drag undid", "undo mid pull undid", "undo mid drag lifted", "undo mid pull lifted"]) {
 			expect([...counts.keys()].some((key) => key.startsWith(k + " ") && key.endsWith(" changed")), `${k} changed the store`).toBe(true);
 		}
@@ -547,7 +519,6 @@ describe("zoom, lasso and undo mixed on one note", () => {
 	});
 
 	describe("the paint check sees what the pen layer holds", () => {
-		// The store changed behind the overlay's back; the layer still shows what it last drew.
 		const opened = async () => {
 			const run = new Run(await openMixRig(seedStrokes(1)));
 			run.settle();

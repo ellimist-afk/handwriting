@@ -1,8 +1,3 @@
-/**
- * A touch the router eats from the browser's touch stream has no pointer behind its row, so the row's own x and y read
- * 0, 0. Each such row carries each changed touch's id, place and radii in its note instead. Rows only: what is eaten
- * does not change.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";

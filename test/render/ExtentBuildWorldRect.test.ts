@@ -1,20 +1,3 @@
-/**
- * A STROKE COMMITTED OUTSIDE THE EXTENT RASTER'S WORLD WHILE ITS BUILD IS PART WAY.
- *
- * Below 100 percent the extent raster is built in pieces. A stroke added to the end of the store while a build is under way is taken
- * into it only when the stroke lies inside the raster's world rect (extentBuildHolds); a stroke outside it must drop the build. If
- * that check were lost, the build would finish with a raster that counts the stroke but holds none of its ink, and every strip
- * copied from it would show the note without the stroke.
- *
- * The finished raster compared with a one-pass reference cannot see this: the reference is drawn on a canvas of the raster's own
- * size, so both leave the stroke out. These cells read the rule instead: no raster is handed over whose stroke list holds a stroke
- * its world rect does not cover.
- *
- * Three cells: a stroke below the whole ink drops the build (red against a build that keeps it), and a stroke inside the world is
- * taken into the build and its count (the control: the hold is not a drop of everything).
- *
- * Run: npx vitest run --config vitest.render.mts test/render/ExtentBuildWorldRect.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -52,8 +35,6 @@ function syntheticInk(count: number): string {
 }
 const FIXTURE = syntheticInk(COUNT);
 
-// The shared page rig plus the ink store and the overlay lookup it already bundles, so a cell can add a stroke to the store the rig's
-// overlay reads and read what the build and the raster hold. One bundle, one store instance.
 const ENTRY = `import "./panBakeRepaintPage.ts";
 import { inlineInk, overlayForPath } from "../../src/inline/InkOverlay";
 import { parsePage } from "../../src/model/PageData";
@@ -81,7 +62,6 @@ afterAll(async () => { await browser?.close(); });
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-/** Mount the note at 10 percent, arm a build by a zoom to 12 percent, hold the pieces, and run one so the build is part way. */
 async function withPartWayBuild(body: (page: Page) => Promise<void>) {
 	const context = await browser.newContext({ viewport: null, hasTouch: true });
 	const page = await context.newPage();
@@ -109,7 +89,6 @@ async function withPartWayBuild(body: (page: Page) => Promise<void>) {
 	} finally { await context.close(); }
 }
 
-/** One stroke as a page's JSON, its first point at (x, y) in world css px. */
 const oneStroke = (x: number, y: number) => JSON.stringify({ ...TEMPLATE, strokes: [strokeJson(COUNT + 1, x, y, seeded(5))], images: [], textBoxes: [] });
 
 it("a stroke committed below the raster's world while the build is part way drops the build; no raster is handed over that counts it unseen", async () => {

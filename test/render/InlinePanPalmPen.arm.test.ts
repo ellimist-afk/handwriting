@@ -1,19 +1,3 @@
-// Pen over a native pan: arm. Real touch and pen through the app's listeners; the page under the stroke is judged.
-// Asked: in a note, for 1 s after a finger pan lifts the next touch gesture is the browser's own (the open window). Does a
-// pan of that gesture, already under way, keep moving the page when the pen lands in the same pane and writes?
-// Real Chromium input (CDP touch + CDP pen), the rig and note copies of test/render/PalmScrollArm.arm.test.ts, canvas off,
-// a long note so the window opens. Every cell: a finger pan held still, lift; at `at` ms after the lift a contact lands and
-// drags; then (pen cells) the pen hovers, lands and writes a level stroke while the contact keeps dragging, lifts; the
-// contact lifts last. Read: the note's scroll and pan from pen down to pen lift, the note's scroll and the scroller's top
-// in every frame between them, and the stored stroke's points.
-// RED = the page moves more than 2 px under the stroke (scroll, pan, the stroke's own y spread, or any one frame's scroll
-// or scroller top from pen down, so a move undone a frame later still counts).
-// Cells: finger 300 ms no pen (rig control: a finger in the open window must move the note, or the rig shows no native pan);
-// finger 300 ms + pen, palm 300 ms + pen, big palm 300 ms + pen (the arm); palm 1300 ms + pen, finger 1300 ms + pen
-// (controls: the window shut, the router's own pan, cut at the pen). Then the scrollbar cell and the pen-return cell, each
-// with its own head, at the end.
-// Run: npx vitest run --config vitest.render.mts test/render/InlinePanPalmPen.arm.test.ts --reporter=default
-// Env: HW_PS_COPIES=<dir> holds the copies (unset: every cell is skipped); HW_PS_OUT=<file> writes every cell as JSON.
 import { afterAll, beforeAll, expect, it as vitestIt } from "vitest";
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
@@ -28,8 +12,6 @@ import { penMove, penPress, penRelease } from "./cdpPen";
 declare const process: { env: Record<string, string | undefined> };
 declare module "node:fs" { export function readFileSync(path: string): Uint8Array; export function readdirSync(path: string): string[]; }
 
-// Copies of a real note, its ink file and the plugin settings, kept outside the repo in the folder HW_PS_COPIES names and found
-// there by sha256 (the ink file is loaded, its strokes taken out). Unset, every cell below is skipped.
 const DIR = process.env.HW_PS_COPIES;
 const it = vitestIt.skipIf(!DIR);
 const COPIES = { ink: "110a9b8a", note: "abdefd7a", settings: "edef0d04" };
@@ -44,12 +26,9 @@ function copy(sha: string): string {
 const PAGE_ID = "0355d038-737a-4875-bf38-4a618db72b11";
 const PANE = { w: 1184, h: 824 };
 const FIRST_TEXT_LINE = 4;
-// Contacts: a finger (10 px), a palm (48 x 64 px: past the 16 px swallow line, under the 40 px radius keyboard line).
 const FINGER = { rx: 5, ry: 5 };
 const PALM = { rx: 24, ry: 32 };
-// A big palm (72 x 96 px): radius 48, past the 40 px line where a note contact counts as a palm.
 const BIG_PALM = { rx: 36, ry: 48 };
-// The control's forced scroll, the finger pan's travel and moves, the palm's drift and moves, the pen's hover moves.
 const FORCE_PX = 80;
 const PAN_PX = 200;
 const PAN_MOVES = 15;
@@ -58,7 +37,6 @@ const DRIFT_MOVES = 10;
 const HOVER_MOVES = 10;
 const OFF_PAGE = { x: -40, y: 300 };
 
-// Loaded before the app: window-capture touch rows (first listener), preventDefault watched (called through unchanged).
 const RECORDER = `(() => {
 	const rows = [], fin = v => Math.round(v * 10) / 10;
 	let lastEnd = null, taken = 0;
@@ -102,7 +80,6 @@ const RECORDER = `(() => {
 		sinceEnd() { return lastEnd === null ? null : fin(performance.now() - lastEnd); },
 		waitSinceEnd(ms) { return new Promise(res => { const f = () => (lastEnd !== null && performance.now() - lastEnd >= ms ? res(fin(performance.now() - lastEnd)) : requestAnimationFrame(f)); f(); }); },
 		frames(n) { return new Promise(res => { let k = 0; const f = () => (++k >= n ? res(true) : requestAnimationFrame(f)); requestAnimationFrame(f); }); },
-		// The PDF content as painted: the viewer's CSS transform and one page's box (the page nearest x, y, or page number want).
 		paint(x, y, want) {
 			const viewer = document.querySelector(".pdfViewer");
 			if (!viewer) return null;
@@ -119,7 +96,6 @@ const RECORDER = `(() => {
 	};
 })();`;
 
-// Note half: the arm's page plus reads of the note's scroll, the router's touch window, the pen's range, and the palm size check.
 const NOTE_ENTRY = `
 import "./megaJumpArmPage";
 import { inlineInk, overlayForPath } from "../../src/inline/InkOverlay";
@@ -136,8 +112,6 @@ const sc = () => document.querySelector(".cm-scroller") as HTMLElement;
 			pdfTop: null, scale: null, assist: r?.assistEngaged ?? null, zoom: fin(o?.camera?.snapshot?.zoom ?? NaN), pinchScale: fin(o?.pinchScaleNow ?? 1),
 			penNear: r?.gate ? r.gate.isPenNear(now) : null, touchBlocked: r?.gate ? r.gate.blocksNewTouch(now) : null };
 	},
-	// Resolves once the note's scroll has not changed for n frames in a row, or at capMs: whether it went still, the wait,
-	// the frames seen, and the top at the start and at the end.
 	waitStill(n: number, capMs: number) {
 		return new Promise(res => {
 			const t0 = performance.now(), start = sc().scrollTop;
@@ -153,8 +127,6 @@ const sc = () => document.querySelector(".cm-scroller") as HTMLElement;
 			requestAnimationFrame(f);
 		});
 	},
-	// Every frame from watchFrames to stopFrames: the note's scroll and the scroller's top on screen, each as its largest
-	// distance from the first read, so a move that is undone a frame later still counts.
 	watchFrames() {
 		const s = sc();
 		const w = { top0: s.scrollTop, y0: s.getBoundingClientRect().top, maxTop: 0, maxY: 0, frames: 0, on: true };
@@ -174,7 +146,6 @@ const sc = () => document.querySelector(".cm-scroller") as HTMLElement;
 		p.w.on = false;
 		return { frames: p.w.frames, maxTop: fin(p.w.maxTop), maxY: fin(p.w.maxY) };
 	},
-	// Records every guard lift decision: the panned value passed in, the state before and after, and any end check or re-arm.
 	spyLift() {
 		const r: any = overlayForPath(PATH)?.router, m = r?.manip, out: any[] = [];
 		if (!r || !m) return false;
@@ -195,7 +166,6 @@ const sc = () => document.querySelector(".cm-scroller") as HTMLElement;
 		return true;
 	},
 	lifts: [] as any[],
-	// Records every start and end of the pen's hold on a native scroll: its why, and whether a hold stood before and after.
 	spyHold() {
 		const r: any = overlayForPath(PATH)?.router, out: any[] = [];
 		if (!r) return false;
@@ -206,14 +176,11 @@ const sc = () => document.querySelector(".cm-scroller") as HTMLElement;
 		return true;
 	},
 	holds: [] as any[],
-	// The hold as it stands: whether one is held, the scroller's inline overflow-y, the touches the router counts down, and
-	// whether a pen stroke is live.
 	hold() {
 		const r: any = overlayForPath(PATH)?.router, s = sc();
 		return { held: r ? !!r.penScrollHold : null, overflowY: s.style.getPropertyValue("overflow-y"), touches: r?.liveTouchIds?.size ?? null,
 			penDown: r ? r.activePenId !== null : null };
 	},
-	// The note's newest stroke: how many strokes, its point count, ends and y range (world units).
 	lastStroke() {
 		const all = inlineInk.strokes(PATH) as any[], s = all[all.length - 1];
 		if (!s) return { count: all.length, n: 0 };
@@ -228,9 +195,6 @@ const sc = () => document.querySelector(".cm-scroller") as HTMLElement;
 	},
 	force(px: number) { const s = sc(), a = s.scrollTop; s.scrollTop = a + px; return { before: fin(a), after: fin(s.scrollTop) }; },
 	pane() { const b = sc().getBoundingClientRect(); return { left: fin(b.left), top: fin(b.top), width: fin(b.width), height: fin(b.height) }; },
-	// The text's layout: the vertical scrollbar's room, the text column's width and left (from the scroller's left), the
-	// scroller's inline overflow-y and scrollbar-gutter, and for every drawn line (keyed by its first 40 characters and
-	// how many lines before it start the same) the top of each of its wrapped rows, measured from the text's own top.
 	layout() {
 		const s = sc(), c = s.querySelector(".cm-content") as HTMLElement, ct = c.getBoundingClientRect();
 		const lines: Record<string, number[]> = {}, seen = new Map<string, number>();
@@ -308,7 +272,6 @@ class Cell {
 		// eslint-disable-next-line no-console
 		console.log(`PSSTEP ${this.name} | ${step} | since lift ${sinceLift ?? "-"} ms | ${pos} | window ${read.window ?? "-"} guard ${read.guard ?? "-"} assist ${read.assist ?? "-"} pen near ${read.penNear ?? "-"} touch-action ${read.touchAction} | touch rows ${touch.length}, not cancelable ${nc}, refused ${refused} | ${surf}`);
 	}
-	// Send every live contact; a contact left out of a move is released by the browser.
 	async send(type: string) {
 		const pts = type === "touchEnd" ? [] : [...this.live.entries()].map(([id, c]) => ({ x: c.x, y: c.y, id, radiusX: c.rx, radiusY: c.ry, force: 0.5 }));
 		await this.cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts } as never);
@@ -360,8 +323,6 @@ class Cell {
 	}
 }
 
-// Plain lines appended after his text when a cell needs the note to scroll with the canvas off (rig text, no ink). Long
-// lines (about 480 characters each) wrap even in the widest text column, for a cell that reads wrapped rows.
 const LONG_TAIL = " The words run on past the edge of the text column, so this line wraps.".repeat(6);
 const filler = (lines: number, long = false) => lines ? "\n\n" + Array.from({ length: lines }, (_, i) => `Filler line ${i + 1} so the note can scroll.${long ? LONG_TAIL : ""}`).join("\n") : "";
 const FILLER_LINES = 200;
@@ -412,8 +373,6 @@ async function finish(cell: Cell): Promise<{ refused: number; interventions: num
 	return { refused: refused.length, interventions: cell.interventions.length };
 }
 
-// Watches every guard lift decision; logs the setting, the window, and whether the page counts contact sizes. Returns the lift printer,
-// which also hands back the rows it printed.
 async function watch(cell: Cell, name: string, sizeMatters: boolean) {
 	const spied = await cell.page.evaluate(() => (window as any).ps.spyLift());
 	const env = await cell.page.evaluate(() => (window as any).ps.env()) as { trust: boolean; palmSizePx: number };
@@ -429,15 +388,11 @@ async function watch(cell: Cell, name: string, sizeMatters: boolean) {
 	};
 }
 
-// ---- Pen over a native pan: the cells ----
 const WINDOW_WAIT_MS = 300;
 const SHUT_WAIT_MS = 1300;
-// The pan's glide is over once the note's scroll holds for STILL_FRAMES frames (cap STILL_CAP_MS); the pan is held still
-// HAND_HOLD_FRAMES frames before it lifts, so the lift leaves no glide (as PalmScrollArm's hand cells).
 const STILL_FRAMES = 6;
 const STILL_CAP_MS = 550;
 const HAND_HOLD_FRAMES = 12;
-// The contact drags this far before the pen lands (past the browser's touch slop), and keeps dragging while the pen writes.
 const PRE_DRAG_PX = 40;
 const PRE_DRAG_MOVES = 10;
 const STROKE_MOVES = 24;
@@ -448,13 +403,11 @@ const round1 = (v: number) => (Number.isFinite(v) ? Math.round(v * 10) / 10 : nu
 
 type StrokeRead = { count: number; n: number; x0?: number; y0?: number; x1?: number; y1?: number; minY?: number; maxY?: number };
 
-// One cell: see the file head. `at`: ms after the pan's lift the contact lands (under 1000: window open, else shut).
 async function penOverContactCell(name: string, at: number, contact: { rx: number; ry: number }, withPen: boolean) {
 	const what = contact === FINGER ? "finger" : contact === BIG_PALM ? "big palm" : "palm";
 	const windowOpen = at < 1000;
 	const cell = await open(name, "note", true, FILLER_LINES);
 	const pane = await cell.page.evaluate(() => (window as any).ps.pane()) as { left: number; top: number; width: number; height: number };
-	// A failed hard check records the cell first, then fails.
 	const hard = async (where: string, label: string, got: unknown, want: unknown, ok = JSON.stringify(got) === JSON.stringify(want)) => {
 		if (ok) return false;
 		console.log(`PPHARD ${name} | ${where}: ${label} ${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`); // eslint-disable-line no-console
@@ -494,7 +447,6 @@ async function penOverContactCell(name: string, at: number, contact: { rx: numbe
 	await cell.step("contact-drag");
 	const p0 = { x: pane.left + 300, y: pane.top + 300 };
 	const lastStroke = () => cell.page.evaluate(() => (window as any).ps.lastStroke()) as Promise<StrokeRead>;
-	// The contact's next drag step: every move it takes while the pen is near or down.
 	const dragStep = async () => { const c = cell.live.get(2)!; cell.live.set(2, { ...c, y: c.y - WRITE_DRAG_PX / STROKE_MOVES }); await cell.send("touchMove"); };
 	let stroke: StrokeRead | null = null;
 	let frames: { frames: number; maxTop: number | null; maxY: number | null } | null = null;
@@ -559,16 +511,6 @@ it("window open: a big palm (radius 48) lands 300 ms after a finger pan lifts an
 it("control, window shut: a palm lands 1300 ms after a finger pan lifts and drags, the pen writes in the same pane: the page holds under the stroke", async () => { await penOverContactCell("pp-palm-1300-pen", SHUT_WAIT_MS, PALM, true); }, 300_000);
 it("control, window shut: a finger lands 1300 ms after a finger pan lifts and drags, the pen writes in the same pane: the page holds under the stroke", async () => { await penOverContactCell("pp-finger-1300-pen", SHUT_WAIT_MS, FINGER, true); }, 300_000);
 
-// ---- The hold with a scrollbar that takes room ----
-// Headless Chromium hides scrollbars (Playwright passes --hide-scrollbars), so the cells above never see a bar take room and
-// never read the hold's kept gutter. This cell runs in a browser launched without that switch, and counts only when the note's
-// scrollbar takes room: else INVALID, never green. Readable line width off, so the text column is as wide as the scroller lets
-// it be, and any change in the bar's room changes the column and the wrap. The filler lines are long, so drawn lines wrap and
-// there are rows to read. Steps: a finger pan, its lift, a finger 300 ms later
-// drags (a native pan in the open window), the pen hovers (the hold), the finger lifts and the pen goes (the hold ends).
-// Read: the text column's width and the top of every wrapped row of every drawn line, from the text's own top, before the pen,
-// while the hold stands, and once it has ended.
-// RED = the column's width or any row's top moves GUTTER_PX or more: a finding, not fixed here.
 const GUTTER_PX = 0.5;
 const RELEASE_CAP_FRAMES = 120;
 type Layout = { bar: number; colWidth: number; colLeft: number; overflowY: string; gutter: string; scrollTop: number; lines: Record<string, number[]> };
@@ -646,18 +588,6 @@ async function scrollbarHoldCell(name: string) {
 
 it("a scrollbar that takes room: the text column's width and every wrapped row's top hold across the pen's hold and its end", async () => { await scrollbarHoldCell("pp-scrollbar-hold"); }, 300_000);
 
-// ---- A pen that comes back while the hand is still down ----
-// The hold starts only when the pen comes while the touch window is open (the guard not yet applied) and a touch is down; the
-// first pen applies the guard, and the hold ends once the pen has been away for its bound ("pen-gone"), touch down or not. So
-// a pen that comes back while the same touch still drags gets no new hold. This cell asks whether the page then moves under
-// its stroke. Steps: a finger pan, its lift; a finger lands 300 ms later in the open window, drags, and keeps dragging to the
-// end; stroke 1 (the hold seen); the pen goes away until the hold ends "pen-gone"; stroke 2; the finger lifts last.
-// INVALID unless: the page can scroll; stroke 1's hold was seen; "pen-gone" came before stroke 2; the touch was down and
-// moving through stroke 2.
-// Judge: the page moves RED_PX or less under stroke 2, by the measure of the pen cells above (scroll, pan, the stroke's own
-// y spread, and every frame's scroll and scroller top from pen down).
-// Recorded, not judged: the page's move while the pen is away, and the guard's state at the pen's return.
-// RED = a finding, not fixed here.
 const AWAY_CAP_FRAMES = 150;
 const AWAY_DRAG_PX = 2;
 type HoldRead = { held: boolean | null; overflowY: string; touches: number | null; penDown: boolean | null };
@@ -695,9 +625,7 @@ async function penReturnCell(name: string) {
 	await cell.down(2, { x: pane.left + 760, y: pane.top + 660, ...FINGER });
 	await cell.move({ 2: { x: 0, y: -PRE_DRAG_PX } }, PRE_DRAG_MOVES);
 	await cell.step("contact-drag");
-	// The contact's next drag step; it takes one with every frame the pen is near, down or away, so it never stops.
 	const dragStep = async (px = WRITE_DRAG_PX / STROKE_MOVES) => { const c = cell.live.get(2)!; cell.live.set(2, { ...c, y: c.y - px }); await cell.send("touchMove"); };
-	// One stroke as in the pen cells above, the contact dragging all through: hover twice, land, write level, lift.
 	const stroke = async (tag: string, p0: Pt) => {
 		const before = await lastStroke();
 		await dragStep();
@@ -727,7 +655,6 @@ async function penReturnCell(name: string) {
 	};
 	const s1 = await stroke("s1", { x: pane.left + 300, y: pane.top + 300 });
 	const s1Held = (await holds()).some(h => h.at === "hold" && h.now) && (s1.near.held === true || s1.down.held === true);
-	// The pen goes off the page; the contact keeps dragging a frame at a time until the hold ends as "pen-gone".
 	await cell.penAway();
 	await cell.step("pen-away");
 	let away = 0, gone: HoldRow | undefined;

@@ -1,4 +1,3 @@
-// Every line the Recover ink list, Restore and New note show on screen, as Alan set them for 1.5.3, character for character.
 import { describe, expect, it } from "vitest";
 import { codeOnly } from "../CodeOnly";
 import { requireFind, type FoundRow } from "../../test/recover/findHarness";

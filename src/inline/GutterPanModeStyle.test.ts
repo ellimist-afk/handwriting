@@ -1,34 +1,23 @@
-/**
- * gutterPanMode, the branches that read computed style.
- *
- * InkOverlayRegistryFanout.test.ts covers the two answers that need no style
- * at all (no sizer, and gutters the sizer does not hold, and the unit
- * environment with no computed style). The rest of the function reads
- * `getComputedStyle` and the Typed OM: whether the gutters are absolutely
- * positioned, whether anything between them and the scroller is positioned or
- * transformed, and which of `left` and `top` are set. Those branches choose
- * between a counter translate that keeps the line numbers still and no
- * counter at all, so each one is driven here with plain stand-ins.
- */
 import { describe, expect, it } from "vitest";
 import { gutterPanMode } from "./InkOverlay";
 
-type Style = { position: string; transform?: string };
+type Style = { position: string; transform?: string; paddingRight?: string; direction?: string };
 type El = { parentElement: El | null; style: Style };
 
-/** An element chain: scroller > ...between > sizer > gutters, with the style each level computes to. */
 function chain(opts: {
 	gutters?: Partial<Style>;
 	between?: Style[];
 	sizerStyle?: Partial<Style>;
 	left?: string;
+	right?: string;
+	paddingRight?: string;
+	direction?: string;
 	top?: string;
 	offsets?: { left: number; top: number; clientLeft?: number; clientTop?: number };
 	typedOm?: boolean;
 	reachesScroller?: boolean;
 }) {
-	// An unreachable chain ends in a static, untransformed top element, so only the missing-ancestor check can answer none.
-	const scroller: El = { parentElement: null, style: { position: opts.reachesScroller === false ? "static" : "relative", transform: "none" } };
+	const scroller: El = { parentElement: null, style: { position: opts.reachesScroller === false ? "static" : "relative", transform: "none", paddingRight: opts.paddingRight, direction: opts.direction ?? "ltr" } };
 	let parent: El = scroller;
 	for (const style of (opts.between ?? []).slice().reverse()) parent = { parentElement: parent, style };
 	const sizerNode: El = { parentElement: parent, style: { position: "static", transform: "translate(5px,0px)", ...opts.sizerStyle } };
@@ -44,7 +33,7 @@ function chain(opts: {
 		clientLeft: o.clientLeft ?? 0,
 		clientTop: o.clientTop ?? 0,
 	}) as unknown as HTMLElement;
-	const map = new Map<string, string>([["left", opts.left ?? "auto"], ["top", opts.top ?? "auto"]]);
+	const map = new Map<string, string>([["left", opts.left ?? "auto"], ["right", opts.right ?? "auto"], ["top", opts.top ?? "auto"]]);
 	const gutters = Object.assign(guttersNode, {
 		ownerDocument: { defaultView: win },
 		...(opts.typedOm === false ? {} : { computedStyleMap: () => ({ get: (k: string) => map.get(k) }) }),
@@ -71,6 +60,15 @@ describe("gutterPanMode: computed-style branches", () => {
 			const c = chain({ gutters: { position }, left: "0px", top: "32px", offsets: { left: 48, top: 10, clientLeft: 1, clientTop: 2 } });
 			expect(gutterPanMode(c.sizer, c.gutters, c.scroller), position).toEqual({ kind: "counter", translate: "translate(-49px,-12px)" });
 		}
+	});
+
+	it("right to left, gives numbers that stand from the right the scroller's right padding back", () => {
+		const at = (opts: Parameters<typeof chain>[0]) => { const c = chain({ top: "0px", offsets: { left: 48, top: 10 }, direction: "rtl", ...opts }); return gutterPanMode(c.sizer, c.gutters, c.scroller); };
+		expect(at({ right: "0px", paddingRight: "32px" })).toEqual({ kind: "counter", translate: "translate(32px,-10px)" });
+		expect(at({ right: "0px", paddingRight: "0px" }), "readable lines have no padding there").toEqual({ kind: "counter", translate: "translate(0px,-10px)" });
+		expect(at({ paddingRight: "32px" }), "neither side is set: they stand where the flow has them").toEqual({ kind: "counter", translate: "translate(0px,-10px)" });
+		expect(at({ left: "0px", right: "0px", paddingRight: "32px" }), "from the left as before").toEqual({ kind: "counter", translate: "translate(-48px,-10px)" });
+		expect(at({ right: "0px", paddingRight: "32px", direction: "ltr" }), "a left to right note whose numbers a snippet puts on the right").toEqual({ kind: "counter", translate: "translate(0px,-10px)" });
 	});
 
 	it("counters only the axis whose offset is set", () => {

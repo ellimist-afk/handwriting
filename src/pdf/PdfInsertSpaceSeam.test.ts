@@ -1,10 +1,3 @@
-/**
- * ON A PDF PAGE THE INSERT-SPACE LINE IS DRAWN WHERE IT CUTS.
- *
- * A row the line crosses now splits at the line, so the line is drawn under the pen. It used to be drawn at the
- * crossed row's nearest edge, which was right while a crossed row moved or stayed whole, and now shows a seam that is
- * not the one that cuts. Rig as PdfSwitchMidDrag.test.ts.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { computeBBox, type InkPoint, type InkStroke } from "../ink/Stroke";
 import { resetTipModeForTest, setTipMode } from "../inline/TipMode";
@@ -16,16 +9,13 @@ vi.mock("./PdfViewerProbe", () => ({ probeViewer: () => probe.current, viewerCan
 import { PdfInkController } from "./PdfInkController";
 
 const SCALE = 2;
-/** A pen sample at a page point (the page sits at the scroller's origin, unscrolled). */
 const at = (x: number, y: number): PenSample => ({ x: x * SCALE, y: y * SCALE, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 });
 const pt = (x: number, y: number): InkPoint => ({ x, y, pressure: 0.5, t: 0 });
-/** A stroke on page 1 drawn as the outline of the box left..right by top..bottom. */
 const box = (id: string, left: number, right: number, top: number, bottom: number): InkStroke => {
 	const points = [pt(left, top), pt(right, top), pt(right, bottom), pt(left, bottom), pt(left, top)];
 	return { id, tool: "pen", color: "#000000", width: 2, points, bbox: computeBBox(points, 2), createdAt: 0, page: 1 };
 };
 
-/** A drawing whose strokes chain into one row from 931 to 1144. */
 function drawing(): InkStroke[] {
 	return [
 		box("outer", 0, 90, 931, 990),

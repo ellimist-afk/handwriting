@@ -1,4 +1,3 @@
-// Fix ink de-sync: the ink-loss roads of row P1 after 1.5.3, each a cell on the plugin's fork host, with its control.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformSync } from "esbuild";
 import commandsSource from "../commands/RegisterCommands.ts?raw";
@@ -39,10 +38,9 @@ afterEach(() => {
 	resetForks();
 });
 
-/** The fork host the resolve-ink-fork command builds, sliced out of RegisterCommands.ts and run with `self` for the plugin, with the sources it was built from. */
 function pluginHost(self: unknown, ink: InlineInkStore): { host: ForkHost; sources: ForkHostSources } {
 	const from = "const host: ForkHost = forkHostFor({";
-	const to = "// Every folder a page can be served from";
+	const to = "runDetached(\n\t\t\t\t\t(async () => {\n\t\t\t\t\t\tfor (const folder of this.store.inkFolders()) await refreshForks(host, folder);";
 	const source = commandsSource.replace(/\r\n/g, "\n");
 	expect(source.split(from), "the fork host is built once in RegisterCommands.ts").toHaveLength(2);
 	const at = source.indexOf(from);
@@ -62,7 +60,6 @@ function pluginHost(self: unknown, ink: InlineInkStore): { host: ForkHost; sourc
 	return { host, sources: sources! };
 }
 
-/** The stroke ids a page file's text holds. */
 function strokeIdsOf(text: string): string[] {
 	try {
 		const raw = JSON.parse(text) as { strokes?: { id?: unknown }[] };
@@ -72,27 +69,23 @@ function strokeIdsOf(text: string): string[] {
 	}
 }
 
-/** The stroke ids of the file at `path`, none when there is no file. */
 function idsIn(d: ListingAdapter, path: string): string[] {
 	const text = d.files.get(path);
 	return text === undefined ? [] : strokeIdsOf(text);
 }
 
-/** Every file on the disk whose page holds a stroke with this id. */
 function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 	const out: string[] = [];
 	for (const [path, text] of d.files) if (strokeIdsOf(text).includes(strokeId)) out.push(path);
 	return out.sort();
 }
 
-/** A note stroke: no PDF page number. */
 function noteStroke(id: string, x = 10): InkStroke {
 	const s = stroke(id, x);
 	delete s.page;
 	return s;
 }
 
-/** A note page of the id with one stroke per name. */
 function notePage(names: string[], id = NOTE_ID): string {
 	const p: PageData = emptyPage(id);
 	p.surface = "inline";
@@ -100,11 +93,6 @@ function notePage(names: string[], id = NOTE_ID): string {
 	return serializePage(p);
 }
 
-/**
- * Notes over a real page store and inline ink store, with the plugin's fork host. `ids` is each note's page id on
- * file (null: none yet); a claim answers `claimAnswer` when given, as a note whose file already had an id.
- * The disk holds the live page (l1) and a kept copy of it (k1) for the conflicts window to list.
- */
 function session(ids: Record<string, string | null>, claimAnswer?: string) {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);
@@ -125,7 +113,6 @@ function session(ids: Record<string, string | null>, claimAnswer?: string) {
 		scheduleSidecarNow: (id: string, p: PageData) => store.saveNow(id, p),
 		prepareExternalAdoption: (id: string, outgoing: PageData) => store.prepareExternalAdoption(id, outgoing),
 		acceptExternalAdoption: (prepared: never) => store.acceptExternalAdoption(prepared),
-		// As the plugin wires them (PluginOnload.ts): a reopen asks whether the file changed.
 		sidecarChanged: (pageId: string) => store.externallyChanged(pageId),
 		hasQueuedWrite: (pageId: string) => store.hasQueuedWrite(pageId),
 		notify: () => {},
@@ -144,14 +131,12 @@ function session(ids: Record<string, string | null>, claimAnswer?: string) {
 }
 type Session = ReturnType<typeof session>;
 
-/** The kept copy as the conflicts window lists it. */
 async function listed(s: Session) {
 	const rec = (await scanForForks(s.host, F)).find((r) => r.incomingPath === COPY);
 	expect(rec, "precondition: the window lists the kept copy").toMatchObject({ pageId: NOTE_ID, outgoingPath: LIVE, kept: true });
 	return rec!;
 }
 
-/** The next page store load, once armed, reads its file and then waits for `release` before it answers. */
 function holdNextLoad(store: PageStore) {
 	const load = store.load.bind(store);
 	let armed = false;
@@ -170,18 +155,15 @@ function holdNextLoad(store: PageStore) {
 	return { arm: () => (armed = true), state, release: () => release() };
 }
 
-/** Pending promise steps run, a bounded number of turns, until `done` says so. */
 async function until(done: () => boolean): Promise<void> {
 	for (let i = 0; i < 200 && !done(); i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** Saves and timers run to their end. */
 async function drain(): Promise<void> {
 	await vi.advanceTimersByTimeAsync(800);
 	for (let i = 0; i < 60; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** Counts the page store's copies; `land` runs once, after the `nth` read of `live` that follows the first copy, before that read answers. */
 function landAfterFixRead(disk: ListingAdapter, store: PageStore, live: string, nth: number, land: (text: string) => Promise<void>) {
 	const state = { copies: 0, reads: 0, landed: false };
 	const preserve = store.preserve.bind(store);
@@ -205,7 +187,6 @@ function landAfterFixRead(disk: ListingAdapter, store: PageStore, live: string, 
 const PDF = "Paper.pdf";
 const BYTES = new TextEncoder().encode("%PDF-1.4\n" + "x".repeat(70000) + "\n%%EOF\n");
 
-/** The plugin over a real page store and PDF store, with one pane open on the PDF (as ForkLateInkRoute.test.ts). */
 function pdfSession() {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);
@@ -273,7 +254,6 @@ describe("P1 1.1 (F1): another device's strokes reach the page's file after the 
 		vi.spyOn(s.disk, "read").mockImplementation(async (path: string) => {
 			const text = await read(path);
 			if (copies > 0 && !landed && path === LIVE) {
-				// The fix's read of the live file has its bytes; the other device's save lands now and the live-reload read takes it in.
 				landed = true;
 				fixRead = strokeIdsOf(text);
 				const before = s.store.scheduled.get(NOTE_ID) ?? 0;
@@ -382,7 +362,6 @@ describe("P1 1.2 (road 1): a stroke drawn on a note while its page id claim stil
 		expect(at.shown, "precondition: the note shows the stroke drawn").toEqual(["drawn"]);
 		expect(shownAtFix, "the stroke drawn is not swapped out by the fix").toContain("drawn");
 		expect(liveAtFix, "the fix wrote nothing to the page's file while the read was out").toBe(liveBefore);
-		// B1.2-b: a fix that reads back as done is not undone by the claim's follow-up save.
 		if (out.kind === "applied") expect(idsIn(s.disk, LIVE), "the live file still holds the chosen revision once the claim is over").toContain("k1");
 		expect(out, "refused, nothing written, the pair still listed").toMatchObject({ kind: "refused", wrote: false, stillListed: true });
 		expect(s.shown(NOTE), "the note still shows the stroke drawn").toContain("drawn");
@@ -408,7 +387,6 @@ describe("P1 1.2 (road 1): a stroke drawn on a note while its page id claim stil
 });
 
 describe("P1 1.3 (road 2): a fix on a page that a damage-locked note holds", () => {
-	/** Reads of `path` throw until `left` runs out, as a file the system still holds. */
 	function failReads(s: Session, path: string, left: number): void {
 		const read = s.disk.read.bind(s.disk);
 		vi.spyOn(s.disk, "read").mockImplementation(async (p: string) => {
@@ -498,7 +476,6 @@ describe("P1 1.4 (road 3, trace): two notes on one page id, the second still loa
 		expect(at.shownSecond, "precondition: the second note shows the stroke drawn").toEqual(["drawnB"]);
 		expect(filesHolding(s.disk, "drawnB"), "the stroke drawn on the second note is in a file").not.toEqual([]);
 		expect(filesHolding(s.disk, "k1"), "the copy's ink is in a file").not.toEqual([]);
-		// B1.4-b: a fix that reads back as done is not undone by the second note's first save.
 		if (out.kind === "applied") expect(idsIn(s.disk, LIVE), "the live file holds the chosen revision after the second note's first save").toContain("k1");
 	});
 
@@ -506,7 +483,6 @@ describe("P1 1.4 (road 3, trace): two notes on one page id, the second still loa
 		const s = session({ [NOTE]: NOTE_ID });
 		await s.ink.ensureLoaded(NOTE);
 		const note = s.ink.byPath.get(NOTE);
-		// The state scheduleLoaded leaves (InlineInkStorePersist.ts :1404-:1405), set by hand.
 		if (note) {
 			note.load = "no";
 			note.basePage = null;
@@ -522,7 +498,6 @@ describe("P1 1.4 (road 3, trace): two notes on one page id, the second still loa
 	});
 });
 
-/** Reads of `path` throw until `left` runs out, as a file the system still holds. */
 function throwReads(disk: ListingAdapter, path: string, left: number): void {
 	const read = disk.read.bind(disk);
 	vi.spyOn(disk, "read").mockImplementation(async (p: string) => {
@@ -534,7 +509,6 @@ function throwReads(disk: ListingAdapter, path: string, left: number): void {
 	});
 }
 
-/** The kept copy's page, as the window hands it to the restore. */
 function copyPage(): PageData {
 	return parsePage(notePage(["k1"]), NOTE_ID).data;
 }
@@ -593,7 +567,6 @@ describe("P1 1.1 (F1), B1.1-b/c: the other take-up routes inside the window", ()
 		let shown: string[] = [];
 		vi.spyOn(s.ink, "restoreRevision").mockImplementation(async (pageId: string, page: PageData) => {
 			answered = await restoreRevision(pageId, page);
-			// The other device's save lands and the note's first open reads it, before the fix goes on to write.
 			s.disk.externalWrite(LIVE, notePage(["l1", "ext"]));
 			await s.ink.ensureLoaded(NOTE);
 			shown = s.shown(NOTE);
@@ -623,7 +596,6 @@ describe("P1 1.1 (F1), B1.1-b/c: the other take-up routes inside the window", ()
 		let fixRead: string[] = [];
 		let shown: string[] = [];
 		let reloaded = false;
-		// The PDF's claim is read first (ForkResolution.ts :286-:288), so the fix's read of the ink file is the second.
 		const st = landAfterFixRead(s.disk, s.store, live, 2, async (text) => {
 			fixRead = strokeIdsOf(text);
 			s.disk.externalWrite(live, pageText(id, ["l1", "ext"], claim));
@@ -656,7 +628,6 @@ describe("P1 1.1 (F1), B1.1-b/c: the other take-up routes inside the window", ()
 		let shown: string[] = [];
 		let reloaded = false;
 		const restoreNote = s.ink.restoreRevision.bind(s.ink);
-		// The note store answers the PDF's id after its wait; the other device's save is taken up inside that wait.
 		vi.spyOn(s.ink, "restoreRevision").mockImplementation(async (pid: string, page: PageData) => {
 			const path = await restoreNote(pid, page);
 			s.disk.externalWrite(live, pageText(id, ["l1", "ext"], claim));
@@ -871,19 +842,16 @@ describe("P1 1.3 (road 2), B1.4-a and B1.3-b: the second record, and the other t
 });
 
 describe("the copy Fix ink de-sync keeps of a note's live page is not ink he deleted", () => {
-	/** The one trash copy holding the stroke. */
 	function trashCopy(s: Session, strokeId: string): string {
 		const held = filesHolding(s.disk, strokeId).filter((p) => p.startsWith(`${T}/`));
 		expect(held, `precondition: one trash copy holds ${strokeId}`).toHaveLength(1);
 		return held[0] ?? "";
 	}
 
-	/** The copy's row in Recover, the note on the page id. */
 	async function rowOf(s: Session, path: string) {
 		return rowFor(await runFind(s.disk, [F], lookups({ [NOTE_ID]: [NOTE] })), path);
 	}
 
-	/** Restore on the row with every answer no: the questions asked and the result. */
 	async function restoreAsks(s: Session, path: string) {
 		const r = rig(s.disk as ReplaceDisk, F, () => Date.now(), { notes: { [NOTE_ID]: [NOTE] }, answer: false });
 		const row = rowFor(await runFind(s.disk, [F], r.look), path);
@@ -891,7 +859,6 @@ describe("the copy Fix ink de-sync keeps of a note's live page is not ink he del
 		return { asked: r.asked, result };
 	}
 
-	/** Take theirs on the note through the command's host, written: the trash copy of the live page. */
 	async function takeTheirs(s: Session): Promise<string> {
 		await s.ink.ensureLoaded(NOTE);
 		const rec = await listed(s);
@@ -931,7 +898,6 @@ describe("the copy Fix ink de-sync keeps of a note's live page is not ink he del
 		const preserve = s.store.preserve.bind(s.store);
 		vi.spyOn(s.store, "preserve").mockImplementation(async (...args: Parameters<PageStore["preserve"]>) => {
 			const kept = await preserve(...args);
-			// Another device's save lands on the page's file after the copy.
 			s.disk.externalWrite(LIVE, notePage(["l1", "o1"]));
 			return kept;
 		});
@@ -957,14 +923,12 @@ describe("a PDF page's copy from the window or from Restore, then the PDF opens 
 		return pageText(id, names, { surface: "pdf", coordSpace: PDF_COORD_SPACE, pdfPaths: paths });
 	}
 
-	/** The one trash file holding the live page's stroke: the copy made of it. */
 	function copyOf(d: ReplaceDisk): string {
 		const held = [...d.files.keys()].filter((p) => p.startsWith(`${T}/`) && strokeIdsOf(d.files.get(p) ?? "").includes("l1"));
 		expect(held, "precondition: one copy of the live page in trash/").toHaveLength(1);
 		return held[0] ?? "";
 	}
 
-	/** Take theirs in the window on the PDF page's kept copy, written: its copy of the live page. */
 	async function byWindow(d: ReplaceDisk, id: string, paths: string[]): Promise<string> {
 		d.externalWrite(`${F}/${id}.json`, pdfPage(id, ["l1"], paths));
 		d.externalWrite(`${F}/${id}.conflict-1701.json`, pdfPage(id, ["k1"], paths));
@@ -978,7 +942,6 @@ describe("a PDF page's copy from the window or from Restore, then the PDF opens 
 		return copy;
 	}
 
-	/** Restore on a trash row of the PDF page, its PDF open and its live page empty: its copy of the live page. */
 	async function byRestore(d: ReplaceDisk, id: string, paths: string[]): Promise<string> {
 		d.externalWrite(`${F}/${id}.json`, pdfPage(id, [], paths));
 		const source = `${T}/${id}-1000.json`;
@@ -994,7 +957,6 @@ describe("a PDF page's copy from the window or from Restore, then the PDF opens 
 
 	const makers = { window: byWindow, Restore: byRestore } as const;
 
-	/** The copy made, the live page gone, a plain copy put down by hand; then the take-back for the PDF at PDF. */
 	async function blankOpen(maker: keyof typeof makers, paths: string[], pick: { other: boolean; at: number } | null, wait = false) {
 		const id = await pdfIdOf(BYTES);
 		const d = new ReplaceDisk();

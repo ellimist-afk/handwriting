@@ -2,11 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { StrokeBuilder } from "./StrokeBuilder";
 
-/**
- * GitHub issue 37 controls. These pass at the base and must keep passing under
- * any fix for the mid-stroke dip: the release filter's real job stays done.
- * The red cell is StrokeBuilderIssue37Red.test.ts.
- */
 function builder(): StrokeBuilder {
 	const value = new StrokeBuilder("pen", "#377dff", 2);
 	value.start(1000);
@@ -48,7 +43,6 @@ describe("issue 37 controls: the release filter still does its job", () => {
 		const value = builder();
 		value.add(0, 0, 0.3, 1000);
 		value.add(2, 0, 0.3, 1006);
-		// One light sample 4 ms after the last good one, 1 px of travel: under both gates.
 		value.add(3, 0, 0.01, 1010);
 		value.add(5, 0, 0.3, 1013);
 		value.add(9, 0, 0.3, 1019);
@@ -60,8 +54,6 @@ describe("issue 37 controls: the release filter still does its job", () => {
 	});
 
 	it("a light ending under the time gate or the travel gate stays in the stroke; at both gates it is trimmed", () => {
-		// Only a light run with no recovery is trimmed now, so the 8 ms and 3 px gates guard the stroke's end.
-		// Each ending is one light sample after the last confident one at x = 2, t = 1006.
 		const ending = (x: number, t: number): number[] => {
 			const value = builder();
 			value.add(0, 0, 0.3, 1000);
@@ -76,7 +68,6 @@ describe("issue 37 controls: the release filter still does its job", () => {
 	});
 
 	it("a dip that recovers stays whole at every length: 7 ms, 8 ms (the old time gate) and 50 ms (the old ceiling)", () => {
-		// The old filter split from 8 ms up to the ceiling. Every length keeps one stroke with every sample.
 		const dip = (lastLightAt: number): number[][] => {
 			const value = builder();
 			value.add(0, 0, 0.3, 1000);

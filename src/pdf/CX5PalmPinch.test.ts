@@ -143,7 +143,6 @@ function buildRig(nav = WIN_NAV): Rig {
 		dispatchEvent: (e: { type?: string; ctrlKey?: boolean; deltaY?: number }) => {
 			if (e.type === "wheel") {
 				wheels.push({ deltaY: e.deltaY ?? 0, ctrlKey: !!e.ctrlKey });
-				// The viewer's ctrl+wheel zoom.
 				if (e.ctrlKey && typeof e.deltaY === "number") viewerScale *= Math.exp(-e.deltaY * 0.0035);
 			}
 			return true;
@@ -188,14 +187,12 @@ function buildRig(nav = WIN_NAV): Rig {
 				immediate = true;
 			},
 		};
-		// Capture phase: window first.
 		for (const fn of (winListeners.get(type) ?? []).slice()) {
 			if (immediate) break;
 			fn(ev);
 		}
 		const stoppedAtWindow = stopped;
 		if (!stopped) {
-			// Then the scroller's capture listeners, in registration order.
 			for (const fn of (elListeners.get(type) ?? []).slice()) {
 				if (immediate) break;
 				fn(ev);
@@ -261,12 +258,10 @@ describe("a swallowed palm must not count in the PDF pinch bridge", () => {
 	});
 
 	it("palm (swallowed by the shield) + one finger dragging does not zoom the PDF", () => {
-		// Precondition: Windows desktop - shield and bridge both attach.
 		expect(palmRadiusTrustworthy(WIN_NAV)).toBe(true);
 		expect(isAppleTouchPlatform(WIN_NAV)).toBe(false);
 		expect(rig.controller.idle).toBe(true);
 
-		// 1. The heel of the hand lands (radius 24 >= 16): the shield swallows it.
 		const p = palm(400, 100);
 		const palmDown = rig.fire("touchstart", [p], [p]);
 		expect(palmDown.stoppedAtWindow, "precondition: the window guard left the palm to the shield").toBe(false);
@@ -274,19 +269,16 @@ describe("a swallowed palm must not count in the PDF pinch bridge", () => {
 		expect(rig.shield.rejected, "precondition: the shield swallowed the palm").toBe(1);
 		expect(rig.bridge.bridged).toBe(0);
 
-		// 2. One finger lands to scroll; the palm is still on the glass, so it is in `touches`.
 		const f0 = finger(2, 400, 500);
 		const fingerDown = rig.fire("touchstart", [f0], [p, f0]);
 		expect(fingerDown.stoppedAtWindow, "precondition: the finger reached the scroller").toBe(false);
 		expect.soft(rig.bridge.bridged, "a swallowed palm + one finger was bridged as a pinch").toBe(0);
 		expect.soft(fingerDown.defaultPrevented, "the finger's touchstart was claimed (no native scroll)").toBe(false);
 
-		// 3. The finger drags down 200px (only the finger changed).
 		const f1 = finger(2, 400, 700);
 		rig.fire("touchmove", [f1], [p, f1]);
 		expect.soft(rig.styles["transform"] ?? "", "the viewer was CSS-scaled by the palm-to-finger spread").toBe("");
 
-		// 4. The finger lifts.
 		const scaleBefore = rig.scale();
 		rig.fire("touchend", [f1], [p]);
 		vi.advanceTimersByTime(300);
@@ -325,7 +317,6 @@ describe("a swallowed palm must not count in the PDF pinch bridge", () => {
 				rig.fire("touchend", [far], []);
 			}
 			expect(rig.styles.transform).toBe("");
-			// A duplicate termination must not create a second commit.
 			rig.fire("touchend", [far], next === "palm-first" ? [] : [flat]);
 			vi.runAllTimers();
 			expect(rig.wheels.length).toBe(wheels);

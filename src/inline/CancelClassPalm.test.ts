@@ -1,13 +1,3 @@
-/**
- * A palm that lands while the pen writes is swallowed by the palm gate
- * (`swallowedTouches`, InlinePenRouter.ts ~2867). Only that palm's own
- * pointerup or pointercancel removes it (~3603). The two backstops for a lost
- * lift do not reach it: the window blur clears `touchPos` and `guardTouches`
- * (~1764), and the native "no touches left" touchend retires only `touchPos`
- * keys, and only when `touchPos` is non-empty (~1360). While the id stays in
- * the set, `handOnGlass()` reads true for good (the mouse ring is hidden in
- * every pane) and `resumeEaseIfIdle` never gives the edge ease back.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { InlinePenRouter } from "./InlinePenRouter";
 import { harness as baseHarness, installFakeWindow, penEvent } from "../../test/routerHarness";
@@ -53,7 +43,6 @@ function nativeTouch(el: unknown, type: "touchstart" | "touchend", remaining: nu
 	} as unknown as PointerEvent;
 }
 
-/** Ten seconds on: every hover stamp, gate tail and ghost window has lapsed. */
 function later(): void {
 	const t = performance.now() + 10_000;
 	vi.spyOn(performance, "now").mockReturnValue(t);
@@ -69,7 +58,6 @@ describe("cancel class: a swallowed palm whose lift never arrives", () => {
 		h.fire(palmDown());
 		expect(p.swallowedTouches.has(PALM), "the gate never swallowed the palm").toBe(true);
 		h.fire(penEvent("pointerup", 110, { pressure: 0, buttons: 0 }));
-		// The palm's pointerup is lost; the browser still says the hand is off.
 		h.fireWin(nativeTouch(h.el, "touchend", []));
 		later();
 		expect(h.router.handOnGlass(), "the hand reads as on the glass for good").toBe(false);

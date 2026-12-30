@@ -1,17 +1,3 @@
-/**
- * A STROKE WHOSE POINTS SIT UNDER A KEY THIS BUILD DOES NOT READ MARKS THE FILE DAMAGED.
- *
- * This build reads a stroke's points from `ptsd`, `pts` or `points`. A newer
- * build that stores them under another key wrote a stroke this build cannot
- * draw. It was dropped with no loss counted, so the file read as whole, the
- * note stayed writable, and the next save wrote the page without that stroke:
- * the ink was gone for the build that drew it too. A file that does not come
- * back whole is damaged, and the damage lock keeps it from being written over.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug. Controls:
- * a stroke with readable points loads whole, and a stroke that holds nothing
- * at all beyond its own fields is still dropped with nothing lost.
- */
 import { describe, expect, it } from "vitest";
 import { parsePage } from "./PageData";
 

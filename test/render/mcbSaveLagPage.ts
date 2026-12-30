@@ -1,12 +1,3 @@
-/**
- * Page half of MCBSaveLag.test.ts. Mounts the MCB EXAM 3 note (its own text, Infinite Canvas on) with its ink loaded through
- * the real PageStore from an in-memory adapter, as main.ts wires the store to the inline ink, and records what the store's saves
- * cost while a pen writes: each save (writePending, start and end), each pause between serializer slices (penPause), every
- * adapter call (ms, bytes) and when it settles, each write's encode, main-thread blocking (a setTimeout(0) chain's gaps over
- * 8 ms, and long tasks), the delay from each pen-down's input timestamp to its handler, each pen-up commit, and a flushPage run
- * with the pen down. Counting only, apart from the park check's pen (see parkPen); nothing else changes what the store or the
- * overlay does.
- */
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { history } from "@codemirror/commands";
@@ -30,10 +21,6 @@ const ev: any[] = [];
 let recording = false;
 const push = (e: any) => { if (recording) ev.push({ ph: rig?.phase ?? "mount", ...e }); };
 
-// The measuring in-memory adapter: files and folders in maps, every call timed. A write encodes the string once, as
-// Obsidian's write does on the main thread before the file system has it, and records that encode's ms; the string is kept
-// as handed over (no disk). Every call settles one task later (a setTimeout(0)), as real I/O completes: an adapter that
-// settles in microtasks runs a chain of awaits as one task and merges the save's tail into one block.
 const files = new Map<string, string>(), mtimes = new Map<string, number>(), folders = new Set<string>([""]);
 let clock = 1_790_000_000_000;
 const raw = {
@@ -56,9 +43,6 @@ const raw = {
 	},
 };
 const adapter: any = {};
-// The park check: when a timer's save moves the live sidecar aside while writing, a pen comes down (a pointerdown on the
-// window, where the store watches pens) and stays down PARK_HOLD_MS. The save must not wait for that lift with the live
-// file absent; the test reads the time from this rename to rename(tmp, final).
 const PARK_PEN = 4242, PARK_HOLD_MS = 500;
 const pen = (type: string) => window.dispatchEvent(new PointerEvent(type, { pointerType: "pen", pointerId: PARK_PEN, isPrimary: true, bubbles: true }));
 function parkPen(a: any[]) {
@@ -68,7 +52,6 @@ function parkPen(a: any[]) {
 	pen("pointerdown");
 	setTimeout(() => { pen("pointerup"); push({ k: "parkUp", t: now(), save: s.id }); }, PARK_HOLD_MS);
 }
-// Each call and its settling carry one id: the next call often starts in the same millisecond the previous one settled.
 let ioSeq = 0;
 for (const [name, fn] of Object.entries(raw)) {
 	adapter[name] = async (...a: any[]) => {
@@ -161,7 +144,6 @@ if (typeof store.hasQueuedWrite === "function") host.hasQueuedWrite = (id: strin
 	},
 	phase(name: string) { rig.phase = name; },
 	mark(what: string, i: number) { push({ k: "mark", t: now(), what, i }); },
-	/** flushPage on the note's page, as a page switch runs it; the pen may be down. */
 	async flush() {
 		const t = now();
 		const ok = await store.flushPage(rig.pageId);
@@ -172,15 +154,11 @@ if (typeof store.hasQueuedWrite === "function") host.hasQueuedWrite = (id: strin
 	state() { return { strokes: inlineInk.strokes(rig.path).length, scheduleAsks, files: [...files.keys()], sidecarLen: files.get(".handwriting/" + rig.pageId + ".json")?.length ?? -1 }; },
 	stop() {
 		recording = false;
-		try { rig.obs?.disconnect(); } catch { /* none */ }
+		try { rig.obs?.disconnect(); } catch { }
 		rig.unlisten?.();
 		for (const [o, n, orig, own] of rig.wraps.reverse()) { if (own) o[n] = orig; else delete o[n]; }
 		return { ev, probes: rig.probes, scheduleAsks };
 	},
-	/**
-	 * After stop, with no save in flight: the stamp the store keeps for its own last file against contentStamp of the bytes
-	 * that file holds. Unequal, the next save would keep the store's own file as a conflict copy.
-	 */
 	async check() {
 		for (let i = 0; i < 200 && rig.curSave; i++) await new Promise(r => setTimeout(r, 50));
 		const text = files.get(".handwriting/" + rig.pageId + ".json");

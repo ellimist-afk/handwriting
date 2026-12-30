@@ -1,18 +1,5 @@
 import { BBox, InkPoint, InkStroke, computeBBox, pieceAnchor } from "./Stroke";
 
-/**
- * Whole-stroke eraser hit-testing (handoff §24, §77).
- *
- * MVP semantics: the eraser is a circle in world space; any stroke it touches
- * is deleted entirely. Partial erase (splitting a stroke into surviving
- * sub-strokes) is explicitly not a prerequisite.
- *
- * Two phases, because a page can hold thousands of strokes and this runs on
- * every eraser sample: reject by bounding box first, then do the exact
- * segment-circle test only on the survivors. A spatial index can replace the
- * linear scan later without changing this interface.
- */
-
 export function bboxHitsCircle(box: BBox, cx: number, cy: number, r: number): boolean {
 	const nearestX = Math.max(box.x, Math.min(cx, box.x + box.width));
 	const nearestY = Math.max(box.y, Math.min(cy, box.y + box.height));
@@ -21,20 +8,10 @@ export function bboxHitsCircle(box: BBox, cx: number, cy: number, r: number): bo
 	return dx * dx + dy * dy <= r * r;
 }
 
-/**
- * The eraser circle's bounding box (design doc §5 C1, 2026-09-02).
- *
- * One line, but the note surface now feeds it to StrokeIndex.query to get
- * erase candidates instead of scanning the whole note on every pointer
- * sample, and the rect must CONTAIN the circle or the query silently drops
- * strokes the flat scan would have hit. Written once, here, beside the
- * circle tests it has to agree with.
- */
 export function eraserRect(cx: number, cy: number, r: number): BBox {
 	return { x: cx - r, y: cy - r, width: r * 2, height: r * 2 };
 }
 
-/** Squared distance from a point to segment AB. */
 export function pointSegmentDistSq(
 	px: number,
 	py: number,
@@ -56,12 +33,6 @@ export function pointSegmentDistSq(
 	return dx * dx + dy * dy;
 }
 
-/**
- * How far the eraser circle reaches around a stroke's centre line: the circle's radius plus the stroke's painted
- * half-width. The ink is painted that far either side of the line, so a circle on painted ink has reached it, and a
- * cut made at the bare radius leaves the survivors' round caps growing back into the circle. `width / 2` is the
- * stroke's nominal half-width (a highlighter and uniform ink paint exactly that); pressure can paint a pen wider.
- */
 function reachOf(stroke: InkStroke, r: number): number {
 	return r + stroke.width / 2;
 }
@@ -88,7 +59,6 @@ export function strokeHitsCircle(
 	return false;
 }
 
-/** Ids of every stroke the eraser circle touches. */
 export function strokesHitByCircle(
 	strokes: readonly InkStroke[],
 	cx: number,
@@ -103,21 +73,6 @@ export function strokesHitByCircle(
 }
 
 
-/**
- * Partial erase (v0.13.13): what survives dragging a circle across one stroke.
- *
- * The whole-stroke test above answers "does this circle touch the stroke".
- * This answers "what is left of it". The cut is made where the stroke CROSSES
- * the ring, not at the nearest stored sample, so a fast stroke sampled every
- * 30px erases exactly like a slow one sampled every 2px. Dropping whole
- * samples instead would let a small eraser pass clean through a quick line
- * and take nothing.
- *
- * Each surviving run becomes its own stroke, so erasing through the middle of
- * a line leaves two lines. The stroke itself comes back (same object, same id)
- * when the circle missed entirely, so an eraser pass over untouched ink
- * allocates nothing. An empty array means the circle took all of it.
- */
 export function splitStrokeByCircle(
 	stroke: InkStroke,
 	cx: number,
@@ -127,13 +82,8 @@ export function splitStrokeByCircle(
 ): InkStroke[] {
 	const pts = stroke.points;
 	if (pts.length === 0) return [];
-	// The centre line is cut where it crosses the ring grown by the painted half-width, so what is left paints clear
-	// of the circle.
 	const r = reachOf(stroke, radius);
 	const rSq = r * r;
-	// A survivor ends ON the ring, and the next sample at the same centre must find that end outside it: a point on
-	// the ring, or a rounding error inside it, is not erased. Without the slack a held eraser would take the whole
-	// segment that ends there on its second pass.
 	const insideSq = rSq - rSq * 1e-9;
 	const inside = (p: InkPoint): boolean => {
 		const dx = p.x - cx;
@@ -144,9 +94,6 @@ export function splitStrokeByCircle(
 
 	const runs: InkPoint[][] = [];
 	let run: InkPoint[] = [];
-	// Every piece owns its points, copied once the cut is known. The caller keeps the original stroke for undo, and a
-	// later move translates a piece's points in place, so a piece that shared points with the original would drag part
-	// of the original with it. A pass that cuts nothing returns the stroke itself and copies nothing.
 	const own = (p: InkPoint): InkPoint => ({ ...p });
 	let cut = false;
 	const close = (): void => {
@@ -163,7 +110,6 @@ export function splitStrokeByCircle(
 		const aIn = inside(a);
 		const bIn = inside(b);
 		if (aIn && bIn) {
-			// A circle is convex, so both ends inside means all of it is.
 			cut = true;
 			close();
 			continue;
@@ -171,7 +117,6 @@ export function splitStrokeByCircle(
 		const crossings = segmentCircleCrossings(a, b, cx, cy, r);
 		if (!aIn && !bIn) {
 			if (crossings.length === 2) {
-				// Straight through: keep both ends, lose the middle.
 				cut = true;
 				run.push(lerpPoint(a, b, crossings[0]!));
 				close();
@@ -186,7 +131,6 @@ export function splitStrokeByCircle(
 			close();
 			continue;
 		}
-		// Leaving the circle: the survivor starts on the ring.
 		cut = true;
 		if (crossings.length > 0) run.push(lerpPoint(a, b, crossings[crossings.length - 1]!));
 		run.push(b);
@@ -197,7 +141,6 @@ export function splitStrokeByCircle(
 	const out: InkStroke[] = [];
 	for (const raw of runs) {
 		const points = raw.map(own);
-		// A lone survivor still has to be drawable, the same way a tap is.
 		const kept =
 			points.length === 1
 				? [points[0]!, { ...points[0]!, x: points[0]!.x + 0.01, t: points[0]!.t + 1 }]
@@ -208,19 +151,12 @@ export function splitStrokeByCircle(
 			points: kept,
 			bbox: computeBBox(kept, stroke.width * 2),
 		};
-		// A piece keeps its parent's line; its own y is its own (LineAnchor.ts).
 		if (stroke.lineAnchor) piece.lineAnchor = pieceAnchor(stroke, piece);
 		out.push(piece);
 	}
 	return out;
 }
 
-/**
- * Where segment AB crosses the circle, as fractions along AB in (0,1),
- * ascending. Endpoints exactly on the ring are not crossings: the caller
- * already knows which side each end is on, and counting them would emit
- * zero-length pieces.
- */
 export function segmentCircleCrossings(
 	a: InkPoint,
 	b: InkPoint,
@@ -246,7 +182,6 @@ export function segmentCircleCrossings(
 	return out;
 }
 
-/** Straight-line blend of every sample field, for a point born on the ring. */
 function lerpPoint(a: InkPoint, b: InkPoint, t: number): InkPoint {
 	const p: InkPoint = {
 		x: a.x + (b.x - a.x) * t,

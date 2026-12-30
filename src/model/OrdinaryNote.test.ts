@@ -1,16 +1,3 @@
-/**
- * There are no Handwriting files.
- *
- * Any Markdown note can be opened on the canvas. Opening one shows the note's
- * own body, changes nothing on disk, and requires no marker, no conversion and
- * no import. The file only ever gains a line when the page acquires spatial
- * state that has to survive a rename — and even then it stays an ordinary note.
- *
- * The acceptance test Alan wrote is the shape of this file: take an untouched
- * old note → open as Handwriting → see all of it → write next to it → close → reopen
- * as Markdown → nothing weird happened.
- */
-
 import { describe, expect, it } from "vitest";
 import { BODY_BOX_ID, PageDocument } from "./PageDocument";
 import { FM_MARKER, parseMarkdownPage } from "./MarkdownPage";
@@ -18,7 +5,6 @@ import { InkStroke } from "../ink/Stroke";
 
 const WIDTH = 320;
 
-/** A note from before Handwriting existed: no frontmatter of ours, no markers. */
 const ORDINARY = [
 	"---",
 	"tags: [lecture]",
@@ -33,10 +19,8 @@ const ORDINARY = [
 	"",
 ].join("\n");
 
-/** A note with no frontmatter at all — the most ordinary thing in a vault. */
 const BARE = "# Shopping\n\n- milk\n- bread\n";
 
-/** Open a note the way the view does: markdown first, then the sidecar. */
 function open(md: string): PageDocument {
 	const doc = new PageDocument();
 	const parsed = doc.loadMarkdown(md);
@@ -66,7 +50,6 @@ describe("opening an ordinary note", () => {
 		expect(text).toContain("# Lecture notes");
 		expect(text).toContain("[[a link]]");
 		expect(text).toContain("- another");
-		// Nothing hiding off-canvas: everything the file said is in the container.
 		expect(doc.extra).toBe("");
 	});
 
@@ -92,7 +75,6 @@ describe("writing on an ordinary note", () => {
 	it("ink alone never rewrites the Markdown body", () => {
 		const doc = open(ORDINARY);
 		doc.page.strokes.push(stroke("s1"));
-		// Ink lives in the sidecar. Until the id is claimed, the file is untouched.
 		expect(doc.markdownDirty).toBe(false);
 		expect(doc.compose()).toBe(ORDINARY);
 	});
@@ -106,11 +88,9 @@ describe("writing on an ordinary note", () => {
 		const out = doc.compose();
 		const parsed = parseMarkdownPage(out);
 		expect(parsed.pageId).toBe(doc.pageId);
-		// The thing being killed: an id must not imply a document class.
 		expect(parsed.isHandwritingPage).toBe(false);
 		expect(out).not.toContain("handwriting:textbox");
 		expect(out).not.toContain(`${FM_MARKER}: page`);
-		// The user's own frontmatter and body survive verbatim.
 		expect(out).toContain("tags: [lecture]");
 		expect(out).toContain("# Lecture notes");
 		expect(out).toContain("Some text with [[a link]].");
@@ -135,7 +115,6 @@ describe("writing on an ordinary note", () => {
 		expect(second.boxes[0]!.text).toBe(first.boxes[0]!.text);
 		expect(second.pageId).toBe(first.pageId);
 		expect(second.markdownDirty).toBe(false);
-		// Second open changes nothing further: the id is already there.
 		expect(second.compose()).toBe(saved);
 	});
 
@@ -166,7 +145,6 @@ describe("editing an ordinary note on the canvas", () => {
 		const out = doc.compose();
 		expect(out).toContain("<!-- handwriting:textbox id=handwriting-body -->");
 		expect(out).toContain("<!-- handwriting:textbox id=tb-2 -->");
-		// Materialising adds structure; it never loses a word.
 		expect(out).toContain("# Lecture notes");
 		expect(out).toContain("Some text with [[a link]].");
 		expect(out).toContain("- another");
@@ -280,10 +258,6 @@ describe("no frontmatter is invented", () => {
 	});
 
 	it("claiming identity on it does not manufacture a blank line above the body", () => {
-		// Regression: compose() built the fence the same way InlineClaim.ts
-		// does, and had the same extra-blank-line defect - the closing fence
-		// already ends with `eol`, so a body that does not itself start with
-		// `eol` must follow it directly, not after a second one.
 		const doc = open(BARE);
 		doc.claimIdentity();
 		const out = doc.compose();
@@ -293,9 +267,6 @@ describe("no frontmatter is invented", () => {
 });
 
 describe("parseMarkdownPage detects the file's own line ending (5i I5)", () => {
-	// Before this, rawBody and composeMarkdownPage always rejoined with "\n",
-	// so a page id claimed on a CRLF note rewrote every line ending in the
-	// file - a whole-file diff for a one-line frontmatter insert.
 	it("an all-LF file reports \\n", () => {
 		expect(parseMarkdownPage(ORDINARY).eol).toBe("\n");
 	});
@@ -316,12 +287,6 @@ describe("parseMarkdownPage detects the file's own line ending (5i I5)", () => {
 	});
 
 	it("a mixed file (one CRLF line, rest LF) is normalized to CRLF, not left mixed", () => {
-		// Decision recorded here because the doc left it open: splitLines
-		// collapses \r\n to \n before splitting, so a rejoin cannot restore
-		// each original line's own ending. A mixed file is therefore
-		// normalized to ONE convention on reassembly, and CRLF - the
-		// deliberately-added one in an otherwise-LF file - is what wins,
-		// so a later save does not silently strip out someone's edit.
 		const mixed = ORDINARY.replace("# Lecture notes", "# Lecture notes\r");
 		expect(parseMarkdownPage(mixed).eol).toBe("\r\n");
 	});

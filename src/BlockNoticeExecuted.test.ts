@@ -1,25 +1,7 @@
-/**
- * EXECUTE `blockNotice`'s fragment branch, rather than reading it.
- *
- * I named this as a liability myself: the branch that builds a DocumentFragment
- * had never been run. I established that Obsidian appends a fragment rather
- * than stringifying it by reading `Element.prototype.setText` out of
- * obsidian.asar, and reading is not running. `NoticeBlocks.test.ts` covers the
- * pure splitter; this covers the part that touches the DOM helpers.
- *
- * `blockNotice` was NOT exported from main.ts - which is how it stayed
- * unexecuted, and was the reason to slice it rather than widen main.ts's export
- * surface for a test. It moved, exported, to view/Notices.ts; the slice
- * stays and reads that file.
- * Same idiom as `LiveReloadTestHarness.ts`: take the real source, transpile it,
- * run it, and assert the extraction boundary so a moved function fails LOUDLY
- * instead of quietly testing nothing.
- */
 import { describe, expect, it } from "vitest";
 import { transformSync } from "esbuild";
 import noticesSource from "./view/Notices.ts?raw";
 
-/** A minimal stand-in for Obsidian's element helpers, recording what it built. */
 interface FakeNode {
 	tag: string;
 	text?: string;
@@ -37,7 +19,6 @@ function fakeFragment(): FakeNode & { createDiv(opts: { text?: string }): FakeNo
 	});
 }
 
-/** What the real function was handed, per constructed Notice. */
 interface Built {
 	message: unknown;
 	durationMs: unknown;
@@ -47,14 +28,11 @@ const src = noticesSource.replace(/\r\n/g, "\n");
 const START = "function blockNotice(message: string, durationMs?: number): Notice {";
 const END = "\n}\n";
 
-// Fail closed on BOTH boundaries: a renamed signature or a moved function must
-// break this file rather than let it slice something else and pass.
 expect(src.split(START), "blockNotice's signature changed or it is gone").toHaveLength(2);
 const from = src.indexOf(START);
 const to = src.indexOf(END, from);
 expect(to, "no function end found after blockNotice").toBeGreaterThan(from);
 const fn = src.slice(from, to + END.length);
-// The body must still be the shape this test reasons about.
 expect(fn.match(/noticeBlocks\(/g), "blockNotice no longer calls noticeBlocks").toHaveLength(1);
 expect(fn.match(/createFragment\(/g), "blockNotice no longer builds a fragment").toHaveLength(1);
 expect(fn.match(/new Notice\(/g), "blockNotice's Notice construction changed").toHaveLength(2);
@@ -76,8 +54,6 @@ const run = new Function(
 		fill(f);
 		return f;
 	},
-	// The real splitter, imported rather than restated - a second copy of the
-	// rule here could drift from the one that ships.
 	(message: string): string[] => message.split(/\n\s*\n/).filter((s) => s.length > 0)
 ) as (message: string, durationMs?: number) => unknown;
 

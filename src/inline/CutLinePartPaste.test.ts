@@ -1,4 +1,3 @@
-// A word's line cut, then text pasted: the group comes back only on its whole old line, never on part of it.
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -21,7 +20,6 @@ function record(id: string, doc: string, from: number): AttachmentRecord {
 	return { v: 1, id, strokeIds: [`s-${id}`], target: targetAt(doc, from, from + 7, "range"), ref: { x: 0, y: top }, layout: { width: 600, font: 16 }, probe: { id: `s-${id}`, x: 1, y: top + 10 } };
 }
 
-/** The note open in one pane, its groups followed; each change goes through the overlay as the editor sends it. */
 function rig(path: string, doc: string, records: AttachmentRecord[]) {
 	const rec = inlineInk.record(path);
 	rec.pageId = `page-${path}`;
@@ -34,7 +32,6 @@ function rig(path: string, doc: string, records: AttachmentRecord[]) {
 	const follow = overlay.lineAnchors.follow;
 	follow.setList(inlineInk.attachments(path));
 	for (const r of records) follow.attached(r, r.ref.y);
-	/** One editor change; returns its inverse against the document before it, as CodeMirror's undo builds it. */
 	const apply = (changes: ChangeSet): ChangeSet => {
 		const startState = { doc: state.doc };
 		const inverse = changes.invert(state.doc);
@@ -50,7 +47,6 @@ function rig(path: string, doc: string, records: AttachmentRecord[]) {
 		doc: text,
 		stored,
 		at: (id: string) => [target(id).from, target(id).to],
-		/** The lines `from` to `to` (each with its break) cut. */
 		cut: (from: string, to = from): ChangeSet => {
 			const d = text(), a = d.indexOf(from), b = d.indexOf(to) + to.length + 1;
 			return apply(ChangeSet.of({ from: a, to: b }, d.length));
@@ -131,7 +127,6 @@ describe("a word's line cut, then text pasted", () => {
 		}
 	});
 
-	/** A group cut in a note under another name: its record comes to this note collapsed, with no old line kept here. */
 	function cutElsewhere(path: string) {
 		const r = rig(`${path}-before-rename.md`, NOTE, [record("g1", NOTE, NOTE.indexOf("benzene"))]);
 		r.cut(LINE);

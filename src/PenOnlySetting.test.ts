@@ -1,10 +1,8 @@
-/** Pen only, the switches: the Settings row and the palette command flip one state, live, kept on this device only. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installFakeWindow } from "../test/routerHarness";
 
 installFakeWindow();
 
-/** The host DOM `onload` touches, as sinks. */
 const classSink = { add: () => {}, remove: () => {}, contains: () => false, toggle: () => false };
 (globalThis as Record<string, unknown>).document = {
 	body: { classList: classSink, querySelector: () => null, querySelectorAll: () => [], appendChild: () => {} },
@@ -34,7 +32,6 @@ Object.assign(window, {
 import HandwritingPlugin, { HandwritingSettingTab } from "./main";
 
 type Gate = typeof import("./inline/PenOnlyTouch");
-/** A build without the module: a switch that does nothing. */
 const ABSENT = { penOnlyEnabled: () => false, resetPenOnlyForTest: () => {} } as unknown as Gate;
 const load = async (): Promise<Gate> => {
 	try {
@@ -56,7 +53,6 @@ interface Loaded {
 	saveData: ReturnType<typeof vi.fn>;
 }
 
-/** A real plugin load on an empty vault; `local` is this device's store. */
 async function loadPlugin(local: Map<string, unknown>): Promise<Loaded> {
 	const commands = new Map<string, { callback?: () => unknown }>();
 	const app = {
@@ -127,7 +123,6 @@ async function loadPlugin(local: Map<string, unknown>): Promise<Loaded> {
 
 type Row = { name?: string; items?: Row[]; render?: (setting: unknown) => void | Promise<void> };
 
-/** The real Pen only row, painted: its toggle's shown value and its change handler. */
 async function paintRow(plugin: unknown): Promise<{ value: boolean | undefined; change: (next: boolean) => void }> {
 	const tab = Object.create(HandwritingSettingTab.prototype) as { plugin: unknown; getSettingDefinitions(): Row[] };
 	tab.plugin = plugin;

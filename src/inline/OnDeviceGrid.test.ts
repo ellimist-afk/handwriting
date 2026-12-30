@@ -4,13 +4,6 @@ import { describe, expect, it } from "vitest";
 
 import { onDeviceGrid } from "./InkOverlay";
 
-/**
- * The settle's top-and-left bound, rounded to the device grid. The scroll commit rounds, so the pan it
- * leaves can sit a fraction past the bound; the correction the bound makes must be a whole number of
- * device px, so the page keeps the grid its ink is rastered on. It is the largest such move not above the
- * exact clamp move, so the page never moves further than the clamp asked and rests under one device px on
- * its own side of the bound.
- */
 const wholeDevicePx = (d: number, dpr: number) => Math.abs(d * dpr - Math.round(d * dpr)) < 1e-9;
 
 describe("onDeviceGrid: the settle's bound corrects by whole device px, never more than the clamp", () => {

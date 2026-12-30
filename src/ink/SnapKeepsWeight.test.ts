@@ -6,10 +6,7 @@ import { strokeWidthPolicy } from "./StrokeWidth";
 import { EXP7_PEN } from "./PenStyle";
 import type { InkPoint } from "./Stroke";
 
-// A snapped figure keeps the weight it was drawn with.
-
 const median = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1]!;
-// Median committed full width, exactly as drawStroke flattens a pen stroke.
 function inkWidth(points: readonly InkPoint[], baseWidth: number): number {
 	const style = strokeWidthPolicy({ ...EXP7_PEN, baseWidth }, undefined, "exp7").style;
 	return 2 * median(flattenStrokeShaped(points, style, 1).map(q => q.hw));
@@ -25,7 +22,7 @@ describe("a snapped figure keeps the weight it was written with", () => {
 				b.add(50 + 30 * Math.cos(a), 50 + 30 * Math.sin(a), pressure, i * 8);
 			}
 			const drawn = b.finish()!;
-			const snapped = snapStroke(drawn, true); // the dwell the overlay confirmed
+			const snapped = snapStroke(drawn, true);
 			expect(snapped).not.toBeNull();
 			const before = inkWidth(drawn.points, size);
 			const after = inkWidth(snapped!.points, size);

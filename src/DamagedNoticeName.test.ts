@@ -1,8 +1,3 @@
-/**
- * The damaged-ink notice must name the file the store actually read (audit 186): the live sidecar in the
- * configured ink folder, or the leftover <id>.json.tmp when no live file exists. The real InlineInkStore runs
- * over the real PageStore and an in-memory adapter; only the vault around them is a stand-in.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InlineInkStore, type InlineInkHost } from "./inline/InlineInkStore";
 import { PageStore } from "./persistence/PageStore";

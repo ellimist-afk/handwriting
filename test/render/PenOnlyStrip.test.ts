@@ -1,4 +1,3 @@
-/** Pen only's two edge strips under the real stylesheet: where they sit, that a tap goes through them, and that they go when pen only turns off. */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser } from "playwright";
 import { launch, openStrip } from "./harness";

@@ -1,9 +1,3 @@
-/**
- * The snap preview's reused canvas: a second show on the same SnapPreviewCanvas, after a larger figure (shrink: the canvas
- * is kept and cleared) or a smaller one (grow: the canvas is resized with room), in a pane narrow enough that the box is
- * kept inside the pane, left of the figure. The canvas pixels must equal a fresh full-pane draw of the last figure at the
- * box, and the whole figure must be inside the canvas. A preview drawn off its place would jump at the lift.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";

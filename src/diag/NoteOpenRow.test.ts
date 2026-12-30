@@ -5,7 +5,6 @@ import { mountOverlay, type MountedOverlay } from "../inline/mountRig.test.util"
 import { noteCameras, setNoteCameraStore } from "../inline/NoteCamera";
 import { resetTipModeForTest } from "../inline/TipMode";
 
-/** Issue 66 rows: a note opening in an editor, and each try to put its remembered camera back, from both callers. */
 const KEY = "handwriting:note-cameras";
 
 function storeWith(cameras: Record<string, { zoom: number; left: number; top: number }>) {
@@ -15,7 +14,6 @@ function storeWith(cameras: Record<string, { zoom: number; left: number; top: nu
 	return { load: (key: string) => values.get(key) ?? null, save: (key: string, value: unknown) => void values.set(key, value) };
 }
 
-/** The commit's layout sinks stubbed, so the real commitCameraScale can run through to its success return. */
 function commitReady(m: MountedOverlay): void {
 	const o = m.o;
 	const scroller = m.scrollDOM as unknown as { scrollLeft: number; scrollTop: number; scrollWidth: number; scrollHeight: number };
@@ -36,14 +34,12 @@ function commitReady(m: MountedOverlay): void {
 	o.firstSettleConsumer = () => false;
 }
 
-/** Measure requests the overlay makes, kept so the test runs their write by hand. */
 function measures(m: MountedOverlay): Array<{ write?: () => unknown }> {
 	const asked: Array<{ write?: () => unknown }> = [];
 	(m.o.view as Record<string, unknown>).requestMeasure = (spec: { write?: () => unknown }) => void asked.push(spec);
 	return asked;
 }
 
-/** Switch the mounted editor to another note, through the overlay's own update. */
 function switchTo(m: MountedOverlay, path: string, focused = true): void {
 	const view = m.o.view as { state: Record<string, unknown>; hasFocus: boolean };
 	const info = { file: { path }, editor: {} };

@@ -1,4 +1,3 @@
-// PDF take-back, called on its own: what it leaves on disk and what it returns when a trimmed copy comes back.
 import { expect, it } from "vitest";
 import { parsePage } from "../model/PageData";
 import { PDF_COORD_SPACE } from "./PdfInkStore";
@@ -17,7 +16,6 @@ function pdfPage(id: string, names: string[], paths: string[]): string {
 	return pageText(id, names, { surface: "pdf", coordSpace: PDF_COORD_SPACE, pdfPaths: paths });
 }
 
-// A session where nothing holds the id and `held` claims are held by another live ink.
 function session(held: string[], extra: Partial<TakeBackSession> = {}): TakeBackSession {
 	return {
 		held: () => false,

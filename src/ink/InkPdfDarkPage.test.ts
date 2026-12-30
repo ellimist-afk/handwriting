@@ -1,31 +1,3 @@
-/**
- * Highlights in a flattened copy of a page the file itself draws dark.
- *
- * Every highlighted page's highlights are one group, drawn once at the
- * highlighter's alpha, as the screen lays them. A light page's group is drawn
- * under a multiply (InkPdfHighlightGroup.test.ts). A multiply over a page the
- * file draws black is a multiply over black, and the band is gone. So the copy
- * reads each highlighted page's own content: a page it reads as light takes
- * the multiply, and every other page - one it reads as dark, and one whose
- * shade the content does not say - takes the same group with no blend mode,
- * which stays readable on any shade and keeps a crossing one coat
- * (InkPdfCrossingCoat.test.ts).
- *
- * Three kinds of pin, each a sha256 of the whole flattened file:
- * - PUBLISHED: taken at the published 1.5.1 writer (53b1bd7f). A pen-only
- *   page must write exactly that.
- * - GROUP: taken at the 1.5.2 writer before the dark page change (cef861e0),
- *   which grouped every page under "darken" and "keep". A page read as light
- *   must write exactly that.
- * - PLAIN_GROUP: taken at this writer, the first to lay a group with no blend
- *   mode; each cell that checks one also checks its structure.
- *
- * Every check follows names from the page's content stream through the
- * resources a reader would use; nothing trusts the writer's own bookkeeping.
- * No cell renders a page: what a reader's eye sees is argued from blend,
- * alpha and colour, never looked at.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as FlateModule from "../pdf/Flate";
 import { InkStroke, computeBBox } from "./Stroke";
@@ -36,8 +8,6 @@ import { PdfDoc, asRef, deref, dictEntries, objectBody, pdfPages, readPdf } from
 import { sha256 } from "../pdf/Sha256";
 import { document, streamObject } from "../../test/pdf-fixture";
 
-// Every inflate the copy runs, counted, so a cell can say which streams it
-// opened. The real decoder does the work.
 const inflates = vi.hoisted(() => ({ n: 0 }));
 vi.mock("../pdf/Flate", async (importOriginal) => {
 	const real = await importOriginal<typeof FlateModule>();
@@ -62,7 +32,6 @@ function stroke(page: number, tool: "pen" | "highlighter", color: string, id: st
 	return { id, tool, color, width, points, bbox: computeBBox(points, width), createdAt: 0, page };
 }
 
-/** One page's ink: a yellow highlight, a blue one crossing it, and a pen line over both. */
 const inkOn = (page: number): InkStroke[] => [
 	stroke(page, "highlighter", YELLOW, `h${page}a`, [[100, 200], [300, 204]]),
 	stroke(page, "highlighter", BLUE, `h${page}b`, [[200, 120], [204, 280]]),
@@ -92,7 +61,6 @@ function flatten(src: string, strokes: readonly InkStroke[], mode: PdfPageAssump
 	return doc.value;
 }
 
-/** A zlib stream of stored blocks: real FlateDecode data, with no encoder needed. */
 function zlibStored(text: string): string {
 	let out = "\x78\x01";
 	let a = 1;
@@ -116,7 +84,6 @@ const flateObject = (body: string): string => {
 	return `<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n${data}\nendstream`;
 };
 
-/** The data of an uncompressed stream object, as written. */
 function streamData(doc: PdfDoc, num: number): string {
 	const off = doc.offsets.get(num);
 	if (off === undefined) throw new Error(`object ${num} has no offset`);
@@ -127,7 +94,6 @@ function streamData(doc: PdfDoc, num: number): string {
 	return from.slice(start + "stream\n".length, end);
 }
 
-/** The page's own ink: the last stream in its content list. */
 function inkStream(doc: PdfDoc, pageNum: number): string {
 	const contents = dictEntries(objectBody(doc, pageNum)!).get("/Contents")!;
 	const refs = contents.match(/\d+ 0 R/g) ?? [];
@@ -145,11 +111,6 @@ function named(content: string, op: "gs" | "Do"): string[] {
 	return [...content.matchAll(new RegExp(`(/[^\\s/\\[\\]<>()]+)\\s+${op}(?=\\s|$)`, "g"))].map((m) => m[1]!);
 }
 
-/**
- * Every graphics state a highlighted page's ink reaches, and every form it
- * draws: from the ink stream through the page's final /Resources, and from
- * each form through the form's own /Resources, where a blend could also hide.
- */
 function reached(doc: PdfDoc, index: number, pageNum: number) {
 	const ink = inkStream(doc, pageNum);
 	const res = finalResources(doc, index);
@@ -173,10 +134,6 @@ function reached(doc: PdfDoc, index: number, pageNum: number) {
 	return { ink, states, forms };
 }
 
-/**
- * The group with no blend mode: one form drawn once under one state at the highlighter's alpha, normal blend, no mask,
- * and no state inside the form, so the alpha is laid once and nothing multiplies.
- */
 function expectPlainGroup(doc: PdfDoc, index: number, pageNum: number): { state: number | null; form: number } {
 	const r = reached(doc, index, pageNum);
 	expect(r.forms, `page ${index}: one group drawn`).toHaveLength(1);
@@ -190,7 +147,6 @@ function expectPlainGroup(doc: PdfDoc, index: number, pageNum: number): { state:
 	return { state: s.num, form: r.forms[0]! };
 }
 
-/** The group, as the screen lays it on a light page. */
 function expectGroup(doc: PdfDoc, index: number, pageNum: number): { state: number | null; form: number } {
 	const r = reached(doc, index, pageNum);
 	expect(r.forms, `page ${index}: one group drawn`).toHaveLength(1);
@@ -202,14 +158,11 @@ function expectGroup(doc: PdfDoc, index: number, pageNum: number): { state: numb
 
 const sha = (src: string, strokes: readonly InkStroke[], mode: PdfPageAssumption): string => hex(sha256(write(src, strokes, mode)));
 
-/** A hash against its pin; a missing pin says so, with the whole hash, so it can be taken at the writer it names. */
 function pinned(table: Record<string, string>, name: string, got: string): void {
 	const want = table[name];
 	if (want === undefined) throw new Error(`no pin "${name}": ${got}`);
 	expect(got, name).toBe(want);
 }
-
-// ---------------------------------------------------------------- fixtures: one page, its content in object 4
 
 const onePage = (content: string, pageExtra = "", after: readonly string[] = []): string =>
 	document(1, () => `/Contents 4 0 R ${pageExtra}`, "", [content, ...after]);
@@ -218,7 +171,6 @@ const DARK = "0.07 0.07 0.07 rg 0 0 612 792 re f";
 const fileDark = onePage(streamObject(DARK));
 const fileDarkFlate = onePage(flateObject(DARK));
 
-// Unknown: a content this reader cannot judge, each a page that may well be dark.
 const UNKNOWN: [string, string][] = [
 	["LZW content", onePage(`<< /Length 8 /Filter /LZWDecode >>\nstream\n\x80\x0b\x60\x50\x22\x0c\x0c\x85\nendstream`)],
 	["content that will not inflate", onePage(`<< /Length 12 /Filter /FlateDecode >>\nstream\n\x78\x9c\xff\xff\xff\xff\x00\x01\x02\x03\x04\x05\nendstream`)],
@@ -240,7 +192,6 @@ const UNKNOWN: [string, string][] = [
 	],
 ];
 
-// Light by the file's own content, under resources of every shape the group copies from.
 const TEXT = "BT /F1 12 Tf 72 720 Td (hello) Tj ET";
 const LIGHT: [string, string][] = [
 	["an empty page", document(1)],
@@ -308,8 +259,6 @@ describe("the dark line is the screen's: the mean under one half", () => {
 		expectGroup(flatten(onePage(streamObject(light)), inkOn(1), "darken"), 1, 3);
 	});
 
-	// Coverage is over the box the viewer shows, the crop box here: the
-	// lower half of the paper.
 	it("a black fill over the whole crop box is dark: no multiply", () => {
 		const inside = onePage(streamObject("0 g 0 0 612 396 re f"), "/CropBox [0 0 612 396] ");
 		expectPlainGroup(flatten(inside, inkOn(1), "darken"), 1, 3);
@@ -343,9 +292,6 @@ describe("a page whose shade its content does not say takes the group with no bl
 });
 
 describe("a page drawn black under each condition the reader cannot judge is never read as light", () => {
-	// Each page below is dark to a reader's eye, and each would read as light to a reader that judged it without the
-	// guard named: the condition is what makes it dark. So each must take no multiply. Defect: a guard lost, the page
-	// read as light, the multiply laid over black and the band gone.
 	const BLACK = "0 g 0 0 612 792 re f";
 	const GUARDS: [string, string][] = [
 		[
@@ -385,10 +331,6 @@ describe("a page the file draws light keeps the group, byte for byte", () => {
 });
 
 describe("a file with a light page and a dark one: each page reaches its own", () => {
-	// Page 3 and page 4 share their resources the way real files do; one is
-	// drawn dark (object 6) and the other light (object 7). Object 9 is not in
-	// the file. Each page's group goes in a /Resources of the page's own, so no
-	// object the file had is rewritten.
 	const pair = (dark: 1 | 2, res: (i: number) => string, tree: string, shared: readonly string[]): string =>
 		document(2, (i) => `${res(i)}/Contents ${i + 1 === dark ? 6 : 7} 0 R `, tree, [
 			...(shared.length > 0 ? [shared[0]!] : ["<< >>"]),
@@ -415,7 +357,6 @@ describe("a file with a light page and a dark one: each page reaches its own", (
 	const cases = shapes.flatMap(([name, make]) => ([1, 2] as const).map((dark) => [name, dark, make(dark)] as [string, 1 | 2, string]));
 
 	it.each(cases)("%s, dark page %s", (_name, dark, src) => {
-		// Defect: one state shared by the two kinds of group, so whichever page comes first sets the blend for both.
 		const strokes = [...inkOn(1), ...inkOn(2)];
 		const doc = flatten(src, strokes, "darken");
 		const light = dark === 1 ? 2 : 1;
@@ -429,7 +370,6 @@ describe("a file with a light page and a dark one: each page reaches its own", (
 			if (n === 3 || n === 4) continue;
 			expect(objectBody(doc, n), `object ${n} is unchanged`).toBe(objectBody(before.value, n));
 		}
-		// Every name each page reached before, it still reaches, to the same value.
 		for (const index of [1, 2]) {
 			const was = finalResources(before.value, index);
 			const now = finalResources(doc, index);
@@ -457,7 +397,6 @@ describe("the copy opens only the streams it has to", () => {
 	});
 
 	it("one inflate per content stream of each highlighted page, none for the others", () => {
-		// Pages 3 and 4 highlighted, page 5 pen only, each with its own compressed content.
 		const src = document(3, (i) => `/Contents ${6 + i} 0 R `, "", [flateObject(DARK), flateObject(TEXT), flateObject(DARK)]);
 		const doc = flatten(src, [...inkOn(1), ...inkOn(2), ...penOn(3)], "darken");
 		expect(inflates.n).toBe(2);
@@ -482,12 +421,10 @@ describe("the copy opens only the streams it has to", () => {
 	});
 });
 
-// sha256 of each file as the published 1.5.1 writer (53b1bd7f) made it.
 const PUBLISHED: Record<string, string> = {
 	"pen only, file-dark page, darken": "c3090ca1f134bcd79cca2d15d536394931e536b61f95970997fa92f830ced9ff",
 };
 
-// sha256 of each file as this writer makes it: the group with no blend mode, which no earlier writer laid.
 const PLAIN_GROUP: Record<string, string> = {
 	"#7F7F7F page, darken": "e649663dfd5ee65dabe5b554618a708d30aa45389d755b093b1cb5967be2b438",
 	"LZW content, darken": "1fc69d4fae947f9d9464cc02a1f41dedd376bf56a135d8f1dcbd4471416e25a3",
@@ -512,7 +449,6 @@ const PLAIN_GROUP: Record<string, string> = {
 	"file-dark page, lighten": "d4a6f34cb73450cedcfc73c897996252c4c4942918bcc9dbcfe45feb59e72acb",
 };
 
-// sha256 of each file as the 1.5.2 writer before this change (cef861e0) made it: every page grouped.
 const GROUP: Record<string, string> = {
 	"#808080 page, darken": "41d30927b5ed86e8a4165fd29b6380293452f8cfbc739b396a8660f94cdbbc20",
 	"a shared resources object, darken": "6cf154c9b57e183f73261aa7f6e984b9483174be68a030bb97b9b294cc14b101",

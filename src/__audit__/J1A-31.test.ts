@@ -14,10 +14,8 @@ function highlight(width: number): InkStroke {
 	return { id: "hl", tool: "highlighter", color: "#ffd60a", width, points, bbox: computeBBox(points, width * 2), createdAt: 1000 };
 }
 
-/** Painted half-width of the committed ribbon (max over samples). */
 const paintedHw = (s: InkStroke): number => Math.max(...ribbonOf(s).map((p) => p.hw));
 
-/** Is (x,y) inside any piece's painted ribbon? */
 function painted(pieces: InkStroke[], x: number, y: number): boolean {
 	for (const piece of pieces) {
 		const rib = ribbonOf(piece);
@@ -31,7 +29,7 @@ function painted(pieces: InkStroke[], x: number, y: number): boolean {
 	return false;
 }
 
-const FINE = ERASER_SIZE_STEPS.find((s) => s.name === "fine")!.radiusPx; // 8
+const FINE = ERASER_SIZE_STEPS.find((s) => s.name === "fine")!.radiusPx;
 
 describe("J1A-31 eraser vs stroke width", () => {
 	it("control: a circle on the centre line hits; a circle well clear of the ink misses", () => {
@@ -41,9 +39,9 @@ describe("J1A-31 eraser vs stroke width", () => {
 	});
 
 	it("Stroke mode: a fine eraser inside the outer half of a 2x highlight (on painted ink) hits it", () => {
-		const s = highlight(HIGHLIGHTER_PEN.baseWidth * 2); // nib mult 2
+		const s = highlight(HIGHLIGHTER_PEN.baseWidth * 2);
 		const hw = paintedHw(s);
-		const y = hw - 2; // well inside the painted band, past r from the centre line
+		const y = hw - 2;
 		expect(painted([s], 100, y), "precondition: the eraser centre sits on painted ink").toBe(true);
 		expect(y, "precondition: the eraser does not reach the centre line").toBeGreaterThan(FINE);
 		expect(strokesHitByCircle([s], 100, y, FINE), `eraser r=${FINE} centred on ink ${y.toFixed(1)}px off a hw=${hw.toFixed(1)} highlight deleted nothing`).toEqual(["hl"]);
@@ -54,7 +52,6 @@ describe("J1A-31 eraser vs stroke width", () => {
 		const pieces = splitStrokeByCircle(s, 100, 0, FINE, makeId);
 		expect(pieces.length, "precondition: the stroke was cut in two").toBe(2);
 		const hw = paintedHw(s);
-		// Under the eraser's footprint along the line, nothing may stay painted.
 		const stillPainted = [-FINE / 2, 0, FINE / 2].filter((dx) => painted(pieces, 100 + dx, 0));
 		expect(stillPainted, `round caps (hw=${hw.toFixed(2)}) regrew into the r=${FINE} cut: still painted at dx=${stillPainted.join(",")}`).toEqual([]);
 	});

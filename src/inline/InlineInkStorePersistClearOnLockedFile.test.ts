@@ -1,24 +1,3 @@
-/**
- * A note and its copy carry the same page id, and only the copy is duplicate-locked. The copy is open on a shared file
- * it already cannot save to: the file is damaged, is a canvas page from an older layout, or was written by a newer
- * version. A stroke is drawn on the copy while locked. Then the original is deleted, and the delete clears the copy's
- * duplicate lock. The copy still cannot save, so the user is not told "duplicate resolved ... saves again": the lock
- * lifts and the note says what a clear says after a read that left it unable to save (clearWhenRead,
- * InlineInkStorePersist.ts:471-474), which for these three files is nothing. Nothing is written and the stroke stays in
- * memory.
- *
- * Controls, as at base: a copy that can save, open on a readable inline file, hears "saves again" once and its stroke
- * is saved; a locked copy never read hears "saves again" at once.
- *
- * The same clear on a copy an earlier clear's read left unable to save: that read threw (the store holds the copy,
- * silently) and the copy was locked again while it was read, so a later clear takes the same arm. With ink drawn while
- * locked the note says "could not be read yet" once, after the lock lifts; with nothing unsaved it says nothing. An older
- * or newer page says its own words at the next stroke, not at the clear. A damaged file repaired heals as any damage
- * does: "readable again", and the stroke drawn while locked is saved then.
- *
- * Real InlineInkStore (the plugin's), real PageStore over FakeAdapter, the real delete handler on a plugin built without
- * its constructor. The delete runs as Obsidian runs it: the plugin's handler first, then the inline store's.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -34,7 +13,6 @@ const N = "Original.md";
 const C = "Original 1.md";
 const X = "shared-id";
 const FILE = `.handwriting/${X}.json`;
-/** Higher than anything this build writes, which is what arms the newer-format lock. */
 const FUTURE_SCHEMA = 9_999;
 
 function stroke(id: string, x = 10): InkStroke {
@@ -54,7 +32,6 @@ function stroke(id: string, x = 10): InkStroke {
 
 const ids = (list: readonly { id: string }[]): string[] => list.map((s) => s.id);
 
-/** A notice by what it tells the user. */
 function kind(m: string): string {
 	if (m.includes("carry the same handwriting-page-id")) return "locked";
 	if (m.includes("duplicate resolved")) return "saves again";
@@ -66,33 +43,23 @@ function kind(m: string): string {
 	return m;
 }
 
-/** Lets every read the current rig holds go on (afterEach). */
 let releaseHeld = (): void => undefined;
 
-/** What the shared file holds: a readable inline page, a damaged file, an older canvas page, or a newer format. */
 type FileKind = "inline" | "damaged" | "legacy" | "future";
 
 function fileBytes(file: FileKind): string {
 	if (file === "damaged") return "{ not an ink file";
 	const page = emptyPage(X);
-	// "canvas" is not in today's surface union; an older build's JSON arrives past the type the same way.
 	page.surface = (file === "legacy" ? "canvas" : "inline") as PageData["surface"];
 	page.strokes = [stroke("p0", 5)];
 	return serializePage(page, file === "future" ? FUTURE_SCHEMA : undefined);
 }
 
-/** The copy's record, read for preconditions only. */
 type Locks = { damagedLocked: boolean; damageSilent: boolean; legacyLocked: boolean; futureLocked: boolean };
 function locksOf(path: string): Locks | undefined {
 	return (inlineInk as unknown as { byPath: Map<string, Locks> }).byPath.get(path);
 }
 
-/**
- * Two notes on one id, the shared file as `file` says. Saves are counted as the store is asked for them. `hold` keeps
- * every file read waiting until `release`; `throwNext` makes the next read of the shared file throw in the adapter, as a
- * busy disk or a sync client mid-write does, so the store answers that the file is not readable yet. Both as in
- * ClearDuplicateLockNotices.test.ts.
- */
 function rig(file: FileKind) {
 	const fake = new FakeAdapter();
 	let throwing = false;
@@ -110,8 +77,6 @@ function rig(file: FileKind) {
 	fake.files.set(FILE, fileBytes(file));
 	const files = new Map<string, TFile>();
 	for (const path of [N, C]) files.set(path, Object.assign(new TFile(), { path, extension: "md", basename: path.slice(0, -3) }));
-	// Obsidian's delete event fires while the metadata cache still holds the deleted note's frontmatter; the vault
-	// listing no longer has the file.
 	const listed = new Set([N, C]);
 	const cache = (path: string) => (files.has(path) ? { frontmatter: { "handwriting-page-id": X }, sections: [{ type: "yaml" }] } : null);
 	const notices: string[] = [];
@@ -159,9 +124,7 @@ function rig(file: FileKind) {
 		const t = fake.files.get(FILE);
 		return t === undefined ? null : ids(parsePage(t, X).data.strokes);
 	};
-	/** The notices since `from`, each by what it tells. */
 	const said = (from: number): string[] => notices.slice(from).map(kind);
-	/** The original is deleted: the plugin's delete handler, then the inline store's, as Obsidian calls them. */
 	const deleteOriginal = async (): Promise<void> => {
 		listed.delete(N);
 		const handled = plugin.onFileDeleted(files.get(N));
@@ -188,11 +151,6 @@ function rig(file: FileKind) {
 	return { fake, notices, saves, onDisk, said, deleteOriginal, drain, hold, release, held, throwNext };
 }
 
-/**
- * The copy's first clear reads the file, that read throws, and the copy is locked again while it is read: the read
- * holds the copy unread, silently, and leaves the duplicate lock standing with no clear under way. A later clear then
- * takes the arm a locked file takes. `from` is where the first clear's notices start.
- */
 async function relockedDuringThrownRead(r: ReturnType<typeof rig>, from: number): Promise<void> {
 	r.hold();
 	r.throwNext();
@@ -208,18 +166,26 @@ async function relockedDuringThrownRead(r: ReturnType<typeof rig>, from: number)
 	expect(r.said(from), "precondition: the notices from the first clear on").toEqual(["locked"]);
 }
 
-/**
- * Both notes open on the shared file, then the copy locked alone, as a failed repair leaves it; a stroke drawn on the
- * copy while locked, which the lock kept from the file.
- */
 async function lockedCopyDrew(r: ReturnType<typeof rig>): Promise<void> {
 	await inlineInk.ensureLoaded(N);
-	await inlineInk.ensureLoaded(C);
+	const loading = inlineInk.ensureLoaded(C);
+	expect(inlineInk.isDuplicateLocked(C)).toBe(false);
+	const original = r.fake.files.get(FILE), sent = r.saves.length;
+	inlineInk.commit(C, stroke("c1", 70));
+	expect(inlineInk.strokes(C)).toContainEqual(stroke("c1", 70));
 	inlineInk.markDuplicateLocked(C, N);
+	await loading;
+	expect(r.fake.files.get(FILE)).toBe(original);
+	expect(r.saves).toHaveLength(sent);
 	expect(inlineInk.isDuplicateLocked(C), "precondition: the copy is locked").toBe(true);
 	const before = r.saves.length;
 	const bytes = r.fake.files.get(FILE);
-	inlineInk.commit(C, stroke("c1", 70));
+	const rec = inlineInk.byPath.get(C)!;
+	const accepted = structuredClone(rec.strokes), history = rec.historyIdentity, generation = rec.mutationGeneration;
+	inlineInk.commit(C, stroke("refused", 95));
+	expect(rec.strokes).toEqual(accepted);
+	expect(rec.historyIdentity).toBe(history);
+	expect(rec.mutationGeneration).toBe(generation);
 	await r.drain();
 	expect(r.saves.length - before, "precondition: the lock refused the copy's save").toBe(0);
 	expect(r.fake.files.get(FILE), "precondition: the copy's stroke is not in the file").toBe(bytes);
@@ -232,7 +198,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-	// A cell that fails while a read is held leaves it waiting in the shared store, and a later settle would wait on it.
 	releaseHeld();
 	await vi.advanceTimersByTimeAsync(4000);
 	vi.useRealTimers();

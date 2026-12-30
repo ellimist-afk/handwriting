@@ -1,9 +1,3 @@
-/**
- * A deck held on a thrown live reload with ink drawn under the hold, then a poll whose pair step's read throws while the
- * reload's own read passes and the second pair step's read throws again. That poll judges no read, so the deck keeps its
- * thrown mark: silent under 60 s, and closed while reads still throw, the ink is written or the reader is told. The rig
- * is the one in SlidesThrownReloadNotice.test.ts, with a read fault that can throw on the pair step's reads alone.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
@@ -42,7 +36,6 @@ function sound(...ids: string[]): string {
 	return serializePage(page);
 }
 
-/** off: no fault. held: the next read passes, every later one throws (the branch cells' fault). pair: only reads inside the pair step throw. */
 type Mode = "off" | "held" | "pair";
 
 type Rig = {
@@ -228,7 +221,6 @@ async function close(rig: Rig): Promise<void> {
 	for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(100);
 }
 
-/** A sound load; another device's change lands; the change check reads it, every later read throws; a stroke. */
 async function heldWithStroke(): Promise<{ rig: Rig; drawn: string }> {
 	const rig = await mount(sound("s1"));
 	await rig.pollFor(10);
@@ -262,7 +254,6 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-/** Polls with only the pair step's reads throwing until one poll reads pair (thrown), own (passed), pair again (thrown), the deck still held with ink owed. */
 async function pairAgainHeld(rig: Rig): Promise<boolean> {
 	rig.reads.length = 0;
 	rig.setMode("pair");

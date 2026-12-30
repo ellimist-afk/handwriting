@@ -1,18 +1,3 @@
-/**
- * TF-10: the undo of a lasso resize or rotate after a line was typed above its ink, with two panes on one note.
- *
- * The lift (liftTransform) rewrites the store in place and re-takes each stroke's line anchor; its history step keeps the
- * before and after shapes, line anchor included. A line break typed above in the other pane moves the live anchor one line
- * down with the words (LineAnchors.docChanged) and moves no ink. The undo (applyInkOp, case "transform") rewrites the stroke
- * from the step's before copy and re-takes the anchor. Here the store, both panes' LineAnchors and the calls are the ones
- * production makes, in its order; the overlays around them are left out.
- *
- * The cell compares the undone stroke with a twin: the same stroke at the same place, anchored the same way, never
- * transformed. Whatever a line break above does to anchored ink, the undo must leave the stroke where its twin shows.
- * The control runs the same sequence with a lasso move and its undo (case "move"). A third cell resizes about the bbox
- * bottom, so the stroke's top moves by more than the anchor's y slack: the lift must give the anchor the shape's y, or the
- * anchor stops matching its stroke and the resized ink loses its line's correction at the lift.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -50,7 +35,6 @@ function run(kind: "transform" | "move", turn: Turn = { scale: 1.5, angle: 0.3, 
 	}) as [LineAnchors, LineAnchors];
 	const store = new InlineInkStore();
 	const src = store.record(PATH).strokes;
-	// Two strokes on line 6 (top 200), the same shape at the same place, both drawn and anchored in pane A.
 	const s = strokeAt("s", 10, 205), twin = strokeAt("twin", 10, 205);
 	src.push(s, twin);
 	for (const k of [s, twin]) a.anchorNew(PATH, k);
@@ -65,14 +49,11 @@ function run(kind: "transform" | "move", turn: Turn = { scale: 1.5, angle: 0.3, 
 			p.layoutChanged(PATH, src, "measure");
 		}
 	};
-	// Line 1 measured 6 shorter than guessed: anchored ink shows 6 up, with its line, so an anchor that stops being honoured
-	// shows the stroke somewhere else.
 	cur.heights = cur.heights.map((x, i) => (i === 0 ? 34 : x));
 	measure();
 	const shown = (k: InkStroke) => k.bbox.y + a.dyOf(k);
 	const start = { s: shown(s), twin: shown(twin), dy: a.dyOf(s), top: s.bbox.y };
 
-	// The lift in pane A, as liftTransform or the drop: the store changed in place, the anchors re-taken, one history step.
 	let op: InkOp;
 	if (kind === "transform") {
 		const pivotY = turn.at === "top" ? s.bbox.y : s.bbox.y + s.bbox.height;
@@ -90,7 +71,6 @@ function run(kind: "transform" | "move", turn: Turn = { scale: 1.5, angle: 0.3, 
 	measure();
 	const lifted = { top: s.bbox.y, dy: a.dyOf(s), twinDy: a.dyOf(twin) };
 
-	// A line break typed above in pane B, the writer: heard by B first, then by A; then the measure.
 	focus = 1;
 	const prev = cur.doc, changes = ChangeSet.of({ from: prev.line(1).to, insert: "\n" }, prev.length), next = changes.apply(prev);
 	cur.doc = next;
@@ -103,7 +83,6 @@ function run(kind: "transform" | "move", turn: Turn = { scale: 1.5, angle: 0.3, 
 	measure();
 	const typed = { twin: shown(twin) };
 
-	// The undo in pane A, as applyInkOp: this direction's shapes (or offsets) applied, the anchors re-taken; then a measure.
 	focus = 0;
 	const inv = invertInkOp(op);
 	if (inv.type === "transform") store.rewriteStrokes(PATH, inv.strokeIds.map((id, i) => ({ id, shape: inv.after[i]! })));

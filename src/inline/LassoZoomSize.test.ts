@@ -1,11 +1,9 @@
-// The lasso loop, the selection box, its handles and the Attach button keep their screen size at any canvas zoom.
 import { describe, expect, it } from "vitest";
 import { TailRenderer } from "../ink/TailRenderer";
 import { hitTransformHandle } from "./LassoTransform";
 
 type Call = { name: string; args: unknown[]; lineWidth: number; dash: number[] };
 
-/** A tail on a canvas whose 2D context records each call with the line width and dash in force. */
 function tailAt(cssScale: number): { tail: TailRenderer; calls: Call[] } {
 	const calls: Call[] = [];
 	let lineWidth = 1, dash: number[] = [];

@@ -1,4 +1,3 @@
-/** The group's box after a pin drop sets the note's list again and stores its members lower, in place. */
 import { beforeEach, describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -13,7 +12,6 @@ const PATH = "note.md";
 const LINES = 40;
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
-/** Two text lines at the editor's pitch here: what the members are stored lower by when the drop settles them. */
 const SETTLE_DY = 57;
 
 function strokeAt(id: string, x: number, y: number): InkStroke {
@@ -43,7 +41,6 @@ class FakeHost implements InlineInkHost {
 	notify(): void {}
 }
 
-/** The group's record on `word`: a new object and a new member list each call, as an Attach makes it. */
 const recordOn = (word: string): AttachmentRecord => {
 	const from = DOC.indexOf(word);
 	return { v: 1, id: "att-1", strokeIds: ["s1", "s2"], target: targetAt(DOC, from, from + word.length, "range"), ref: { x: 0, y: 80 }, layout: { width: 892, font: 26 }, probe: { id: "s1", x: 10, y: 89 } };
@@ -59,7 +56,6 @@ beforeEach(async () => {
 	await store.ensureLoaded(PATH);
 });
 
-/** Line anchors over the store's list, s1 and s2 in a read group on line 3, and the free list answered once. */
 function anchorsOver(list: AttachmentRecord[]) {
 	const layout = (): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => (n - 1) * 40, pxPerWorld: 1 });
 	const anchors = new LineAnchors(layout);
@@ -72,7 +68,6 @@ function anchorsOver(list: AttachmentRecord[]) {
 	return anchors;
 }
 
-/** The group's shown box with no correction, read the way the selection chrome reads it. */
 function boxOf(anchors: LineAnchors, list: AttachmentRecord[]) {
 	const members = anchors.freeFor(PATH, store.strokes(PATH)).members;
 	const boxes = groupBoxes(list, members, () => ({ dx: 0, dy: 0 }), () => true, () => undefined);
@@ -84,7 +79,6 @@ describe("the group's box after a pin drop", () => {
 	it("members stored where they are shown after the list is set again: the box moves with them", () => {
 		const list = [recordOn("line 3 words")], anchors = anchorsOver(list);
 		const before = boxOf(anchors, list);
-		// The drop: the record on its new words with the same members, then each member stored where it is shown.
 		const dropped = [recordOn("line 1 words")];
 		anchors.follow.setList(dropped);
 		store.moveStrokes(PATH, ["s1", "s2"], 0, SETTLE_DY);

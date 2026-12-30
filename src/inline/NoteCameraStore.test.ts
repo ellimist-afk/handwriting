@@ -1,18 +1,6 @@
-/**
- * EACH NOTE'S ZOOM AND SCROLL SURVIVE A RESTART (discussion 42).
- *
- * The cameras are kept on the device under one local-storage key, handwriting:note-cameras, as
- * { v: 1, cameras: { path: { zoom, left, top, at } } }; never in the note, the ink file or data.json. Every change to
- * the map writes the whole key, debounced 500 ms, a dropped entry too. At most 300 entries are kept; the oldest go first.
- * The unload clear empties memory and detaches the store, so nothing written after it can overwrite the key with a
- * map that has lost every other note.
- *
- * Each cell hands the module a fake store (the app's loadLocalStorage and saveLocalStorage), as plugin load does.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noteCameras, setNoteCameraStore } from "./NoteCamera";
 
-// The store's timers are the window's, as in a popout; here the window is the global, so the fake clock drives them.
 (globalThis as { window?: unknown }).window ??= globalThis;
 
 const KEY = "handwriting:note-cameras";
@@ -106,7 +94,6 @@ describe("a note's camera is kept on the device", () => {
 			},
 		});
 		setNoteCameraStore(s);
-		// Each on its own, read back from storage after its own 500 ms, so neither can ride the other's write.
 		noteCameras.handleRename("Old.md", "New.md");
 		vi.advanceTimersByTime(500);
 		expect(s.save, "the rename was not written").toHaveBeenCalledTimes(1);
@@ -124,8 +111,6 @@ describe("a note's camera is kept on the device", () => {
 		expect(noteCameras.get("Kept.md")).not.toBeNull();
 		noteCameras.clear();
 		expect(noteCameras.get("Kept.md")).toBeNull();
-		// An editor torn down after the plugin's unload still saves its camera; written, it would replace the key with a
-		// map holding that one note.
 		noteCameras.save("Late.md", { zoom: 2, left: 0, top: 50 });
 		vi.advanceTimersByTime(1000);
 		expect(s.save).not.toHaveBeenCalled();
@@ -167,4 +152,56 @@ describe("a note's camera is kept on the device", () => {
 			noteCameras.clear();
 		}
 	});
+});
+
+it("a signed gap survives a store restart in the original fields only", () => {
+	const s = store();
+	setNoteCameraStore(s);
+	const gap = { zoom: 2, left: -32, top: -11.25 };
+	noteCameras.save("Near.md", gap);
+	noteCameras.save("Flush.md", { zoom: 2, left: 0, top: 0 });
+	noteCameras.flush();
+	expect(s.read()?.cameras["Near.md"]).toEqual({ ...gap, at: Date.now() });
+	noteCameras.clear();
+	setNoteCameraStore(s);
+	expect(noteCameras.get("Near.md")).toEqual(gap);
+	expect(noteCameras.get("Flush.md")).toEqual({ zoom: 2, left: 0, top: 0 });
+});
+
+it("negative positions outside zoomed gap storage cannot replace a saved camera", () => {
+	const s = store();
+	setNoteCameraStore(s);
+	const prior = { zoom: 1, left: 10, top: 12 };
+	noteCameras.save("Kept.md", prior);
+	for (const zoom of [.6, 1, 2]) {
+		for (const [left, top] of [zoom > 1 ? [-8_000_001, -641] : [-1, -1], [-Infinity, -Infinity], [NaN, NaN]] as const) {
+			noteCameras.save("Kept.md", { zoom, left, top: 0 });
+			noteCameras.save("Kept.md", { zoom, left: 0, top });
+			expect(noteCameras.get("Kept.md")).toEqual(prior);
+		}
+	}
+});
+
+it("a page left at its left edge in a wide pane is remembered there, and one read back from the device too", () => {
+	const s = store({ v: 1, cameras: { "Read.md": { zoom: 2, left: -5000, top: 40, at: 1 }, "Far.md": { zoom: 2, left: -8_000_001, top: 40, at: 1 }, "At 100.md": { zoom: 1, left: -5, top: 0, at: 1 } } });
+	setNoteCameraStore(s);
+	const kept = { zoom: 1.95, left: -704.5, top: 30 };
+	noteCameras.save("Wide.md", { zoom: 1.5, left: 10, top: 30 });
+	noteCameras.save("Wide.md", kept);
+	expect(noteCameras.get("Wide.md")).toEqual(kept);
+	expect(noteCameras.get("Read.md")).toEqual({ zoom: 2, left: -5000, top: 40 });
+	expect([noteCameras.get("Far.md"), noteCameras.get("At 100.md")]).toEqual([null, null]);
+	noteCameras.flush();
+	setNoteCameraStore(s);
+	expect(noteCameras.get("Wide.md")).toEqual(kept);
+});
+
+it("a zoom saved during a spread reopens at most at 800%", () => {
+	const a = store({ v: 1, cameras: { "old.md": { zoom: 8.4, left: 0, top: 80, at: 1 } } });
+	setNoteCameraStore(a);
+	expect(noteCameras.get("old.md")).toEqual({ zoom: 8, left: 0, top: 80 });
+	noteCameras.save("new.md", { zoom: 8.4, left: 5, top: 90 });
+	noteCameras.flush();
+	setNoteCameraStore(a);
+	expect(noteCameras.get("new.md")).toEqual({ zoom: 8, left: 5, top: 90 });
 });

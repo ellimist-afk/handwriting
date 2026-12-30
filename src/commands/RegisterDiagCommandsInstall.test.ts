@@ -1,19 +1,3 @@
-/**
- * The diagnostics commands live in commands/RegisterDiagCommands.ts and are installed on
- * HandwritingPlugin.prototype when main.ts loads. registerCommands calls them once, at the end. Three things a
- * type check cannot see are held here.
- *
- * LOAD ORDER. main.ts imports the install function; RegisterDiagCommands.ts imports only types from main, so
- * there is no cycle. This file imports the diagnostics file first, and one cell loads main first in a fresh
- * module graph, so a value import added back from main fails here, in either order, at load and not on a device.
- *
- * THE INSTALL. registerDiagCommands must be an own property of the prototype with the descriptor a class method
- * has, and main.ts must install it once, after the install of registerCommands. Left out of the install it still
- * type-checks, because the module augmentation declares it, and onload would only fail when it reached the call.
- *
- * THE PHASE. Run on a bare plugin, it registers the three commands that are always there, and the rest only
- * behind devDiagnostics. The whole list, in order, is pinned in RegisterCommandsCensus.test.ts.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import mainSource from "../main.ts?raw";
@@ -22,7 +6,6 @@ import { HandwritingPlugin } from "../main";
 
 type Deps = Parameters<HandwritingPlugin["registerDiagCommands"]>[0];
 
-/** The plugin surface the diagnostics registrations read while they register, on a plugin built without its constructor. */
 type BarePlugin = {
 	addCommand(command: { id: string }): unknown;
 	settings: { devDiagnostics: boolean };

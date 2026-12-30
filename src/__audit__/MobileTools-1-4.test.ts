@@ -1,22 +1,3 @@
-/**
- * AUDIT PROBE MobileTools-1-4 (1.4.21, tag 1a05f62c). Read-only audit; not part of the product suite.
- *
- * Claim: the strip's nib click handler (MobileTools.ts :1738) branches on `ev.pointerType` of the CLICK
- * event (:1786). WebKit before Safari/iOS 18.2 dispatches click as a plain MouseEvent, which has no
- * pointerType at all. On an iPhone (fingerInkAvailable true) at launch - pen nominally active, nothing
- * picked, so the nib is not lit - the only branch that turns the first finger tap into a pick is :1812,
- * gated on ptr === "touch". With ptr undefined the handler falls through to :1915, which only opens the
- * pen pop: no exec, no pick, the finger still cannot draw.
- *
- * Correct behaviour (the product's own spec, MobileTools.test.ts "the apparent default Pen tap picks and
- * arms instead of opening its slider"): a finger tap on the unpicked default Pen on an iPhone picks the
- * pen (exec inline-tool-pen), leaves toolPicked true and pen ink on, drops editor focus, and opens NO pop.
- * These cells assert that for a click event shaped the way older iOS WebKit delivers it (no pointerType
- * key), so they go red only if the handler really depends on the click's pointerType.
- *
- * Rig: the real MobileTools strip, real PenInk/MouseInk/PenToolsMode module state; fake DOM and fake host
- * copied verbatim from src/inline/MobileTools.test.ts (buildPhone is that file's own iPhone rig).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MobileTools, nibIsLit, type MobileToolsHost } from "../inline/MobileTools";
 import { clearToolPicked, markToolPicked, toolPickedHere } from "../inline/MouseInk";
@@ -34,7 +15,6 @@ vi.mock("obsidian", async (importOriginal) => {
 	};
 });
 
-// ---------------------------------------------------------------- fake host (copied from MobileTools.test.ts)
 const fakeHost = (over: Partial<MobileToolsHost> = {}): MobileToolsHost => ({
 	exec: () => {},
 	activeTool: () => "pen",
@@ -71,7 +51,6 @@ const fakeHost = (over: Partial<MobileToolsHost> = {}): MobileToolsHost => ({
 	...over,
 });
 
-// ---------------------------------------------------------------- fake DOM (copied from MobileTools.test.ts)
 interface ElOpts {
 	cls?: string;
 	text?: string;
@@ -233,10 +212,6 @@ class FakeEl {
 		};
 		for (const fn of this.listeners.get(type) ?? []) fn(event);
 	}
-	/**
-	 * A click the way WebKit before 18.2 delivers it: a plain MouseEvent, so the
-	 * object has NO pointerType key at all (not "mouse", not "touch").
-	 */
 	fireLegacyWebKitClick(): Record<string, unknown> {
 		const event: Record<string, unknown> = {
 			type: "click",
@@ -259,7 +234,6 @@ class FakeEl {
 	}
 }
 
-// ---------------------------------------------------------------- the iPhone rig (MobileTools.test.ts buildPhone)
 function buildPhone(fingerInk = true) {
 	const doc = new FakeDoc();
 	const pane = new FakeEl("div", doc);
@@ -298,7 +272,6 @@ describe("MobileTools-1-4: iPhone first finger tap on the default Pen, click wit
 	});
 
 	function assertLaunchState(host: MobileToolsHost): void {
-		// Launch on an iPhone: pen ink on (default), Pen is the nominal tool, nothing picked, nib dark.
 		expect(host.fingerInkAvailable?.()).toBe(true);
 		expect(penInkEnabled()).toBe(true);
 		expect(host.penInksHere()).toBe(true);
@@ -330,9 +303,7 @@ describe("MobileTools-1-4: iPhone first finger tap on the default Pen, click wit
 
 		const ev = pen.fireLegacyWebKitClick();
 		doc.flushFrames();
-		// Precondition: the event really carried no pointerType, as a pre-18.2 WebKit click does.
 		expect("pointerType" in ev).toBe(false);
-		// Correct behaviour: the iPhone's first tap on the unpicked default nib picks the tool.
 		expect({ execed, picked: toolPickedHere(), openPop: strip.openNibSlider, focused }).toEqual({
 			execed: ["handwriting:inline-tool-pen"],
 			picked: true,
@@ -385,8 +356,7 @@ describe("MobileTools-1-4 secondary: iPad finger taps on the lit nib put it down
 	});
 
 	function litIpad() {
-		const rig = buildPhone(false); // iPad: fingerInkAvailable false
-		// The put-down's seam as the real host wires it.
+		const rig = buildPhone(false);
 		rig.host.disarmMouseInkQuietly = () => releaseMouseInkQuietly();
 		markPenHardwareSeen();
 		markToolPicked();

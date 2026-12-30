@@ -1,4 +1,3 @@
-// Automatic ink attaching, cell A9 (icons): with the setting on, link icons hide while you write and show with the lasso on.
 import { afterEach, describe, expect, it } from "vitest";
 import { ATTACH_STRINGS } from "./AttachDecoration";
 import type { InkOverlayPlugin } from "./InkOverlay";
@@ -7,8 +6,6 @@ import { setInlineLassoMode } from "./InkOverlayToolState";
 import { setTipMode } from "./TipMode";
 import { tapRig } from "./attachTapRig.test.util";
 
-// The module under test, read without a static import so the red commit loads and fails on its asserts.
-// raw-imports.d.ts types only the ?raw form of glob; this eager module form is typed here.
 type ModuleGlob = { glob(pattern: string, options: { eager: true }): Record<string, unknown> };
 const api = (Object.values((import.meta as unknown as ModuleGlob).glob("./AutoAttach.ts", { eager: true }))[0] ?? null) as {
 	setAutoAttach(on: boolean): void;
@@ -16,13 +13,12 @@ const api = (Object.values((import.meta as unknown as ModuleGlob).glob("./AutoAt
 
 const G1 = ["c1", "c2"], G2 = ["d1", "d2"];
 
-// The link icons a committed paint drew, by the box corner each was drawn at.
 function iconsIn(ops: string[]): string[] {
 	const out: string[] = [];
 	let at = "";
 	for (const op of ops) {
 		if (op.startsWith("translate ")) at = op.slice(10);
-		else if (op.startsWith("arc ") && op.split(",")[2] === "3.25" && out[out.length - 1] !== at) out.push(at);
+		else if (op.startsWith("arc ") && op.split(",")[2] === "2.44" && out[out.length - 1] !== at) out.push(at);
 	}
 	return out;
 }
@@ -63,8 +59,6 @@ describe("A9 (icons)", () => {
 		expect(iconsIn(r.paint("all")), "hidden again").toEqual([]);
 	});
 
-	// The lasso turned on through the tip's own listener, with no redraw by hand. The rig's scheduleRepaint stands in
-	// for the frame: the screen keeps what was last painted until something asks for a paint.
 	it("setting on, lasso on and off through the tip listener, no redraw by hand: the next frame shows the icons, then hides them", () => {
 		const r = tapRig("auto-icons-live.md");
 		api?.setAutoAttach(true);
@@ -94,7 +88,6 @@ describe("A9 (icons)", () => {
 		}
 	});
 
-	// The icon the next frame shows also takes a finger tap, with no redraw by hand.
 	it("setting on, lasso on through the tip listener, no redraw by hand: a tap on a group's icon selects the group", () => {
 		const r = tapRig("auto-icons-live-tap.md");
 		api?.setAutoAttach(true);
@@ -107,7 +100,6 @@ describe("A9 (icons)", () => {
 		try {
 			setInlineLassoMode(true);
 			if (r.repaints() !== asked) r.paint("all");
-			// The icon's middle, world units at zoom 1: 12 css px square, 3 up and left of the group box's corner.
 			const b = r.shownBox(G1);
 			r.tapAt(b.x - 9, b.y - 9);
 			expect(r.selected(), "the tap on g1's icon selected its group").toEqual(G1);

@@ -1,23 +1,3 @@
-/**
- * Alan, hardware, testing on a page with no ink on it: "all of the tools
- * only work when there's ink on the page but no indication that it's not
- * working other than it's not working" - then: "should add a toast that
- * indicates tools aren't working cause there's no ink on the page".
- *
- * insert-space already carries this lesson (`InkOverlay.spaceDown`'s "no ink
- * below the line" Notice, fired once at pen-down when its id list comes back
- * empty). The eraser and the lasso are the same shape: both need EXISTING
- * ink to do anything, so a page with none guarantees the whole gesture finds
- * nothing, whichever way the pen moves. Pan does not belong here - it drags
- * the view and never touches the store, so it keeps working on a blank page
- * (see the pdf-side "pan drags the scroller and never inks" test) - and gets
- * no notice.
- *
- * Both directions are asserted for each tool, because a refusal that fires
- * on ink too would be a nag: the whole point of insert-space's placement (at
- * the gesture's own discovery, not at tool selection) is that picking up a
- * tool and then drawing is normal and must stay quiet.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => ({ messages: [] as string[] }));
@@ -57,7 +37,6 @@ function stroke(id: string): InkStroke {
 	};
 }
 
-/** A rig driving the real `penDown`, stopping short of the real eraser hit test. */
 function makeEraseRig(path: string) {
 	const view = Object.create(InkOverlayPlugin.prototype) as Record<string, unknown>;
 	const eraseAt = vi.fn();
@@ -70,15 +49,11 @@ function makeEraseRig(path: string) {
 	view.penCursorEl = null;
 	view.router = null;
 	view.mobileTools = null;
-	// focusClaimedPenEditor's whole contract: already focused, nothing to do.
 	view.view = { hasFocus: true, focus: () => undefined };
 	view.frame = { locked: false, begin: () => undefined, end: () => undefined, cancel: () => undefined };
 	view.camera = { screenToWorld: (x: number, y: number) => ({ x, y }) };
 	view.selection = new SelectionModel();
 
-	// Own properties, so the prototype's versions never run: each of these
-	// reaches the editor, the strip or the canvas, none of which is the
-	// subject - the subject is the erase branch's own new check.
 	view.syncCamera = () => undefined;
 	view.captureProbeGeometry = () => undefined;
 	view.recordPenDownState = () => undefined;
@@ -87,14 +62,8 @@ function makeEraseRig(path: string) {
 	view.startFrameTicker = () => undefined;
 	view.showEraserCursor = () => undefined;
 	view.eraseAt = eraseAt;
-	// The real one reaches `ensureLoaded` and `runDetached`. What matters
-	// here is only WHETHER the refusal goes and reads instead of speaking.
 	const loadInk = vi.fn();
 	view.loadInk = loadInk;
-	// Nothing to set up for the notice gate: it is a prototype getter that
-	// builds itself on first use, precisely so a rig like this one - which
-	// runs no field initialisers - still gets the real thing. The spam fix
-	// IS the gate, so a fake here would test nothing.
 
 	const proto = InkOverlayPlugin.prototype as unknown as {
 		penDown(this: unknown, sample: unknown, ev: unknown): void;
@@ -108,15 +77,6 @@ function makeEraseRig(path: string) {
 		},
 		eraseAt,
 		loadInk,
-		/**
-		 * What an INTERRUPTED gesture runs: `strokeAbandoned` (window blur,
-		 * alt-tab, a system dialog mid-scrub) is `resetGestureState` plus
-		 * chrome and layer clears, none of which touch the notice gate.
-		 *
-		 * The extra fields are the ones this method reads and the erase rig
-		 * above has no reason to carry; the two cursor hiders reach the real
-		 * editor DOM, which no rig in this file has.
-		 */
 		abandonGesture() {
 			view.erasePieces = new Set();
 			view.selectionDeleteKeys = { reset: () => undefined };
@@ -128,22 +88,18 @@ function makeEraseRig(path: string) {
 				}
 			).resetGestureState.call(view);
 		},
-		/** What a note switch runs beside it, and an abandon does not. */
 		switchNotes() {
 			(view.emptyNotice as { forgetAll(): void }).forgetAll();
 		},
 	};
 }
 
-/** A rig driving the real `lassoDown`, forced onto the fresh-loop path. */
 function makeLassoRig(path: string) {
 	const view = Object.create(InkOverlayPlugin.prototype) as Record<string, unknown>;
 
 	view.scale = 1;
 	view.camera = { screenToWorld: (x: number, y: number) => ({ x, y }) };
 	view.selection = new SelectionModel();
-	// No live selection to grab, whatever `strokesHere()` answers: forces the
-	// "start a fresh loop" branch, which is where the new check lives.
 	view.selectionBounds = () => null;
 	view.showLassoCursor = () => undefined;
 	view.redrawSelectionUI = () => undefined;
@@ -176,18 +132,10 @@ describe("empty-page notices on the note surface", () => {
 		rig.penDown();
 
 		expect(notices.messages).toEqual(["Handwriting: no ink on the page to erase"]);
-		// The gesture still proceeds - only the warning is new - so the real
-		// hit test still runs and finds nothing on its own, the same as today.
 		expect(rig.eraseAt).toHaveBeenCalledTimes(1);
 	});
 
 	it("a gesture abandoned mid-scrub does not make the refusal news again", () => {
-		// Alt-tab away mid-scrub and come back: same note, same tool, same
-		// answer. `resetGestureState` used to end with `forgetAll()`, and
-		// `strokeAbandoned` runs it - so a blur re-armed the toast that the
-		// gate exists to say only once. `EmptyPageNotice.ts`'s header lists
-		// what makes the sentence news again; an interrupted gesture is not
-		// on the list.
 		setTipMode("eraser");
 		const rig = makeEraseRig("blurred-erase.md");
 
@@ -201,8 +149,6 @@ describe("empty-page notices on the note surface", () => {
 	});
 
 	it("a note switch still makes it news again", () => {
-		// The other half: what moved out of `resetGestureState` still runs
-		// where a genuinely fresh screen goes up.
 		setTipMode("eraser");
 		const rig = makeEraseRig("switched-erase.md");
 
@@ -247,24 +193,6 @@ describe("empty-page notices on the note surface", () => {
 		expect(notices.messages).toEqual([]);
 	});
 
-	/**
-	 * Alan, hardware, 1.4.12, on `vault test 2`: "holding ctrl and touching
-	 * eraser end to screen spams toast notification - there is no ink on the
-	 * note to erase, even though there is".
-	 *
-	 * The notice above was correct to exist and correct to fire at the
-	 * gesture's own discovery. What it got wrong was assuming a gesture is a
-	 * contact. An eraser is scrubbed, and the router's own pen-down branch
-	 * says what that means: "Eraser scrubbing lifts and re-lands the nib
-	 * every few hundred ms". Each re-land is a fresh pointerdown, a fresh
-	 * penDown, and used to be a fresh toast - so one piece of news arrived
-	 * twenty times, each copy running its own timeout.
-	 *
-	 * Ctrl is not read by any code on this path (`penContactIntent` takes
-	 * buttons, button and the strip mode, and nothing else); it is simply
-	 * what the other hand was holding. The scrub is the whole mechanism, so
-	 * that is what these drive.
-	 */
 	it("an eraser scrub says it once, not once per contact", () => {
 		setTipMode("eraser");
 		const rig = makeEraseRig("scrubbed.md");
@@ -272,7 +200,6 @@ describe("empty-page notices on the note surface", () => {
 		for (let i = 0; i < 20; i++) rig.penDown();
 
 		expect(notices.messages).toEqual(["Handwriting: no ink on the page to erase"]);
-		// The gesture itself is untouched - only the talking is rationed.
 		expect(rig.eraseAt).toHaveBeenCalledTimes(20);
 	});
 
@@ -296,9 +223,6 @@ describe("empty-page notices on the note surface", () => {
 		a.penDown();
 		b.penDown();
 
-		// Two notes, two refusals - not four, and not one. The gate's own
-		// path keying is pinned directly in EmptyPageNotice.test.ts; what
-		// this adds is that a second surface is not silenced by the first.
 		expect(notices.messages).toEqual([
 			"Handwriting: no ink on the page to erase",
 			"Handwriting: no ink on the page to erase",
@@ -370,12 +294,10 @@ describe("successful final erase handles the empty-page episode", () => {
 			expect(changed).toEqual(["none"]);
 			for (let i = 0; i < 3; i++) { rig.penDown(); up(); }
 			expect(notices.messages).toEqual([]);
-			// The erase episode does not consume the independent lasso warning.
 			(InkOverlayPlugin.prototype as unknown as {
 				sayIfPageEmpty(this: unknown, path: string, kind: string): void;
 			}).sayIfPageEmpty.call(view, path, "select");
 			expect(notices.messages).toEqual(["Handwriting: no ink on the page to select"]);
-			// New ink re-arms; losing it elsewhere earns a fresh warning.
 			inlineInk.commit(path, ink);
 			inlineInk.takeLive(path, [ink.id]);
 			inlineInk.save(path);
@@ -385,22 +307,6 @@ describe("successful final erase handles the empty-page episode", () => {
 	});
 });
 
-/**
- * The "even though there is" half.
- *
- * `inlineInk.strokes(path)` is a CACHE of the sidecar, filled by an async
- * `ensureLoaded`. On a note whose sidecar has not been read yet it is empty
- * for a note that is covered in ink - which is exactly the state a pane in a
- * synced vault is in for the first moments after it opens, and exactly the
- * sentence Alan called wrong. The refusal now requires certainty
- * (`InlineInkStore.inkPresence`), and answers "not looked up yet" by going
- * and looking.
- *
- * The host attached here answers `null` for every path but the one under
- * test, which is the same "certainly empty" verdict the hostless describes
- * above rely on - so it cannot change what they assert if the file is ever
- * reordered.
- */
 describe("the refusal never speaks about a note the store has not read", () => {
 	const UNREAD = "unread-but-inked.md";
 
@@ -436,8 +342,6 @@ describe("the refusal never speaks about a note the store has not read", () => {
 	});
 
 	it("and still refuses on a note that is certainly empty", () => {
-		// No page id means no sidecar can exist, so this one IS certain -
-		// the fix must not have bought silence by going mute everywhere.
 		setTipMode("eraser");
 		const rig = makeEraseRig("certainly-empty.md");
 

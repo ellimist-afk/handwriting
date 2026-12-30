@@ -1,18 +1,3 @@
-/**
- * Obsidian's element helpers, for a browser page that has none.
- *
- * Obsidian installs these on `HTMLElement.prototype` at runtime; they are not
- * part of any DOM a browser ships, so a page without them cannot construct
- * `MobileTools` or `FoldOrderControl` at all. `cls` is a space-separated class
- * list, `text` is textContent, `attr` is setAttribute per key, and every
- * creator appends to the receiver and returns the element.
- *
- * Lives in its own file because two harness pages need it - the strip page and
- * the fold-order page - and a second copy is a second thing to keep faithful.
- * None of these decides a width; `setText` is the only one whose output any
- * measurement reads.
- */
-
 export interface ElOpts {
 	cls?: string;
 	text?: string;
@@ -59,20 +44,16 @@ export function installObsidianDom(): void {
 	proto.setCssStyles = function (this: HTMLElement, styles: Record<string, string>): void {
 		Object.assign(this.style, styles);
 	};
-	// The FREE functions, not only the element methods. Obsidian declares both
-	// (`createDiv`, `createFragment` in obsidian.d.ts), the plugin checker
-	// requires them over `document.createElement`, and code that builds a node
-	// before it has a parent - the camera anchor's wrapper and its rungs - has
-	// no element to hang the method off. Without these that code throws here
-	// while working in the app, which is the worst way for a fixture to differ.
+	proto.setCssProps = function (this: HTMLElement, props: Record<string, string>): void {
+		for (const [name, value] of Object.entries(props)) this.style.setProperty(name, value);
+	};
+	Object.defineProperty(Document.prototype, "win", {
+		configurable: true, get(this: Document) { return this.defaultView; },
+	});
 	const g = globalThis as unknown as Record<string, unknown>;
 	g.createDiv = (o?: ElOpts | string, callback?: (el: HTMLElement) => void): HTMLElement => {
-		// Detached, like the app's: the caller decides where it goes.
 		const el = document.createElement("div");
 		const opts = typeof o === "string" ? { cls: o } : o ?? {};
-		// Throw rather than ignore: the app honours more keys than this models
-		// (a `parent` attaches the node), so a silently dropped key would build
-		// one DOM in Obsidian and a different one here.
 		const unknown = Object.keys(opts).filter(k => !["cls", "text", "attr"].includes(k));
 		if (unknown.length) throw new Error(`createDiv shim does not model: ${unknown.join(", ")}`);
 		if (opts.cls) for (const c of opts.cls.split(/\s+/).filter(Boolean)) el.classList.add(c);
@@ -81,7 +62,6 @@ export function installObsidianDom(): void {
 		callback?.(el);
 		return el;
 	};
-	// Detached too: the attached layer's offscreen tile canvases have no parent.
 	g.createEl = (tag: string, o?: ElOpts | string, callback?: (el: HTMLElement) => void): HTMLElement => {
 		const el = document.createElement(tag);
 		const opts = typeof o === "string" ? { cls: o } : o ?? {};

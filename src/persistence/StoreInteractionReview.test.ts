@@ -24,7 +24,6 @@ function rig(folder = ".handwriting") {
   const disk = new PageStore({ vault: { adapter } }, folder);
   const ink = new InlineInkStore();
   const scheduled = gate();
-  // Same three store adapters as main.ts, with only metadata and notices stubbed.
   ink.attachHost({ readPageId: () => "review-page", claimId: async (_p, pageId) => ({ pageId }),
     loadSidecar: id => disk.load(id), scheduleSidecar: (id, p) => { disk.schedule(id, p); scheduled.release(); },
     scheduleSidecarNow: (id, p) => disk.saveNow(id, p), notify: () => {} });
@@ -178,8 +177,6 @@ describe("actual inline and disk store interaction", () => {
   });
 });
 
-// Recovery merges identities, not two complete page snapshots. These use the
-// production PageStore's parser, queue and flush behind deterministic I/O gates.
 describe("repaired sidecar identity adoption", () => {
   async function damagedCache(ids = ["saved"]) {
     const r = rig(); const path = file(".handwriting");
@@ -201,7 +198,6 @@ describe("repaired sidecar identity adoption", () => {
   it("uses changed remote content for a merely cached ID even when another local ID was added", async () => {
     const r = await damagedCache(["saved", "removed-remotely"]);
     r.ink.commit("note.md", page("local").strokes[0]!);
-    // An idempotent history add does not count as editing the cached stroke.
     r.ink.applyAdd("note.md", [page("saved").strokes[0]!]);
     const remote = page("remote-first", "saved");
     remote.strokes[1]!.color = "#ff0000";
@@ -287,8 +283,6 @@ describe("repaired sidecar identity adoption", () => {
     r.adapter.externalWrite(r.path, serializePage(page()));
     const pause = holdRead(r.adapter, r.path);
     const expected = withLocal ? ["local"] : [];
-    // InkOverlay.loadInk repaints only on a true completion. Both a retry
-    // owner and a joining viewer may already display the old cached ink.
     let ownerPicture = strokeIds({ strokes: r.ink.strokes("note.md") });
     let viewerPicture = [...ownerPicture];
     const owner = r.ink.ensureLoaded("note.md").then(changed => {

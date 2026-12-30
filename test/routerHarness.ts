@@ -1,49 +1,26 @@
-/**
- * The thinnest DOM the router's constructor will hold still for, extracted
- * verbatim from InkFeedRouting.test.ts so the replay harness can drive the
- * SAME real router the feed tests do. One copy on purpose: two hand-rolled
- * element fakes would drift, and the drift would show up as replay results
- * that disagree with the feed tests for reasons that are neither's fault.
- *
- * An element fake records addEventListener registrations so callers invoke
- * the capture handlers directly, and a window stub catches the mirror and
- * the end backstop. No jsdom; this runs where every other test runs.
- */
-
 import { InlinePenCallbacks, InlinePenRouter } from "../src/inline/InlinePenRouter";
 import { PenSample } from "../src/input/PointerRouter";
 
 export type Handler = (ev: Event) => void;
 
-/**
- * Window-level capture registrations land here. The touch guards live on the
- * window rather than the scroller precisely so nothing above them can act
- * first, so a test that fired them on the element would be testing the wrong
- * thing.
- */
 export const winHandlers = new Map<string, Handler>();
 
-/**
- * requestAnimationFrame stub state (§5l L3, for the fling rAF chain). Ids are
- * never reused across a test file's run, same as winHandlers is never reset -
- * callers read `rafCallbacks.size` / `cancelledRafIds` rather than diffing.
- */
 export const rafCallbacks = new Map<number, FrameRequestCallback>();
 export const cancelledRafIds: number[] = [];
 let nextRafId = 1;
 
-/**
- * Install the window stub when the environment has none. Returns the undo.
- * Callers run this in beforeAll and the undo in afterAll; the flag protects
- * a real window (jsdom or browser) from being clobbered.
- */
 export function installFakeWindow(): () => void {
 	const had = "window" in globalThis;
+	const stops: Array<() => void> = [];
 	if (!had) {
 		(globalThis as Record<string, unknown>).window = {
 			addEventListener: (type: string, h: Handler) => void winHandlers.set(type, h),
 			removeEventListener: () => {},
-			setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, ms),
+			setTimeout: (fn: () => void, ms?: number) => {
+				const id = setTimeout(fn, ms), clear = clearTimeout;
+				stops.push(() => clear(id));
+				return id;
+			},
 			clearTimeout: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
 			requestAnimationFrame: (cb: FrameRequestCallback) => {
 				const id = nextRafId++;
@@ -57,21 +34,18 @@ export function installFakeWindow(): () => void {
 		};
 	}
 	return () => {
+		for (const stop of stops.splice(0)) stop();
 		if (!had) delete (globalThis as Record<string, unknown>).window;
 	};
 }
 
-// ---- element fake ----------------------------------------------------------
-
 export function fakeEl() {
 	const handlers = new Map<string, Handler>();
-	/** Every add and remove of a `pointerrawupdate` listener, in order: the battery cells read the binding's lifetime. */
 	const rawLog: Array<"add" | "remove"> = [];
 	const classes = new Set<string>();
 	const el = {
 		handlers,
 		rawLog,
-		/** Replaced below with an identity check; the guards ask this. */
 		contains: (_node: unknown) => false,
 		style: { touchAction: "" },
 		scrollLeft: 0,
@@ -94,9 +68,6 @@ export function fakeEl() {
 			if (type === "pointerrawupdate") rawLog.push("add");
 			handlers.set(type, h);
 		},
-		// Honoured for `pointerrawupdate` only: the router binds that one per
-		// stroke, and a browser sends no raw to an element with no listener.
-		// Every other registration lives for the router's life, as before.
 		removeEventListener(type: string, h: Handler) {
 			if (type !== "pointerrawupdate") return;
 			rawLog.push("remove");
@@ -119,8 +90,6 @@ export function fakeEl() {
 	return el;
 }
 
-// ---- event factory ---------------------------------------------------------
-
 export interface PenOpts {
 	pointerId?: number;
 	isPrimary?: boolean;
@@ -131,11 +100,8 @@ export interface PenOpts {
 	pointerType?: string;
 	tiltX?: number;
 	tiltY?: number;
-	/** Timestamps for the coalesced list; each becomes one sample. */
 	coalesced?: number[];
-	/** Full coalesced samples, when a replay carries real geometry. */
 	coalescedSamples?: Array<{ t: number; x: number; y: number; pressure: number }>;
-	/** Target-relative point, as the browser would compute it. Default 0. */
 	offsetX?: number;
 	offsetY?: number;
 }
@@ -196,11 +162,6 @@ export function penEvent(type: string, ts: number, opts: PenOpts = {}): PointerE
 	return ev as unknown as PointerEvent;
 }
 
-/**
- * A wheel/touchpad scroll. Minimal on purpose: the router only reads
- * deltaX/deltaY plus the Event surface every injector here already fakes
- * (§5l L3 - `grep -n wheel test/routerHarness.ts` found nothing before this).
- */
 export function wheelEvent(deltaX: number, deltaY: number, ts = performance.now()): WheelEvent {
 	return {
 		type: "wheel",
@@ -211,8 +172,6 @@ export function wheelEvent(deltaX: number, deltaY: number, ts = performance.now(
 		stopPropagation: () => {},
 	} as unknown as WheelEvent;
 }
-
-// ---- recorder --------------------------------------------------------------
 
 export function recorder() {
 	const rawCalls: PenSample[][] = [];
@@ -228,10 +187,6 @@ export function recorder() {
 		onPenRaw: (samples) => void rawCalls.push(samples),
 		onPenMove: (_ev, n) => void moveCounts.push(n),
 		onPenUp: () => void ups++,
-		// Counted SEPARATELY from ups on purpose. An abandoned stroke must
-		// never reach onPenUp (AbandonStrokeOnSwitch.test.ts pins that), so a
-		// single counter would make the two indistinguishable and let a
-		// regression that routed an abandon through onPenUp pass.
 		onStrokeAbandoned: () => void abandons++,
 	};
 	return {
@@ -260,8 +215,6 @@ export function harness() {
 	);
 	const fire = (ev: PointerEvent) => {
 		const h = el.handlers.get(ev.type);
-		// No raw listener, no raw event: the browser generates
-		// `pointerrawupdate` only while a listener exists.
 		if (!h && ev.type === "pointerrawupdate") return;
 		if (!h) throw new Error(`router registered no handler for ${ev.type}`);
 		h(ev);
@@ -271,11 +224,6 @@ export function harness() {
 		if (!h) throw new Error(`router registered no window handler for ${ev.type}`);
 		h(ev);
 	};
-	/**
-	 * Inject a wheel/touchpad scroll on the same element pointer events fire
-	 * on (§5l L3). Throws if the router has registered no "wheel" handler
-	 * there yet - true of this worktree until Slice K lands.
-	 */
 	const wheel = (deltaX: number, deltaY: number) => {
 		const h = el.handlers.get("wheel");
 		if (!h) throw new Error("router registered no handler for wheel");
@@ -284,7 +232,6 @@ export function harness() {
 	return { router, rec, fire, fireWin, wheel, el };
 }
 
-/** Flatten every fed sample's timestamp, across calls, in delivery order. */
 export function fedTimestamps(rawCalls: PenSample[][]): number[] {
 	return rawCalls.flat().map((s) => s.timestamp);
 }

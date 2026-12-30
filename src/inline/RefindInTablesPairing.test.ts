@@ -1,12 +1,3 @@
-/**
- * K550-1: refindInTables when two rows or two columns of a table hold the same text. A row or column the edit left in
- * place from the table's start, then from its end, keeps its pair; then equal rows or columns pair in order only when the
- * edit kept how many there are; the rest are placed by their place between the ones kept. Where neither the text nor the
- * place tells two apart, the target is left collapsed (needs reattachment): never read on its twin. Pure, through
- * refindInTables, as RefindInTables.test.ts runs it; each edit is one the app writes: a whole-table replace (every table
- * edit), a cell's span replaced (a typed character, Live Preview), or a point insert at a cell target's end (typing in
- * Source mode). What the caller does next with a target left collapsed (refindCollapsed) is not read here.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text, type ChangeSpec } from "@codemirror/state";
 import { cellEdgeReached, mapTarget, refindInTables, tableAround, tableCellIn, targetAt, type AttachmentData, type AttachmentRecord } from "./InkAttachments";
@@ -20,14 +11,12 @@ const record = (id: string, doc: string, from: number, to: number): AttachmentRe
 	ref: { x: 0, y: 0 }, layout: { width: 1180, font: 26 }, probe: { id: `s-${id}`, x: 0, y: 0 },
 });
 
-/** The cell at row `r` (0 the header) and column `c` of the note's table. */
 function cellOf(doc: string, r: number, c: number) {
 	const x = tableAround(doc, ABOVE.length)?.rows[r]?.[c];
 	if (!x || x.to <= x.from) throw new Error(`premise: cell ${r},${c} in ${JSON.stringify(doc)}`);
 	return x;
 }
 
-/** Where a target is in `doc`: "row,col text" of the cell holding it, or "collapsed". */
 function place(doc: string, a: AttachmentData): string {
 	const t = (a as AttachmentRecord).target;
 	if (t.from === t.to) return "collapsed";
@@ -35,21 +24,13 @@ function place(doc: string, a: AttachmentData): string {
 	return c ? `${c.row},${c.col} ${doc.slice(t.from, t.to)}` : `outside ${doc.slice(t.from, t.to)}`;
 }
 
-/** One replace of the whole table, the shape every table edit the app writes has. */
 const wholeTable = (was: string, now: string) => (): ChangeSpec => ({ from: ABOVE.length, to: ABOVE.length + was.length, insert: now });
-/** A typed character as the app writes it: the cell's whole span between its pipes replaced (one space each side). */
 const cellReplace = (r: number, c: number, now: string) => (doc: string): ChangeSpec => {
 	const x = cellOf(doc, r, c);
 	return { from: x.from - 1, to: x.to + 1, insert: ` ${now} ` };
 };
-/** Text typed at a cell's last character as plain typing in Source mode writes it: a point insert. */
 const atCellEnd = (r: number, c: number, text: string) => (doc: string): ChangeSpec => ({ from: cellOf(doc, r, c).to, insert: text });
 
-/**
- * `table` (in a note with text above and below) edited by `edit`, ink on the whole text of each cell in `inks` (its
- * first drawn character to its end: a cell target made now, or a word target when the cell is one word): where
- * refindInTables leaves each target.
- */
 function edited(table: string, inks: [number, number][], edit: (doc: string) => ChangeSpec) {
 	const o = note(table);
 	const before: AttachmentData[] = inks.map(([r, c], k) => { const x = cellOf(o, r, c); return record(`att-${k}`, o, x.from, x.to); });

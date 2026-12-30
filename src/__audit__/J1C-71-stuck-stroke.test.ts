@@ -1,11 +1,3 @@
-/**
- * J1C-71, a stuck stroke across panes: a pen stroke in pane A that stops without any lift (no pointerup, no cancel,
- * no lost capture, no blur) leaves pane A's gate holding "a stroke is active", and the touch gate reads every pane,
- * so a finger in pane B is swallowed as a palm for as long as that flag stands. The pen cannot be down in two panes
- * at once: when it lands in pane B, the stroke still open in pane A is over. It is ended the way a blur ends it,
- * committed with its ink kept, and pane A's gate lets go, so once the pen lifts from pane B a finger there scrolls.
- * Two REAL routers. Stubbed: callbacks (recorder), window, performance.now. Only scroller-level events are fired.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "../inline/InlinePenRouter";
@@ -47,14 +39,13 @@ describe("J1C-71 a pen stroke left open in pane A ends when the pen lands in pan
 		a.fire("pointerdown", "pen", 9, 200, 200, 1);
 		a.fire("pointermove", "pen", 9, 220, 210, 1);
 		expect(a.rec.downs, "premise: the pen is writing in A").toBe(1);
-		// Silent stop: no pointerup, no cancel, no lostpointercapture, no blur reaches pane A.
 		b.fire("pointerdown", "pen", 9, 300, 300, 1);
 		b.fire("pointermove", "pen", 9, 320, 310, 1);
 		expect(b.rec.downs, "premise: the pen is writing in B").toBe(1);
 		expect.soft(a.rec.ups, "A's stroke was committed, not dropped").toBe(1);
 		expect.soft((a.router as unknown as { gate: { isPenStrokeActive: boolean } }).gate.isPenStrokeActive, "A's gate let go").toBe(false);
 		b.fire("pointerup", "pen", 9, 320, 310, 0);
-		clock += 1000; // past every post-stroke and hover tail
+		clock += 1000;
 		const blocked = b.router.palmsBlocked;
 		const top = b.el.scrollTop;
 		b.fire("pointerdown", "touch", 31, 400, 400, 1);

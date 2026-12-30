@@ -1,4 +1,3 @@
-// Recover on a found note row: a new note with a new id holds the row's ink, and nothing that exists is written.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "../persistence/PageStore";
 import { installFakeWindow } from "../../test/routerHarness";
@@ -16,7 +15,6 @@ const MOVING = "This ink is still being moved. Try again in a moment.";
 const NOT_FINISHED = "New note did not finish. Close and re-open the list to try again.";
 const NOV_24 = new Date(2026, 10, 24, 12).getTime();
 
-/** The row's day as the name writes it: its local year, month and day. */
 function dayName(ms: number): string {
 	const d = new Date(ms);
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -47,32 +45,26 @@ function disk(files: Record<string, string> = {}): ListingAdapter {
 
 const rigOn = (d: ListingAdapter, opts: RecoverRigOptions = {}): RecoverRig => recoverRig(d, F, () => NOW, opts);
 
-/** The list's row for a path, as the list gives it. */
 async function listRow(r: RecoverRig, path: string): Promise<FoundRow> {
 	return rowFor(await runFind(r.disk, FOLDERS, r.host.lookups), path);
 }
 
-/** The stroke ids a fresh store loads for the id, as a restart would. */
 async function strokesAfterRestart(d: ListingAdapter, id: string): Promise<string[]> {
 	const fresh = new PageStore({ vault: { adapter: d } }, F, () => NOW + 1000);
 	const loaded = await fresh.load(id);
 	return (loaded?.data.strokes ?? []).map((s) => s.id);
 }
 
-/** Every file with its time and bytes. */
 const filesOf = (d: ListingAdapter): Map<string, string> => new Map([...d.files].map(([p, t]) => [p, `${d.mtimes.get(p)} ${t}`]));
 
-/** Log lines since `at` that name a path that was there before. */
 const touched = (d: ListingAdapter, at: number, before: Map<string, string>): string[] => d.log.slice(at).filter((l) => l.split(" ").some((w) => before.has(w)));
 
-/** A note holding new ink, and a trash copy of the ink it lost. */
 function lostInk(extra: Parameters<typeof pageText>[2] = {}): { d: ListingAdapter; src: string } {
 	const src = `${T}/X-5000.json`;
 	const d = disk({ "A.md": NOTE_A, [`${F}/X.json`]: pageText("X", ["new1"]), [src]: pageText("X", ["a", "b"], extra) });
 	return { d, src };
 }
 
-/** The cell's checks that no note was made and nothing on the disk changed. */
 function nothingMade(r: RecoverRig, before: Map<string, string>, at: number): void {
 	expect(r.disk.log.slice(at), "nothing written, renamed or deleted").toEqual([]);
 	expect(filesOf(r.disk), "the disk is as it was").toEqual(before);
@@ -268,9 +260,9 @@ describe("Recover: a new note holds the row's ink", () => {
 		expect(now.textBoxes, "precondition: the row had a text box").toHaveLength(1);
 	});
 
-	it("R8 the button's test: a note row that can be put back; never PDF or slides ink", async () => {
+	it("R8 the button's test: a note row that can be put back; never PDF ink, nor slides ink whose note is found", async () => {
 		const mod = await requireRecover();
-		const note = { canPutBack: true, pdf: false, presentation: false } as FoundRow;
+		const note = { canPutBack: true, pdf: false, presentation: false, notes: ["A.md"] } as unknown as FoundRow;
 		expect(mod.canRecover(note)).toBe(true);
 		expect(mod.canRecover({ ...note, pdf: true })).toBe(false);
 		expect(mod.canRecover({ ...note, presentation: true })).toBe(false);

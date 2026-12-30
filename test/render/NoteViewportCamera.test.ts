@@ -11,22 +11,10 @@ let browser:Browser, script:string;
 const baseline=false;
 const evidence:unknown[]=[];
 beforeAll(async()=>{
- const b=await build({entryPoints:[fileURLToPath(new URL("./noteViewportCameraPage.ts",import.meta.url))],bundle:true,write:false,format:"iife",platform:"browser",alias:{obsidian:fileURLToPath(new URL("./iphoneObsidianStub.ts",import.meta.url))}});
+ const b=await build({entryPoints:[fileURLToPath(new URL("./noteViewportCameraPage.ts",import.meta.url))],bundle:true,write:false,format:"iife",platform:"browser",alias:{obsidian:fileURLToPath(new URL("./androidObsidianStub.ts",import.meta.url))}});
  script=b.outputFiles[0]!.text;browser=await chromium.launch({headless:true});
 });
 afterAll(async()=>{await browser?.close();if(process.env.HW_VIEWPORT_EVIDENCE)writeFileSync(process.env.HW_VIEWPORT_EVIDENCE,JSON.stringify({baseline,evidence},null,2));});
-/**
- * Replaces `toEqual` on two `snap().layout` arrays (family 1: the `snap()`
- * producer, zoom via one button click to k .5, `overlay.cssScale` divisor -
- * see the review note that production measures this back too,
- * though it does not bite at k .5 with an integer offset width). Measured
- * (gate-eb9e7239.log diff blocks, both cells): every differing entry is
- * exactly 0.015625 = 1/64 note px, x only, y always exactly equal - glyph-
- * advance re-snap when CSS `zoom` re-lays the text out, not a divisor error
- * (a divisor error would grow with x and reach y; this doesn't). `bound` is
- * 1/32, twice the measured max, the same margin-over-measured convention as
- * part 1's dx bound.
- */
 function sameLayout(after:[number,number][],before:[number,number][],bound=1/32){
  expect(after.length,"layout length unchanged").toBe(before.length);
  for(let i=0;i<before.length;i++){
@@ -143,6 +131,21 @@ it("a converged pinch settle closes the reload gate it opened",async()=>{
  }finally{await page.close();}
 });
 
+it.each([.5,.6,1.5])("a pinch to %s lands the line under the fingers at their point, and its settle converges",async to=>{
+ const page=await browser.newPage({viewport:{width:700,height:540}});
+ try{
+  const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));
+  await page.setContent("<!doctype html><body></body>");
+  await page.addStyleTag({content:css+readFileSync(fileURLToPath(new URL("./noteViewportCamera.css",import.meta.url)),"utf8")});
+  await page.addScriptTag({content:script});
+  const r=await page.evaluate(to=>(window as any).mountedSyncPinchSettlement(to),to);evidence.push(r);
+  expect(errors).toEqual([]);
+  expect(r.outcome,"how the settle ended").toBe("converged");
+  expect(Math.abs(r.landed),"the line under the fingers off its point where the pinch lands, px").toBeLessThanOrEqual(.01);
+  expect([r.gateOpened,r.gate,r.after],"the reload gate opened, and closed again").toEqual([true,null,true]);
+ }finally{await page.close();}
+});
+
 const cases=[
  [.25,"x",1,false],[.25,"y",1,false],[.5,"x",1,false],[.5,"y",1,false],
  [1,"y",1,false],[2,"x",1,false],[2,"y",1,false],[2,"x",1,false],[2,"y",1,false],
@@ -157,39 +160,8 @@ it.each(cases)("camera %s axis%s font%s cancel%s",async(zoom,axis,font,cancel)=>
   await page.addScriptTag({content:script});
   const r=await page.evaluate(args=>(window as any).noteViewportRun(...args),[zoom,true,axis,font,cancel]);
   evidence.push(r);expect(pageErrors).toEqual([]);
-  // The pin: the harness engine supports css zoom, and the overlay's own
-  // cached gate agrees with it. A run where either is false is a different
-  // host form (no coverage here) and nothing below is claimed
-  // for it.
   expect(r.engineZoom, "the harness engine supports css zoom").toBe(true);
   expect(r.hostZoom, "the overlay's host-form gate agrees with the engine").toBe(r.engineZoom);
-  // A test-model rewrite never lowers coverage (2026-09-14).
-  // Two invariants, kept together, neither a replacement for the other:
-  //
-  // (1) the LINE box. `.cm-line` count catches an added/removed logical line
-  // but NOT a re-wrap (wrapping changes a line's height, not the count), so
-  // height is asserted per line beside the count; each line's top is asserted
-  // unmoved. Measured 0 layout-px line-box top movement at every k/font/
-  // cancel arm tried (a line-box read on 1.4.20) - the 1/64 note-px bound below is tighter than
-  // CodeMirror's own LayoutUnit grid at k .25 (1/64 SCREEN px = 1/16 note px
-  // there) and holds on this fixture only because both measured tops (the
-  // padding top, and padding + line 0's height) land exactly on that grid at
-  // every k tried; it is not a general LayoutUnit-class claim.
-  //
-  // (2) per-GLYPH x/y drift, restored: the line box alone cannot see a
-  // horizontal shift or a re-wrap that keeps the same row count within line 0
-  // (e.g. words moving between rows 3 and 4 while the line stays 10 rows) -
-  // nothing else in this cell checks text layout (`errors` is pen-to-screen
-  // input mapping, `corners` is hit-testing, neither is glyph position).
-  // `layoutBefore`/`layoutAfter` now divide by the COMMANDED scale (zoom x
-  // font at each snapshot) instead of CodeMirror's separately measured-back
-  // view.scaleX/scaleY, so this is an independent check, not the same
-  // measured-back term reappearing on both sides of its own assert. dy is
-  // asserted as a UNIFORM offset (no row reassignment) rather than near-zero,
-  // because a real, expected constant vertical shift exists at some k (ascent
-  // rounding of the zoomed font inside the fixed line box - see (1)); dx is
-  // bounded at two LayoutUnits of the zoomed grid plus this producer's own
-  // 0.01 rounding (page :31).
   expect(r.lineBoxAfter.length, "line count unchanged - no line added or removed").toBe(r.lineBoxBefore.length);
   for(let i=0;i<r.lineBoxBefore.length;i++){
    expect(Math.abs(r.lineBoxAfter[i].top-r.lineBoxBefore[i].top),`line ${i} top`).toBeLessThanOrEqual(1/64);
@@ -215,8 +187,6 @@ it.each(cases)("camera %s axis%s font%s cancel%s",async(zoom,axis,font,cancel)=>
   expect(end.fling).toBe(false);expect(r.flingUpdates).toBeGreaterThan(0);
   if(cancel){expect(r.cancelled).toEqual({accepted:true,fling:false,assist:false,parole:null});expect(end.offset).toBe(r.cancelOffset);}
   else{
-   // Canvas on now (the zoom bar needs it live), so the glide decays on the canvas's own
-   // shorter tau, 200ms not Fling.ts's 325 (InlinePenRouter.ts CANVAS_FLING_TAU_MS, not exported).
    const ideal=-(lifted.velocity-end.velocity)*200;
    expect(ideal).toBeGreaterThan(20);expect(Math.abs(down.content-end.content-120-ideal)).toBeLessThan((r.flingUpdates+3)*.5*zoom+1);
    expect(end.offset).toBe(r.terminalOffset);
@@ -258,8 +228,6 @@ it("real Fit frames saved separated ink within the zoom range, ignores empty gro
   expect(again.state.zoom).toBe(fitted.state.zoom);for(let i=0;i<again.ink.length;i++)for(const axis of ["x","y","right","bottom"])expect(Math.abs(again.ink[i][axis]-fitted.ink[i][axis])).toBeLessThan(.1);
   for(let i=0;i<3;i++){await page.getByRole("button",{name:"Reset note zoom to 100%",exact:true}).click();await page.evaluate(()=>(window as any).viewportFixture.settle());await page.getByRole("button",{name:"Fit handwriting",exact:true}).click();await page.evaluate(()=>(window as any).viewportFixture.settle());}
   const repeated=await page.evaluate(()=>(window as any).viewportFixture.snap("far"));expect(repeated.extent).toEqual(grown.extent);
-  // Two arms (issue 9): a note never seen this session opens at 100 percent and the top (`before`,
-  // the first open); the same note reopened returns at the zoom it was left at, here the last Fit.
   expect(before.state.zoom,"FIRST OPEN: a note never seen this session opens at 100 percent").toBe(1);expect(before.scroll.top,"FIRST OPEN: at the top").toBe(0);
   const reopened=await page.evaluate(async()=>{const vf=(window as any).viewportFixture;await vf.reopen("far");await vf.settle();return vf.snap("far");});expect(reopened.state.zoom,"RETURN: the reopened note comes back at the zoom it was left at").toBeCloseTo(repeated.state.zoom,10);expect(withoutLineAnchor(reopened.strokes)).toEqual(withoutLineAnchor(before.strokes));expect(reopened.writes).toBe(before.writes);
   const refit=await page.evaluate(()=>(window as any).viewportFixture.fit("far"));expect(refit.state.zoom).toBe(fitted.state.zoom);
@@ -277,7 +245,6 @@ it("production controls preserve wrapping, caret, selection, eraser and pane own
   await page.locator('[data-rig="point"]').getByRole("button",{name:"Zoom out",exact:true}).click();await page.evaluate(()=>(window as any).viewportFixture.settle());
   const tapped=await page.evaluate(()=>(window as any).viewportFixture.snap("point"));const other=await page.evaluate(()=>(window as any).viewportFixture.snap("other"));
   expect(tapped.state.zoom,"one Zoom out tap is a quarter step, 100% to 80%").toBe(.8);expect(other.state.zoom).toBe(1);
-  // The layout checks below were written at 50%, where every glyph lands on the same row px; 80% puts text on sub-px rows.
   const half=await page.evaluate(()=>(window as any).viewportFixture.zoomTo("point",.5));expect(half.state.zoom).toBe(.5);
   expect(half.engineZoom,"the harness engine supports css zoom").toBe(true);
   expect(half.hostZoom,"the overlay's host-form gate agrees with the engine").toBe(half.engineZoom);
@@ -353,10 +320,6 @@ it("user scroll grows both axes, while teardown restores original inline styles"
   await page.getByRole("button",{name:"Zoom out",exact:true}).click();await page.evaluate(()=>(window as any).viewportFixture.settle());
   const moved=await page.evaluate(()=>(window as any).viewportFixture.scroll("scroll"));expect(moved.after.extent.x).toBeGreaterThan(moved.before.extent.x);expect(moved.after.extent.y).toBeGreaterThan(moved.before.extent.y);
   const disposed=await page.evaluate(()=>(window as any).viewportFixture.dispose("scroll"));
-  // The overlay owns position:relative and its own paper values (planned at
-  // rest, so already in `original`) and removes both on teardown. Every other
-  // declaration comes back exactly as found; the paper ones are carved out of
-  // that comparison and checked on their own.
   const paper=/\s*--handwriting-paper-(pitch|rule|dot|phase|phase-x):[^;]*;/g;
   expect.soft((disposed.style??"").replace(paper,"").trim(),"the host's own inline declarations are restored exactly").toBe(original.replace("position: relative; ","").replace(paper,"").trim());
   expect.soft(disposed.style??"","none of the overlay's paper values remain after teardown").not.toMatch(/--handwriting-paper-/);
@@ -391,24 +354,27 @@ it("a theme change during a real pen gesture is applied once after release",asyn
  }finally{await page.close();}
 });
 
-// Infinite canvas owns the touch pan from contact and still glides after the lift, as with it off.
 it.each([.5,1,2])("infinite canvas momentum policy at%s",async zoom=>{
  for(const axis of ["x","y"] as const)for(const mode of ["on","off","toggle","native","pen","pinch"]){
   const page=await browser.newPage({viewport:{width:700,height:540}});
   try {
    await page.setContent("<!doctype html><body></body>");await page.addStyleTag({content:css+readFileSync(fileURLToPath(new URL("./noteViewportCamera.css",import.meta.url)),"utf8")});await page.addScriptTag({content:script});
-   // The pan is read on screen: the content under the finger, from contact to lift. Scroll units differ
-   // with Infinite canvas on and off at the same zoom, so a scroll delta cannot say whether the page kept up.
    await page.evaluate(axis=>{const w=window as any;w.__pan={};const at=()=>{const b=document.querySelector<HTMLElement>(".cm-content")!.getBoundingClientRect();return axis==="x"?b.left:b.top;};
     window.addEventListener("pointerdown",e=>{if(e.pointerId===301)w.__pan.down=at();},true);
     window.addEventListener("pointerup",e=>{if(e.pointerId===301)w.__pan.up=at();},true);},axis);
+   await page.evaluate(()=>{const real=performance.now.bind(performance),given:number[]=[],timer:number[]=[];(window as any).__finger={given,timer};
+    const stamp=(e:PointerEvent)=>{if(e.pointerId!==301)return;timer.push(real());const at=timer[0]!+25*given.length;given.push(at);performance.now=()=>at;
+     if(e.type==="pointerup")queueMicrotask(()=>{delete (performance as {now?:unknown}).now;});};
+    for(const type of ["pointerdown","pointermove","pointerup"] as const)window.addEventListener(type,stamp,true);});
    const r=await page.evaluate(args=>(window as any).momentum(...args),[zoom,axis,mode]);
-   const pan=await page.evaluate(()=>(window as any).__pan);
+   const pan=await page.evaluate(()=>(window as any).__pan),finger=await page.evaluate(()=>(window as any).__finger);
+   const beforeLift=(times:number[])=>times.slice(1,-1).map(t=>Math.round((times.at(-1)!-t)*10)/10).join(", ");
+   const glides=`${axis} ${mode} the glide starts at the lift, its moves ${beforeLift(finger.given)} ms before it (by the page's timers ${beforeLift(finger.timer)})`;
    expect(pan.down-pan.up,`${axis} ${mode} the page moved with the finger on screen`).toBeGreaterThan(80);
    expect(r.lifted).not.toBe(r.before);expect(r.running).toBe(false);expect(r.settled).toBe(r.end);
-   if(mode==="off"){expect(r.started).toBe(true);expect(r.end).toBeGreaterThan(r.lifted);}
-   else if(mode==="toggle"||mode==="pen"||mode==="pinch"){expect(r.started).toBe(true);expect(r.end).toBe(r.stopped);}
-   else {expect(r.started,`${axis} ${mode} glide starts under Infinite canvas`).toBe(true);expect(r.end,`${axis} ${mode} glide carries past the lift`).toBeGreaterThan(r.lifted);expect(r.touchAction).toBe("none");}
+   if(mode==="off"){expect(r.started,glides).toBe(true);expect(r.end).toBeGreaterThan(r.lifted);}
+   else if(mode==="toggle"||mode==="pen"||mode==="pinch"){expect(r.started,glides).toBe(true);expect(r.end).toBe(r.stopped);}
+   else {expect(r.started,glides).toBe(true);expect(r.end,`${axis} ${mode} glide carries past the lift`).toBeGreaterThan(r.lifted);expect(r.touchAction).toBe("none");}
   } finally {await page.close();}
  }
 });
@@ -420,11 +386,9 @@ it("Chromium touch input pans without native coast; wheel scrolling remains avai
   await page.evaluate(()=>(window as any).nativeMomentumSetup());
   const cdp=await page.context().newCDPSession(page);
   for(const [type,n] of [["touchStart",380],["touchMove",340],["touchMove",300],["touchMove",260],["touchEnd",260]] as const){await cdp.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x:300,y:n,id:1,radiusX:4,radiusY:4,force:.5}]});await page.waitForTimeout(25);}
-  // The plugin's own glide may run after the lift and must stop; once it has, nothing else moves the page.
   const lifted=await page.evaluate(()=>(window as any).nativeMomentumState());expect(lifted.top).toBeGreaterThan(80);
   await page.waitForFunction(()=>!(window as any).nativeMomentumState().fling,undefined,{timeout:3000});
   const rested=await page.evaluate(()=>(window as any).nativeMomentumState());
-  // A control only: headless Chromium does not coast CDP touch, so the touch-action check below is what catches a browser coast.
   await page.waitForTimeout(500);expect(await page.evaluate(()=>(window as any).nativeMomentumState()),"no motion after the glide ends").toEqual(rested);
   expect(lifted.touchAction).toBe("none");
   await page.mouse.move(300,200);await page.mouse.wheel(30,100);await page.waitForTimeout(150);const wheel=await page.evaluate(()=>(window as any).nativeMomentumState());expect(wheel.top).toBeGreaterThan(rested.top);
@@ -432,8 +396,6 @@ it("Chromium touch input pans without native coast; wheel scrolling remains avai
  }finally{await page.close();}
 });
 
-// The wording is product copy that changes, so only the row is pinned: the setting exists,
-// drives the canvas key, and says something.
 it("lists the Infinite canvas setting with a description",()=>{
  const tab=readFileSync(fileURLToPath(new URL("../../src/settings/HandwritingSettingTab.ts",import.meta.url)),"utf8");
  const row=tab.match(/name:\s*tl\("Infinite canvas"\),\s*desc:\s*tl\("([^"]*)"\),\s*control:\s*\{\s*type:\s*"toggle",\s*key:\s*"extendCanvasWhileScrolling"\s*\}/);

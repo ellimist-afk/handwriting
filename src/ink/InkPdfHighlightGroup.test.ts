@@ -1,21 +1,3 @@
-/**
- * Highlights in a flattened PDF, judged the way a reader meets them.
- *
- * On screen a page's saved highlights are one layer: each stroke opaque on a
- * canvas of its own, and that canvas laid on the page once, multiplied at the
- * highlighter's alpha (PdfInkBand.ts, HighlightLayer). The flattened copy says
- * the same thing in PDF terms: one transparency group per highlighted page,
- * drawn once under a multiply state, with every highlighter stroke its own
- * opaque fill inside it. Nothing here trusts the writer's own bookkeeping:
- * each name is followed from the page's content stream through the page's
- * final /Resources to the object it lands on, as a reader would.
- *
- * Under "Lighten for dark pages" every page takes the same group with no
- * blend mode (InkPdfCrossingCoat.test.ts). Pages with pen ink only are not
- * this path: their bytes are pinned to what the writer produced before the
- * group.
- */
-
 import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "./Stroke";
 import { appendInkToPdf } from "./InkPdfAppend";
@@ -70,7 +52,6 @@ function flatten(src: string, strokes: readonly InkStroke[], mode: PdfPageAssump
 	return doc.value;
 }
 
-/** The data of an uncompressed stream object, as written. */
 function streamData(doc: PdfDoc, num: number): string {
 	const off = doc.offsets.get(num);
 	if (off === undefined) throw new Error(`object ${num} has no offset`);
@@ -81,14 +62,12 @@ function streamData(doc: PdfDoc, num: number): string {
 	return from.slice(start + "stream\n".length, end);
 }
 
-/** The page's own ink: the last stream in its content list. */
 function inkStream(doc: PdfDoc, pageNum: number): string {
 	const contents = dictEntries(objectBody(doc, pageNum)!).get("/Contents")!;
 	const refs = contents.match(/\d+ 0 R/g) ?? [];
 	return streamData(doc, asRef(refs[refs.length - 1])!);
 }
 
-/** The /Resources a reader uses for page `index`: the page's own or inherited, followed. */
 function finalResources(doc: PdfDoc, index: number): Map<string, string> {
 	const pages = pdfPages(doc);
 	if (!pages.ok) throw new Error(pages.reason);
@@ -97,12 +76,10 @@ function finalResources(doc: PdfDoc, index: number): Map<string, string> {
 	return dictEntries(res);
 }
 
-/** Names used with an operator in a content stream, in order. */
 function named(content: string, op: "gs" | "Do"): string[] {
 	return [...content.matchAll(new RegExp(`(/[^\\s/\\[\\]<>()]+)\\s+${op}(?=\\s|$)`, "g"))].map((m) => m[1]!);
 }
 
-/** The colour each `f` fills with, in stream order. */
 function fillColours(content: string): string[] {
 	const tokens = content.split(/\s+/).filter((t) => t !== "");
 	const out: string[] = [];
@@ -114,13 +91,11 @@ function fillColours(content: string): string[] {
 	return out;
 }
 
-/** Every `f` closes a path of its own: the token before it is `h`. */
 function bareFills(content: string): number {
 	const tokens = content.split(/\s+/).filter((t) => t !== "");
 	return tokens.filter((t, i) => t === "f" && tokens[i - 1] !== "h").length;
 }
 
-/** What one highlighted page draws its highlights with, followed from its stream. */
 function groupOf(doc: PdfDoc, index: number, pageNum: number) {
 	const ink = inkStream(doc, pageNum);
 	const states = named(ink, "gs");
@@ -159,8 +134,6 @@ describe("a flattened page's highlights are one group, laid on once", () => {
 		const group = dictEntries(form.get("/Group") ?? "<< >>");
 		expect(group.get("/S")).toBe("/Transparency");
 		expect(group.get("/I")).toBe("true");
-		// A group starts from the default state: alpha and blend belong to the
-		// one draw of it, never inside, or the wash would be applied twice.
 		expect(dictEntries(form.get("/Resources") ?? "missing").size).toBe(0);
 		expect(named(g.formStream ?? "", "gs")).toEqual([]);
 	});
@@ -208,10 +181,6 @@ describe("a flattened page's highlights are one group, laid on once", () => {
 });
 
 describe("each highlighted page reaches its own group through its own resources", () => {
-	// Two pages, different highlights: page 1 one yellow stroke, page 2 two
-	// blue ones and a pen line. Whatever the resources look like in the file,
-	// each page must draw its own. Object 90 is not in the file: a name that
-	// points past every object, so no new object can take its number.
 	const strokes = (): InkStroke[] => [hl(1, YELLOW), hl(2, BLUE), hl(2, BLUE, [[90, 300], [300, 320]]), pen(2)];
 	const want = (s: readonly InkStroke[], page: number): string[] =>
 		s.filter((x) => x.page === page && x.tool === "highlighter").map((x) => colourOf(x));
@@ -243,15 +212,12 @@ describe("each highlighted page reaches its own group through its own resources"
 			expect(fillColours(g.formStream ?? ""), `page ${page}: the group holds this page's highlights`).toEqual(want(s, page));
 		}
 		expect(one.formNum).not.toBe(two.formNum);
-		// The original file's own objects are read, never rewritten: only the
-		// two pages change, and each says what it reaches on itself.
 		const before = readPdf(bytes(src));
 		if (!before.ok) throw new Error(before.reason);
 		for (const n of before.value.offsets.keys()) {
 			if (n === 3 || n === 4) continue;
 			expect(objectBody(doc, n), `object ${n} is unchanged`).toBe(objectBody(before.value, n));
 		}
-		// Every name the page reached before, it still reaches, to the same value.
 		for (const index of [1, 2]) {
 			const was = finalResources(before.value, index);
 			const now = finalResources(doc, index);
@@ -277,12 +243,10 @@ describe("each highlighted page reaches its own group through its own resources"
 });
 
 describe("the group sits on the page as the viewer showed it", () => {
-	/** The six numbers before each `cm`, in stream order. */
 	function matrices(content: string): number[][] {
 		return [...content.matchAll(/((?:-?[\d.]+\s+){6})cm(?=\s|$)/g)].map((m) => numbersIn(m[1]!));
 	}
 
-	/** A point through a stream's matrices: the last one written is the first it meets. */
 	function through(ms: readonly number[][], x: number, y: number): [number, number] {
 		let [px, py] = [x, y];
 		for (let i = ms.length - 1; i >= 0; i--) {
@@ -307,7 +271,6 @@ describe("the group sits on the page as the viewer showed it", () => {
 			[hl(1, YELLOW, corners)]
 		);
 		const g = groupOf(doc, 1, 3);
-		// The group is drawn in the page's own space: no matrix before it.
 		expect(g.ink.slice(0, Math.max(0, g.ink.indexOf(" Do")))).not.toMatch(/\scm(\s|$)/);
 		const bbox = numbersIn(dictEntries(g.form ?? "<< >>").get("/BBox") ?? "");
 		expect(bbox).toHaveLength(4);
@@ -324,7 +287,6 @@ describe("the group sits on the page as the viewer showed it", () => {
 });
 
 describe("resources this writer cannot read refuse the copy", () => {
-	// An /XObject this writer cannot read is not refused: that page keeps the wash (InkPdfCrossingCoat.test.ts).
 	it.each<[string, string]>([
 		["an /ExtGState that names a missing object", document(1, () => "/Resources << /ExtGState 90 0 R >> ")],
 		["/Resources that name a missing object", document(1, () => "/Resources 90 0 R ")],
@@ -356,9 +318,6 @@ describe("pages under Lighten for dark pages, and pen-only pages, byte for byte"
 	const inherited = document(2, () => "", "/Resources << /Font << /F1 9 0 R >> >> ");
 	const turned = document(2, () => "/Rotate 90 /Contents 5 0 R ", "", [streamObject("BT /F1 12 Tf (hello) Tj ET")], "[30 40 430 740]");
 
-	// Under Lighten every highlighted page is one group with no blend mode,
-	// which no earlier writer laid: each file's structure is checked here and
-	// its sha256 taken at this writer and pinned.
 	it.each<[string, string]>([
 		["dark pages, a shared resources object", shared],
 		["dark pages, an indirect /ExtGState using the writer's name", indirectGs],
@@ -377,8 +336,6 @@ describe("pages under Lighten for dark pages, and pen-only pages, byte for byte"
 		expect(got).toBe(want);
 	});
 
-	// sha256 of each file as the writer made it before highlights became a
-	// group, taken at that writer and pinned.
 	it.each<[string, () => string]>([
 		["pen only, darken", () => sha(turned, penOnly(), "darken")],
 		["pen only, keep", () => sha(shared, penOnly(), "keep")],
@@ -389,9 +346,6 @@ describe("pages under Lighten for dark pages, and pen-only pages, byte for byte"
 });
 
 describe("the note export writes what it wrote", () => {
-	// A note's own PDF is not a page anyone else drew: it keeps its one
-	// wash per colour run, byte for byte. sha256 taken at the writer before
-	// flattened highlights became a group, and pinned.
 	const note = (): InkStroke[] => [
 		{ ...hl(1, YELLOW, [[20, 40], [200, 40]]), id: "n1" },
 		{ ...hl(1, BLUE, [[110, 10], [110, 90]]), id: "n2" },
@@ -415,7 +369,6 @@ const PINNED: Record<string, string> = {
 	"note export, dark page colours": "dd9344ba123e328af50e4df0529bb1c03ab64ca8e159aee9d55131e0c15bc2ee",
 };
 
-// sha256 of each file under Lighten as this writer makes it: every page one group with no blend mode.
 const PLAIN_GROUP: Record<string, string> = {
 	"dark pages, a shared resources object": "5b1b900ec4af5f8ed3aff9b359ad791fd1ecfcda6057ba659910f6dcccfbd508",
 	"dark pages, an indirect /ExtGState using the writer's name": "47cf91a3b3725652f42226a749233bba9768e16fe6d1648ecc2987b38de242a6",

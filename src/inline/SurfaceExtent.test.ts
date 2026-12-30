@@ -1,24 +1,3 @@
-/**
- * THE ONE STYLESHEET ASSERTION HERE READS CODE, NOT THE STYLESHEET'S TEXT, and
- * it is the worst-shaped member of the family: a commented-out rule does not
- * merely satisfy the presence match, it SUPPLIES THE BODY the two assertions
- * after it inspect. `String.match` returns the FIRST match, so a retired copy
- * sitting above the live rule is the one that gets read.
- *
- * Demonstrated on this branch: a commented copy of the axis rule was inserted
- * ahead of the real one, and the real one was given `overflow-x: auto
- * !important` - the exact thing the third assertion forbids, because the
- * `.handwriting-page` ancestor already supplies the specificity. All 33 tests
- * passed. The guard reported on a comment and never looked at the cascade.
- *
- * `codeOnly` (src/CodeOnly.ts) is the shared stripper, imported not copied.
- * `styles.css` carries no `//` sequence (verified), so the line-comment half
- * cannot over-blank it. Nothing here is weakened: blanking comments can only
- * remove candidate matches, and the match that remains is the rule the browser
- * actually applies. No assertion in this file pins a documented REASON, so
- * none is left reading raw.
- */
-
 import { describe, expect, it } from "vitest";
 import { codeOnly } from "../CodeOnly";
 import {
@@ -50,11 +29,6 @@ import {
 import { InkStroke } from "../ink/Stroke";
 import css from "../../styles.css?raw";
 
-/**
- * The axis rule's declarations as the browser would see them, or null if the
- * sheet does not carry the rule. A pure function over sheet text so the
- * fixtures below can attack it with a string.
- */
 function axisRuleBody(sheet: string): string | null {
 	const rule = new RegExp(
 		`\\.markdown-source-view\\s+\\.cm-editor\\s+\\.cm-scroller\\.${HSCROLL_AXIS_CLASS}\\s*\\{([^}]*)\\}`
@@ -82,22 +56,19 @@ describe("grownAxis — chunked, never-shrinking grants", () => {
 	});
 
 	it("rounds the first grant up to whole chunks past the headroom", () => {
-		// 1 + 256 headroom = 257 -> 2 chunks = 512.
 		expect(grownAxis(0, 1)).toBe(2 * EXTENT_CHUNK);
-		// 300 + 256 = 556 -> 3 chunks = 768.
 		expect(grownAxis(0, 300)).toBe(3 * EXTENT_CHUNK);
 	});
 
 	it("keeps the current grant while the frontier stays clear of the margin", () => {
 		const current = 512;
-		// Frontier exactly at the margin edge: still inside, no growth.
 		expect(grownAxis(current, current - EXTENT_MARGIN)).toBe(current);
 		expect(grownAxis(current, 100)).toBe(current);
 	});
 
 	it("grows preemptively when the frontier crosses the margin", () => {
 		const current = 512;
-		const needed = current - EXTENT_MARGIN + 1; // 393
+		const needed = current - EXTENT_MARGIN + 1;
 		expect(grownAxis(current, needed)).toBe(
 			Math.ceil((needed + EXTENT_HEADROOM) / EXTENT_CHUNK) * EXTENT_CHUNK
 		);
@@ -122,7 +93,7 @@ describe("grownExtent", () => {
 	});
 });
 
-describe("inkClaimX (sideways room grows from ink near the edge, or from any ink with Infinite Canvas on)", () => {
+describe("inkClaimX (sideways room reaches ink past the edge, or grows from any ink with Infinite Canvas on)", () => {
 	const pane = { originLeft: 40, clientWidth: 420, fontZoom: 1 };
 
 	it("with Infinite Canvas on, is the frontier, as before", () => {
@@ -130,23 +101,22 @@ describe("inkClaimX (sideways room grows from ink near the edge, or from any ink
 		expect(inkClaimX({ ...pane, frontierX: 370, infiniteCanvas: true })).toBe(370);
 	});
 
-	it("with it off, is nothing while the ink stays further than the margin from the pane's right edge", () => {
-		// 40 + 260 = 300 = 420 - 120: at the margin, not inside it.
+	it("with it off, is nothing while the ink stays inside the pane, however near its right edge", () => {
 		expect(inkClaimX({ ...pane, frontierX: 260, infiniteCanvas: false })).toBe(0);
 		expect(inkClaimX({ ...pane, frontierX: 10, infiniteCanvas: false })).toBe(0);
+		expect(inkClaimX({ ...pane, frontierX: 261, infiniteCanvas: false })).toBe(0);
+		expect(inkClaimX({ ...pane, frontierX: 380, infiniteCanvas: false })).toBe(0);
 	});
 
-	it("with it off, is the frontier once the ink comes within the margin of the pane's right edge", () => {
-		expect(inkClaimX({ ...pane, frontierX: 261, infiniteCanvas: false })).toBe(261);
-		// At the pane's edge: within the margin, so it claims (it did not under the old past-the-edge rule).
-		expect(inkClaimX({ ...pane, frontierX: 380, infiniteCanvas: false })).toBe(380);
+	it("with it off, is the frontier once the ink lies past the pane's right edge", () => {
+		expect(inkClaimX({ ...pane, frontierX: 381, infiniteCanvas: false })).toBe(381);
 		expect(inkClaimX({ ...pane, frontierX: 1500, infiniteCanvas: false })).toBe(1500);
 	});
 
-	it("scales the frontier and the margin by the font zoom before comparing them with the pane", () => {
-		// 40 + 70 * 2 = 180 = 420 - 120 * 2.
-		expect(inkClaimX({ ...pane, fontZoom: 2, frontierX: 70, infiniteCanvas: false })).toBe(0);
-		expect(inkClaimX({ ...pane, fontZoom: 2, frontierX: 71, infiniteCanvas: false })).toBe(71);
+	it("scales the frontier by the font zoom before comparing it with the pane", () => {
+		expect(inkClaimX({ ...pane, fontZoom: 2, frontierX: 71, infiniteCanvas: false })).toBe(0);
+		expect(inkClaimX({ ...pane, fontZoom: 2, frontierX: 190, infiniteCanvas: false })).toBe(0);
+		expect(inkClaimX({ ...pane, fontZoom: 2, frontierX: 191, infiniteCanvas: false })).toBe(191);
 	});
 
 	it("asks for nothing on no ink or an unusable zoom", () => {
@@ -162,14 +132,12 @@ describe("onScreenFloorX (a shrink never pulls the range under the view)", () =>
 	});
 
 	it("reaches the right edge of the view, in whole chunks", () => {
-		// 815 + 420 + 1 - 40 = 1196 -> 5 chunks.
 		const floor = onScreenFloorX({ scrollLeft: 815, clientWidth: 420, originLeft: 40, fontZoom: 1 });
 		expect(floor).toBe(5 * EXTENT_CHUNK);
 		expect(40 + floor).toBeGreaterThanOrEqual(815 + 420);
 	});
 
 	it("is in note px under a font zoom", () => {
-		// (815 + 420 + 1 - 40) / 2 = 598 -> 3 chunks.
 		expect(onScreenFloorX({ scrollLeft: 815, clientWidth: 420, originLeft: 40, fontZoom: 2 })).toBe(3 * EXTENT_CHUNK);
 	});
 });
@@ -249,7 +217,7 @@ describe("surfaceOriginInScroller", () => {
 			scale: 1,
 		});
 		expect(o.left).toBe(200);
-		expect(o.top).toBe(0); // -900 - 100 + 1000
+		expect(o.top).toBe(0);
 	});
 
 	it("divides the visual-px rect deltas by the scale, not the scroll offsets", () => {
@@ -290,7 +258,6 @@ describe("isScrollableOverflow", () => {
 	});
 });
 
-/** The guard touches only el.style's property API — stub exactly that. */
 function fakeClassedElement(): HTMLElement & { classes: Set<string> } {
 	const classes = new Set<string>();
 	const classList = {
@@ -330,12 +297,6 @@ describe("ScrollAxisGuard", () => {
 	});
 
 	it("styles.css carries the rule the class relies on", () => {
-		// The guard is inert without its stylesheet half; the packager asserts
-		// this too, but a stale styles.css in dev should fail loudly here. The
-		// Editor ancestor supplies enough specificity without important.
-		//
-		// The body comes from the cascade, not from the file. A retired copy
-		// above the live rule used to be the one this read.
 		const body = axisRuleBody(css);
 		expect(body, "axis rule present in the cascade, not merely in the file").not.toBeNull();
 		expect(body!).toMatch(/overflow-x:\s*auto/);
@@ -343,9 +304,6 @@ describe("ScrollAxisGuard", () => {
 	});
 
 	it("the axis-rule reader takes its body from the cascade", () => {
-		// Fixtures. Anti-vacuity first, then THE DEFEAT verbatim: a commented
-		// copy ahead of a live rule that has grown !important. Read raw, the
-		// comment answered for the rule and all 33 tests passed.
 		const live = `.markdown-source-view .cm-editor .cm-scroller.${HSCROLL_AXIS_CLASS} {\n\toverflow-x: auto;\n}\n`;
 		const loud = `.markdown-source-view .cm-editor .cm-scroller.${HSCROLL_AXIS_CLASS} {\n\toverflow-x: auto !important;\n}\n`;
 
@@ -541,9 +499,6 @@ describe("zoomFrontier (the magnified note must be reachable)", () => {
 	});
 
 	it("at 2x, reaches the far half the transform pushed past the pane", () => {
-		// The pane shows a 1/2 slice of the scroller at 2x, so reaching the
-		// content's far edge needs scroll up to size * (1 - 1/2) beyond what
-		// scale 1 needed - on both axes, past the document bottom too.
 		const f = zoomFrontier({ ...base, pinchScale: 2 });
 		expect(f.x).toBe(800 * 1.5 - 100);
 		expect(f.y).toBe(2000 + 600 * 0.5);
@@ -565,7 +520,6 @@ describe("zoomFrontier (the magnified note must be reachable)", () => {
 });
 
 describe("writeFrontier (room to write at the top - 1.4.6 §5n)", () => {
-	// Phone-sized: a folding phone's inner display, per the user report.
 	const base = {
 		clientHeight: 700,
 		contentBottom: 400,
@@ -599,30 +553,22 @@ describe("writeFrontier (room to write at the top - 1.4.6 §5n)", () => {
 	});
 
 	it("not written on: folding ZERO_EXTENT into the vertical max changes nothing", () => {
-		// `updateExtent` passes ZERO_EXTENT instead of calling writeFrontier
-		// when the surface has not been written on. inkFrontier/zoomFrontier
-		// both clamp to >= 0, so a 0 term never wins Math.max - the grant a
-		// typing-only note gets is exactly what it is today, byte-identical.
 		const ink = { x: 0, y: 340 };
 		const zoom = zoomFrontier({
 			clientWidth: 800,
 			clientHeight: 600,
 			contentBottom: 2000,
 			origin: { left: 0, top: 0 },
-			pinchScale: 1, // <= 1: zoom grants nothing, so it cannot mask the contrast below.
+			pinchScale: 1,
 			fontZoom: 1,
 		});
 		const todaysGrant = Math.max(ink.y, zoom.y);
 		expect(Math.max(ink.y, zoom.y, ZERO_EXTENT.y)).toBe(todaysGrant);
-		// Contrast: when written on, the frontier DOES move the grant.
 		expect(Math.max(ink.y, zoom.y, writeFrontier(base).y)).toBeGreaterThan(todaysGrant);
 	});
 });
 
 describe("writeFrontierApplies (zooming out is a handwriting act)", () => {
-	// The same phone-sized viewport, and the same fold `updateExtent` does:
-	// the write term is writeFrontier when the predicate holds, ZERO_EXTENT
-	// when it does not, and it joins the vertical max.
 	const base = {
 		clientHeight: 700,
 		contentBottom: 400,
@@ -650,7 +596,6 @@ describe("writeFrontierApplies (zooming out is a handwriting act)", () => {
 		expect(writeFrontierApplies({ writtenOn: false, pinchScale: 0.5 })).toBe(true);
 		const granted = grantY(false, 0.5);
 		expect(granted).toBeGreaterThan(0);
-		// The value is the write frontier's, not a rounded stand-in for it.
 		expect(granted).toBe(writeFrontier(base).y);
 		expect(granted).toBeGreaterThan(grantY(false, 1));
 	});

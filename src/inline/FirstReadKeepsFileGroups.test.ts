@@ -1,20 +1,3 @@
-/**
- * A note's ink file holds stroke p0 and one attached group, g0 (p0 on "benzene"). The note opens before its file has been
- * read. The user draws s1 and attaches it to the text with the lasso's Attach, as the app runs it. Then the file is read:
- * the claim refused on frontmatter Obsidian cannot read, then the frontmatter fixed; the id unreadable at open, the claim
- * answering it while the Attach is made; or a slow first read.
- *
- * Whichever read lands, it lands on a note with no page loaded before: the file's groups stand and the group made here
- * joins them, in the file and in the note, with p0 and s1 both kept. The pane on the note follows the file's group once
- * the read lands, before any keystroke: a line typed above moves p0 with its word, as it moves s1 with its own. An Attach
- * undone before the read leaves the file's groups standing; an undo and a redo after the read keep them through both. The
- * heal of a note held at open, the same.
- *
- * Real InlineInkStore (the plugin's), real PageStore over FakeAdapter; the Attach on a bare overlay over a CodeMirror
- * Text, through the selection's own Attach answer, the measure's read and write, and the step just after. The pane is
- * registered as an open pane is, so what the store tells the open panes reaches it; the follow's measure and the editor's
- * update are the pane's own.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import { ChangeSet, Text } from "@codemirror/state";
@@ -38,7 +21,6 @@ import type { InkStroke } from "../ink/Stroke";
 const P = "Note.md";
 const X = "note-id";
 const FILE = `.handwriting/${X}.json`;
-/** Line height of the bare pane's height map, px. */
 const LH = 30;
 
 const DOC = "One line.\nThe word benzene here.\nAnd toluene below, benzene again.\n";
@@ -56,14 +38,9 @@ function stroke(id: string, x: number, y: number): InkStroke {
 }
 
 const ids = (list: readonly { id: string }[]): string[] => list.map((s) => s.id);
-/** Each group as "id:member,member", sorted by id. */
 const groupNames = (list: readonly AttachmentData[]): string[] =>
 	list.map((a) => `${a.id}:${(a as AttachmentRecord).strokeIds.join(",")}`).sort();
 
-/**
- * g0: p0 attached to the first "benzene" (line 2), its reference point where the pane reads that word: 8 px a character
- * from the line's start, its letters 7 px below the line's top.
- */
 function g0(): AttachmentRecord {
 	const from = DOC.indexOf("benzene");
 	return {
@@ -74,11 +51,6 @@ function g0(): AttachmentRecord {
 
 type ClaimMode = "plain" | "refuse-first" | "gated";
 
-/**
- * One note on X, the file holding p0 and g0. `coldId`: the note's id cannot be read at open (it reads once `idNowReadable`
- * is called). `claim`: the claim answers X; refused once first on frontmatter Obsidian cannot read; or held until
- * `releaseClaim`. `gateLoad`: every read of the file waits for `releaseLoad`. `throwNext` makes the next read throw.
- */
 function rig(opts: { coldId?: boolean; claim?: ClaimMode; gateLoad?: boolean } = {}) {
 	const fake = new FakeAdapter();
 	let throwing = false;
@@ -131,7 +103,6 @@ function rig(opts: { coldId?: boolean; claim?: ClaimMode; gateLoad?: boolean } =
 			const mode = opts.claim ?? "plain";
 			if (mode === "refuse-first" && claims === 1) throw new UnreadableFrontmatterError();
 			if (mode === "gated") await new Promise<void>((resolve) => { releaseClaim = resolve; });
-			// The note carried X all along: the claim answers the id it finds.
 			return { pageId: X };
 		},
 		loadSidecar: async (pageId) => {
@@ -175,14 +146,6 @@ function rig(opts: { coldId?: boolean; claim?: ClaimMode; gateLoad?: boolean } =
 	};
 }
 
-/**
- * An editor pane on P over DOC that runs the lasso's Attach as the app does: the selection's own Attach answer, the
- * selection's box, the measure's read and write in one frame, then the step just after. Each character is 8 px wide, its
- * letters 16 px high in a 30 px line. `undo` and `redo` apply the last step the pane handed to history, as the history does.
- * Registered as an open pane: the store's word to the open panes reaches it. `measure` is the editor's next measure;
- * `typeAbove` a line typed at the top, heard as the editor's update hands it on; `loadAnswered` what the pane's own load
- * runs once its read lands. Its window gives frames that never come, as no frame runs here.
- */
 function attachPane() {
 	const state = { doc: Text.of(DOC.split("\n")) };
 	const block = (n: number) => {
@@ -211,7 +174,6 @@ function attachPane() {
 	anchors.tracks(P, inlineInk.strokes(P));
 	const selection = new SelectionModel();
 	let box: { x: number; y: number; width: number; height: number } | null = null;
-	/** The steps the pane handed to the editor's history, in order. */
 	const steps: InkOp[] = [];
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
 	Object.assign(overlay, {
@@ -229,7 +191,6 @@ function attachPane() {
 	anchors.follow.setList(inlineInk.attachments(P));
 	instances.add(overlay);
 	opened.push(overlay);
-	/** The lasso's Attach on the strokes `chosen`: whether it is offered, and whether it ran to its step. */
 	const attach = async (chosen: string[]): Promise<{ offered: boolean; ran: boolean }> => {
 		selection.selectExactly(chosen);
 		const held = inlineInk.strokes(P).filter((s) => chosen.includes(s.id)).map((s) => s.bbox);
@@ -240,8 +201,8 @@ function attachPane() {
 		await vi.advanceTimersByTimeAsync(0);
 		return { offered, ran: true };
 	};
-	const undo = (): void => overlay.applyInkOp(invertInkOp(steps[steps.length - 1]!));
-	const redo = (): void => overlay.applyInkOp(steps[steps.length - 1]!);
+	const undo = (): void => { overlay.applyInkOp(invertInkOp(steps[steps.length - 1]!)); };
+	const redo = (): void => { overlay.applyInkOp(steps[steps.length - 1]!); };
 	const measure = (): void => InkOverlayPlugin.prototype.requestFollowMeasure.call(overlay);
 	const typeAbove = (): void => {
 		const changes = ChangeSet.of([{ from: 0, insert: "A new line.\n" }], state.doc.length);
@@ -269,7 +230,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The file's group and the one made here, in the file and in the note; p0 and s1 in both. */
 function bothStand(r: ReturnType<typeof rig>, made: string): void {
 	const want = ["g0:p0", `${made}:s1`].sort();
 	expect.soft(r.groupsOnDisk(), "the file lost the file's group, or the one made here").toEqual(want);
@@ -278,10 +238,6 @@ function bothStand(r: ReturnType<typeof rig>, made: string): void {
 	expect.soft(ids(inlineInk.strokes(P)), "the note lost a stroke").toEqual(["p0", "s1"]);
 }
 
-/**
- * The pane follows the file's group as it follows the one made here: told of it once the read lands, before any keystroke;
- * then a line typed above moves p0 with its word, as it moves s1 with its own.
- */
 function paneFollows(pane: ReturnType<typeof attachPane>): void {
 	expect.soft(pane.follow.groupOf("p0"), "the pane was not told of the file's group: p0 follows no words").toBe("g0");
 	expect.soft(pane.follow.followsText("g0"), "the pane does not follow the file's group's words").toBe(true);
@@ -292,7 +248,6 @@ function paneFollows(pane: ReturnType<typeof attachPane>): void {
 	expect.soft(pane.follow.offsetOf("p0"), "the file's attached stroke did not move with its word").toEqual({ dx: 0, dy: LH });
 }
 
-/** Drawn s1 and attached it the app's way; the new group's id and the pane. */
 async function drawAndAttach(): Promise<{ made: string; pane: ReturnType<typeof attachPane> }> {
 	inlineInk.commit(P, stroke("s1", 60, 70));
 	await vi.advanceTimersByTimeAsync(0);

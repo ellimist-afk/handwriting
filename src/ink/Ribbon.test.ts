@@ -36,8 +36,6 @@ describe("flattening density follows zoom", () => {
 	});
 
 	it("subdivides a curve until it is flat to within a fraction of a pixel", () => {
-		// Deviation falls as n², so this is the property that decides whether
-		// a magnified curve still reads as polygonal.
 		const pxPerWorld = 8;
 		for (const seg of smoothSegments([p(0, 0), p(30, 0), p(60, 30)])) {
 			const n = subdivisionsFor(seg, pxPerWorld);
@@ -47,8 +45,6 @@ describe("flattening density follows zoom", () => {
 	});
 
 	it("does not waste points on a straight run, however long or magnified", () => {
-		// A fast horizontal swipe is one long straight segment; subdividing it
-		// 90 times would cost redraw time and change nothing on screen.
 		const straight = smoothSegments([p(0, 0), p(500, 0), p(1000, 0)]);
 		for (const seg of straight) {
 			expect(subdivisionsFor(seg, 20)).toBe(1);
@@ -95,7 +91,6 @@ describe("ribbonSides", () => {
 			{ x: 20, y: 0, hw: 2 },
 		];
 		const { left, right } = ribbonSides(pts);
-		// Horizontal path -> sides are directly above and below.
 		expect(left[1]!.x).toBeCloseTo(10);
 		expect(Math.abs(left[1]!.y - 0)).toBeCloseTo(2);
 		expect(Math.abs(right[1]!.y - 0)).toBeCloseTo(2);

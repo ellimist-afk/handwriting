@@ -1,8 +1,3 @@
-/**
- * No sprite is built while the camera moves, and a group's
- * first read puts its members in the index instead of marking the whole index for a rebuild. Each cell is red with its
- * plant in. No browser: fake canvases, a bare overlay.
- */
 import { describe, expect, it } from "vitest";
 import { AttachedLayer, type AttachedGroup } from "./InkOverlayAttachedLayer";
 import { StrokeIndex } from "../ink/StrokeIndex";
@@ -34,17 +29,14 @@ const group = (id: string, members: InkStroke[]): AttachedGroup => ({ id, member
 
 describe("no sprite is built while the camera moves", () => {
 	it("S1: a group brought into view by a moving camera draws by path, unbuilt; the next paint at the still camera builds it once", () => {
-		// Defect: a fling frame builds every sprite the fling brings into view (9 or 10 in one frame, 11 to 13 ms).
 		const layer = new AttachedLayer(fakeCanvas(), fakeCanvas(), fakeCanvas);
 		const a = group("att-1", [strokeAt("s1", 10, 20)]), b = group("att-2", [strokeAt("s2", 10, 200)]);
 		const at0 = { x: 0, y: 0, zoom: 1 }, at1 = { x: 0, y: 120, zoom: 1 };
 		layer.paint(at0, [a], false, undefined, SIZE, layer.stillAt(at0));
 		expect(layer.counts.built, "premise: the load builds the group in view").toBe(1);
-		// A fling frame: the camera moved since the last paint, and group b comes into view.
 		const moving = layer.stillAt(at1);
 		layer.paint(at1, [a, b], false, undefined, SIZE, moving);
 		expect([moving, layer.counts.built, layer.counts.byPath > 0, layer.buildWaits], "the moving frame builds nothing and draws b by path").toEqual([false, 1, true, true]);
-		// The settle: one more paint at the same camera.
 		layer.paint(at1, [a, b], false, undefined, SIZE, layer.stillAt(at1));
 		expect([layer.counts.built, layer.buildWaits], "the still paint builds b once").toEqual([2, false]);
 		layer.paint(at1, [a, b], true, undefined, SIZE, layer.stillAt(at1));
@@ -54,13 +46,11 @@ describe("no sprite is built while the camera moves", () => {
 
 describe("a group's first read goes into the index", () => {
 	it("S2: a pending group read for the first time: its members enter the index at their shown place, no rebuild, no whole layer paint", () => {
-		// Defect: each first read in a fling marks the whole index for a rebuild (4 ms over 28k strokes, per frame).
 		const DOC = "Intro line.\nThe word benzene here.\nLast line.\n", from = DOC.indexOf("benzene");
 		const record: AttachmentRecord = { v: 1, id: "att-1", strokeIds: ["s1", "s2"], target: targetAt(DOC, from, from + 7, "range"), ref: { x: 0, y: 80 }, layout: { width: 600, font: 16 }, probe: { id: "s1", x: 10, y: 89 } };
 		const anchors = new LineAnchors(() => null), follow = anchors.follow;
 		follow.setList([record]);
 		const stored = [strokeAt("s1", 10, 85), strokeAt("s2", 40, 90)];
-		// Pending: the surface asks for each member and gets null (not painted, not in the index).
 		expect(stored.map((s) => follow.shown(s)), "premise: the group is pending").toEqual([null, null]);
 		const calls: string[] = [], inserted: InkStroke[] = [];
 		const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
@@ -87,7 +77,6 @@ describe("a group's first read goes into the index", () => {
 	});
 });
 
-/** A tile canvas that counts each draw into it (one getContext per tile per tool a build draws). */
 function countedCanvas(n: { draws: number }) {
 	const c = fakeCanvas();
 	const get = c.getContext.bind(c);
@@ -95,13 +84,11 @@ function countedCanvas(n: { draws: number }) {
 	return c;
 }
 
-/** Seven strokes 520 css px apart on one line: one tile each at backing 2 (1024 device px a tile), seven tiles a group. */
 const sevenTiles = (id: string, y: number): AttachedGroup =>
 	group(id, [0, 1, 2, 3, 4, 5, 6].map((i) => strokeAt(`${id}-s${i}`, 10 + i * 520, y)));
 
 describe("a still paint draws at most 16 tiles", () => {
 	it("S3: a settle revealing 10 groups of 7 tiles draws 16 a paint, the rest by path, and asks a frame until all are drawn", () => {
-		// Defect: the still paint after a fling pause builds every sprite the fling revealed, 9 or 10 groups in one frame.
 		const n = { draws: 0 };
 		const layer = new AttachedLayer(fakeCanvas(), fakeCanvas(), () => countedCanvas(n));
 		const first = sevenTiles("att-0", 10), groups = Array.from({ length: 10 }, (_, j) => sevenTiles(`att-${j + 1}`, 30 + j * 20));
@@ -109,7 +96,6 @@ describe("a still paint draws at most 16 tiles", () => {
 		layer.paint(at0, [first], false, undefined, SIZE, layer.stillAt(at0));
 		layer.paint(at0, [first], false, undefined, SIZE, layer.stillAt(at0));
 		expect([n.draws, layer.buildWaits], "premise: the load draws the first group's 7 tiles and waits for nothing").toEqual([7, false]);
-		// A fling frame brings the 10 groups into view: nothing drawn while the camera moves.
 		layer.paint(at1, [first, ...groups], false, undefined, SIZE, layer.stillAt(at1));
 		expect([n.draws, layer.buildWaits], "premise: the moving frame draws no tile").toEqual([7, true]);
 		const per: number[] = [], waits: boolean[] = [];
@@ -123,7 +109,6 @@ describe("a still paint draws at most 16 tiles", () => {
 		expect(Math.max(...per), `no paint draws past 16 tiles: ${JSON.stringify(per)}`).toBeLessThanOrEqual(16);
 		expect(waits[0], "the first still paint asks another frame").toBe(true);
 		expect([per.length, per.reduce((a, b) => a + b, 0), layer.buildWaits], `all 70 drawn within ceil(70 / 16) = 5 paints: ${JSON.stringify(per)}`).toEqual([5, 70, false]);
-		// Nothing left: a further paint draws nothing.
 		layer.paint(at1, [first, ...groups], true, undefined, SIZE, layer.stillAt(at1));
 		expect(n.draws, "a paint with nothing waiting draws no tile").toBe(77);
 	});
@@ -144,12 +129,10 @@ describe("a still paint draws at most 16 tiles", () => {
 
 describe("a first read goes in at its store depth", () => {
 	it("S4: after a first read the index orders the note as a rebuild of it does", () => {
-		// Defect: a first-read member went in at depth 0, under every stroke before it in the store.
 		const DOC = "Intro line.\nThe word benzene here.\nLast line.\n", from = DOC.indexOf("benzene"), path = "attach-depth.md";
 		const record: AttachmentRecord = { v: 1, id: "att-1", strokeIds: ["s1", "s2"], target: targetAt(DOC, from, from + 7, "range"), ref: { x: 0, y: 80 }, layout: { width: 600, font: 16 }, probe: { id: "s1", x: 10, y: 89 } };
 		const anchors = new LineAnchors(() => null), follow = anchors.follow;
 		follow.setList([record]);
-		// Store order: free a, member s1, free b, member s2, free c; all in one rect.
 		const src = [strokeAt("a", 10, 90), strokeAt("s1", 12, 85), strokeAt("b", 14, 95), strokeAt("s2", 16, 90), strokeAt("c", 18, 100)];
 		const index = new StrokeIndex();
 		const rebuild = () => {
@@ -183,7 +166,6 @@ describe("a first read goes in at its store depth", () => {
 
 describe("a follow move that cannot be told exactly still re-places the rows at idle", () => {
 	it("S5: movesAndFirsts null: the attached layer paints whole, the index is marked, and the rows idle is scheduled", () => {
-		// Defect: the unknown-move arm returns before scheduleRowsIdle, so the first hover after such a move re-places the rows.
 		const DOC = "Intro line.\nThe word benzene here.\nLast line.\n", from = DOC.indexOf("benzene");
 		const record: AttachmentRecord = { v: 1, id: "att-1", strokeIds: ["s1"], target: targetAt(DOC, from, from + 7, "range"), ref: { x: 0, y: 80 }, layout: { width: 600, font: 16 }, probe: { id: "s1", x: 10, y: 89 } };
 		const anchors = new LineAnchors(() => null), follow = anchors.follow;
@@ -209,21 +191,16 @@ describe("a follow move that cannot be told exactly still re-places the rows at 
 
 describe("a sprite lives while the attachments list holds its group", () => {
 	it("S6: a drag that hides groups keeps their sprites; the release builds none; a group leaving the list drops its sprite", () => {
-		// Defect: each paint drops the sprite of every group it does not draw, so a drag that lifts 9 groups makes the release
-		// rebuild 9 sprites (58 tiles, 4.6 M px in row 9).
 		const layer = new AttachedLayer(fakeCanvas(), fakeCanvas(), fakeCanvas);
 		const a = group("att-1", [strokeAt("s1", 10, 20)]), b = group("att-2", [strokeAt("s2", 10, 60)]), c = group("att-3", [strokeAt("s3", 10, 100)]);
 		const at = { x: 0, y: 0, zoom: 1 }, all = new Set(["att-1", "att-2", "att-3"]);
 		layer.paint(at, [a, b, c], false, undefined, SIZE, layer.stillAt(at), all);
 		layer.paint(at, [a, b, c], true, undefined, SIZE, layer.stillAt(at), all);
 		expect(layer.counts.built, "premise: three sprites built").toBe(3);
-		// The drag lifts b, then every group; each paint draws only what is not lifted.
 		layer.paint(at, [a, c], true, undefined, SIZE, layer.stillAt(at), all);
 		layer.paint(at, [], true, undefined, SIZE, layer.stillAt(at), all);
-		// The release: all three drawn again.
 		layer.paint(at, [a, b, c], true, undefined, SIZE, layer.stillAt(at), all);
 		expect(layer.counts.built, "the release builds no sprite").toBe(3);
-		// b's record leaves the list: its sprite goes, and coming back builds it once.
 		layer.paint(at, [a, c], true, undefined, SIZE, layer.stillAt(at), new Set(["att-1", "att-3"]));
 		layer.paint(at, [a, b, c], true, undefined, SIZE, layer.stillAt(at), all);
 		expect(layer.counts.built, "a group back in the list builds once").toBe(4);
@@ -232,14 +209,11 @@ describe("a sprite lives while the attachments list holds its group", () => {
 
 describe("a moved group never shown is a first read", () => {
 	it("S7: an Enter above a group shown only as stored: no whole layer paint, no index rebuild, the index hits it at its shown place", () => {
-		// Defect: every correction 0, the surface takes the store's own list and never asks shown(); the Enter's move then
-		// finds no member shown, cannot be told, and the attached layer paints whole and the index rebuilds (row 9, row 1).
 		const DOC = "Intro line.\nThe word benzene here.\nLast line.\n", from = DOC.indexOf("benzene"), path = "attach-unseen.md";
 		const record: AttachmentRecord = { v: 1, id: "att-1", strokeIds: ["s1", "s2"], target: targetAt(DOC, from, from + 7, "range"), ref: { x: 0, y: 80 }, layout: { width: 600, font: 16 }, probe: { id: "s1", x: 12, y: 89 } };
 		const anchors = new LineAnchors(() => null), follow = anchors.follow;
 		follow.setList([record]);
 		const src = [strokeAt("a", 10, 20), strokeAt("s1", 12, 85), strokeAt("s2", 16, 90)];
-		// The store holds the note's strokes: the move reads the group's members as stored from it.
 		inlineInk.record(path).strokes = src;
 		follow.measure({ inView: () => true, refAt: () => ({ x: 0, y: 80 }), blockTop: () => 80 });
 		expect(anchors.strokesFor(path, src), "premise: every correction 0, the store's own list").toBe(src);
@@ -271,8 +245,6 @@ describe("a moved group never shown is a first read", () => {
 
 describe("a held group moved whole keeps its sprite", () => {
 	it("S8: every member moved in place by dy and the layer told: the next paint builds nothing, the sprite dy lower", () => {
-		// Defect: Insert Space over a held group moves its members in the store; their revisions change and the release
-		// draws the whole sprite again (8 tiles, 0.9 M px in row 9).
 		const layer = new AttachedLayer(fakeCanvas(), fakeCanvas(), fakeCanvas);
 		const ms = [strokeAt("h1", 10, 40), strokeAt("h2", 30, 44)], held = group("att-held", ms);
 		const at = { x: 0, y: 0, zoom: 1 }, keep = new Set(["att-held"]);
@@ -285,7 +257,6 @@ describe("a held group moved whole keeps its sprite", () => {
 		layer.paint(at, [held], true, undefined, SIZE, layer.stillAt(at), keep);
 		const box1 = (layer as unknown as { sprites: Map<string, { box: { y: number } }> }).sprites.get("att-held")!.box.y;
 		expect([layer.counts.built, layer.counts.translated, box1 - box0], "no build; the sprite 25 lower").toEqual([1, 1, 25]);
-		// A member changed some other way (no tell): drawn again, as before.
 		translateStroke(ms[0]!, 3, 0);
 		layer.paint(at, [held], true, undefined, SIZE, layer.stillAt(at), keep);
 		expect(layer.counts.built, "an untold change draws the sprite again").toBe(2);
@@ -294,8 +265,6 @@ describe("a held group moved whole keeps its sprite", () => {
 
 describe("selection bounds read the selected strokes only", () => {
 	it("S9: bounds visit the selected ids, never the note; a second ask is kept; a member is boxed where it shows", async () => {
-		// Defect: selectionBounds walks the shown list of every stroke (28k), and building that list after the release's
-		// store move costs 4 ms in the groups arm.
 		const { SelectionModel } = await import("../objects/SelectionModel");
 		const DOC = "Intro line.\nThe word benzene here.\nLast line.\n", from = DOC.indexOf("benzene"), path = "attach-selbounds.md";
 		const record: AttachmentRecord = { v: 1, id: "att-1", strokeIds: ["s1"], target: targetAt(DOC, from, from + 7, "range"), ref: { x: 0, y: 80 }, layout: { width: 600, font: 16 }, probe: { id: "s1", x: 12, y: 89 } };
@@ -319,16 +288,11 @@ describe("selection bounds read the selected strokes only", () => {
 		expect(c.visited, "a new selection is read again").toBe(3);
 	});
 });
-/**
- * A group shown at a correction, then an Enter above it: the told move from 30 to 60. The members sit
- * near y 200, so the move takes them across the index's bucket edge at 256.
- */
 function toldRig(path: string) {
 	const DOC = "Intro line.\nThe word benzene here.\nLast line.\n", from = DOC.indexOf("benzene");
 	const record: AttachmentRecord = { v: 1, id: "att-1", strokeIds: ["s1", "s2"], target: targetAt(DOC, from, from + 7, "range"), ref: { x: 0, y: 80 }, layout: { width: 600, font: 16 }, probe: { id: "s1", x: 12, y: 89 } };
 	const anchors = new LineAnchors(() => null), follow = anchors.follow;
 	follow.setList([record]);
-	// Free ink in 20 more buckets, so a query of a few cells walks its cells, not every bucket.
 	const src = [strokeAt("a", 10, 20), strokeAt("s1", 12, 200), strokeAt("s2", 16, 205), ...Array.from({ length: 20 }, (_, i) => strokeAt("f" + i, i * 300, 600 + i * 300))];
 	inlineInk.record(path).strokes = src;
 	follow.measure({ inView: () => true, refAt: () => ({ x: 0, y: 110 }), blockTop: () => 80 });
@@ -357,8 +321,6 @@ function toldRig(path: string) {
 
 describe("a told move is the group's: the shown copies move in place", () => {
 	it("S10: an Enter moves the same copies; no pair is built; the index and the eraser find each member where it shows", () => {
-		// Defect: a told move builds a pair and a new copy per member (row 1b at 2.4 us per member against 2.0), or the copy
-		// moves but its index entry stays in the old bucket, so lasso and eraser miss it where it shows.
 		const { follow, src, shown, index, overlay, calls, enter } = toldRig("attach-told.md");
 		const held = shown.filter((s) => s.id.startsWith("s"));
 		expect(held.map((s) => s.bbox.y - src.find((t) => t.id === s.id)!.bbox.y), "premise: the group shown 30 down").toEqual([30, 30]);
@@ -380,7 +342,6 @@ describe("a told move is the group's: the shown copies move in place", () => {
 
 describe("a moved copy draws at its new place", () => {
 	it("S11: a by-path draw after an Enter flattens the moved copy again and paints it 30 lower", () => {
-		// Defect: the copy moves in place under its old revision, and the ribbon cache paints it where it was.
 		const { shown, enter } = toldRig("attach-told-draw.md");
 		const copy = shown.find((s) => s.id === "s1")!;
 		const ys: number[] = [];
@@ -401,7 +362,6 @@ describe("a moved copy draws at its new place", () => {
 
 describe("the rows take a moved copy as a re-place", () => {
 	it("S12: the rows ask after an Enter: replaces 1, rebuilds 0", () => {
-		// Defect: the rows cache sees the same copy at a new revision and reads every stroke again.
 		const { anchors, src, shown, enter } = toldRig("attach-told-rows.md");
 		const rows = new InsertSpaceRows();
 		rows.get(shown);
@@ -416,8 +376,6 @@ describe("the rows take a moved copy as a re-place", () => {
 
 describe("a first read while the camera moves goes in the index at the still paint", () => {
 	it("S13: a fling's first read leaves the index as it was; the still paint puts the members in, ordered as a rebuild", () => {
-		// Defect: the fling frame that reads a group inserts every member in the index (insertFirst 0.9 ms in row 3's slowest
-		// frames), work the still paint after the fling can do.
 		const DOC = "Intro line.\nThe word benzene here.\nLast line.\n", from = DOC.indexOf("benzene"), path = "attach-moving.md";
 		const record: AttachmentRecord = { v: 1, id: "att-1", strokeIds: ["s1", "s2"], target: targetAt(DOC, from, from + 7, "range"), ref: { x: 0, y: 80 }, layout: { width: 600, font: 16 }, probe: { id: "s1", x: 10, y: 89 } };
 		const anchors = new LineAnchors(() => null), follow = anchors.follow;
@@ -459,8 +417,6 @@ describe("a first read while the camera moves goes in the index at the still pai
 
 describe("a build in the stand-in's pieces takes a camera a hair off the last paint as still", () => {
 	it("S14: buildIn at a camera 4e-7 world units off the last whole paint builds the sprite off the view, on the layer's backing or another", () => {
-		// Defect: a landing on a stand-in recomputes the camera about 4e-6 world units off where the layer painted; the exact
-		// still test then refused the build, so groups past the old view had no sprite at the first preview frame of the next run.
 		const off = { x: 0, y: 4e-7, zoom: 1 };
 		const rect = { x: 0, y: 1500, width: 400, height: 1000 };
 		const builds = (backing: number) => {
@@ -480,15 +436,11 @@ describe("a build in the stand-in's pieces takes a camera a hair off the last pa
 
 describe("held tiles sit where the last whole paint copied them", () => {
 	it("S15: heldTiles at a camera 4e-7 world units off the last whole paint on either axis, the sprite's place at .5 device px on both, places each tile where the paint did", () => {
-		// Defect: heldTiles rounded each tile's place from the camera it was given and paint() from where it painted; with the
-		// sprite's place at .5 device px a camera a hair off rounds the other way, and the held tile sits 1 device px off the paint.
-		// One camera off on each axis alone, so either axis going back to the camera fails here.
 		const layer = new AttachedLayer(fakeCanvas(), fakeCanvas(), fakeCanvas);
 		const a = group("att-1", [strokeAt("s1", 10, 20)]);
 		const at0 = { x: 0, y: 0, zoom: 1 };
 		layer.paint(at0, [a], false, undefined, SIZE, layer.stillAt(at0));
 		const sp = (layer as unknown as { sprites: Map<string, { ox: number; oy: number }> }).sprites.get("att-1")!;
-		// A whole paint with the sprite 20.5 device px right of and below the camera: it copies the tiles at Math.round(20.5) = 21.
 		const at1 = { x: sp.ox - 10.25, y: sp.oy - 10.25, zoom: 1 };
 		const offY = { x: at1.x, y: at1.y + 4e-7, zoom: 1 }, offX = { x: at1.x + 4e-7, y: at1.y, zoom: 1 };
 		layer.paint(at1, [a], false, undefined, SIZE, layer.stillAt(at1));
@@ -504,9 +456,7 @@ describe("held tiles sit where the last whole paint copied them", () => {
 });
 
 describe("the extent build's last piece builds sprites at a camera a hair off the last paint", () => {
-	it("S16: the last piece, lastPaintCam 4e-7 world units off the attached layer's last whole paint, builds the group off the view inside the world rect", () => {
-		// Defect: the piece gated the build on the exact stillAt(lastPaintCam); a landing on a stand-in leaves the camera about
-		// 4e-6 world units off the paint, so the groups past the old view got no sprite before the next run's first preview frame.
+	function setup() {
 		const layer = new AttachedLayer(fakeCanvas(), fakeCanvas(), fakeCanvas);
 		const a = group("att-1", [strokeAt("s1", 10, 20)]), b = group("att-2", [strokeAt("s2", 10, 2000)]);
 		const at0 = { x: 0, y: 0, zoom: 1 }, off = { x: 0, y: 4e-7, zoom: 1 };
@@ -518,7 +468,6 @@ describe("the extent build's last piece builds sprites at a camera a hair off th
 			backing: SIZE.backing, dpr: 1, look: 0, floor: undefined, strokes: [], count: 0, generation: 0, hasHl: false,
 			pen: fakeCanvas(), hl: null, next: 0, timer: 0, shownMoves: 0,
 		};
-		// Own properties, as the overlay's fields are: no prototype setter runs.
 		const fields: Record<string, unknown> = {
 			extentBuild: build, retiring: false, extentBuildHolds: () => true, extentPieceAllowed: () => true, attachedLayer: layer,
 			lastPaintCam: off, attachedGroups: () => [a, b], committedBacking: SIZE.backing, dpr: 1, extentRaster: null,
@@ -526,15 +475,62 @@ describe("the extent build's last piece builds sprites at a camera a hair off th
 		};
 		for (const [key, value] of Object.entries(fields)) Object.defineProperty(o, key, { value, writable: true, configurable: true, enumerable: true });
 		expect([layer.live, layer.stillAt(off), layer.counts.built], "premise: painted at at0, the camera not exactly still, a built alone").toEqual([true, false, 1]);
-		(o as unknown as InkOverlayPlugin).runExtentPiece();
+		return { layer, o, asked, build };
+	}
+
+	function runPiece(elapsed: number, run: () => void): void {
+		const prior = Object.getOwnPropertyDescriptor(performance, "now");
+		let reads = 0;
+		try {
+			Object.defineProperty(performance, "now", { configurable: true, value: () => reads++ === 0 ? 0 : elapsed });
+			run();
+		} finally {
+			if (prior) Object.defineProperty(performance, "now", prior);
+			else Reflect.deleteProperty(performance, "now");
+		}
+	}
+
+	it("the last piece, lastPaintCam 4e-7 world units off the attached layer's last whole paint, builds the group off the view inside the world rect", () => {
+		const { layer, o, asked } = setup();
+		runPiece(0, () => (o as unknown as InkOverlayPlugin).runExtentPiece());
 		expect([layer.counts.built, o.extentRaster !== null, asked], "the last piece builds b and hands the raster over").toEqual([2, true, ["repaint"]]);
+	});
+
+	it("S16b: at the piece limit the second sprite waits and the requested piece hands the raster over once", async () => {
+		const { EXTENT_PIECE_MS } = await import("./InkOverlay");
+		const { layer, o, asked, build } = setup();
+		const pending: (() => void)[] = [], published: unknown[] = [];
+		class Channel {
+			port1 = { onmessage: null as (() => void) | null, close() {} };
+			port2 = { postMessage: () => {
+				asked.push("piece");
+				pending.push(() => this.port1.onmessage!());
+			} };
+		}
+		delete o.scheduleExtentPiece;
+		Object.defineProperty(o, "winRef", { value: { MessageChannel: Channel } });
+		Object.defineProperty(o, "extentRaster", {
+			get: () => published.at(-1) ?? null,
+			set: (value: unknown) => published.push(value),
+		});
+
+		runPiece(EXTENT_PIECE_MS, () => (o as unknown as InkOverlayPlugin).runExtentPiece());
+		expect([layer.counts.built, o.extentRaster !== null, asked]).toEqual([1, false, ["piece"]]);
+		expect(o.extentBuild).toBe(build);
+		expect(published).toHaveLength(0);
+		expect(pending).toHaveLength(1);
+
+		runPiece(0, pending.shift()!);
+		expect([layer.counts.built, o.extentRaster !== null, asked]).toEqual([2, true, ["piece", "repaint"]]);
+		expect(o.extentBuild).toBeNull();
+		expect(published).toHaveLength(1);
+		expect(o.extentRaster).toMatchObject({ pen: build.pen, hl: null, world: build.world });
+		expect(pending).toHaveLength(0);
 	});
 });
 
 describe("a group the view shows without a current sprite holds no tiles note-wide", () => {
-	it("S17: an in-view group drawn by path makes heldTiles null though another group's sprite is current", () => {
-		// Guard: the hold then leaves the attached canvases shown, as before tiles; leaving the group out would show the others as
-		// tiles and this one nowhere, and a fallback per group would paint the others twice.
+	it("an in-view group drawn by path makes heldTiles null though another group's sprite is current", () => {
 		const layer = new AttachedLayer(fakeCanvas(), fakeCanvas(), fakeCanvas);
 		const a = group("att-1", [strokeAt("s1", 10, 150)]), b = group("att-2", [strokeAt("s2", 10, 350)]);
 		const at0 = { x: 0, y: 0, zoom: 1 }, at1 = { x: 0, y: 100, zoom: 1 }, view1 = { x: 0, y: 100, width: 400, height: 300 };

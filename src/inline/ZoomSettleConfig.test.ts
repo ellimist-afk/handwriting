@@ -1,16 +1,3 @@
-/**
- * A zoom settle appends the scroll-lifetime extension only when the editor
- * lacks it.
- *
- * Every pinch or wheel zoom lift that settles through a hold issued
- * `appendConfig` of the same extension, and each append makes CodeMirror
- * re-resolve the editor's whole configuration. The first settle must still
- * install it (it carries the cancellation handler); later ones must not.
- *
- * Drives the real `commitCameraScale` settle-hold branch on a prototype rig
- * with a REAL EditorState that the rig's dispatch updates, so what the first
- * settle appended is really in the configuration the second one reads.
- */
 import { describe, expect, it, vi } from "vitest";
 import { EditorSelection, EditorState, StateEffect, type TransactionSpec } from "@codemirror/state";
 
@@ -77,8 +64,6 @@ function makeRig() {
 	overlay.applyViewportBox = (next: number) => host.setCssStyles({ transform: `scale(${next})`, transformOrigin: "0 0" });
 	overlay.setViewportScroll = (left: number, top: number) => { scroller.scrollLeft = left; scroller.scrollTop = top; };
 	overlay.syncBand = () => "none";
-	// The settle-hold branch: this commit is the hold's first consumer and
-	// the hold names a visible position.
 	overlay.firstSettleConsumer = () => true;
 	overlay.ownScrollRange = () => EditorSelection.cursor(0);
 	overlay.ownsPanSettle = () => true;
@@ -115,7 +100,6 @@ describe("zoom settle appends the scroll-lifetime extension once", () => {
 	it("an editor reconfigured without it gets it back at the next settle", () => {
 		const rig = makeRig();
 		rig.commit(0.8);
-		// A full reconfigure (a theme or plugin change) drops appended config.
 		rig.view.state = EditorState.create({ doc: rig.view.state.doc });
 		rig.commit(0.6);
 		const effects = [rig.dispatched[rig.dispatched.length - 1]!.effects].flat() as unknown[];

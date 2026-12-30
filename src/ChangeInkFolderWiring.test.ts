@@ -1,40 +1,9 @@
-/**
- * The WIRING of `changeInkFolder` (settings/PluginSettings.ts) - which callback goes in which
- * slot, and what each one actually touches.
- *
- * WHY THIS FILE EXISTS. `changeFolder` (InkFolder.ts) is well covered and so
- * are all six things the callbacks delegate to - `migrateInkFolder`,
- * `useInkFolder`, `holdWrites`, `releaseWrites`, `flush`, `settle`. What no
- * test named until now is the ASSEMBLY: that `holdWrites` is wired to the
- * store's hold and not to something else, that `settle` drains BOTH the
- * inline store and the sidecar queue, that `migrate` is handed the vault
- * adapter, that `persist` writes the setting AND saves it. Every comment in
- * that method describes a data-loss bug the wiring already caused once. The
- * pieces were tested; the assembly moves someone's entire ink folder.
- *
- * HOW IT RUNS THE REAL CODE WITHOUT A PRODUCTION SEAM. `src/main.ts` cannot
- * be imported (it constructs a plugin) and must not be edited from here. So the method's own source is sliced out of `settings/PluginSettings.ts?raw` between
- * verbatim anchors and executed with its collaborators injected, exactly the
- * technique `LiveReloadTestHarness.ts` already uses for the live-reload poll.
- * Every boundary below is asserted, so a rename or a moved anchor fails this
- * file loudly instead of silently testing nothing.
- *
- * WHAT IS DELIBERATELY NOT PINNED HERE: the ORDER the callbacks fire in.
- * `changeFolder` decides that - hold before migrate, release in a `finally`,
- * persist only after - and it has its own tests. This file is faked at that
- * boundary on purpose, so a change in ordering policy breaks the file that
- * owns the policy rather than this one. What IS pinned is what each callback
- * does when called, and which of them the outcome branches leave unrun.
- */
-
 import { transformSync } from "esbuild";
 import { describe, expect, it } from "vitest";
 import settingsSource from "./settings/PluginSettings.ts?raw";
 import { SYNC_ALL_TYPES_HINT } from "./main";
 import { inkFolderSyncs, normalizeInkFolder } from "./persistence/InkFolder";
 import { tl } from "./i18n/tl";
-
-// ---- the slice, fail-closed ------------------------------------------------
 
 const source = settingsSource.replace(/\r\n/g, "\n");
 const START = "\tasync function changeInkFolder(this: HandwritingPlugin, raw: string): Promise<void> {";
@@ -48,9 +17,6 @@ const closed = source.slice(bodyStart, bodyEnd).trimEnd();
 expect(closed.endsWith("}"), "the slice did not end on the method's closing brace").toBe(true);
 const BODY = closed.slice(0, -1);
 
-// The six slots this file exists to pin. If one is renamed or removed the
-// slice still compiles, so assert their presence rather than discovering a
-// silently-passing suite later.
 for (const slot of ["settle:", "holdWrites:", "releaseWrites:", "migrate:", "repoint:", "persist:"]) {
 	expect(BODY, `the ${slot} wire is gone from changeInkFolder`).toContain(slot);
 }
@@ -59,8 +25,6 @@ const compiled = transformSync(`async function run(raw: string): Promise<void> {
 	loader: "ts",
 	target: "es2022",
 }).code;
-
-// ---- fakes -----------------------------------------------------------------
 
 interface Outcome {
 	kind: string;
@@ -84,14 +48,9 @@ interface Harness {
 	settings: { inkFolder?: string };
 	migrateArgs: unknown[][];
 	adapter: object;
-	/** A holder, not a number: callbacks are driven AFTER `run` returns. */
 	saved: { n: number };
 }
 
-/**
- * Run the real method with `changeFolder` faked, so the outcome branch is
- * chosen by the test and the steps object is captured for inspection.
- */
 async function run(
 	raw: string,
 	opts: {
@@ -164,6 +123,9 @@ async function run(
 			saved.n++;
 			order.push("persistSettings");
 		},
+		keptAtHideLanded: async () => {
+			order.push("keptAtHideLanded");
+		},
 	};
 	await fn.call(self, raw);
 
@@ -172,28 +134,21 @@ async function run(
 	return { steps: c.steps, from: c.from, to: c.to, order, notices, settings, migrateArgs, adapter, saved };
 }
 
-// ---- what it hands to changeFolder ----------------------------------------
-
 describe("changeInkFolder hands changeFolder the right from and to", () => {
 	it("normalises the raw input and reads the current folder from the store", async () => {
 		const h = await run("  Ink/Pages/  ", { current: "old-folder" });
 
 		expect(h.from).toBe("old-folder");
 		expect(h.to).toBe(normalizeInkFolder("  Ink/Pages/  "));
-		// The real normaliser ran, not a passthrough.
 		expect(h.to).not.toBe("  Ink/Pages/  ");
 	});
 });
-
-// ---- each wire, driven -----------------------------------------------------
 
 describe("each callback is wired to the thing it is supposed to reach", () => {
 	it("settle drains the inline store AND the sidecar queue, in that order", async () => {
 		const h = await run("next");
 
 		expect(await h.steps.settle()).toBe(true);
-		// Both halves, and the inline claims first: the comment in the method
-		// says a debounced save still in its timer was the loss.
 		expect(h.order).toEqual(["inlineInk.settle", "store.flush"]);
 	});
 
@@ -201,8 +156,6 @@ describe("each callback is wired to the thing it is supposed to reach", () => {
 		const h = await run("next", { inlineSettles: false });
 
 		expect(await h.steps.settle()).toBe(false);
-		// Short-circuited: no flush, because there is no point draining a
-		// queue that is about to be written to again.
 		expect(h.order).toEqual(["inlineInk.settle"]);
 	});
 
@@ -213,9 +166,6 @@ describe("each callback is wired to the thing it is supposed to reach", () => {
 		expect(h.order).toEqual(["inlineInk.settle", "store.flush"]);
 	});
 
-	// Separately, because they are separate wires: a hold that is passed and
-	// a release that is not leaves the store unable to save for the rest of
-	// the session, and one case covering both cannot tell you which broke.
 	it("holdWrites reaches the store's own hold", async () => {
 		const h = await run("next");
 
@@ -238,9 +188,8 @@ describe("each callback is wired to the thing it is supposed to reach", () => {
 		await h.steps.migrate("from-here", "to-there");
 
 		expect(h.migrateArgs).toHaveLength(1);
-		// The adapter, not the app and not the store: migrateInkFolder lists
-		// and renames files and cannot do either through anything else.
 		expect(h.migrateArgs[0]).toEqual([h.adapter, "from-here", "to-there"]);
+		expect(h.order).toEqual(["keptAtHideLanded", "migrateInkFolder"]);
 	});
 
 	it("repoint moves the store, and only the store", async () => {
@@ -256,15 +205,11 @@ describe("each callback is wired to the thing it is supposed to reach", () => {
 
 		await h.steps.persist("the-destination");
 
-		// Both halves. Writing the field without saving loses the change on
-		// the next load; saving without writing it saves the old value.
 		expect(h.settings.inkFolder).toBe("the-destination");
 		expect(h.saved.n).toBe(1);
 		expect(h.order).toEqual(["persistSettings"]);
 	});
 });
-
-// ---- the branches, and what each leaves behind -----------------------------
 
 describe("every outcome branch says the right thing and stops where it should", () => {
 	it("unchanged says nothing at all", async () => {
@@ -307,8 +252,6 @@ describe("every outcome branch says the right thing and stops where it should", 
 		const hidden = await run(".ink", { outcome: { kind: "moved", result: { moved: 1, skipped: 0 } } });
 		const plain = await run("ink", { outcome: { kind: "moved", result: { moved: 1, skipped: 0 } } });
 
-		// The real `inkFolderSyncs` decides this, and the two arms differ -
-		// without the pair, a warning that never appears would pass.
 		expect(hidden.notices[0]).toContain("will not sync");
 		expect(plain.notices[0]).not.toContain("will not sync");
 	});

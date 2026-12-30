@@ -1,13 +1,3 @@
-/**
- * Ink drawn with the pen on a line with no box read, while another line has one, waits for its line's first box read. Here
- * the take's layout puts that line's box 20 below its map, and a reflow above moves the line before any other read of it:
- * the ink ends on its line's box with its saved top moved by the take's gap once, as at base. Ink pasted onto such a line
- * asks its line's box read at the next frame.
- *
- * The overlay is SnapUndoKeepsLine.test.ts's pen rig (real penDown, penRaw, penUp) on a real LineAnchors, with
- * LineAnchorBoxWait.test.ts's view: the real line box read, the view's window running frames on demand, each frame its
- * animation callbacks first, then the measures asked for. Substituted: the layers that draw, the page write (a recorder).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Text } from "@codemirror/state";
 import { InkOverlayPlugin, inlineInk, setShapeSnap } from "./InkOverlay";
@@ -22,7 +12,6 @@ const PATH = "box-pen-commit.md";
 const SIG = { width: 892, fontPx: 19, charWidth: 10 };
 const doc = Text.of(Array.from({ length: 20 }, (_, i) => `line ${i + 1} words`));
 
-/** A layout with line 6's top at `l6` and line 9's at `l9`, other lines spaced evenly on either side of line 6. */
 function layoutOf(l6: number, l9: number): LineLayout {
 	const above = l6 / 5, below = (l9 - l6) / 3;
 	return {
@@ -61,7 +50,6 @@ function rig() {
 		configurable: true,
 	});
 	const state = { layout: layoutOf(168.967, 313.264) };
-	/** Each line's box top where it is not on the map. */
 	const boxes = new Map<number, number>();
 	const anchors = new LineAnchors(() => state.layout);
 	anchors.setSignature(SIG);
@@ -122,7 +110,6 @@ function rig() {
 		backingNow: () => 1, dispatchInk: () => {}, lineAnchorsMoved: () => {},
 		lineAnchorState: anchors,
 	});
-	/** One frame: the animation callbacks asked so far, then the measures asked so far, reads before writes. */
 	const frame = () => {
 		for (const f of frames.splice(0)) f();
 		const reqs = [...measures.values()];
@@ -130,7 +117,6 @@ function rig() {
 		const read = reqs.map((r) => r.read());
 		reqs.forEach((r, i) => r.write(read[i]));
 	};
-	/** A pen stroke drawn across at height `y`, lifted: the commit. Answers the stroke committed. */
 	let pointer = 7;
 	const draw = (y: number): InkStroke => {
 		const id = pointer++;
@@ -144,22 +130,17 @@ function rig() {
 
 describe("pen ink waiting on its line's first box read, with a gap at the take and a reflow before the line is read again", () => {
 	it("the ink ends on its line's box after the reflow and two agreeing reads, its saved top moved by the take's gap once", () => {
-		// Defect: the take's gap is never read in the take's layout; after the reflow the map sits off the take's, the two
-		// agreeing reads do not end the wait, and the ink is held under line 9's map, 20 above its box.
 		const { v, anchors, state, boxes, frame, draw, written } = rig();
 		const s6 = draw(180);
 		expect(s6.lineAnchor?.line, "premise: the first stroke anchors on line 6").toBe(6);
 		v.requestLineBoxes();
 		frame();
 		expect(anchors.dyOf(s6), "premise: line 6 read, its box on its map").toBe(0);
-		// The take's layout puts line 9's box 20 below its map.
 		boxes.set(9, 333.264);
 		const s = draw(330);
 		expect(s.lineAnchor?.line, "premise: the stroke anchors on line 9").toBe(9);
 		expect(s.lineAnchor!.top, "premise: taken under line 9's map").toBeCloseTo(313.264, 3);
-		// The frame after the commit.
 		frame();
-		// A reflow above moves line 9's map and box 12 lower together, then its line is read twice.
 		state.layout = layoutOf(180.967, 325.264);
 		boxes.set(6, 180.967);
 		boxes.set(9, 345.264);

@@ -1,12 +1,3 @@
-/**
- * Double-click a word, then cut, delete or copy it: its attached ink goes with the word in one step and comes back with
- * it, and a paste of the cut word in the same note brings the ink back over the pasted word.
- *
- * Cut, copy and paste are sent as the browser sends them for Ctrl+X, Ctrl+C and Ctrl+V: a clipboard event on the editor
- * with its own DataTransfer, so the machine's clipboard is never read or written.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/AttachWordCut.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -21,20 +12,15 @@ const PAGE_ID = "word-cut-0001";
 const P1 = "The chemist wrote benzene here.", P2 = "Then beside the ring she drew more.", P3 = "Paragraph target words.", P4 = "A last line with plain words.";
 const TEXT = "A first line of the note.\n\n" + P1 + "\n\n" + P2 + "\n\n" + P3 + "\n\n" + P4;
 const at = (w: string) => TEXT.indexOf(w);
-/** Each group: its id and its target. g-word is the one the tests double-click. */
 const GROUPS = [
 	{ id: "g-word", target: targetAt(TEXT, at("benzene"), at("benzene") + 7, "range") },
 	{ id: "g-long", target: targetAt(TEXT, at("beside the ring"), at("beside the ring") + 15, "range") },
 	{ id: "g-para", target: targetAt(TEXT, at(P3), at(P3) + P3.length, "paragraph") },
 ];
 const WIDE = 900;
-/** Where a text-only paste goes, the note whole: before "plain" on the last line, below the word's own line. */
 const PASTE_AT = at("plain");
-/** Where the cut word is pasted, the note less the word: the start of the last line, so its line and its column both differ from the cut's. */
 const PASTE_CUT = TEXT.replace("benzene", "").indexOf(P4);
-/** What the other pane types above the word: one new line at the top. */
 const TYPED = "Typed in the other pane.\n\n";
-/** What the other pane puts at the top for the not-found test: a line, then the word's lines again, its context and all. */
 const TWIN = "Typed above.\n\n" + TEXT.slice(0, at(P3));
 
 const PAGE = `
@@ -50,7 +36,6 @@ import { editorInfoField } from "./iphoneObsidianStub";
 import { parsePage } from "../../src/model/PageData";
 
 installObsidianDom();
-// A device that has seen a pen: with mouse ink off, the mouse is the editor's, so a double-click selects a word.
 markPenHardwareSeen();
 const ids = new Map(), sidecars = new Map();
 let saves = 0;
@@ -62,9 +47,7 @@ const measured = view => new Promise(res => view.requestMeasure({ read: () => nu
 const quiet = async view => { await settle(8); await measured(view); await settle(8); };
 const path = "Word cut.md";
 let p = null, q2 = null, linked = false;
-// Obsidian's vim setting as the vault gives it, and the keys vim's own handler took.
 let vimMode = false, vimKeys = 0;
-// Stands in for vim's keys at their own precedence: with vim on, Backspace or Delete moves the caret left one place and edits nothing.
 const vimStandIn = EditorView.domEventHandlers({ keydown(e, view) {
 	if (!vimMode || (e.key !== "Backspace" && e.key !== "Delete")) return false;
 	vimKeys++;
@@ -72,7 +55,6 @@ const vimStandIn = EditorView.domEventHandlers({ keydown(e, view) {
 	e.preventDefault();
 	return true;
 } });
-// Two panes on the note share its text when linked: a change in one is put into the other, outside that one's history.
 const synced = Annotation.define();
 const link = EditorView.updateListener.of(u => {
 	if (!linked || !u.docChanged || u.transactions.some(tr => tr.annotation(synced))) return;
@@ -110,7 +92,6 @@ function shownBox(q, idsOf) {
 	for (const s of ms) { x0 = Math.min(x0, s.bbox.x); y0 = Math.min(y0, s.bbox.y); x1 = Math.max(x1, s.bbox.x + s.bbox.width); y1 = Math.max(y1, s.bbox.y + s.bbox.height); }
 	return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
-/** The tint's sign, read as the tint tests read it: translucent pixels near the selection colour in the group's box. */
 function tintIn(idsOf) {
 	const box = shownBox(p, idsOf);
 	if (!box) return 0;
@@ -148,7 +129,6 @@ window.awc = {
 		const sig = q.overlay.lineAnchors.sig;
 		return { refs, sig: sig ? { width: sig.width, fontPx: sig.fontPx } : null };
 	},
-	/** The note in one pane, or in two (the second below the first, the same width; their text linked or not); the first has the focus. */
 	async open(sidecar, pageId, text, two, link) {
 		setPenInk(true); setScrollExpansionEnabled(false); setInlineTool("pen");
 		sidecars.set(pageId, sidecar); ids.set(path, pageId);
@@ -161,24 +141,17 @@ window.awc = {
 		saves = 0;
 		return true;
 	},
-	/** The middle of the character at this offset, client px. */
 	at(pos) { return center(pos); },
 	async quiet() { await quiet(p.view); if (q2) await quiet(q2.view); return true; },
-	/** Obsidian's vim setting switched, read by the editor at its next key. */
 	vim(on) { vimMode = !!on; return true; },
-	/** The text from this offset to that one selected, as a drag across it selects it. */
 	async select(from, to) { p.view.dispatch({ selection: { anchor: from, head: to }, userEvent: "select.pointer" }); await quiet(p.view); return true; },
-	/** One transaction of these changes, each in the note's offsets before it. */
 	async change(parts, userEvent) { p.view.dispatch({ changes: parts, userEvent }); await quiet(p.view); return true; },
-	/** The caret put at this offset, as a click there puts it. */
 	async caret(pos) { p.view.dispatch({ selection: { anchor: pos }, userEvent: "select.pointer" }); await quiet(p.view); return true; },
-	/** Text typed in the second pane at this offset, the focus left in the first. */
 	async typeOther(pos, text) {
 		q2.view.dispatch({ changes: { from: pos, insert: text }, userEvent: "input.type" });
 		await quiet(q2.view); await quiet(p.view);
 		return q2.view.state.doc.toString() === p.view.state.doc.toString();
 	},
-	/** A cut, copy or paste as the browser sends it to the focused editor. A paste's clipboard: a string is plain text alone, an object every type a cut or copy left. Returns the text and every type the event left. */
 	async clip(type, put) {
 		const data = new DataTransfer();
 		if (type === "paste") for (const [k, v] of Object.entries(typeof put === "string" ? { "text/plain": put } : put)) data.setData(k, v);
@@ -188,7 +161,6 @@ window.awc = {
 		if (q2) await quiet(q2.view);
 		return { text: data.getData("text/plain"), prevented: ev.defaultPrevented, data: Object.fromEntries(Array.from(data.types, k => [k, data.getData(k)])) };
 	},
-	/** Where a group's ink is shown against the start of the word at pos: its shown box less the word's top-left, world units. */
 	async place(idsOf, pos) {
 		const box = shownBox(p, idsOf), ref = await readRef(p, pos);
 		return box && ref ? { box, dx: box.x - ref.x, dy: box.y - ref.y } : null;
@@ -231,7 +203,6 @@ async function openPage(height: number) {
 	return page;
 }
 
-/** Four short strokes per group, 30 world units right of its line's start and 8 below its top. */
 function strokesOf(gi: number) {
 	const ref = prep?.refs[gi] ?? { x: 100, y: 100 + 60 * gi }, out: Array<{ id: string; tool: string; color: string; width: number; createdAt: number; pts: number[] }> = [];
 	for (let k = 0; k < 4; k++) {
@@ -241,7 +212,6 @@ function strokesOf(gi: number) {
 	}
 	return out;
 }
-/** The records as saved; the group named `held` saved with context that is not in the note, so it opens held. */
 function records(held = "") {
 	return GROUPS.map((g, gi) => {
 		const strokes = strokesOf(gi), first = strokes[0]!, target = g.id === held ? { ...g.target, after: "words this note does not hold" } : g.target;
@@ -262,7 +232,6 @@ const CUT_DOC = TEXT.replace("benzene", "");
 const near = (a: Place, b: Place, eps = 0.5) => !!a && !!b && Math.abs(a.dx - b.dx) <= eps && Math.abs(a.dy - b.dy) <= eps;
 const sameBox = (a: Place, b: Place, eps = 0.5) => !!a && !!b && Math.abs(a.box.x - b.box.x) <= eps && Math.abs(a.box.y - b.box.y) <= eps;
 
-/** A fresh page with the three groups open (one pane, or two; the group named `held` opened held), the read at open, and helpers on it. */
 async function opened(two = false, linked = false, held = "") {
 	const page = await openPage(two ? 1600 : 800), errors: string[] = [];
 	page.on("pageerror", (e) => errors.push(String(e.message).slice(0, 200)));
@@ -272,14 +241,12 @@ async function opened(two = false, linked = false, held = "") {
 	const place = async (ids: readonly string[], pos: number) => (await call(page, "place", ids, pos)) as Place;
 	const quiet = () => call(page, "quiet");
 	const key = async (k: string) => { await page.keyboard.press(k); await quiet(); };
-	/** A paste of a string is plain text alone, as another place leaves it; a paste of a cut's `data` is that cut's own clipboard. */
 	const clip = async (type: "cut" | "copy" | "paste", put: string | Record<string, string> = "") => (await call(page, "clip", type, put)) as { text: string; prevented: boolean; data: Record<string, string> };
 	const caret = (pos: number) => call(page, "caret", pos);
 	const typeOther = async (pos: number, text: string) => (await call(page, "typeOther", pos, text)) as boolean;
 	const vim = (on: boolean) => call(page, "vim", on);
 	const select = (from: number, to: number) => call(page, "select", from, to);
 	const change = (parts: Array<{ from: number; to?: number; insert?: string }>, userEvent: string) => call(page, "change", parts, userEvent);
-	/** The selection dragged from the character at `from` and dropped just left of the one at `to`; Control held at the drop copies. */
 	const drag = async (from: number, to: number, copy = false) => {
 		const a = (await call(page, "at", from)) as { x: number; y: number }, b = (await call(page, "at", to)) as { x: number; y: number };
 		await page.mouse.move(a.x, a.y);
@@ -297,9 +264,7 @@ async function opened(two = false, linked = false, held = "") {
 	return { page, errors, read, place, quiet, key, clip, caret, typeOther, vim, select, change, drag, dbl, r0, place0, wordIds };
 }
 
-/** The word's group as the read lists it, or undefined. */
 const gword = (r: Read) => r.recs.find((x) => x.id === "g-word");
-/** The record a paste made: one not in the first three. */
 const pasted = (r: Read) => r.recs.find((x) => !GROUPS.some((g) => g.id === x.id));
 
 it("Backspace after a double-click takes the word and its ink in one step; undo, redo and undo again each give the first target and place", async () => {
@@ -373,9 +338,7 @@ it("With vim on, Delete after a double-click goes to vim: the word, its ink and 
 	} finally { await t.page.close(); }
 }, 120_000);
 
-/** Whether the word's group follows its text, as the read lists it. */
 const fw = (r: Read) => r.follows[r.recs.findIndex((x) => x.id === "g-word")];
-/** The note after the text from `lo` to `hi` is dragged to the start of the last line. */
 const dropped = (lo: number, hi: number) => TEXT.slice(0, lo) + TEXT.slice(hi, at(P4)) + TEXT.slice(lo, hi) + TEXT.slice(at(P4));
 
 it("Drag-drop the double-clicked word to the start of the last line: the group follows it there and its ink is over the word", async () => {
@@ -564,7 +527,6 @@ it("A word cut with its ink, then the same word typed, copied as plain text and 
 		const premise = await t.read();
 		const cut = await t.clip("cut");
 		const afterCut = await t.read();
-		// The same word typed as plain text at the start of the last line, selected without a double-click, copied.
 		await t.change([{ from: PASTE_CUT, insert: "benzene " }], "input.type");
 		await t.select(PASTE_CUT, PASTE_CUT + 7);
 		const copy = await t.clip("copy");
@@ -589,12 +551,10 @@ it("After a word cut, the same word on the clipboard from another place, no copy
 		const premise = await t.read();
 		const cut = await t.clip("cut");
 		const afterCut = await t.read();
-		// The clipboard as another place leaves it: the same word, plain text alone.
 		await t.caret(PASTE_CUT);
 		await t.clip("paste", "benzene");
 		const plain = await t.read();
 		const plainDoc = CUT_DOC.slice(0, PASTE_CUT) + "benzene" + CUT_DOC.slice(PASTE_CUT);
-		// Then the cut's own clipboard, at the note's end.
 		await t.caret(plainDoc.length);
 		await t.clip("paste", cut.data);
 		const own = await t.read(), rec = pasted(own);
@@ -630,7 +590,6 @@ it("A Backspace's undo and a cut's paste in two panes on the note: the other pan
 	} finally { await t.page.close(); }
 }, 180_000);
 
-/** A record's target in the other pane's list, and whether that pane follows it with the text. */
 const readerTarget = (r: Read, id: string | undefined) => r.reader?.find((x) => x.id === id)?.target;
 const readerFollows = (r: Read, id: string | undefined) => r.readerFollows?.find(([x]) => x === id)?.[1];
 const followsOf = (r: Read, id: string | undefined) => r.follows[r.recs.findIndex((x) => x.id === id)];

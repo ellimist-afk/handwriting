@@ -1,8 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { harness, installFakeWindow, penEvent } from "../../test/routerHarness";
 
-// Exercise the installed window capture listener, then model editor propagation
-// and the browser default action separately. This is not a device reproduction.
 type Rig = ReturnType<typeof harness>;
 let uninstall: () => void;
 let now = 1000;
@@ -55,7 +53,6 @@ describe("native touch uses the real router palm gate and native contact lifetim
 		h.fire(pointer);
 		expect(pointerPrevented).toBe(true);
 		expect(h.router.palmsBlocked).toBe(1);
-		// Native identifier intentionally differs from pointerId.
 		expect(touch(h, "touchstart", [501], [501], h.el, radius)).toEqual(blocked);
 	});
 	it("release at 1010 blocks a new native contact at 1100 without an active stroke", () => {

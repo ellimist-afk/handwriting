@@ -1,14 +1,3 @@
-/**
- * Android: the pen button pressed during a stroke, held through the lift and let go in the air, is not a click.
- *
- * The air-click machine (SideButtonAir.ts) is fed only hover rows, so nothing reaches it while a stroke is live. The
- * stroke's own pointerdown found the machine idle, so it cancelled nothing; the first hover row after the lift, with
- * the button still held (buttons 1, pressure 0), then armed a press, and the release row (buttons 0) completed a click
- * and flipped the tip to the eraser. The next stroke erased.
- *
- * After any contact a click arms only from a buttons-0 hover row: a button already down when the pen comes off the
- * glass belongs to the contact, not to a click in the air.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Platform } from "obsidian";
 
@@ -140,7 +129,6 @@ describe("the router: the pen button held through a lift (Android)", () => {
 		h.fire(hover(60, 1));
 		h.fire(hover(70, 0));
 		expect(tipMode(), "the next stroke would erase").toBe("nib");
-		// A plain click in the air after it still switches.
 		h.fire(hover(80, 1));
 		h.fire(hover(90, 0));
 		expect(tipMode()).toBe("eraser");

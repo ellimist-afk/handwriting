@@ -3,9 +3,6 @@ import { FakeAdapter } from "./FakeAdapter";
 import { PageStore, contentStamp } from "./PageStore";
 import { PageData, emptyPage, parsePage, serializePage } from "../model/PageData";
 
-// Flush recovery never writes over a file that lands at the live name.
-
-// A save's refused rename arms the retry timer on window.
 (globalThis as { window?: unknown }).window = globalThis;
 
 const LIVE = ".handwriting/p1.json";
@@ -32,7 +29,6 @@ function pageWith(...ids: string[]): PageData {
 
 const idsIn = (text: string | undefined): string[] => (text === undefined ? [] : parsePage(text, "p1").data.strokes.map((s) => s.id));
 
-// Stroke ids in a page file, or in the page a carrier holds.
 function pageIdsIn(text: string): string[] {
 	try {
 		const raw = JSON.parse(text) as { page?: unknown } | null;
@@ -47,11 +43,9 @@ async function settle(): Promise<void> {
 	for (let i = 0; i < 50; i++) await Promise.resolve();
 }
 
-// Obsidian's rename refuses a taken name; this one also lands a file, fails a call or stops the process at a chosen call.
 class Disk extends FakeAdapter {
 	calls: string[] = [];
 	land: { when: (op: string, a: string, b?: string) => boolean; path: string; data: string } | null = null;
-	/** Lands `landData` at the live name just before the call with this index in `calls`. */
 	landAt: number | null = null;
 	landData = "";
 	fail: ((op: string, a: string, b?: string) => boolean) | null = null;
@@ -104,10 +98,8 @@ class Disk extends FakeAdapter {
 	}
 }
 
-// The call that puts the carrier's page at the live name, whichever verb it is.
 const reachesLive = (op: string, a: string, b?: string): boolean => (op === "write" && a === LIVE) || (op === "rename" && b === LIVE);
 
-// The rename in, failed with nothing at the live name.
 const renameIn = (op: string, a: string, b?: string): boolean => op === "rename" && a === TMP && b === LIVE;
 
 const NEWCOMER = serializePage(pageWith("x1"));
@@ -118,14 +110,12 @@ let promoted: string[];
 let keptAside: string[];
 let conflicts: string[];
 
-// Is there a file on disk, page or carrier, that holds every one of these stroke ids?
 const holding = (...ids: string[]): boolean =>
 	[...disk.files.values()].some((text) => {
 		const got = pageIdsIn(text);
 		return ids.every((id) => got.includes(id));
 	});
 
-// Calls that wrote or removed the live name.
 const liveTouched = (): string[] => disk.calls.filter((c) => c === `write ${LIVE}` || c === `remove ${LIVE}`);
 
 const flushConflicts = (): string[] => [...disk.files.keys()].filter((k) => k.includes(".flush-conflict-"));
@@ -147,7 +137,6 @@ function put(d: FakeAdapter, path: string, text: string): void {
 	d.mtimes.set(path, ++d.clock);
 }
 
-// The disk before a load: the carrier's page a0 + b1, over the live page A or over none.
 function lay(d: FakeAdapter, live: boolean): void {
 	if (live) put(d, LIVE, A);
 	put(d, CARRIER, carrierOver(live ? contentStamp(A) : null, pageWith("a0", "b1")));
@@ -380,7 +369,6 @@ describe("this session's next background flush and save after a failed rename in
 	}
 });
 
-// The files, page or carrier, that hold every one of these stroke ids.
 const filesHolding = (...ids: string[]): string[] =>
 	[...disk.files.entries()]
 		.filter(([, text]) => {

@@ -1,15 +1,3 @@
-/**
- * A finger moves the selection (the Attach rethink, commit B). A lone finger landing on the selection (its padded box,
- * a handle, the Attach button or a pin) is held by the router: nothing claims it at the down, no ink, no pan, no lasso.
- * Past the router's own tap limit (TAP_MAX_MOVE_PX) the selection claims it from where it landed, so the box moves by
- * the whole delta; a lift inside the limit is today's tap. A second finger, a palm, a palm-sized contact and a
- * pointercancel each leave the box where it started.
- *
- * The real InlinePenRouter on a fake scroller, wired to the bare overlay of attachTapRig.test.util.ts: claimTouch is the
- * overlay's selectionTouchClaim, as InkOverlayLifecycle wires it; onPenDown the overlay's real penDown; onPenRaw the lasso
- * move (penRaw's lasso branch); onPenUp the lasso lift, or the real penUp for a pointercancel or no event (a pen
- * landing while the finger holds the contact: the router's commitFingerInkForPenPreemption).
- */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { InlinePenRouter } from "./InlinePenRouter";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -38,9 +26,7 @@ beforeAll(() => {
 afterAll(() => restore());
 
 const G1 = ["c1", "c2"];
-/** The free line moved up to line 7, inside the fake scroller's 600 px: x 10..170 at y 260. */
 const FREE = { x: 90, y: 260 };
-/** Inside g1's ring, clear of its strokes (AttachFingerSelect's IN_G1_CIRCLE). */
 const IN_G1 = { x: 150, y: 96 };
 
 function dragRig(path: string, opts: RigOpts = {}) {
@@ -67,22 +53,17 @@ function dragRig(path: string, opts: RigOpts = {}) {
 		lineAnchorsMoved: () => {},
 		currentIndexes: () => [],
 		frontierCache: { invalidate: () => {} },
-		// penDown's own reach into the editor, the strip and the probe: none is the subject.
 		mode: "ink", router: null, mobileTools: null, penCursorEl: null,
 		penStyle: { ...DEFAULT_PEN }, highlighterStyle: { ...DEFAULT_PEN }, wet, highlightWet: wet, predReal: [], predLastTail: [],
 		frame: { locked: false, begin: () => {}, end: () => {}, cancel: () => {} },
 		syncCamera: () => {}, captureProbeGeometry: () => {}, recordPenDownState: () => {}, startFrameTicker: () => {},
 		ensurePenTools: () => {}, probeSample: () => {}, showEraserCursor: () => {},
-		// The pointercancel teardown's reach past the selection (cancelFingerInkForPinch): none is the subject.
 		stopFrameTicker: () => {}, contactEndedWithoutLift: () => {}, releaseHeldFontRef: () => {}, hidePenCursor: () => {},
-		// The lasso lift's ring-alone hide (hideLassoCursor): not the subject.
 		hidePenRing: () => {},
 		hideEraserCursor: () => {}, endSpaceSnapshot: () => null, selectionDeleteKeys: { reset: () => {} }, erasePieces: new Set(),
 		erased: [], eraseFrom: [], snapChip: null,
-		// penUp's page resume after the gesture (a stranded pan easing back): not the subject.
 		resumeStrandedPan: () => false,
 	});
-	// An ink down clears the rig's recording tail before it draws the head: not the subject.
 	Object.assign((r.overlay as unknown as { tail: object }).tail, { clear: () => {} });
 	const o = r.overlay as unknown as {
 		lassoMove(s: object[]): void;
@@ -110,11 +91,6 @@ function dragRig(path: string, opts: RigOpts = {}) {
 	return { ...r, o, proto, select, at, wetDowns, path };
 }
 
-/**
- * The real router on a fake scroller, wired to the rig's overlay. `fingerInk` arms iPhone finger ink (or answers it per
- * call). `realPath` sends every move to the overlay's real penRaw and every lift to its real penUp, as Lifecycle wires
- * them, so an eraser contact erases on its moves and commits at its lift.
- */
 function routerOn(r: ReturnType<typeof dragRig>, opts: { fingerInk?: boolean | (() => boolean); realPath?: boolean } = {}) {
 	const win = {
 		devicePixelRatio: 1,
@@ -142,7 +118,6 @@ function routerOn(r: ReturnType<typeof dragRig>, opts: { fingerInk?: boolean | (
 			else if (r.o.mode === "lasso") r.o.lassoMove(samples);
 		},
 		onPenUp: (ev?: { type?: string }) => {
-			// A pointercancel, or no event (a pen landing takes the finger's contact): the real penUp, as Lifecycle wires it.
 			if (opts.realPath || !ev || ev.type === "pointercancel") r.proto.penUp.call(r.overlay, ev);
 			else if (r.o.mode === "lasso") {
 				r.o.lassoUp();
@@ -171,7 +146,6 @@ function routerOn(r: ReturnType<typeof dragRig>, opts: { fingerInk?: boolean | (
 		if (!h) throw new Error(`missing handler ${type}`);
 		h(ev as unknown as Event);
 	};
-	/** A real pen contact, pointer 41. */
 	const pen = (type: string, x: number, y: number) => {
 		t += 16;
 		const ev = penEvent(type, t, { pointerId: 41, pointerType: "pen", x, y, pressure: 0.5, buttons: type === "pointerup" ? 0 : 1 }) as unknown as Record<string, unknown>;
@@ -184,12 +158,10 @@ function routerOn(r: ReturnType<typeof dragRig>, opts: { fingerInk?: boolean | (
 	return { router, el, touch, pen, downs, lifts, pinches, prevented };
 }
 
-/** A task checkbox under the finger, as Live Preview draws it: closest() finds it for the checkbox selector. */
 const checkbox = { closest: (sel: string) => (sel.includes(".task-list-item-checkbox") ? checkbox : null) };
 
 describe("a finger on the selection waits for the tap limit, then moves it", () => {
 	it("past the tap limit the box moves by the whole delta from where the finger landed, and the page does not pan", () => {
-		// Defect (1.5.0): a finger in a selected box pans the page; the box never moves.
 		const r = dragRig("drag-box.md");
 		r.select(["free"]);
 		const before = r.at("free");
@@ -212,8 +184,6 @@ describe("a finger on the selection waits for the tap limit, then moves it", () 
 	});
 
 	it("a capture loss on an element under the finger, after the claim, does not end the drag: the box follows every move to the lift", () => {
-		// A real touch is captured by the element it landed on; when that element loses the capture, the loss reaches the
-		// scroller's listener with the element as its target. Only the scroller's own loss ends a finger's stroke.
 		const r = dragRig("drag-loss.md");
 		r.select(["free"]);
 		const before = r.at("free");
@@ -270,7 +240,6 @@ describe("a finger on the selection waits for the tap limit, then moves it", () 
 	});
 
 	it("iPhone with finger ink on: a drag in the box moves it and makes no ink", () => {
-		// Defect (1.5.0): the finger-ink claim takes the finger at the down and inks over the selection.
 		const r = dragRig("drag-iphone.md");
 		r.select(["free"]);
 		const before = r.at("free");
@@ -292,7 +261,6 @@ describe("a finger on the selection waits for the tap limit, then moves it", () 
 		r.select(["free"]);
 		const b = (r.overlay as unknown as { selectionBounds(): { x: number; y: number; width: number; height: number } }).selectionBounds();
 		const handle = (r.overlay as unknown as { transformHandleAt(w: object, input: string): unknown });
-		// The bottom-right corner square: find it along the box's corner diagonal.
 		let corner: { x: number; y: number } | null = null;
 		for (let d = 0; d < 40 && !corner; d++) {
 			const p = { x: b.x + b.width + d, y: b.y + b.height + d };
@@ -304,8 +272,6 @@ describe("a finger on the selection waits for the tap limit, then moves it", () 
 			return s.points[s.points.length - 1]!.x - s.points[0]!.x;
 		};
 		const w0 = width();
-		// A resize rides the drag's picture (beginLassoSnapshot); the rig's stub returns none, which makes the grab a plain
-		// drag. The real snapshot here, with its own reach into the paint stubbed.
 		const lassoProto = InkOverlayPlugin.prototype as unknown as Record<string, unknown>;
 		Object.assign(r.overlay, { beginLassoSnapshot: lassoProto.beginLassoSnapshot, endSpaceSnapshot: lassoProto.endSpaceSnapshot, paintedStrokeCount: 0, repaintQueued: true, dropExtentBuild: () => {}, scheduleRepaint: () => {} });
 		const h = routerOn(r);
@@ -361,7 +327,6 @@ describe("guards: what a finger on the selection must not do", () => {
 			expect(r.at("free").x, "moving").toBe(before.x + 30);
 			h.touch("pointerdown", 400, 400, { id: 32 });
 			expect(r.at("free"), "back where it started").toEqual(before);
-			// The router starts the pinch on the first move that spreads the pair (pinchEngaged), not at the second down.
 			h.touch("pointermove", 460, 460, { id: 32 });
 			expect(h.pinches, "a pinch").toContain("start");
 			expect(r.at("free"), "still where it started").toEqual(before);
@@ -489,7 +454,6 @@ describe("a pen landing while a finger holds the selection is a cancel", () => {
 			expect((r.o.pinPress as { moved?: boolean } | null)?.moved, "the finger works the pin, past the pad").toBe(true);
 			h.pen("pointerdown", PEN_AWAY.x, PEN_AWAY.y);
 			expect(r.o.pinPress, "no pin press left").toBeNull();
-			// A pin's drop writes after a measure and a microtask: read the record once it could have written.
 			await settle();
 			expect(record(r), "the hook and the saved record stay").toBe(saved);
 		} finally {
@@ -556,8 +520,6 @@ describe("a pen landing while a finger holds the selection is a cancel", () => {
 	});
 
 	it("the button's grab pad is the tap limit: a finger on the Attach button past the limit lets it go, so a pen landing then attaches nothing", async () => {
-		// The press pad and the router's tap limit are one distance: a finger is claimed on the button only once it is past
-		// the limit, so it is already past the pad and the press is let go. A pad wider than the limit would hold the press.
 		expect(SELECTION_GRAB_PAD, "the pad is the tap limit").toBe(TAP_MAX_MOVE_PX);
 		const r = dragRig("button-past-limit.md");
 		r.select(G1);
@@ -597,8 +559,6 @@ describe("a pen landing while a finger holds the selection is a cancel", () => {
 	});
 
 	it("a finger waiting on the box, then the pen lands outside it and stays down, then the finger passes the limit: the pen keeps its stroke", () => {
-		// A palm on the box while the pen writes beside it. Defect (B at ada8e3d7): the finger is claimed past the limit,
-		// takes the contact from the live pen and inks.
 		const r = dragRig("wait-pen-lands.md");
 		r.select(["free"]);
 		const h = routerOn(r);
@@ -619,7 +579,6 @@ describe("a pen landing while a finger holds the selection is a cancel", () => {
 	});
 
 	it("a finger waiting on the box, then the pen lands inside the box and stays down, then the finger passes the limit: the pen's drag goes on and the box ends where the pen puts it", () => {
-		// The pen on the selection keeps it, so the claim test alone still says yes for the finger: only the live pen stops it.
 		const PEN_IN = { x: 140, y: 262 };
 		const r = dragRig("wait-pen-lands-inside.md");
 		r.select(["free"]);
@@ -666,7 +625,6 @@ describe("a pen landing while a finger holds the selection is a cancel", () => {
 });
 
 describe("with the toolbar lasso on, a finger box drag taken, not lifted, goes back", () => {
-	// Picking the toolbar lasso to make a selection leaves it on, so this is the usual case on a tablet.
 	const PEN_AWAY = { x: 400, y: 500 };
 	const lassoOn = <T>(fn: () => T): T => {
 		setTipMode("lasso");
@@ -729,7 +687,6 @@ describe("with the toolbar lasso on, a finger box drag taken, not lifted, goes b
 			}
 		}));
 
-	// The pen's own box drag is not the finger's: a pointercancel or a window blur (no event) ends it where the pen put it.
 	for (const end of ["pointercancel", "blur"] as const) {
 		it(`a pen box drag ended by ${end === "blur" ? "a window blur (no event)" : "a pointercancel"}: the box stays where the pen put it and the move is committed`, () =>
 			lassoOn(() => {
@@ -743,7 +700,6 @@ describe("with the toolbar lasso on, a finger box drag taken, not lifted, goes b
 					h.pen("pointermove", FREE.x + 30, FREE.y + 10);
 					expect(r.at("free"), "moving").toEqual({ x: before.x + 30, y: before.y + 10 });
 					const sent = r.sent.length;
-					// A blur reaches the overlay as penUp with no event (the router's onPenUp(), wired here as Lifecycle wires it).
 					if (end === "pointercancel") h.pen("pointercancel", FREE.x + 30, FREE.y + 10);
 					else r.proto.penUp.call(r.overlay);
 					expect(r.at("free"), "the box stays where the pen put it").toEqual({ x: before.x + 30, y: before.y + 10 });
@@ -780,13 +736,6 @@ describe("one hit test: the claim and the contact agree", () => {
 	});
 });
 
-/**
- * P157-1: a palm on the selection. A touch that lands on the selection while the palm gate is cold is held, not
- * claimed; past the tap limit the selection claims it. The gate a new touch meets was not asked again at the claim, so
- * on Apple (where the contact size reads 0 and the size rule is off) a hand resting on the box when the Pencil comes
- * near could still slide the box. At the claim the touch now meets that gate; blocked, it is swallowed to its lift. Same
- * gate, same numbers: 250 ms after a lift, 300 ms after a hover, parole.
- */
 describe("P157-1: the palm gate is asked again at the selection's claim", () => {
 	const PEN_NEAR = { x: 400, y: 500 };
 	const APPLE = { userAgent: "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)", platform: "iPad", maxTouchPoints: 5 };
@@ -799,7 +748,6 @@ describe("P157-1: the palm gate is asked again at the selection's claim", () => 
 			vi.unstubAllGlobals();
 		}
 	};
-	/** A Pencil hovering: a pen move with no button and no pressure. */
 	const hover = (h: ReturnType<typeof routerOn>, x: number, y: number) => {
 		const ev = penEvent("pointermove", performance.now(), { pointerId: 41, pointerType: "pen", x, y, pressure: 0, buttons: 0 }) as unknown as Record<string, unknown>;
 		ev.preventDefault = () => {};
@@ -884,19 +832,7 @@ describe("P157-1: the palm gate is asked again at the selection's claim", () => 
 		}));
 });
 
-/**
- * ERASER-FINGER (cases BR-1 to BR-5): a finger never erases, whatever tool is lit.
- * The selection's claim reads no tool, so with the eraser lit it still hands a finger to the surface's pen-down; there
- * the selection test was "!eraser &&", so the finger fell through to the erase branch: it cleared the selection and
- * rubbed out what it crossed. With the eraser lit a finger the selection claims now does what it does with the nib: it
- * moves the box, works a pin. The eraser stays lit.
- *
- * eraserRig: dragRig with the real stroke index the eraser asks (eraseAt runs for real) and penUp's reach past the
- * gesture stood down, as AttachPin's penPath does. routerOn's realPath: every move goes to the real penRaw and every lift
- * to the real penUp, as Lifecycle wires them, so a finger in the erase branch erases on its moves and commits at its lift.
- */
 describe("ERASER-FINGER: with the eraser lit a finger on the selection moves it and never erases", () => {
-	/** g1's ring line, shown (AttachFingerSelect's ON_G1_LINE). */
 	const ON_G1_LINE = { x: 96, y: 82 };
 	const settle = async () => {
 		for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -904,7 +840,6 @@ describe("ERASER-FINGER: with the eraser lit a finger on the selection moves it 
 	const record = (r: ReturnType<typeof dragRig>) => JSON.stringify(inlineInk.attachments(r.path));
 	const ids = (r: ReturnType<typeof dragRig>) => inlineInk.strokes(r.path).map((s) => s.id).sort();
 	const ops = (spec: TransactionSpec): InkOp[] => [spec.effects ?? []].flat().map((e) => (e as { value: InkOp }).value);
-	/** The ink history steps sent, leaving out the text mark's effects (AttachPin's). */
 	const steps = (sent: TransactionSpec[]) => sent.filter((spec) => ops(spec).some((op) => typeof (op as { type?: unknown } | null)?.type === "string"));
 	const withTip = async (tip: "eraser" | "nib", fn: () => void | Promise<void>): Promise<void> => {
 		setTipMode(tip);
@@ -925,17 +860,14 @@ describe("ERASER-FINGER: with the eraser lit a finger on the selection moves it 
 		});
 		return r;
 	};
-	/** A free stroke added to the note, as a paste or a pen adds one. */
 	const add = (r: ReturnType<typeof dragRig>, ...strokes: ReturnType<typeof strokeOf>[]) => {
 		const n = inlineInk.strokes(r.path).length;
 		inlineInk.applyAddLive(r.path, strokes, strokes.map((_, i) => n + i));
 	};
-	/** The finger's moves from (x0, y0) to (x1, y1), `n` evenly spaced: dense, so an eraser on this path meets what it crosses. */
 	const drag = (h: ReturnType<typeof routerOn>, x0: number, y0: number, x1: number, y1: number, n = 16) => {
 		for (let i = 1; i <= n; i++) h.touch("pointermove", x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n);
 	};
 
-	// C1 (red first) and C3, its nib control (pin): the design's one-move repair, a finger on an unselected held pin.
 	for (const tip of ["eraser", "nib"] as const) {
 		const cell = tip === "eraser" ? "C1" : "C3 (PIN, nib control)";
 		it(`${cell}: ${tip} lit, a held group's pin, nothing selected: the finger drags the pin across a free line; the line is kept, the pin re-hooks, the ${tip} stays lit`, () =>
@@ -944,7 +876,6 @@ describe("ERASER-FINGER: with the eraser lit a finger on the selection moves it 
 				r.redraw();
 				const pin = attachPinsOf(r.overlay as never, inlineInk.attachments(r.path), inlineInk.strokes(r.path), inlineInk.generation(r.path))[0]!;
 				const land = { x: pin.at.x, y: pin.at.y - 13 }, end = { x: pin.at.x + 80, y: pin.at.y + 120 };
-				// S: a free line across the finger's path, half way along it.
 				add(r, line("S", land.x + 10, land.y + (end.y - land.y) / 2, 110));
 				const sAt = r.at("S"), saved = record(r);
 				expect(r.selected(), "premise: nothing selected").toEqual([]);
@@ -969,8 +900,6 @@ describe("ERASER-FINGER: with the eraser lit a finger on the selection moves it 
 
 	it("C2: two strokes pasted and selected with the eraser lit: a finger drag keeps both and moves both by its travel", () =>
 		withTip("eraser", () => {
-			// pasteInkHere's end state (InkOverlayClipboard: the strokes added, then selected exactly). The paste itself reads
-			// the clipboard and the editor's layout, too heavy for this rig: the end state is set by hand.
 			const r = eraserRig("eraser-c2.md");
 			add(r, line("p1", 300, 480, 120), line("p2", 300, 500, 120));
 			r.select(["p1", "p2"]);
@@ -1021,7 +950,6 @@ describe("ERASER-FINGER: with the eraser lit a finger on the selection moves it 
 			const h = routerOn(r, { realPath: true });
 			try {
 				h.touch("pointerdown", FREE.x, FREE.y);
-				// 30 down as well as across: a put-back that ran after the pen's hit test would leave T 30 px under the pen.
 				drag(h, FREE.x, FREE.y, FREE.x + 30, FREE.y + 30, 8);
 				expect(ids(r), "premise: the finger erased nothing").toContain("free");
 				expect(r.at("free"), "premise: the finger moved the box").toEqual({ x: before.x + 30, y: before.y + 30 });
@@ -1083,11 +1011,6 @@ describe("ERASER-FINGER: with the eraser lit a finger on the selection moves it 
 		}));
 });
 
-/**
- * PIN-DRAG-TRACE-01: the bug report's record names how a pin drag ended, and nothing else changes. A finger the selection
- * took writes one selection-touch-end row at its end; a pin press that drops nothing writes a pin-drop row saying why; a
- * drop that could not be written for want of a line signature says so. Record off: no row, the same outcome.
- */
 describe("the bug report's record names how a finger on the selection ended", () => {
 	const settle = async () => {
 		for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -1109,7 +1032,6 @@ describe("the bug report's record names how a finger on the selection ended", ()
 			clearInlinePenTrace();
 		}
 	};
-	/** A finger on g1's pin, dragged past the pad, not lifted; the rig, its router, the pin and the record before. */
 	const pinDrag = (name: string) => {
 		const r = dragRig(name);
 		r.select(G1);
@@ -1248,7 +1170,6 @@ describe("the bug report's record names how a finger on the selection ended", ()
 
 	it("record off: the same ends write no row, and each ends as it does with record on", () =>
 		recording(false, async () => {
-			/** One finger pin drag ended by `end`, read after a settle: whether the saved record changed. */
 			const endPin = async (name: string, end: "pointerup" | "pointercancel", unsigned = false) => {
 				const d = pinDrag(name);
 				try {

@@ -1,4 +1,3 @@
-// Replace's own words, verbatim: a written word changes only by a recorded decision.
 import { describe, expect, it } from "vitest";
 import { requireReplace, type ReplaceWordKey } from "../../test/recover/replaceHarness";
 

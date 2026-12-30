@@ -1,20 +1,7 @@
-/**
- * A LOCKED COPY SEEN WHILE THE OWNER'S ID LINE IS UNREADABLE.
- *
- * The id's owner empties its id line (a backspace before a new value, or the line deleted), which arms its grace. A copy
- * locked on the id has its own metadata change heard meanwhile (its body edited), inside the grace or before the owner's
- * change is heard. The sighting does not change where the owner's grace ends: as with no sighting, the owner back on the
- * id leaves the copy locked and keeps the id; the owner on another id moves its files, then the notes left are counted
- * and the copy is unlocked and owns the old id; the owner's line still empty frees the id and the copy is given it.
- *
- * Pins: each of the three ends with no sighting.
- *
- * Real InlineInkStore (the plugin's), real PageStore over FakeAdapter, the real identity handlers on a plugin built
- * without its constructor, as in DeleteInEditGrace.test.ts; the vault's process rewrites the id line the cache answers.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
+import { copySaveHold } from "../persistence/PageIdentity";
 import { inlineInk } from "../inline/InkOverlay";
 import type { InlineInkHost } from "../inline/InlineInkStore";
 import { PageIdIndex } from "../model/PageIdIndex";
@@ -47,7 +34,6 @@ function stroke(id: string, x = 10): InkStroke {
 
 const ids = (list: readonly { id: string }[]): string[] => list.map((s) => s.id);
 
-/** N and C carry the shared id, whose file holds p0. The cache answers each note's id line as it is now. */
 function rig() {
 	const fake = new FakeAdapter();
 	const store = new PageStore({ vault: { adapter: fake } } as never);
@@ -82,7 +68,6 @@ function rig() {
 				getAbstractFileByPath: (p: string) => (listed.has(p) ? files.get(p)! : null),
 				getMarkdownFiles: () => [...listed].map((p) => files.get(p)!),
 				getFiles: () => [...listed].map((p) => files.get(p)!),
-				// The note's text as its id line stands; the id line the rewrite leaves is what the cache answers next.
 				process: async (f: TFile, fn: (data: string) => string): Promise<string> => {
 					const now = idOf.get(f.path);
 					const out = fn(now === undefined ? "body\n" : `---\nhandwriting-page-id: ${now}\n---\nbody\n`);
@@ -118,7 +103,6 @@ function rig() {
 	};
 	const setId = (path: string, id: string): void => void idOf.set(path, id);
 	const clearId = (path: string): void => void idOf.delete(path);
-	/** The id line the cache answers for `path` now. */
 	const lineOf = (path: string): string | undefined => plugin.recentPageIdFor(files.get(path)!);
 	const told = (): number => notices.filter((n) => n === RESOLVED).length;
 	return { plugin, fake, store, onDisk, drain, setId, clearId, lineOf, told };
@@ -126,26 +110,55 @@ function rig() {
 
 type Rig = ReturnType<typeof rig>;
 
-/** N owns the id; C is locked as its copy, its ink loaded, a stroke c1 drawn on it and refused; `ownerLoaded`: N's ink too. */
+async function acceptWaitingStroke(r: Rig) {
+	const host = inlineInk.host!;
+	const before = r.fake.files.get(FILE);
+	await inlineInk.ensureLoaded(C);
+	expect(inlineInk.isDuplicateLocked(C)).toBe(false);
+	expect(r.plugin.pageIdWatchReady).toBe(false);
+	host.copySaveHold = (path, id, waiting) => copySaveHold(r.plugin, path, id, waiting);
+	try {
+		inlineInk.commit(C, stroke("c1", 70));
+		expect(ids(inlineInk.strokes(C))).toEqual(["p0", "c1"]);
+		expect(r.fake.files.get(FILE)).toBe(before);
+		expect(r.store.hasAnyQueuedWrite()).toBe(false);
+	} finally {
+		delete host.copySaveHold;
+	}
+}
+
+async function checkRefusal(r: Rig) {
+	const rec = inlineInk.byPath.get(C)!;
+	const snapshot = structuredClone(rec.strokes), bytes = r.fake.files.get(FILE);
+	const history = rec.historyIdentity, generation = rec.mutationGeneration;
+	expect(inlineInk.isDuplicateLocked(C)).toBe(true);
+	inlineInk.commit(C, stroke("refused", 90));
+	await r.drain();
+	expect(rec.strokes).toEqual(snapshot);
+	expect(rec.historyIdentity).toBe(history);
+	expect(rec.mutationGeneration).toBe(generation);
+	expect(r.store.hasAnyQueuedWrite()).toBe(false);
+	expect(r.fake.files.get(FILE)).toBe(bytes);
+}
+
+
 async function ownerAndLockedCopy(r: Rig, ownerLoaded: boolean): Promise<void> {
+	await acceptWaitingStroke(r);
 	r.plugin.pageIds.claimOwnership(X, N);
 	inlineInk.markDuplicateLocked(C, N);
 	if (ownerLoaded) await inlineInk.ensureLoaded(N);
 	await inlineInk.ensureLoaded(C);
 	expect(r.plugin.pageIds.owner(X), "precondition: N owns the id").toBe(N);
 	expect(inlineInk.isDuplicateLocked(C), "precondition: C is locked").toBe(true);
-	inlineInk.commit(C, stroke("c1", 70));
-	await r.drain();
+	await checkRefusal(r);
 	expect(r.onDisk(), "precondition: the lock refused the save").toEqual(["p0"]);
 }
 
-/** The stroke ids in the new id's ink file, or none. */
 const editedFileIds = (r: Rig): string[] => {
 	const t = r.fake.files.get(`.handwriting/${Y}.json`);
 	return t === undefined ? [] : ids(parsePage(t, Y).data.strokes);
 };
 
-/** Watches the owner's file move: C unlocked or the id not N's at any step is noted. */
 function watchMove(r: Rig): () => { steps: number; seen: string[] } {
 	const seen: string[] = [];
 	let steps = 0;
@@ -168,7 +181,6 @@ function watchMove(r: Rig): () => { steps: number; seen: string[] } {
 type End = "back on the id" | "on another id" | "still unreadable";
 type Sighting = "none" | "inside the grace" | "before the owner's change is heard";
 
-/** N's id line emptied; C's metadata change heard (or not) as `sighting` says; then N's line ends as `end` says. */
 async function run(r: Rig, sighting: Sighting, end: End): Promise<void> {
 	r.clearId(N);
 	if (sighting === "before the owner's change is heard") r.plugin.checkPageIdentity(C);
@@ -184,7 +196,6 @@ async function run(r: Rig, sighting: Sighting, end: End): Promise<void> {
 	await r.drain();
 }
 
-/** Where each end leaves every note with no sighting (pinned below). Every want is soft. */
 function ends(r: Rig, end: End, ownerLoaded: boolean, moves: () => { steps: number; seen: string[] }): void {
 	if (end === "back on the id") {
 		expect.soft(r.plugin.pageIds.owner(X), "the id passed from the owner while its line was empty").toBe(N);

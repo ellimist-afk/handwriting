@@ -53,8 +53,6 @@ function arm(label: string): Arm {
 			set(value: number) { if (dimension === "width") result.widthWrites++; else result.heightWrites++; d.set!.call(this, value); },
 		});
 	}
-	// Production order and overlap: the opaque tail sits over wet/committed ink;
-	// highlight layers below them each carry their own flat CSS wash.
 	const colors: Record<string, string> = { highlight: "#ffd60a", highlightWet: "#d98b00", committed: "#2f6de0", wet: "#df3550" };
 	for (let i = 0; i < layers.length; i++) {
 		if (i === tailIndex) continue;
@@ -251,7 +249,6 @@ function inkInline() {
 	return readInline();
 }
 function liftInline() { inlineEvent("pointerup", inlineX + 22, inlineY + 12, 0); return readInline(); }
-/** A longer stroke with every tail width and height write counted, then its release. */
 function strokeCounted() {
 	const tail = inlineOverlay().tailCanvas as HTMLCanvasElement;
 	const writes: { dimension: "width" | "height"; value: number; phase: string }[] = [];
@@ -269,17 +266,27 @@ function strokeCounted() {
 		});
 	}
 	const boxes: { width: number; height: number; origin: { x: number; y: number } }[] = [];
+	const t0 = performance.now() - 200;
+	const send = (type: string, step: number, buttons: number, at: number) => {
+		const x = inlineX + step * 9, y = inlineY + step * 5;
+		const target = document.elementFromPoint(x, y);
+		if (!target) throw new Error(`no inline input target at ${x},${y}`);
+		const ev = new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "pen", pointerId: 914, isPrimary: true,
+			clientX: x, clientY: y, buttons, pressure: buttons ? 0.7 : 0 });
+		Object.defineProperty(ev, "timeStamp", { value: at });
+		target.dispatchEvent(ev);
+	};
 	try {
-		inlineEvent("pointerdown", inlineX, inlineY, 1);
+		send("pointerdown", 0, 1, t0);
 		boxes.push({ width: tail.width, height: tail.height, origin: layerOrigin(tail) });
 		phase = "move";
 		for (let i = 1; i <= 24; i++) {
-			inlineEvent("pointermove", inlineX + i * 9, inlineY + i * 5, 1);
+			send("pointermove", i, 1, t0 + i * 4);
 			boxes.push({ width: tail.width, height: tail.height, origin: layerOrigin(tail) });
 		}
 		const live = readInline();
 		phase = "up";
-		inlineEvent("pointerup", inlineX + 24 * 9, inlineY + 24 * 5, 0);
+		send("pointerup", 24, 0, t0 + 25 * 4);
 		return { writes, boxes, live, lifted: readInline() };
 	} finally {
 		for (const [index, dimension] of dimensions.entries())

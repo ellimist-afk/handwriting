@@ -1,19 +1,3 @@
-/**
- * "FIX INK DE-SYNC" ON A PDF KEEPS THE PDF'S OWN CLAIM.
- *
- * A PDF's ink file names the vault paths it belongs to (`pdfPaths`). A copy of it kept before the PDF was renamed
- * names the old path. Taking that copy (or keeping this device's leg of a pair) wrote the copy's whole page, its
- * claim included, over the live ink file: the restored PDF could open blank and another PDF at the old name wear the
- * ink. The read-back compared strokes, text boxes, images and attachments, never the claim.
- *
- * A decision on a PDF page now changes its ink, never its claim: the live file's list before is its list after,
- * read again once the queued save has landed. The read-back fails when the claim on disk is another list. Where the
- * live list cannot be read (no live file, text that is not JSON) the page is written as before. A read that throws
- * refuses the decision, nothing written. Note pages are written as before, byte for byte.
- *
- * The decisions run the fork host the plugin builds, sliced out of RegisterCommands.ts as ForkPdfInkHeld.test.ts
- * does, over the real PageStore and PdfInkStore and an in-memory adapter. No Obsidian.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -39,11 +23,9 @@ const live = (id: string) => `${FOLDER}/${id}.json`;
 const PAGE = live(ID);
 const NEW = "Papers/New.pdf";
 const OLD = "Papers/Old.pdf";
-/** The live page's strokes, and the copy's: one more stroke. */
 const LIVE_INK = ["s1"];
 const COPY_INK = ["s1", "s3"];
 
-/** A PDF stroke on page 1 whose geometry follows its id. */
 function stroke(id: string, pdf = true): InkStroke {
 	const x = 1 + (id.charCodeAt(id.length - 1) % 10) * 20;
 	return {
@@ -61,7 +43,6 @@ function stroke(id: string, pdf = true): InkStroke {
 	};
 }
 
-/** A page's bytes: its strokes, and its claim when given (none = no `pdfPaths` key). */
 function bytes(ids: string[], claim: string[] | null, id = ID): string {
 	const p: PageData = emptyPage(id);
 	p.surface = id === NOTE ? "inline" : "pdf";
@@ -71,7 +52,6 @@ function bytes(ids: string[], claim: string[] | null, id = ID): string {
 }
 
 let fake: FakeAdapter;
-/** Paths whose read throws while the file is there, as an adapter error does. */
 let readThrows: Set<string>;
 
 function put(path: string, text: string): void {
@@ -79,7 +59,6 @@ function put(path: string, text: string): void {
 	fake.mtimes.set(path, ++fake.clock);
 }
 
-/** The file's claim as written: the `pdfPaths` key, or null when there is none; undefined when there is no file. */
 function claimAt(path: string): string[] | null | undefined {
 	const text = fake.files.get(path);
 	if (text === undefined) return undefined;
@@ -92,10 +71,9 @@ function idsAt(path: string, id = ID): string[] | null {
 	return text === undefined ? null : parsePage(text, id).data.strokes.map((s) => s.id);
 }
 
-/** The plugin's fork host: the forkHostFor call in RegisterCommands.ts, run with `this` and the ink store stood in. */
 function pluginHost(self: unknown, ink: InlineInkStore): ForkHost {
 	const from = "const host: ForkHost = forkHostFor({";
-	const to = "// Every folder a page can be served from";
+	const to = "runDetached(\n\t\t\t\t\t(async () => {\n\t\t\t\t\t\tfor (const folder of this.store.inkFolders()) await refreshForks(host, folder);";
 	const source = commandsSource.replace(/\r\n/g, "\n");
 	expect(source.split(from), "the fork host is built once in RegisterCommands.ts").toHaveLength(2);
 	const at = source.indexOf(from);
@@ -117,7 +95,6 @@ interface Device {
 	host: ForkHost;
 }
 
-/** One device: its PageStore, its PdfInkStore wired to it as the plugin wires it, and the plugin's fork host. */
 function device(): Device {
 	const store = new PageStore({ vault: { adapter: fake } } as never, FOLDER, () => 5_000_000);
 	const pdf = new PdfInkStore();
@@ -152,14 +129,12 @@ async function drain(): Promise<void> {
 	for (let i = 0; i < 80; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** A copy of the live file the save guard kept beside it (or a cut-off save's copy): take the other chooses it. */
 function keptCopy(claim: string[] | null, name = `${ID}.conflict-1701.json`, id = ID): ForkRecord {
 	const copy = `${FOLDER}/${name}`;
 	put(copy, bytes(COPY_INK, claim, id));
 	return { pageId: id, path: `${id}.pdf`, outgoingPath: live(id), incomingPath: copy, at: 1, kept: true };
 }
 
-/** A pair beside the live file, as an adoption leaves it: keep mine chooses the outgoing leg. */
 function pair(outgoingClaim: string[] | null, incomingClaim: string[] | null): ForkRecord {
 	const o = `${FOLDER}/${ID}.conflict-external-00000000000000a1-outgoing.json`;
 	const i = `${FOLDER}/${ID}.conflict-external-00000000000000a1-incoming.json`;
@@ -173,7 +148,6 @@ async function decide(d: Device, rec: ForkRecord, decision: "keep-mine" | "take-
 	return applyForkDecision(d.host, rec, decision);
 }
 
-/** Which ink an open of `path` takes when only this ink file and the two PDFs exist. */
 function openAt(path: string): { id: string; action: string } {
 	const claim = claimAt(PAGE) ?? [];
 	return chooseInstance(familyOf(ID), path, [{ id: ID, paths: claim }], (p) => p === NEW || p === OLD);
@@ -289,7 +263,6 @@ describe("a decision on a PDF page keeps the live file's claim", () => {
 	});
 
 	it("the live file damaged, its JSON whole: its claim is kept", async () => {
-		// One stroke entry that is not an object: the file parses as JSON and reads as damaged (PageMigrate counts it).
 		const whole = JSON.parse(bytes(LIVE_INK, [NEW])) as { strokes: unknown[] };
 		const damaged = JSON.stringify({ ...whole, strokes: [...whole.strokes, 7] });
 		put(PAGE, damaged);

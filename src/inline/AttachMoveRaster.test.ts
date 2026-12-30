@@ -1,11 +1,3 @@
-/**
- * Moving an attached group leaves the free-ink raster in place. A line typed above a group's text moves the group and
- * writes its record, but no free stroke changed, so the extent raster of the free ink is still the picture a whole
- * redraw would give and is kept. An Attach or a Detach changes which strokes are free, and a stroke drawn changes the
- * free ink: each still lets the raster go. The real followDocChanged, attachAt, detachAttachment and usableExtent on a
- * bare overlay; the raster is its record only (no canvas), as the build leaves it. followMoved is told, not run: by its
- * own contract it leaves the extent raster untouched.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text, type TransactionSpec } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -72,7 +64,6 @@ function rig(path: string) {
 	});
 	anchors.follow.setList(inlineInk.attachments(path));
 	anchors.follow.attached(group, 9 * LH);
-	/** The extent raster as its build leaves it: the free ink now, at this camera. */
 	const build = () => {
 		const strokes = overlay.freeStrokes(path);
 		const ext = { path, cam0: { ...CAM }, backing: 1, dpr: 1, look: inkLookKey(), strokes, count: strokes.length, generation: inlineInk.generation(path), shownMoves: overlay.shownMoves, hl: null };
@@ -91,8 +82,6 @@ function rig(path: string) {
 
 describe("moving an attached group leaves the free-ink raster in place", () => {
 	it("a line typed above the group's text: the group moves and its record is written, the raster is kept", () => {
-		// Defect: the record's write counts as a change of the note's strokes, so the raster of free ink that did not change
-		// is let go and rebuilt piece by piece after every line typed above attached ink.
 		const r = rig("attach-move-raster.md");
 		const ext = r.build();
 		const written = inlineInk.record(r.path).mutationGeneration;

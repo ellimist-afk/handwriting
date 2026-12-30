@@ -1,4 +1,3 @@
-// An open pane takes its note's stored font reference on an ink change, before its column hold; a contact holds it to the lift.
 import { afterEach, expect, it } from "vitest";
 import { mountOverlay, type MountedOverlay } from "./mountRig.test.util";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
@@ -20,7 +19,6 @@ afterEach(() => {
 	(inlineInk as unknown as { host: InlineInkHost | null }).host = null;
 });
 
-/** A mounted pane on `path` at reference 10; its note's store holds `stored`. Each column hold records the reference it saw. */
 async function paneAt10(path: string, stored: number | null) {
 	m = mountOverlay(path);
 	await settle();
@@ -78,7 +76,6 @@ function stroke(id: string, y: number): InkStroke {
 	} as InkStroke;
 }
 
-/** The first read throws at the open; the next one finds the file at reference 12. */
 function heldThenRead(id: string): void {
 	let reads = 0;
 	inlineInk.attachHost({
@@ -97,7 +94,6 @@ function heldThenRead(id: string): void {
 	});
 }
 
-/** A pane opened on a note whose first read threw, latched at 10; the header's refresh then reads the file. */
 async function headerReadsHeld(path: string, contact: boolean) {
 	heldThenRead(`pg-${path}`);
 	const pane = await paneAt10(path, 10);

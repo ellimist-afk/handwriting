@@ -1,28 +1,3 @@
-/**
- * The Android Back button never changes a note's scroll or zoom (GitHub issue 9, Bug 1: "the current note gets
- * reloaded and the scroll position jumps back to the top").
- *
- * Alan's contract for Back: it never changes scroll or zoom; with a pop-up, menu or keyboard open it closes that and
- * nothing else; with nothing open it does what Obsidian does (leave the note), and the note's scroll and zoom are saved
- * and come back when it is reopened.
- *
- * The plugin has no Back handler of its own. Obsidian turns Back with nothing open into a history step on the leaf,
- * which reaches the plugin in one of two shapes, and each is an arm here:
- *   SAME NOTE, RELOADED: the note's editor is torn down and built again on the same file (the reporter's "reloaded").
- *     The rig destroys the view and mounts a new one on the same path (viewportFixture.reopen).
- *   LEAVE AND RETURN: the leaf's editor switches to the previous note and, on Forward or on reopening, back again. The
- *     rig switches the same view's file away and back (viewportFixture.switchPath twice).
- * Each arm zooms the note to 50 percent and scrolls it down first, through the plugin's own camera commit, then reads
- * the zoom and the scroll after the step. Both must equal the readings before it.
- *
- * ZOOMED IN, LEAVE AND RETURN (Alan, 2026-10-21, Untitled 1 at 286 percent, Infinite Canvas on, Minimal: away to another
- * note and back, and the view had moved). Three arms at 2.86, each asserting both scrolls within 1 px:
- *   - a Readable line length column under Obsidian's own stylesheet, scrolled inside the range;
- *   - the same under the Minimal theme, which centres each line rather than the column;
- *   - no column, scrolled past the ink's far edge into room the canvas granted, on both axes.
- * And after coming back with the column, one more commit in place at the same zoom (a zoom button's commit with no
- * gesture) must not move the view either: a restore that left margin debt behind would pay it there.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -58,14 +33,12 @@ async function open(theme: "none" | "obsidian" | "minimal" = "none"): Promise<Pa
 	return page;
 }
 
-/** The note's zoom and scroll as the reader sees them, and the file the editor shows. */
 const read = (page: Page): Promise<View> => page.evaluate(() => {
 	const s = (window as any).viewportFixture.snap("back");
 	const sc = document.querySelector("[data-rig=back] .cm-scroller") as HTMLElement;
 	return { zoom: s.state.zoom, left: sc.scrollLeft, top: sc.scrollTop, path: (window as any).__backPath };
 });
 
-/** A note at 50 percent, scrolled down, at rest: the view Back must keep. */
 async function zoomedAndScrolled(page: Page): Promise<View> {
 	await page.evaluate(async ({ zoom, top }) => {
 		const vf = (window as any).viewportFixture;
@@ -84,10 +57,6 @@ async function zoomedAndScrolled(page: Page): Promise<View> {
 type Frame = { zoom: number; top: number };
 type Commit = { zoom: number; scroll: { left: number; top: number } | null; accepted: boolean };
 
-/**
- * From here on: after every frame's own callbacks have run (so what the frame painted), the camera of the overlay
- * showing the note, while one shows it; and every camera commit with its answer. Read back by `unwatch`.
- */
 const watch = (page: Page): Promise<void> => page.evaluate(() => {
 	const w = window as any, vf = w.viewportFixture;
 	w.__frames = []; w.__commits = []; w.__watching = true;
@@ -112,7 +81,6 @@ const watch = (page: Page): Promise<void> => page.evaluate(() => {
 const unwatch = (page: Page): Promise<{ frames: Frame[]; commits: Commit[] }> =>
 	page.evaluate(() => { const w = window as any; w.__unwatch(); return { frames: w.__frames, commits: w.__commits }; });
 
-/** Every frame that showed the note after the step showed it at the remembered camera, and the restore's commit was taken. */
 function noDefaultFrame(step: string, before: View, seen: { frames: Frame[]; commits: Commit[] }): void {
 	const report = JSON.stringify({ before, frames: seen.frames.slice(0, 6), commits: seen.commits });
 	expect(seen.frames.length, `premise: frames showing the note were read after ${step}; ${report}`).toBeGreaterThan(0);
@@ -159,7 +127,6 @@ it("leaving the note and coming back keeps its zoom and scroll", async () => {
 		console.log("BACK-KEEPS-VIEW leave and return", JSON.stringify({ before, away, after, frames: seen.frames.length, commits: seen.commits }));
 		expect.soft(after.zoom, `ZOOM: coming back to the note did not restore its zoom ${JSON.stringify({ before, away, after })}`).toBeCloseTo(before.zoom, 3);
 		expect.soft(Math.abs(after.top - before.top), `SCROLL: coming back to the note did not restore scrollTop ${before.top}, read ${after.top}`).toBeLessThanOrEqual(1);
-		// The frames from before the switch away showed the note at rest at its camera too, so they stand with the rest.
 		noDefaultFrame("coming back", before, seen);
 		expect(errors).toEqual([]);
 	} finally { await page.close(); }
@@ -171,7 +138,6 @@ it("Back that reloads a note whose ink read is slow shows no frame at 100 percen
 	try {
 		const before = await zoomedAndScrolled(page);
 		await watch(page);
-		// The read stays held across the reload's whole settle: eight frames painted with the note open.
 		await page.evaluate(async () => { const vf = (window as any).viewportFixture; vf.holdRead(); await vf.reopen("back"); await vf.settle(); });
 		const seen = await unwatch(page);
 		await page.evaluate(async () => { const vf = (window as any).viewportFixture; await vf.releaseRead(); await vf.rest(); });
@@ -214,11 +180,6 @@ it("a note left at a Fit zoom under the ten percent floor comes back at exactly 
 
 const ZOOM_IN = 2.86;
 
-/**
- * The rig note at ZOOM_IN with a Readable line length column: the pane 1200 px wide (wider than the 700 px line width,
- * so the column has a margin at 100 percent), Obsidian's sizer around the content, the readable class on the pane.
- * Both scrolls are then set to the middle of the range.
- */
 async function readableAtZoomIn(page: Page): Promise<{ m100: number | null; m: number | null; layout: unknown }> {
 	return page.evaluate(async (zoom) => {
 		const vf = (window as any).viewportFixture;
@@ -233,7 +194,6 @@ async function readableAtZoomIn(page: Page): Promise<{ m100: number | null; m: n
 			content.parentElement.insertBefore(sizer, content); sizer.appendChild(container); container.appendChild(content);
 		}
 		view.requestMeasure(); o.handleResize(); await vf.settle(); await vf.rest();
-		// A commit in place at 100 percent writes the layout the painted margin is read from.
 		await (window as any).edgeAudit.commit("back", 1); await vf.rest();
 		const m100 = o.paintedColumnMargin();
 		await (window as any).edgeAudit.commit("back", zoom);
@@ -245,7 +205,6 @@ async function readableAtZoomIn(page: Page): Promise<{ m100: number | null; m: n
 	}, ZOOM_IN);
 }
 
-/** Away to another note in the same editor and back: the view after, and the scroll range there. */
 async function awayAndBack(page: Page): Promise<{ after: View; range: { x: number; y: number } }> {
 	await page.evaluate(async () => {
 		const vf = (window as any).viewportFixture;
@@ -285,10 +244,6 @@ it("at 286 percent with the canvas on, a view past the ink's far edge comes back
 			await vf.setup("back", "far");
 			(window as any).__backPath = "fit-back.md";
 			await (window as any).edgeAudit.commit("back", zoom);
-			// Room the canvas grants past the ink, as a pan into empty space grants it: the scroll stepped right and down a
-			// frame at a time, each step asking the extent for more, until the view is 2000 px past the ink on both axes. Each
-			// step is written in a task of its own, outside the frame callbacks, as a person's pan lands: its scroll event then
-			// runs before the next frame's callbacks.
 			const o = vf.overlay("back"), sc = o.view.scrollDOM, vr = sc.getBoundingClientRect(), s = vf.snap("back");
 			const inkRight = Math.max(...s.ink.map((i: any) => i.right)) - vr.left + sc.scrollLeft, inkBottom = Math.max(...s.ink.map((i: any) => i.bottom)) - vr.top + sc.scrollTop;
 			const want = { left: Math.round(inkRight + 2000), top: Math.round(inkBottom + 2000) };
@@ -314,8 +269,6 @@ it("at 286 percent with the canvas on, a view past the ink's far edge comes back
 	} finally { await page.close(); }
 }, 60_000);
 
-// A restore leaves no margin debt behind. Coming back puts the view where it was; a commit in place at the same zoom right
-// after it, as a zoom button or a refresh makes one, then has nothing owed to pay and keeps both scrolls.
 for (const theme of ["obsidian", "minimal"] as const) it(`at 286 percent with a Readable line length column${theme === "minimal" ? " under Minimal" : ""}, a commit in place after coming back keeps both scrolls`, async () => {
 	const page = await open(theme);
 	const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));

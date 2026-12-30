@@ -1,19 +1,3 @@
-/**
- * The two ways a user sets one note's Infinite Canvas: the three-dot menu
- * beside "Paper background", and the command.
- *
- * Both are registered in main.ts, so both are sliced out of main.ts's source
- * (each marker proven present and unique), with the choice they both write
- * sliced out of view/HeaderActions.ts, compiled, and run against fakes -
- * `BarsToggleCommand.test.ts`'s harness, for its reason: the behaviour that
- * ships is the block main.ts registers, not a copy of it written here.
- *
- * What these cells are for: the menu is ONE line with a tick (Alan, 09:4xZ:
- * three lines is too many), the tick has to read the note's real mode rather
- * than whether it holds an override, a click has to write the opposite of what
- * the tick shows, and the notice must never announce a choice the note did not
- * take. The third value, "use the setting", is the command's.
- */
 import { describe, expect, it } from "vitest";
 import { transformSync } from "esbuild";
 import mainSource from "../main.ts?raw";
@@ -22,8 +6,6 @@ import commandsSource from "../commands/RegisterCommands.ts?raw";
 import headerSource from "../view/HeaderActions.ts?raw";
 import { tl } from "../i18n/tl";
 
-// The command registrations live in commands/RegisterCommands.ts, read here with main.ts.
-// The onload phases live in PluginOnload.ts, read here too.
 const source = [mainSource, commandsSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const header = headerSource.replace(/\r\n/g, "\n");
 
@@ -51,7 +33,6 @@ const COMMAND = (): string =>
 const WRITER = (): string =>
 	slice("\tfunction applyCanvasChoice(this: HandwritingPlugin, path: string, choice: NoteCanvasChoice): void {", "\n\t}", header);
 
-/** A markdown file, as `file instanceof TFile && extension === "md"` sees it. */
 class FakeFile {
 	constructor(public path: string, public extension = "md") {}
 }
@@ -85,25 +66,16 @@ function harness(opts: { choice?: Choice; written?: boolean; throws?: boolean; g
 		applyCanvasChoice: undefined as unknown,
 	};
 
-	// The writer fires its work through runDetached and returns void; the harness keeps the last
-	// detached promise so a cell can await what the user would eventually be told.
 	let lastDetached: Promise<void> = Promise.resolve();
 	const deps: Record<string, unknown> = {
 		tl,
 		TFile: FakeFile,
-		// The module getter the menu resolves the tick with: the note's own
-		// value when it has one, the setting when it does not - the real
-		// CanvasNoteOverride.ts answer, restated here as a fake so a cell can
-		// set both halves.
 		canvasForNote: (path: string, globalDefault: boolean): boolean => {
 			void path;
 			const choice = opts.choice ?? "default";
 			return choice === "default" ? globalDefault : choice;
 		},
 		refreshNoteZoomControlsAll: (): void => { refreshes++; },
-		// Awaited here, unlike the real one: these cells are about what the
-		// user is told after the write lands, which a fire-and-forget would
-		// race.
 		runDetached: (work: Promise<unknown>, _what: string, onFailure?: (e: unknown) => void): Promise<void> =>
 			(lastDetached = work.then(() => undefined).catch((e: unknown) => { onFailure?.(e); })),
 		Notice: class { constructor(message: string) { notices.push(message); } },
@@ -114,8 +86,6 @@ function harness(opts: { choice?: Choice; written?: boolean; throws?: boolean; g
 		return new Function(...Object.keys(deps), code)(...Object.values(deps)) as (this: unknown, ...a: unknown[]) => unknown;
 	};
 
-	// The writer first: both routes call it, so it has to be on the object
-	// before either of them runs.
 	const writer = build(`return (${WRITER().replace("function applyCanvasChoice(this: HandwritingPlugin, path: string, choice: NoteCanvasChoice): void {", "function (path, choice) {")})`);
 	plugin.applyCanvasChoice = (writer.call(plugin) as (this: unknown, p: string, c: Choice) => Promise<void> | void);
 	const call = plugin.applyCanvasChoice as (p: string, c: Choice) => Promise<void>;
@@ -130,7 +100,6 @@ function harness(opts: { choice?: Choice; written?: boolean; throws?: boolean; g
 			await lastDetached;
 		},
 		openMenu(file: FakeFile | { path: string; extension: string }): Recorded[] {
-			// The sliced block is a statement; the handler it registers comes back only if the block is returned.
 			const registrar = build("return " + MENU());
 			const handler = registrar.call(plugin) as unknown;
 			const menu = {
@@ -164,12 +133,6 @@ describe("the three-dot menu for one note's Infinite Canvas", () => {
 		expect(h.openMenu(new FakeFile("note.md")).map(i => i.title)).toEqual(["Infinite canvas"]);
 	});
 
-	/**
-	 * THE TICK IS THE NOTE'S REAL MODE, not "this note has an override". A
-	 * reader of this menu wants to know whether the note in front of them is a
-	 * canvas; a tick that meant "overridden" would be off on every untouched
-	 * note, including every note that IS a canvas because the setting says so.
-	 */
 	it.each([
 		["override on, setting off", true as Choice, false, true],
 		["override off, setting on", false as Choice, true, false],
@@ -185,12 +148,6 @@ describe("the three-dot menu for one note's Infinite Canvas", () => {
 		expect(h.openMenu({ path: "scan.pdf", extension: "pdf" })).toEqual([]);
 	});
 
-	/**
-	 * A click always writes an EXPLICIT value, never "default": the click
-	 * means "I want this note the other way", and the only way to say that
-	 * about a note whose mode came from the setting is to write the opposite
-	 * down. Going back to following the setting is the command's job.
-	 */
 	it.each([
 		["a canvas note is turned off", true as Choice, false, false as Choice],
 		["a plain note is turned on", false as Choice, true, true as Choice],

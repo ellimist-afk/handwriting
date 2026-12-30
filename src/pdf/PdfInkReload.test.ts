@@ -1,18 +1,3 @@
-/**
- * Live reload: another device wrote this document's sidecar, and the view has
- * to catch up without losing anything.
- *
- * Two cases carried over from the note store's reload suite, because both are
- * silent when wrong:
- *
- * - **Erase to empty.** A reload that reports "nothing was adopted" reads an
- *   erase as a non-event, and the ink stays on screen after another device
- *   removed it.
- * - **The no-op tick.** A reload that reports change whenever it read the file
- *   repaints on every poll, once a second, forever - and on a platform whose
- *   file times are approximate that is a permanent flicker.
- */
-
 import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "../ink/Stroke";
 import { PageData, ParseResult, emptyPage } from "../model/PageData";
@@ -35,7 +20,6 @@ function stroke(id: string, page = 1, x = 10): InkStroke {
 	};
 }
 
-/** A host whose sidecar contents can be swapped between reads. */
 function harness(initial: InkStroke[]) {
 	const state = { strokes: initial, damaged: false, future: false };
 	const saved: PageData[] = [];
@@ -65,8 +49,6 @@ describe("reloadExternal", () => {
 	});
 
 	it("notices an erase to empty", async () => {
-		// The case a count-based or adopted-based check reads as nothing
-		// happening, leaving deleted ink on screen.
 		const h = harness([stroke("a")]);
 		await h.store.ensureLoaded("pdf-1");
 		h.state.strokes = [];
@@ -89,8 +71,6 @@ describe("reloadExternal", () => {
 	});
 
 	it("reports no change when the file says the same thing", async () => {
-		// Every poll tick reaches here on a platform whose file times are
-		// approximate. Reporting change would repaint once a second forever.
 		const h = harness([stroke("a"), stroke("b")]);
 		await h.store.ensureLoaded("pdf-1");
 		expect(await h.store.reloadExternal("pdf-1")).toBe(false);
@@ -103,7 +83,6 @@ describe("reloadExternal", () => {
 	});
 
 	it("refuses a damaged retry, then recovers only after a sound read", async () => {
-		// A retry must keep the write lock until the sidecar can be read.
 		const h = harness([]);
 		h.state.damaged = true;
 		await h.store.ensureLoaded("pdf-1");
@@ -116,8 +95,6 @@ describe("reloadExternal", () => {
 	});
 
 	it("does not write anything back", async () => {
-		// A reload is a read. Persisting what it found would race the device
-		// that wrote it.
 		const h = harness([stroke("a")]);
 		await h.store.ensureLoaded("pdf-1");
 		h.state.strokes = [stroke("a"), stroke("b")];

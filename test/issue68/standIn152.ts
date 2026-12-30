@@ -1,4 +1,3 @@
-// Issue 68 stand-in for the 1.5.2 cells: the plugin's own start-up over a fake disk, with notes an outside writer changes or brings in mid-run.
 import { expect, vi } from "vitest";
 import { Platform, TFile } from "obsidian";
 import { installFakeWindow } from "../routerHarness";
@@ -20,7 +19,6 @@ const fakeDocument = {
 	visibilityState: "visible",
 };
 
-/** The globals the plugin's load reaches for, as the chain cell sets them. */
 export function installStandInGlobals(): void {
 	installFakeWindow();
 	vi.stubGlobal("document", fakeDocument);
@@ -29,10 +27,8 @@ export function installStandInGlobals(): void {
 		disconnect() {}
 		takeRecords() { return []; }
 	});
-	// Obsidian's createFragment global: a sink that takes any element call, so the what's-new notice can be built.
 	const domSink: unknown = new Proxy(() => {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => "" : domSink), apply: () => domSink });
 	vi.stubGlobal("createFragment", (fill?: (f: unknown) => void) => { fill?.(domSink); return domSink; });
-	// window.setInterval built on window.setTimeout, so the fake clock drives intervals too.
 	const intervalTimers = new Map<number, number>();
 	let nextInterval = 1;
 	Object.assign(window, {
@@ -53,12 +49,10 @@ export function installStandInGlobals(): void {
 	});
 }
 
-// The stand-in vault's config folder, a user-chosen name as Obsidian allows.
 const CONFIG_DIR = ".vault-config";
 const PLUGIN_DIR = `${CONFIG_DIR}/plugins/handwriting`;
 export const DATA_JSON = `${PLUGIN_DIR}/data.json`;
 
-// A fake disk that also lists folders and answers a folder stat, as the vault adapter does.
 export class DiskAdapter extends FakeAdapter {
 	async list(path: string): Promise<{ files: string[]; folders: string[] }> {
 		const pre = path === "" || path === "/" ? "" : `${path.replace(/\/$/, "")}/`;
@@ -99,7 +93,6 @@ function tfile(path: string, disk: DiskAdapter): TFile {
 
 const FRONT = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/;
 
-// Frontmatter as key: value lines, enough for the page id and a tag.
 export function frontmatter(text: string | undefined): Record<string, unknown> | undefined {
 	if (text === undefined) return undefined;
 	const m = FRONT.exec(text);
@@ -112,7 +105,6 @@ export function frontmatter(text: string | undefined): Record<string, unknown> |
 	return out;
 }
 
-/** Frontmatter Obsidian cannot parse, as the stand-in tells it: a flow list left open. */
 function yamlBroken(text: string | undefined): boolean {
 	const m = text === undefined ? null : FRONT.exec(text);
 	return m !== null && (m[1] ?? "").split(/\r?\n/).some((line) => /^[\w-]+:\s*\[[^\]]*$/.test(line));
@@ -124,7 +116,6 @@ function standInApp(disk: DiskAdapter, local: Map<string, unknown>, problems: st
 	const hidden = (p: string) => p.split("/").some((s) => s.startsWith("."));
 	const tfiles = new Map<string, TFile>();
 	for (const p of disk.files.keys()) if (!hidden(p)) tfiles.set(p, tfile(p, disk));
-	// Notes on disk that Obsidian has not parsed yet: no cache entry, no "changed" event.
 	const unindexed = new Set<string>();
 	const vaultOn = new Map<string, Handler[]>();
 	const metaOn = new Map<string, Handler[]>();
@@ -132,7 +123,6 @@ function standInApp(disk: DiskAdapter, local: Map<string, unknown>, problems: st
 	const layoutCbs: (() => void)[] = [];
 	const add = (m: Map<string, Handler[]>) => (n: string, h: Handler) => { m.set(n, [...(m.get(n) ?? []), h]); return { n, h }; };
 	const offref = (m: Map<string, Handler[]>) => (ref: { n: string; h: Handler }) => { m.set(ref.n, (m.get(ref.n) ?? []).filter((h) => h !== ref.h)); };
-	// Obsidian's cache entry: none before the note is indexed; for frontmatter it cannot parse, no frontmatter and a first section of type yaml.
 	const cache = (p: string): { frontmatter: Record<string, unknown> | undefined; sections: { type: string }[] } | null => {
 		if (!tfiles.has(p) || !p.endsWith(".md") || unindexed.has(p)) return null;
 		const text = disk.files.get(p);
@@ -199,14 +189,12 @@ function standInApp(disk: DiskAdapter, local: Map<string, unknown>, problems: st
 	return {
 		app,
 		fireWorkspace: (n: string, ...a: unknown[]) => fire(wsOn, n, ...a),
-		// A cold start finishing: layout ready, then the full metadata index.
 		finishStartup: async () => {
 			workspace.layoutReady = true;
 			for (const cb of layoutCbs.splice(0)) cb();
 			metadataCache.resolved = true;
 			await fire(metaOn, "resolved");
 		},
-		// An outside writer (a sync, another tool) changes a note on disk: the vault's modify, then the index's "changed", unless the note is held unindexed.
 		outsideWrite: async (path: string, text: string) => {
 			const file = tfiles.get(path);
 			if (!file) throw new Error(`no note ${path} to write`);
@@ -214,7 +202,6 @@ function standInApp(disk: DiskAdapter, local: Map<string, unknown>, problems: st
 			await fire(vaultOn, "modify", file);
 			if (!unindexed.has(path)) changed(file);
 		},
-		// A note arrives on disk mid-run: the vault's create, then the index's "changed" unless `indexed` is false (not parsed yet).
 		arrive: async (path: string, text: string, indexed: boolean) => {
 			if (tfiles.has(path)) throw new Error(`${path} is already there`);
 			disk.externalWrite(path, text);
@@ -224,7 +211,6 @@ function standInApp(disk: DiskAdapter, local: Map<string, unknown>, problems: st
 			await fire(vaultOn, "create", file);
 			if (indexed) changed(file);
 		},
-		// The index reaches a note it held back.
 		index: (path: string) => {
 			const file = tfiles.get(path);
 			if (!file) throw new Error(`no note ${path} to index`);
@@ -237,7 +223,6 @@ function standInApp(disk: DiskAdapter, local: Map<string, unknown>, problems: st
 export type Host = ReturnType<typeof standInApp>;
 type Plugin = Record<string, unknown> & { onload(): Promise<void>; onunload(): void };
 
-/** The plugin's own load on the stand-in, then a cold start finishing (layout ready, index resolved, so the census runs). */
 export async function start(disk: DiskAdapter, local: Map<string, unknown>, problems: string[]): Promise<{ host: Host; plugin: Plugin }> {
 	const host = standInApp(disk, local, problems);
 	const plugin = new (HandwritingPlugin as unknown as new (a: unknown, m: unknown) => Plugin)(host.app, {});
@@ -270,17 +255,14 @@ export function consoleInto(lines: string[]): void {
 	}
 }
 
-// Node's file system for the evidence files; the stand-in is desktop, as the stub's Platform says.
 async function nodeFs() {
 	if (Platform.isDesktop) return await import("node:fs");
 	throw new Error("the evidence files need a desktop run");
 }
 
-// An ink file: one id's file straight under the ink folder, hidden or synced.
 const isInk = (p: string) => /^\.?handwriting\/[^/]+\.json$/.test(p);
 const fileIn = (dir: string, path: string) => `${dir}/${path}`;
 
-// The 1.5.1 dump read back: bytes, mtimes, folders and local storage, each file checked against its index line.
 async function readDump(dir: string) {
 	const fs = await nodeFs();
 	const disk = new DiskAdapter();
@@ -305,26 +287,22 @@ async function listing(disk: DiskAdapter): Promise<Map<string, string>> {
 }
 const tsv = (list: Map<string, string>) => `path\tsha256\n${[...list].map(([p, h]) => `${p}\t${h}`).join("\n")}\n`;
 
-// Every wait the plugin arms, run out on the fake clock: an hour, one minute at a time.
 export async function waitsOut(): Promise<void> {
 	for (let i = 0; i < 60; i++) await vi.advanceTimersByTimeAsync(60_000);
 }
 
-/** A note's text with its page id line set to `id`. */
 export function withPageId(text: string, id: string): string {
 	const old = frontmatter(text)?.["handwriting-page-id"];
 	if (typeof old !== "string") throw new Error("the note carries no page id");
 	return text.replace(`handwriting-page-id: ${old}`, `handwriting-page-id: ${id}`);
 }
 
-/** One step of a cell: what the outside world does, then every wait run out, then a file list. */
 export interface Step {
 	name: string;
 	does: string;
 	act: (world: World) => Promise<void>;
 }
 
-/** The outside world a step drives. Every note text it writes is kept, so a text change 1.5.2 makes is told apart from the plant's. */
 export interface World {
 	disk: DiskAdapter;
 	outsideWrite(path: string, text: string): Promise<void>;
@@ -334,21 +312,12 @@ export interface World {
 }
 
 export interface Cell {
-	/** The id whose ink file must stay under its name. */
 	oldId: string;
-	/** A note put on the 1.5.1 disk before 1.5.2 starts. */
 	preStart?: { path: string; text: string; does: string };
 	steps: Step[];
-	/** Notes opened at the end, after the last list: what each points at and the strokes it reads. */
 	opened: string[];
 }
 
-/**
- * Runs one cell at 1.5.2 over the 1.5.1 dump and writes its evidence under `<out>/152-<name>`. Pass line: the old id's ink
- * file is under its name with its bytes at every list, every other ink file of the dump is under its name, nothing is
- * renamed, and no note's text differs from the dump or the plant other than an id line 1.5.2 rewrote (a fact, told apart).
- * Self-check (JA_SELFCHECK=1): the old id's file is taken off the disk by hand before the last list, so the line must go red.
- */
 export async function runCell(name: string, cell: Cell, env: { out: string; dump: string; selfCheck: boolean }): Promise<{ red: string[]; problems: string[]; strokes: Record<string, number> }> {
 	const dir = fileIn(env.out, `152-${name}${env.selfCheck ? "-selfcheck" : ""}`);
 	const problems: string[] = [];
@@ -392,7 +361,6 @@ export async function runCell(name: string, cell: Cell, env: { out: string; dump
 	}
 	const pending = vi.getTimerCount();
 
-	// The notes opened at the end: what each carries, whether its id has a file, its lock, and the strokes it reads.
 	for (const p of cell.opened) await inlineInk.ensureLoaded(p);
 	await waitsOut();
 	const loaded = await listing(disk);
@@ -411,7 +379,6 @@ export async function runCell(name: string, cell: Cell, env: { out: string; dump
 	const owners = Object.entries(ledger.pageIds.snapshot()).map(([id, p]) => `owner\t${id}\t${p}`);
 	const shared = [...ledger.ambiguousIds].map(([id, ps]) => `shared\t${id}\t${ps.join(", ")}`);
 
-	// The pass line, per list; facts beside it.
 	const red: string[] = [];
 	const facts: string[] = [];
 	for (const { name: ln, list } of [...lists, { name: "list-opened", list: loaded }]) {

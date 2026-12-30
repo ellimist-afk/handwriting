@@ -1,7 +1,3 @@
-/**
- * A deck held on a damaged live reload, with ink drawn under the hold: its look at the ink file (SlidesPersistence.ts
- * armGoneLook). Rig as R25DamagedReloadFileGone.test.ts: real deck, PageStore and production poll; fake adapter and DOM.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
@@ -20,7 +16,6 @@ const SOURCE = "slide 0\n\n---\n\nslide 1";
 const DAMAGE_TEXT = "Handwriting: this presentation's ink file could not be read, so new ink is not being saved.";
 const BAD = '{"schemaVersion":1,"pageId":"' + SIDECAR + '","strokes":[';
 
-/** How the rig's host answers "is the file there". */
 type Answer = "store" | "throws" | "none";
 
 function stroke(id: string): InkStroke {
@@ -55,9 +50,7 @@ type Rig = {
 	loads: string[];
 	asks: string[];
 	pollErrors: unknown[][];
-	/** Pair steps entered (the prepare half called). */
 	prepares: number;
-	/** Set: the next pair step waits on it before the store answers. */
 	prepareGate: Promise<void> | null;
 	pollFor(seconds: number): Promise<void>;
 };
@@ -167,7 +160,6 @@ async function mount(bytes: string, answer: Answer): Promise<Rig> {
 		{ error: (...args: unknown[]) => pollErrors.push(args) },
 		() => () => true
 	);
-	/** One poll tick per simulated second. */
 	async function pollFor(seconds: number): Promise<void> {
 		for (let i = 0; i < seconds; i++) {
 			await vi.advanceTimersByTimeAsync(1000);
@@ -186,13 +178,11 @@ async function mount(bytes: string, answer: Answer): Promise<Rig> {
 
 let time = 0;
 
-/** Dispatches one pen event on slide 0. */
 function pen(rig: Rig, type: "pointerdown" | "pointermove" | "pointerup", x: number, y: number): void {
 	rig.reveal.dispatch({ type, pointerId: 1, pointerType: "pen", isPrimary: true, buttons: type === "pointerup" ? 0 : 1, button: 0,
 		clientX: x, clientY: y, pressure: type === "pointerup" ? 0 : 0.5, timeStamp: (time += 20), preventDefault: () => {}, stopPropagation: () => {} });
 }
 
-/** Pen down and past the slop, held on the glass. */
 function penDown(rig: Rig, at: number): void {
 	pen(rig, "pointerdown", at, at);
 	pen(rig, "pointermove", at + 30, at + 20);
@@ -200,14 +190,12 @@ function penDown(rig: Rig, at: number): void {
 	rig.doc.flushFrames();
 }
 
-/** The held pen lifted. */
 function penUp(rig: Rig, at: number): void {
 	pen(rig, "pointermove", at + 100, at + 100);
 	pen(rig, "pointerup", at + 100, at + 100);
 	rig.doc.flushFrames();
 }
 
-/** One whole pen stroke on slide 0. */
 function draw(rig: Rig, at = 200): void {
 	penDown(rig, at);
 	penUp(rig, at);
@@ -222,7 +210,6 @@ function reloadDamaged(rig: Rig): boolean {
 	return (rig.deck as unknown as { reloadDamaged: boolean }).reloadDamaged;
 }
 
-/** Stroke ids in the live file, "damaged", or null with no file. */
 function diskState(rig: Rig): string[] | "damaged" | null {
 	const text = rig.fake.files.get(LIVE);
 	if (text === undefined) return null;
@@ -244,7 +231,6 @@ function evidence(name: string, rig: Rig): void {
 	}));
 }
 
-/** A sound load, then damaged bytes the poll re-reads: the deck holds and says so once. */
 async function heldOnDamagedReload(answer: Answer): Promise<Rig> {
 	const rig = await mount(sound("s1"), answer);
 	await rig.pollFor(10);
@@ -438,7 +424,6 @@ function loadInFlight(rig: Rig): Promise<void> | null {
 	return (rig.deck as unknown as { loadInFlight: Promise<void> | null }).loadInFlight;
 }
 
-/** Held with ink drawn after the file went, one gone look done; the second gone look is stopped inside its pair step. */
 async function inSecondLooksPairStep(rig: Rig): Promise<{ loads: number; drawn: string; release: () => void }> {
 	await rig.fake.remove(LIVE);
 	draw(rig);
@@ -502,7 +487,6 @@ describe("FIX 12 n2: a close inside a look's pair step, a read that keeps the ho
 	it("B3 the live name gone and the load answering damaged: three gone looks, one read, the hold stays", async () => {
 		const rig = await heldOnDamagedReload("store");
 		await rig.fake.remove(LIVE);
-		// A damaged interrupted save beside the gone live name: the load answers damaged (PageStoreLoad findInterruptedSave).
 		rig.fake.externalWrite(`${LIVE}.tmp`, BAD);
 		draw(rig);
 		const loads = rig.loads.length;

@@ -1,19 +1,3 @@
-/**
- * A highlighted page whose nearest /Resources holds /ExtGState and no /XObject, under a level above that this writer
- * cannot read. The group road (highlightGroup) asks the levels above for the /XObject the page lacks, meets the
- * unreadable level, and refuses the whole Flatten copy. The comment on highlightGroup says that page keeps the wash.
- * The wash places our state in the nearest level's own /ExtGState and writes no /XObject, so it hides nothing a
- * reader of the level above could find; 1.5.1, which had no group, flattened this file.
- *
- * Want (one of two ways to settle it; the other makes the comment say refused): the copy is written with the wash.
- * Measured at 4fd41365 (test only). Controls: the wash road with the same unreadable level above (the page's own /XObject
- * unreadable) is written; the page lacking both keys under it is refused, as pinned in InkPdfSplitResources.test.ts;
- * the same page under a level above that reads is written on the group road. Pin: a page with its own /XObject and no
- * /ExtGState under the same level is refused at the /ExtGState look, since the wash would write an /ExtGState on the
- * page and hide the level above's; and the page lacking both keys, its drawing states on a level between, is refused
- * at the /XObject look for the same reason.
- * The rig's file shape is InkPdfSplitResources.test.ts's (`split`), copied: its helpers are not exported.
- */
 import { expect, it } from "vitest";
 import { InkStroke, computeBBox } from "./Stroke";
 import { appendInkToPdf } from "./InkPdfAppend";
@@ -41,18 +25,15 @@ function read(src: Uint8Array): PdfDoc {
 	return doc.value;
 }
 
-/** The Flatten copy, or the refusal's reason. */
 function flatten(src: string): { doc: PdfDoc } | { refused: string } {
 	const r = appendInkToPdf(bytes(src), [hl(1)]);
 	return r.ok ? { doc: read(r.bytes) } : { refused: r.reason };
 }
 
-/** The page object's own /Resources, followed one hop. */
 function ownResources(doc: PdfDoc, pageNum: number): Map<string, string> {
 	return dictEntries(deref(doc, dictEntries(objectBody(doc, pageNum)!).get("/Resources")) ?? "<< >>");
 }
 
-/** The page's own ink: the last stream in its content list. */
 function inkStream(doc: PdfDoc, pageNum: number): string {
 	const refs = dictEntries(objectBody(doc, pageNum)!).get("/Contents")!.match(/\d+ 0 R/g) ?? [];
 	const num = asRef(refs[refs.length - 1])!;
@@ -61,14 +42,10 @@ function inkStream(doc: PdfDoc, pageNum: number): string {
 	return from.slice(start, from.indexOf("\nendstream", start));
 }
 
-/** Names used with an operator in a content stream, in order. */
 function named(content: string, op: "gs" | "Do"): string[] {
 	return [...content.matchAll(new RegExp(`(/[^\\s/\\[\\]<>()]+)\\s+${op}(?=\\s|$)`, "g"))].map((m) => m[1]!);
 }
 
-// Objects: 1 catalog, 2 the root /Pages, 3 a /Pages node under it, 4 and 5 the two pages, 6 their content, 7 a
-// picture, 8 a font, 9 a drawing state of the file's own, 10 a dictionary the root's /Resources names. Object 90 is in
-// no file. As InkPdfSplitResources.test.ts's `split`.
 const CONTENT = streamObject("q /GS1 gs 200 0 0 200 100 300 cm /Im0 Do Q BT /F1 12 Tf 72 720 Td (hello) Tj ET");
 const PICTURE =
 	"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\nA\nendstream";
@@ -93,11 +70,9 @@ function split(page: string, root: string, ten: string, mid = ""): string {
 }
 
 const PICTURES = "/XObject << /Im0 7 0 R >>";
-/** The level above: the root's /Resources is object 10, holding the pictures. */
 const ROOT = "/Resources 10 0 R ";
 const TEN = `<< ${PICTURES} >>`;
 
-/** Object 10's head says generation 1, so this writer cannot read it; the same length, so every offset holds. */
 function unreadableTen(src: string): string {
 	expect(src.split("\n10 0 obj\n").length - 1, "precondition: one object 10 head").toBe(1);
 	const broken = src.replace("\n10 0 obj\n", "\n10 1 obj\n");

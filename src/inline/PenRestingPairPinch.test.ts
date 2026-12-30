@@ -1,16 +1,3 @@
-/**
- * A pinch never starts under a live pen, and the pair that rested through the stroke pinches from where it is
- * when the pen lifts.
- *
- * The pen claim ends a live pinch and measures the pair again. Before this, a finger of that pair moving on under the
- * pen wrote its place and asked the pinch, with no pen test, so the resting hand zoomed the page mid-stroke. Gating
- * only that is not enough: the pen's end did not measure the pair again, so the first finger move after the lift
- * carried the whole drift of the stroke at once (145/130, about 1.12, in one frame between two strokes).
- *
- * C1: no pinch event while the pen is down. C2: the first move after the lift carries no drift. C3: the pair's places
- * stay live during the stroke, so the pinch after the lift starts and ends at the pair's real midpoint. C4 and C5 are
- * pins: finger ink handing over to a pinch, and a plain pinch with no pen, both as before.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
@@ -102,7 +89,6 @@ function rig(fingerInk = false, canvasZoom = true) {
 	return { router, rec, pinches, down, move, up, pen };
 }
 
-/** The audit's road: a pair 100 px apart pinches to 130, then the pen lands. Fingers 1 at 100, 2 at 230. */
 function pairThenPen(h: ReturnType<typeof rig>): void {
 	h.down(1, 100);
 	h.down(2, 200);
@@ -130,11 +116,11 @@ describe("C2: the pen lifts with the pair still resting", () => {
 	it("the pair's first move after the lift carries no drift from the stroke", () => {
 		const h = rig();
 		pairThenPen(h);
-		h.move(2, 245); // 15 px of drift during the stroke: spread 145
+		h.move(2, 245);
 		h.pen("pointerup");
 		expect(h.router.isStroking, "precondition: the stroke ended").toBe(false);
 		const before = h.pinches.length;
-		h.move(2, 246); // one px
+		h.move(2, 246);
 		for (const p of h.pinches.slice(before).filter((p) => p.phase === "move")) {
 			expect(Math.abs(p.ratio - 1), `a move at ratio ${p.ratio.toFixed(4)} zoomed by the stroke's drift`).toBeLessThanOrEqual(1 / 130);
 		}
@@ -145,7 +131,7 @@ describe("C2: the pen lifts with the pair still resting", () => {
 		pairThenPen(h);
 		h.move(2, 245);
 		h.pen("pointerup");
-		h.move(2, 290); // spread 145 -> 190
+		h.move(2, 290);
 		const moves = h.pinches.filter((p) => !p.penDown && p.phase === "move");
 		expect(moves.at(-1)?.ratio, "the pinch after the lift").toBeCloseTo(190 / 145, 6);
 	});
@@ -155,12 +141,12 @@ describe("C3: both fingers move during the stroke, then the pen lifts", () => {
 	it("the pinch after the lift starts and ends at the pair's real midpoint", () => {
 		const h = rig();
 		pairThenPen(h);
-		h.move(1, 90); // both fingers drift under the pen: 90 and 250, spread 160, midpoint 170
+		h.move(1, 90);
 		h.move(2, 250);
 		expect(h.pinches.filter((p) => p.penDown && p.phase !== "end"), "the pair pinched under the pen").toEqual([]);
 		h.pen("pointerup");
 		const lifted = h.pinches.length;
-		h.move(2, 290); // 90 and 290: spread 200, midpoint 190
+		h.move(2, 290);
 		const after = h.pinches.slice(lifted);
 		expect(after.map((p) => p.phase), "the pair engaged once, after the lift").toEqual(["start", "move"]);
 		expect(after[0]!.at, "start centroid").toEqual({ x: 190, y: 100 });

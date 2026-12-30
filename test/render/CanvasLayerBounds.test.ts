@@ -1,24 +1,3 @@
-/**
- * HOW BIG ARE THE INK CANVASES TO THE COMPOSITOR?
- *
- * The five ink canvases live inside the note viewport's counter-sized host:
- * the host is laid out at 1/scale and CSS-scaled back down, so at 10% zoom a
- * canvas covering the band is about 10,000 by 11,000 LAYOUT px while its
- * backing store is only about 3,000 by 2,200 device px (backingScale charges
- * for visual area). The compositor sizes a layer by the element's css box,
- * and it does not always fold the ancestor's scale into that: on the device
- * (Orion, 2026-09-13, DevTools Layers) each canvas read as a 19,900 x 22,380
- * layer, five of them, about 9 GB, 79% of the GPU memory limit, at exactly the
- * far position where every pen frame waits 100-280 ms on the GPU process.
- *
- * This arm reads the layer tree through the DevTools protocol at 10% in
- * Alan's pane, far and near, and asserts each canvas's layer bounds are no
- * bigger than its VISUAL box (band x scale), with a small allowance. On the
- * unfixed source it is red by a factor of ten on both axes. Real GPU when
- * HW_LAG_GPU=1 (the device's regime); the software compositor still reports
- * layers, and the number is printed either way.
- */
-
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -60,10 +39,8 @@ for (const far of [true, false]) it(`ink canvas compositor layers are no bigger 
 		cdp.on("LayerTree.layerTreeDidChange", (e: { layers?: Layer[] }) => { if (e.layers) layers = e.layers; });
 		await cdp.send("DOM.enable"); await cdp.send("LayerTree.enable");
 		const geom = await page.evaluate(f => (window as any).scrollColumnAnchor.runLayerBoundsMount(f), far);
-		// Let the compositor commit a frame with the mounted canvases.
 		await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 		await new Promise(r => setTimeout(r, 250));
-		// Match layers to canvases by backend node id.
 		const doc = await cdp.send("DOM.getDocument", { depth: -1 });
 		const { nodeIds } = await cdp.send("DOM.querySelectorAll", { nodeId: doc.root.nodeId, selector: "canvas[data-hw-layer-probe]" });
 		const nodes: { name: string; backendNodeId: number }[] = [];
@@ -84,8 +61,6 @@ for (const far of [true, false]) it(`ink canvas compositor layers are no bigger 
 			const c = geom.canvases.find((x: any) => x.name === n.name)!;
 			return { name: n.name, backing: c.backing, css: c.css, transform: c.transform, rect: c.rect, layers: own.map(l => ({ id: l.layerId, parent: l.parentLayerId ?? null, width: l.width, height: l.height, drawsContent: l.drawsContent, paintCount: l.paintCount, transform: l.transform ?? null, reasons: reasons.get(l.layerId) ?? null })) };
 		});
-		// The largest layer in the tree, whatever it belongs to: the band
-		// container or the scroller if the canvases are not composited alone.
 		const biggest = [...layers].sort((a, b) => b.width * b.height - a.width * a.height).slice(0, 5).map(l => ({ id: l.layerId, node: l.backendNodeId ?? null, width: l.width, height: l.height, draws: l.drawsContent, transform: l.transform ?? null, reasons: reasons.get(l.layerId) ?? null }));
 		const r = { far, geom, perCanvas, biggest, layerCount: layers.length, gpu: process.env.HW_LAG_GPU === "1" };
 		report.push(r);
@@ -95,15 +70,6 @@ for (const far of [true, false]) it(`ink canvas compositor layers are no bigger 
 		console.log(`LAYERS ${far ? "far" : "near"} scale ${geom.cssScale} band ${geom.band?.width}x${geom.band?.height} ` + perCanvas.map(p => `${p.name}: css ${p.css.w}x${p.css.h} backing ${p.backing.w}x${p.backing.h} layer ${p.layers.map(l => `${l.width}x${l.height}`).join("|") || "none"}`).join("; ") + ` | biggest ${JSON.stringify(biggest[0])}`);
 		expect(geom.cssScale, "the pane really is at 0.1").toBeCloseTo(0.1, 3);
 		expect(nodes.length, "five ink canvases found").toBe(5);
-		// THE CLAIM. A canvas's visual box is its css box times the scale; its
-		// layer may not exceed that by more than a device pixel's worth of
-		// rounding (the allowance is 2 css px). If the compositor gives a
-		// canvas no layer of its own, the layer that paints it is judged
-		// instead: the biggest layer must still be no bigger than the pane.
-		// The visual box is the BAND's (the container's css box, always laid
-		// out in layout px) times the scale. Not the canvas's own css box: the
-		// fix makes that box the visual size already, and judging it against
-		// itself times the scale would be a claim that cannot pass.
 		const visualW = geom.container.css.w * geom.cssScale, visualH = geom.container.css.h * geom.cssScale;
 		for (const p of perCanvas) {
 			if (p.layers.length === 0) continue;

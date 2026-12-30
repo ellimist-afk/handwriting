@@ -24,14 +24,6 @@ import registrySource from "./InkOverlayRegistry.ts?raw";
 import { ribbonOf } from "../ink/StrokeOutline";
 import { inkSvgLayers } from "../ink/SvgExport";
 
-/**
- * A native export prints the note in a container as wide as the paper, so the text wraps at the paper's width and
- * every word below the first re-wrapped line slides off its ink, which stays where it was drawn. The print swap
- * therefore lays the container out at the note's screen column width and shrinks it with `zoom` to the paper, and
- * puts everything back when the print ends. These cells drive the real attach and the real beforeprint and
- * afterprint events against a container whose paper width, padding and re-wrap are planted.
- */
-
 function stroke(id: string, x0: number, x1: number): InkStroke {
 	return {
 		id,
@@ -64,7 +56,6 @@ class FEl {
 		getPropertyValue(this: Record<string, string | undefined>, p: string): string {
 			return this[p.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())] ?? "";
 		},
-		// No priority kept here: these cells read values only (the kept-run cells' CssEl keeps it).
 		getPropertyPriority(): string {
 			return "";
 		},
@@ -137,7 +128,6 @@ class FEl {
 	setCssStyles(s: Record<string, string>): void {
 		Object.assign(this.style, s);
 	}
-	// A room box reads as tall as it is set; anything else 300.
 	getBoundingClientRect() {
 		const room = this.classList.contains("handwriting-embed-ink-room");
 		return { left: 0, top: 0, width: 300, height: room ? parseFloat(this.attrs.get("height") ?? "") || 0 : 300 };
@@ -155,10 +145,7 @@ class FEl {
 
 class FDoc {
 	readonly listeners = new Map<string, Array<() => void>>();
-	/** The page height the print layout reports (0: none). */
 	readonly documentElement = { clientHeight: 0 };
-	/** What getComputedStyle answers for a print container: the paddings and the box model the theme sets. */
-	/** Whether the print media is on: false in the screen layout `beforeprint` fires in, true once the print lays out. */
 	printMedia = true;
 	computed: Record<string, string> = { position: "relative", paddingLeft: "32px", paddingRight: "32px", boxSizing: "border-box" };
 	readonly defaultView = {
@@ -176,7 +163,6 @@ class FDoc {
 	};
 	createElementNS(_ns: string, tag: string): FEl {
 		const el = new FEl(tag, this);
-		// A div we add to a laid-out print container is laid out too.
 		if (tag === "div") el.offsetParent = {};
 		return el;
 	}
@@ -185,14 +171,9 @@ class FDoc {
 	}
 }
 
-/** Where the first block's top lands: lower when the text wraps at the paper's width (one more line above it). */
 const TOP_AT_COLUMN = 100;
 const TOP_AT_PAPER = 124;
 
-/**
- * Obsidian's print container: a markdown-preview-view with no sizer, one block in a div, `paper` px wide in total.
- * The block's top depends on the width the print swap leaves on the container, as a re-wrap does.
- */
 function printContainer(doc: FDoc, paper: number, columnWidth = 700, padShifts = false): { root: FEl; block: FEl } {
 	const root = new FEl("div", doc);
 	root.attrs.set("class", "markdown-preview-view markdown-rendered");
@@ -388,7 +369,6 @@ describe("the column width a print lays out at", () => {
 	});
 });
 
-/** A stroke from `y0` to `y1` down the left of the page (the width fixtures above draw a short one near the top). */
 function tall(id: string, y0: number, y1: number): InkStroke {
 	return {
 		id,
@@ -404,16 +384,10 @@ function tall(id: string, y0: number, y1: number): InkStroke {
 	} as InkStroke;
 }
 
-/** Block tops relative to the first block at the screen call, and where the paged print layout puts them. */
 const SCREEN_SPANS = [0, 100, 200];
 const PAGED_TOPS = [0, 130, 260];
 const FIRST_TOP = 100;
 
-/**
- * A print container of three blocks. The tops answer as the screen flow only while the print media is off and the
- * width is the column's; with the media on they answer as the paged layout, where the second and third blocks sit
- * lower by the space left at the foot of a page. Every read made in the screen layout records the width it saw.
- */
 function blockContainer(doc: FDoc, paper: number): { root: FEl; blocks: FEl[]; widthsAtRead: Array<string | undefined> } {
 	const root = new FEl("div", doc);
 	root.attrs.set("class", "markdown-preview-view markdown-rendered");
@@ -444,7 +418,6 @@ function stripsOf(block: FEl): FEl[] {
 	return block.children.filter((c) => c.attrs.get("class") === "handwriting-embed-ink-strip");
 }
 
-/** The screen call, then the print-media call, as Chromium makes them for one export. */
 function exportCalls(root: FEl, paper = 739): void {
 	doc.printMedia = false;
 	doc.fire("beforeprint");
@@ -490,8 +463,6 @@ describe("the ink follows its block across a page break", () => {
 		doc.fire("beforeprint");
 		doc.printMedia = true;
 		doc.fire("beforeprint");
-		// The column inset read (`columnInset`) also reads this width in the print layout, so there is more than the one paper read:
-		// every read of it sees the container's own width, none the column's.
 		expect(seen.length, "the paper was read").toBeGreaterThan(0);
 		expect(new Set(seen), "the paper read saw the container's own width").toEqual(new Set(["auto"]));
 		expect(root.style.width, "the column's width is back after it").toBe("764px");
@@ -720,11 +691,6 @@ describe("the swap count, the disarm map, the zoom cap in the export line, and a
 	});
 });
 
-/**
- * Text at half the note's reference font: the screen draws the ink at its text's size (world units through a camera
- * at s = 13 / 26 = 0.5), so paper must too. The svg box is px at s, its viewBox the same box in world units, the paths
- * the stored strokes as they are; the fit, the container's growth and the strips are in the same px.
- */
 describe("a print draws the ink at its text's size, as the screen does", () => {
 	const S = 0.5;
 	beforeEach(() => {
@@ -737,7 +703,6 @@ describe("a print draws the ink at its text's size, as the screen does", () => {
 	it("sizes the svg at s with its viewBox in world units, grows the container by that height, and keeps the paths", () => {
 		const { root } = print(739);
 		const svg = root.querySelector(":scope > svg.handwriting-embed-ink")!;
-		// The stroke's world box 0..600 by 0..20 (the layer starts at the origin): 300 by 10 px at s.
 		expect(svg.getAttribute("width"), "px at s").toBe(`${600 * S}`);
 		expect(svg.getAttribute("height")).toBe(`${20 * S}`);
 		expect(svg.getAttribute("viewBox"), "world units").toBe("0 0 600 20");
@@ -764,7 +729,6 @@ describe("a print draws the ink at its text's size, as the screen does", () => {
 
 	it("cuts the strips in px at s, each drawing world units, from the strokes that meet its span at s", () => {
 		const colored = (id: string, y0: number, y1: number, color: string): InkStroke => ({ ...tall(id, y0, y1), color });
-		// World 50..150 and 300..360 are px 25..75 and 150..180 at s: one stroke in each of the first two blocks.
 		ink = [colored("a", 50, 150, "#ff0000"), colored("b", 300, 360, "#0000ff")];
 		initEmbedInkRefresh(() => ink);
 		const { root, blocks } = blockContainer(doc, 816);
@@ -773,7 +737,6 @@ describe("a print draws the ink at its text's size, as the screen does", () => {
 		const strips = blocks.map(stripsOf);
 		expect(strips.map((s) => s.length), "the ink's foot is 180 px: the third block meets none").toEqual([1, 1, 0]);
 		const [first, second] = [strips[0]![0]!, strips[1]![0]!];
-		// The layer's px box is 0..21 by 0..180; the first span 0..100 px, the second 100..180 px.
 		expect(first.getAttribute("viewBox"), "the span in world units").toBe("0 0 42 200");
 		expect(first.getAttribute("width")).toBe("21");
 		expect(first.getAttribute("height")).toBe("100");
@@ -787,7 +750,6 @@ describe("a print draws the ink at its text's size, as the screen does", () => {
 	});
 });
 
-/** A stroke over the box x0..x1, y0..y1. */
 function boxStroke(id: string, x0: number, x1: number, y0: number, y1: number): InkStroke {
 	return {
 		id,
@@ -807,15 +769,9 @@ const NEAR = boxStroke("near", 20, 600, 10, 20);
 const FAR_RIGHT = boxStroke("far-right", 70_000, 70_100, 10, 20);
 const FAR_BELOW = boxStroke("far-below", 20, 120, 110_000, 110_040);
 
-/**
- * A container is as tall as its text or its min-height, whichever is more, as a real one is. The canvas paint that runs
- * when the note is attached has already grown the container to the foot of the far ink by the time the print starts.
- */
 function heightFollowsMinHeight(root: FEl, text: number): void {
 	Object.defineProperty(root, "offsetHeight", { get: () => Math.max(text, Number.parseFloat(root.style.minHeight ?? "") || 0) });
-	// The canvas the paint laid out is as tall as all the ink and overflows the box: the scroll height reaches its foot.
 	Object.defineProperty(root, "scrollHeight", { get: () => Math.max(root.offsetHeight, 120_000) });
-	// The text ends where the box does: a container's one block reaches the text's foot.
 	const block = root.children.length === 1 ? root.children[0] : undefined;
 	if (block) Object.defineProperty(block, "offsetHeight", { get: () => Math.max(0, text - block.offsetTop) });
 }
@@ -823,7 +779,6 @@ function heightFollowsMinHeight(root: FEl, text: number): void {
 describe("without saved settings, an Infinite Canvas note is fitted in width alone", () => {
 	const TEXT_FOOT = 300;
 
-	/** What one export of the note measured, read at once: a window that printed answers the next print for its roots too. */
 	function canvasPrint(strokes: InkStroke[], canvas: boolean): { zoom: number; minHeight: string | undefined; svg: { width: string | null; height: string | null; viewBox: string | null } | null } {
 		doc = new FDoc();
 		ink = strokes;
@@ -1031,7 +986,6 @@ describe("the zoom is decided at the screen call, from the export dialog's saved
 
 describe("an Infinite Canvas note whose ink leaves the text's pages exports as one page: the text and every stroke fitted together, never above 100 percent", () => {
 	const SETTINGS = { pageSize: "Letter", landscape: false, margin: "0", downscalePercent: 100 };
-	/** Letter portrait with the default margins, in css px at the dialog's scale of 100: the page area one page holds. */
 	const PAPER_W = 8.5 * 96 - 2 * 0.4 * 96;
 	const PAPER_H = 11 * 96 - 2 * 0.4 * 96;
 	const TEXT_FOOT = 300;
@@ -1053,14 +1007,12 @@ describe("an Infinite Canvas note whose ink leaves the text's pages exports as o
 		tiles: number;
 	}
 
-	/** One export up to the call named, the screen call and then the print-media call by default, with the dialog's settings in place. */
 	function exportOnePage(strokes: InkStroke[], opts: { canvas?: boolean; through?: "screen" | "media"; settings?: unknown; foot?: number } = {}): Exported {
 		const fdoc = new FDoc();
 		doc = fdoc;
 		ink = strokes;
 		initEmbedInkPrintCanvas(() => opts.canvas !== false);
 		if ("settings" in opts) initEmbedInkPrintPaper(() => opts.settings);
-		// The padding moves the first block down, as the theme's padding does.
 		const { root } = printContainer(fdoc, 739, 700, true);
 		heightFollowsMinHeight(root, opts.foot ?? TEXT_FOOT);
 		attachEmbedInk(root as unknown as HTMLElement, "a.md", ink);
@@ -1087,7 +1039,6 @@ describe("an Infinite Canvas note whose ink leaves the text's pages exports as o
 	const redFar = { ...boxStroke("far-right", 70_000, 70_100, 10, 20), color: RED } as InkStroke;
 	const blueFar = { ...boxStroke("far-below", 20, 120, 110_000, 110_040), color: BLUE } as InkStroke;
 
-	/** Everything an export left on the container and its layers, as one string: two exports are the same when these are. */
 	function snapshot(out: Exported): string {
 		return JSON.stringify({
 			style: Object.entries(out.root.style).filter(([, v]) => typeof v === "string").sort(),
@@ -1222,7 +1173,6 @@ describe("an Infinite Canvas note whose ink leaves the text's pages exports as o
 	});
 
 	const bit = (id: string, x0: number, x1: number, y0: number, y1: number): InkStroke => ({ ...boxStroke(id, x0, x1, y0, y1), color: RED }) as InkStroke;
-	/** The width fit's zoom for ink as wide as the column: the page's width over the container's padding and the column. */
 	const WIDTH_ZOOM = PAPER_W / (64 + 700);
 
 	it("ink beside the column that fits the paper is today's width fit: no tile, no padding, no height fit", () => {
@@ -1258,7 +1208,6 @@ describe("an Infinite Canvas note whose ink leaves the text's pages exports as o
 	it("a stroke above the text's top and ink two pages below is one page at the height that includes the top reach: the layer is placed again inside the padding", () => {
 		const out = exportOnePage([NEAR, bit("above-top", 20, 120, -60, -10), bit("below-2", 20, 120, 2000, 2100)]);
 		expect(out.paddingTop, "no padding of the theme's above, plus the reach").toBe("60px");
-		// The padding moves the text down by the reach, so the ink's foot is the text top, the reach and the ink's bottom.
 		expect(out.minHeight, "the container reaches the ink's foot inside the padding").toBe(`${TOP_AT_COLUMN + 60 + 2100}px`);
 		expect(out.zoom).toBeCloseTo(PAPER_H / (TOP_AT_COLUMN + 60 + 2100 + PAD + PAD), 8);
 		expect(out.zoom).toBeLessThan(WIDTH_ZOOM);
@@ -1295,26 +1244,18 @@ describe("an Infinite Canvas note whose ink leaves the text's pages exports as o
 
 });
 
-/**
- * Anchored ink is placed on its line, and every place that places or paints a layer knows the text's size. Each cell
- * pins one hand-off that, undone, left the rest green: the editor's anchors read before a placement, the block tops held
- * before a print pages its layout, the text size in a placement's key, in the skip that stands a paint down, in the
- * paint fallback, in the print placement and in the plugin's wiring, and the provider's end at teardown.
- */
 describe("anchored ink and the text's size reach every placement", () => {
 	const S = 0.5;
 	const NOTE = ["alpha", "", "beta", "", "gamma"].join("\n");
 	const LINE_TOP = 48;
 	const anchoredStroke = (): InkStroke =>
-		({ ...tall("anchored", LINE_TOP + 4, LINE_TOP + 24), lineAnchor: { line: 3, top: LINE_TOP, y: LINE_TOP + 4, key: lineKey("beta"), width: 700, fontPx: 26, above: 3802466213 /* lines "alpha", "" above (LineAnchor.ts aboveOf) */ } }) as InkStroke;
-	/** Each block is one note paragraph: blocks 0, 1, 2 are lines 0, 2, 4 of NOTE (0-based). */
+		({ ...tall("anchored", LINE_TOP + 4, LINE_TOP + 24), lineAnchor: { line: 3, top: LINE_TOP, y: LINE_TOP + 4, key: lineKey("beta"), width: 700, fontPx: 26, above: 3802466213 } }) as InkStroke;
 	function recordBlocks(root: FEl, blocks: FEl[]): void {
 		blocks.forEach((block, i) => recordLines(root as unknown as HTMLElement, block as unknown as HTMLElement, {
 			section: () => ({ text: NOTE, lineStart: 2 * i, lineEnd: 2 * i }),
 			cached: () => null,
 		}));
 	}
-	/** The world y the layer's box ends at, from the origin: the shown stroke's bottom. */
 	const layerBottom = (root: FEl): number => {
 		const [, y, , h] = root.querySelector(":scope > svg.handwriting-embed-ink")!.getAttribute("viewBox")!.split(" ").map(Number) as [number, number, number, number];
 		return y + h;
@@ -1342,12 +1283,10 @@ describe("anchored ink and the text's size reach every placement", () => {
 		recordBlocks(root, blocks);
 		doc.printMedia = false;
 		const s = anchoredStroke();
-		// The editor folds a typed line into the anchor when it is read: this holder moves the anchor's line top down by 12.
 		const holder = { fold: () => { s.lineAnchor!.top = LINE_TOP + 12; } };
 		holdLineAnchors(holder);
 		try {
 			const shown = embedInk.placeStrokes(root as unknown as HTMLElement, [s]).strokes[0]!;
-			// The block of the line is 100 px under the first (screen flow): the correction is that over the settled top.
 			expect(shown.bbox.y).toBe(LINE_TOP + 4 + (SCREEN_SPANS[1]! - (LINE_TOP + 12)));
 		} finally {
 			releaseLineAnchors(holder);
@@ -1361,7 +1300,6 @@ describe("anchored ink and the text's size reach every placement", () => {
 		recordBlocks(root, blocks);
 		attachEmbedInk(root as unknown as HTMLElement, "a.md", ink);
 		exportCalls(root);
-		// Held: the middle block 100 px under the first, so the stroke moves by 100 - 48. Paged: 130 under, 130 - 48.
 		expect(layerBottom(root), "the held top").toBe(LINE_TOP + 24 + (SCREEN_SPANS[1]! - LINE_TOP));
 		expect(PAGED_TOPS[1], "premise: the pages moved the block").not.toBe(SCREEN_SPANS[1]);
 	});
@@ -1375,12 +1313,10 @@ describe("anchored ink and the text's size reach every placement", () => {
 		recordBlocks(root, blocks);
 		attachEmbedInk(root as unknown as HTMLElement, "a.md", ink);
 		exportCalls(root);
-		// The held top is px; the correction is in world units: 100 px at s is 100 / s world units, over the anchor's top.
 		expect(layerBottom(root)).toBe(LINE_TOP + 24 + (SCREEN_SPANS[1]! / S - LINE_TOP));
 	});
 
 	it("a print fits the column to an attached member's right edge after its group's sideways move", () => {
-		// Defect: the fit took the stored ink's right edge, so a member its group moved right ran past the page by the move.
 		const DX = 30;
 		const s = anchoredStroke();
 		const wide = { ...s, points: [{ x: 20, y: LINE_TOP + 4, pressure: 0.5, t: 0 }, { x: 900, y: LINE_TOP + 24, pressure: 0.5, t: 8 }], bbox: { x: 20, y: LINE_TOP + 4, width: 880, height: 20 } } as InkStroke;
@@ -1403,7 +1339,6 @@ describe("anchored ink and the text's size reach every placement", () => {
 	});
 
 	it("a canvas note printed as one page is padded by an attached member's reach after its group's move left", () => {
-		// Defect: the reach took the stored ink's left edge, so a member its group moved left of the text was cut off at the page's edge.
 		const DX = -200;
 		const s = anchoredStroke();
 		const record = {
@@ -1433,7 +1368,6 @@ describe("anchored ink and the text's size reach every placement", () => {
 	});
 
 	it("a print honours anchors under the open editor's signature, as Reading view does: an anchor taken at another width stays where it was drawn", () => {
-		// The editor is open at 420 px; the stroke was anchored at 700. The editor leaves it, so Reading view and the print do.
 		embedInk.initEmbedInkLineSignature((p) => (p === "a.md" ? { width: 420, fontPx: 26, charWidth: 8.8 } : null));
 		try {
 			ink = [anchoredStroke()];
@@ -1461,7 +1395,6 @@ describe("anchored ink and the text's size reach every placement", () => {
 			recordBlocks(root, blocks);
 			doc.printMedia = false;
 			const el = root as unknown as HTMLElement;
-			// The layer's box runs from the origin to the shown stroke's bottom: its css height is where the ink ends.
 			const bottom = (shown: readonly InkStroke[]): number => { const b = embedInk.embedInkBounds(shown); return b.y + b.h; };
 			const painted = (): number => parseFloat((root.querySelector(":scope > canvas.handwriting-embed-ink") as unknown as HTMLElement).style.height);
 			expect(bottom(embedInk.placeStrokes(el, ink).strokes), "premise: with no signature the stroke moves").not.toBe(LINE_TOP + 24);
@@ -1488,7 +1421,6 @@ describe("anchored ink and the text's size reach every placement", () => {
 		expect(embedInk.placeStrokes(root, [tall("plain", 1, 9)], undefined, 2).key).not.toBe(embedInk.placeStrokes(root, [tall("plain", 1, 9)], undefined, S).key);
 	});
 
-	/** The 2D contexts the cell's canvases hand out while `run` and the microtasks it queued go by: one per paint. */
 	async function paintsDuring(run: () => void): Promise<number> {
 		const real = FEl.prototype.getContext;
 		let paints = 0;
@@ -1505,7 +1437,6 @@ describe("anchored ink and the text's size reach every placement", () => {
 		return paints;
 	}
 
-	/** A print container attached at the text size `font` over the 26 px reference, painted once. */
 	function attachedAt(font: number): FEl {
 		embedInk.initEmbedInkFontRef(() => 26);
 		doc.computed = { ...doc.computed, fontSize: `${font}px` };
@@ -1553,29 +1484,16 @@ describe("anchored ink and the text's size reach every placement", () => {
 	});
 });
 
-/**
- * K9 F7: a kept run's room prints as a box inside the block above it. At the print hold every margin in the gap between
- * the block above and the block below is set to 0 and one in-flow svg of the room's height is added as the block above's
- * last child, so a page break cannot cut the room or drop it; the print-media call draws the room's strokes into it. All
- * of it is given back when the print ends. These cells drive the real attach and print calls against a modelled column.
- */
 describe("a kept run's room prints as a box inside the block above it", () => {
 	const ROOM = "handwriting-embed-ink-room";
 	const LINE = 24;
-	/** Lines 0, 4 and 6 hold text: lines 1 to 3 are a run of blank lines, line 5 one blank line. */
 	const NOTE = ["alpha", "", "", "", "beta", "", "gamma"];
 	const STARTS = [0, 4, 6];
-	/** The run's room, px from the first block's top: from that block's foot, three body lines tall. */
 	const ROOM_TOP = LINE, ROOM_H = 3 * LINE;
 
 	type Css = Style;
 	const camel = (p: string): string => p.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
 
-	/**
-	 * An element whose style answers in camelCase and in kebab-case alike, and whose style attribute is as a browser keeps
-	 * it: absent until a property is set, "" once the last one is removed. A property keeps the priority setProperty gave
-	 * it; a plain set, as setCssStyles makes, leaves it none, as a browser's does.
-	 */
 	class CssEl extends FEl {
 		private styleText: string | null = null;
 		private readonly props: Record<string, string> = {};
@@ -1621,16 +1539,6 @@ describe("a kept run's room prints as a box inside the block above it", () => {
 		}
 	}
 
-	/**
-	 * A print container of blocks, each a div holding one paragraph of one 24 px line, stacked as a browser stacks them: the
-	 * margins between two blocks collapse (each block's own and its paragraph's 16 px, which passes through a block with no
-	 * padding), and a block is its line tall plus, once an in-flow room box follows its paragraph, the paragraph's bottom
-	 * margin and the box. `countBox` false: the model leaves a room box out of its block's height (a plant: the fold would
-	 * move the block below). `white`: px the first block grows by once the print media is on, as a block broken across a
-	 * page grows when its first fragment fills the page down to its foot (K9 rows (iv) and (v)). `frac`: the first block's top
-	 * and height grow by these fractions of a px, and offsetTop and offsetHeight answer rounded to whole px, as a browser's do;
-	 * the rects stay exact (K9 row (v): a block 108 lines tall reads 1943 for 1943.437).
-	 */
 	function column(note: readonly string[], starts: readonly number[], countBox = true, white = 0, frac?: { top: number; height: number }, zoomed = false, ancestor = 1): { root: FEl; blocks: CssEl[]; ps: CssEl[]; tops: () => number[] } {
 		const root = new FEl("div", doc);
 		root.attrs.set("class", "markdown-preview-view markdown-rendered");
@@ -1664,7 +1572,6 @@ describe("a kept run's room prints as a box inside the block above it", () => {
 				const top = tops()[k]! * z, tall = height(k) * z;
 				return { left: 0, top, width: 700 * z, height: tall, bottom: top + tall } as ReturnType<FEl["getBoundingClientRect"]>;
 			};
-			// A room box put in the block reads at the zoom the block's own rect reads at.
 			const add = block.appendChild.bind(block);
 			block.appendChild = (c: FEl): FEl => {
 				if (c.classList.contains(ROOM)) c.getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: (parseFloat(c.getAttribute("height") ?? "") || 0) * zoomAt() });
@@ -1681,17 +1588,14 @@ describe("a kept run's room prints as a box inside the block above it", () => {
 		return { root, blocks, ps, tops };
 	}
 
-	/** A stroke anchored on 0-based line i of `lines`, drawn from 4 px under that line's top, 8 px down, as the editor takes it. */
 	function onLine(lines: readonly string[], i: number): InkStroke {
 		const top = i * LINE, y = top + 4;
 		const above = aboveOf(newAboveRun(), i + 1, (k) => lineKey(lines[k - 1]!));
 		return { ...tall(`k${i}`, y, y + 8), lineAnchor: { line: i + 1, top, y, key: lineKey(lines[i]!), width: 700, fontPx: 16, above } } as InkStroke;
 	}
 
-	/** Ink on the first block's own line (no anchor), and a stroke on the run's second blank line. */
 	const runInk = (): InkStroke[] => [tall("text", 4, 12), onLine(NOTE, 2)];
 
-	/** Attached in a reading view of `note` (screen media), its ink placed and the run's room laid. */
 	function attached(strokes: InkStroke[], note: readonly string[] = NOTE, starts: readonly number[] = STARTS, countBox = true, white = 0, frac?: { top: number; height: number }, zoomed = false, ancestor = 1) {
 		ink = strokes;
 		initEmbedInkRefresh(() => ink);
@@ -1701,7 +1605,6 @@ describe("a kept run's room prints as a box inside the block above it", () => {
 		return c;
 	}
 
-	/** Chromium's screen call alone: `beforeprint` in screen media. */
 	const screenCall = (): void => {
 		doc.printMedia = false;
 		doc.fire("beforeprint");
@@ -1716,7 +1619,6 @@ describe("a kept run's room prints as a box inside the block above it", () => {
 	const near = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((x, k) => Math.abs(x - b[k]!) < 0.5);
 
 	beforeEach(() => {
-		// Every element's computed style: a 24 px line, and no margin of the theme's own.
 		doc.computed = Object.assign({ ...doc.computed, lineHeight: `${LINE}px` }, { getPropertyValue: (p: string) => (p.startsWith("margin") ? "0px" : "") }) as unknown as Record<string, string>;
 	});
 
@@ -1902,7 +1804,6 @@ describe("a kept run's room prints as a box inside the block above it", () => {
 		const el = c.root as unknown as HTMLElement;
 		const before = c.tops();
 		const room = c.blocks[0]!.style.getPropertyValue("margin-bottom");
-		// As buildMobileExport builds: the old layer released, then the screen call with the cut. A late look builds again.
 		for (const build of ["first", "again"]) {
 			printVectorFor(el, "a.md", false);
 			printVectorFor(el, "a.md", true, true);
@@ -1927,7 +1828,6 @@ describe("a kept run's room prints as a box inside the block above it", () => {
 		const c = attached(runInk());
 		const el = c.root as unknown as HTMLElement;
 		c.blocks[0]!.style.breakInside = "auto";
-		// As buildMobileExport builds: the old layer released, then the screen call with the cut.
 		printVectorFor(el, "a.md", false);
 		printVectorFor(el, "a.md", true, true);
 		expect(c.blocks.flatMap(stripsOf).length, "premise: the cut made strips").toBeGreaterThan(0);
@@ -1949,14 +1849,12 @@ describe("a kept run's room prints as a box inside the block above it", () => {
 		expect(c.ps.map((p) => p.getAttribute("style")), "no style attribute on a paragraph").toEqual([null, null, null]);
 	});
 
-	/** A path's first point's y, world units. */
 	const yOf = (d: string): number => {
 		const m = /M (-?[\d.]+) (-?[\d.]+)/.exec(d);
 		if (!m) throw new Error(`no M in ${d.slice(0, 40)}`);
 		return Number(m[2]);
 	};
 	const numsOf = (d: string): number[] => (d.match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g) ?? []).map(Number);
-	/** The reading view's placement of stroke `id`, drawn alone as a print draws a pen stroke: its path. */
 	const readingD = (c: { root: FEl }, id: string): string => {
 		const s = embedInk.placeStrokes(c.root as unknown as HTMLElement, ink, undefined, 1, "a.md").strokes.find((x) => x.id === id);
 		expect(s, `the reading view places ${id}`).toBeDefined();
@@ -1981,7 +1879,6 @@ describe("a kept run's room prints as a box inside the block above it", () => {
 		});
 	}
 
-	/** Ink on the first block's own line, and one stroke on each of the run's three blank lines (1 to 3), one colour each. */
 	const RUN_COLORS = ["#ff0000", "#00aa00", "#0000ff"];
 	const runOfThree = (): InkStroke[] => [tall("text", 4, 12), ...[1, 2, 3].map((i, k) => ({ ...onLine(NOTE, i), color: RUN_COLORS[k]! }))];
 
@@ -2067,7 +1964,6 @@ describe("a kept run's room prints as a box inside the block above it", () => {
 		}
 	});
 
-	// The room's box and the blocks after two screen calls and the print call, the export zoom on and `ancestor` on an ancestor.
 	const underZooms = (tallBy: number, ancestor: number): { zoom: number; first: number; boxes: number; h: number; moved: boolean; printBoxes: number; printMoved: boolean } => {
 		initEmbedInkPrintPaper(() => ({ pageSize: "Letter", landscape: false, margin: "0", downscalePercent: 100 }));
 		try {

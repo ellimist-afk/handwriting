@@ -1,16 +1,3 @@
-/**
- * GRID PAPER'S SECOND BOX, everything about it that is not the pixels.
- *
- * `PaperGridProfile.test.ts` reads what the paper PAINTS; this file reads what the fix DOES: which element carries
- * which axis, that no other paper kind grows a box, that the box never feeds the scroll range, that a pinch preview
- * still carries both axes, and that a gesture costs no style write and no forced read it did not cost before.
- *
- * Decided for 1.4.20. The measurement behind it: two repeating
- * gradients on one LARGE box lose the first layer's rules as the box grows, and one gradient per box is clean at
- * every area measured.
- *
- * The rig is the shared viewport fixture (noteViewportCameraPage), which mounts with the Infinite Canvas ON.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -25,17 +12,13 @@ let browser: Browser;
 let script: string;
 const OBSIDIAN_CAMERA_CSS = readFileSync(fileURLToPath(new URL("./noteViewportCamera.css", import.meta.url)), "utf8");
 const BOX = ".handwriting-paper-grid-column";
-/**
- * THE PLANT, for cell C: a box forced on under lined paper. The claim "only grid grows a box" is only worth reading
- * if the cell can see one where it does not belong, and the fix's own code cannot be asked to make that mistake.
- */
 const PLANT_BOX_UNDER_LINES = process.env.HW_GRID_PLANT_BOX_UNDER_LINES === "1";
 
 beforeAll(async () => {
 	const b = await build({
 		entryPoints: [fileURLToPath(new URL("./noteViewportCameraPage.ts", import.meta.url))],
 		bundle: true, write: false, format: "iife", platform: "browser",
-		alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) },
+		alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) },
 	});
 	script = b.outputFiles[0]!.text;
 	browser = await chromium.launch({ headless: true, args: ["--window-size=1100,900"] });
@@ -43,7 +26,6 @@ beforeAll(async () => {
 
 afterAll(async () => { await browser?.close(); });
 
-/** One note, mounted under a global paper class and an optional per-note override, at 100 percent. */
 async function mount(paper: "grid" | "lines" | "dots" | "none", note?: "grid" | "lines" | "dots" | "none", kind = "far"): Promise<{ page: Page; close: () => Promise<void> }> {
 	const ctx = await browser.newContext({ viewport: null });
 	const page = await ctx.newPage();
@@ -55,15 +37,10 @@ async function mount(paper: "grid" | "lines" | "dots" | "none", note?: "grid" | 
 	await page.evaluate(async ({ note, kind, plant }) => {
 		await (window as any).viewportFixture.setup("paper", kind, 1, 1, "x");
 		if (note) {
-			// The per-note route: NotePaper writes the attribute on the leaf CONTAINER, which the stylesheet reads as an
-			// ancestor of the pane (`body [data-handwriting-paper] .markdown-source-view .cm-scroller`). The rig's host is
-			// the pane itself, so the cell gives it the container it would have in Obsidian.
 			const pane = document.querySelector(".markdown-source-view") as HTMLElement;
 			const container = document.createElement("div");
 			pane.parentElement!.insertBefore(container, pane);
 			container.appendChild(pane);
-			// The attribute goes on once the container is IN the page, as NotePaper sets it on a container already
-			// there: set while detached, the change is invisible to anything watching the document.
 			container.setAttribute("data-handwriting-paper", note);
 		}
 		if (plant) {
@@ -74,14 +51,12 @@ async function mount(paper: "grid" | "lines" | "dots" | "none", note?: "grid" | 
 			sc.insertBefore(box, sc.firstChild);
 		}
 		await (window as any).viewportFixture.settle();
-		// The paper plan pass owns the box; a paper changed after mount is exactly the case it has to follow.
 		(window as any).viewportFixture.overlay("paper").updateExtent(true);
 		await (window as any).viewportFixture.settle();
 	}, { note: note ?? null, kind, plant: PLANT_BOX_UNDER_LINES && paper === "lines" });
 	return { page, close: async () => { await ctx.close(); expect(errors, "no page errors").toEqual([]); } };
 }
 
-/** What the page holds: the box, and the layers each element resolves. */
 async function read(page: Page): Promise<{ marker: string; boxes: number; boxWidth: number; boxHeight: number; scrollerLayers: string[]; boxLayers: string[]; linesLayers: string[]; scrollWidth: number; scrollHeight: number; clientWidth: number; clientHeight: number; contentHeight: number }> {
 	return await page.evaluate(({ BOX }) => {
 		const sc = document.querySelector(".cm-scroller") as HTMLElement;
@@ -99,10 +74,6 @@ async function read(page: Page): Promise<{ marker: string; boxes: number; boxWid
 			if (last && last !== "none") out.push(last);
 			return out;
 		};
-		// Lined paper resolved on this very page, for the comparison the ruling asks for: the grid's scroller layer is
-		// the one lined paper has, stop for stop. The probe is built INSIDE the note's own host, so it inherits this
-		// note's planned pitch, rule and phase - resolved anywhere else it would carry the stylesheet's fallbacks and
-		// the comparison would mean nothing. It is removed before anything else is read.
 		const host = document.querySelector(".cm-editor") as HTMLElement;
 		const container = document.createElement("div");
 		container.setAttribute("data-handwriting-paper", "lines");
@@ -117,7 +88,6 @@ async function read(page: Page): Promise<{ marker: string; boxes: number; boxWid
 		container.remove();
 		const sizer = sc.querySelector(".cm-sizer") as HTMLElement | null;
 		return {
-			// The marker the stylesheet states for every paper kind, and the overlay reads to decide about the box.
 			marker: getComputedStyle(sc).getPropertyValue("--handwriting-paper-grid").trim(),
 			boxes: document.querySelectorAll(BOX).length,
 			boxWidth: box ? box.offsetWidth : 0, boxHeight: box ? box.offsetHeight : 0,
@@ -130,18 +100,9 @@ async function read(page: Page): Promise<{ marker: string; boxes: number; boxWid
 	}, { BOX });
 }
 
-/**
- * A computed `background-image` prints a direction only when it is not the default, so the horizontal layer - which
- * runs `to bottom` - resolves with no direction at all, and the vertical one keeps its `to right`.
- */
 const vertical = (layer: string): boolean => /^repeating-linear-gradient\(to right/.test(layer);
 const horizontal = (layer: string): boolean => /^repeating-linear-gradient\(/.test(layer) && !/to right|to left|to top|\ddeg/.test(layer);
 
-/**
- * C. ONE AXIS PER BOX UNDER GRID, AND NO BOX ANYWHERE ELSE. Both routes to grid: the global class and a note's own
- * attribute, including grid under a global dots and lines under a global grid, which is the cascade the marker
- * property has to get right.
- */
 const PAPERS: { label: string; paper: "grid" | "lines" | "dots" | "none"; note?: "grid" | "lines" | "dots" | "none"; grid: boolean }[] = [
 	{ label: "global grid", paper: "grid", grid: true },
 	{ label: "global dots, note grid", paper: "dots", note: "grid", grid: true },
@@ -165,7 +126,6 @@ it.each(PAPERS.map(a => [a.label, a] as const))("C: the vertical rules have thei
 			expect(vertical(r.boxLayers[0]!), `${a.label}: and that layer is the vertical rules`).toBe(true);
 			expect(r.scrollerLayers.length, `${a.label}: the scroller keeps one layer ${JSON.stringify(r.scrollerLayers)}`).toBe(1);
 			expect(horizontal(r.scrollerLayers[0]!), `${a.label}: and that layer is the horizontal rules`).toBe(true);
-			// The ruling's own wording: the scroller keeps the horizontal layer EXACTLY as lined paper has it.
 			expect(r.scrollerLayers[0], `${a.label}: the scroller's layer is the one lined paper resolves to`).toBe(r.linesLayers[0]);
 		} else {
 			expect(r.boxes, `${a.label}: no paper but grid grows a box`).toBe(0);
@@ -176,11 +136,6 @@ it.each(PAPERS.map(a => [a.label, a] as const))("C: the vertical rules have thei
 	} finally { await close(); }
 }, 240_000);
 
-/**
- * D. THE BOX NEVER FEEDS THE SCROLL RANGE. The box is inside the scroller, so a size taken from `scrollWidth` or
- * `scrollHeight` would grow the very number it was taken from. The cell reads the range with the box in place and
- * again with it pulled out, at mount, after a note grows by 200 lines, and after those lines are deleted again.
- */
 it("D: the vertical box adds no scroll range, and follows a note that grows and shrinks", async () => {
 	const { page, close } = await mount("grid");
 	try {
@@ -194,7 +149,6 @@ it("D: the vertical box adds no scroll range, and follows a note that grows and 
 				const withBox = { w: sc.scrollWidth, h: sc.scrollHeight };
 				const parent = box?.parentElement ?? null, next = box?.nextSibling ?? null;
 				box?.remove();
-				// The range the scroller has without the box at all: the content and the extent spacer alone.
 				const withoutBox = { w: sc.scrollWidth, h: sc.scrollHeight };
 				if (box && parent) parent.insertBefore(box, next);
 				out.push({ phase, withBox, withoutBox, boxes: document.querySelectorAll(BOX).length,
@@ -225,12 +179,6 @@ it("D: the vertical box adds no scroll range, and follows a note that grows and 
 	} finally { await close(); }
 }, 240_000);
 
-/**
- * B. THE PINCH PREVIEW CARRIES BOTH AXES. While a preview lives the paper is one element outside the scroller
- * (`InkOverlay.beginPreviewPaper`), which copies what the scroller resolves - and under this fix one axis no longer
- * lives there. The copy takes the box's layer too, and the previewing class quiets the scroller AND the box, so no
- * frame shows an axis twice or not at all.
- */
 it("B: a pinch preview paints both axes, and neither the scroller nor the box paints underneath it", async () => {
 	const { page, close } = await mount("grid");
 	try {
@@ -239,7 +187,6 @@ it("B: a pinch preview paints both axes, and neither the scroller nor the box pa
 			const o = fixture.overlay("paper") as any;
 			const sc = document.querySelector(".cm-scroller") as HTMLElement;
 			const focal = { x: 300, y: 300 };
-			// A gradient carries commas between its own stops, so the layers are counted at depth zero only.
 			const layersOf = (el: Element): number => {
 				const value = getComputedStyle(el).backgroundImage;
 				if (!value || value === "none") return 0;
@@ -263,8 +210,6 @@ it("B: a pinch preview paints both axes, and neither the scroller nor the box pa
 				preview: !!o.pinchPreview,
 				previewElement: !!el,
 				previewLayers: el ? layersOf(el) : 0,
-				// A computed value prints a direction only when it is not the default, so the vertical layer keeps its
-				// `to right` and the horizontal one resolves with no direction at all.
 				previewHasHorizontal: /(^|,\s*)repeating-linear-gradient\((?!to )/.test(image),
 				previewHasVertical: /to right/.test(image),
 				scrollerLayers: layersOf(sc),
@@ -302,12 +247,6 @@ it("B: a pinch preview paints both axes, and neither the scroller nor the box pa
 	} finally { await close(); }
 }, 240_000);
 
-/**
- * E. THE HOT PATH. Latency is a release priority: a per-frame cost here is a defect, not a nit. The cell counts, for
- * grid and for lined paper, the style writes the page takes (every `style` attribute mutation, seen by a mutation
- * observer) and the forced reads (`getComputedStyle`, patched for the run) across a sixty-frame pinch and sixty
- * scroll events. Grid must add neither.
- */
 const HOT: { label: string; paper: "grid" | "lines" }[] = [{ label: "grid", paper: "grid" }, { label: "lines", paper: "lines" }];
 
 async function hotPath(page: Page): Promise<{ pinchWrites: number; pinchReads: number; scrollWrites: number; scrollReads: number; boxWrites: number }> {
@@ -353,19 +292,12 @@ it("E: grid costs no style write and no forced read that lined paper does not, t
 	console.log("PAPER-BOX-E", JSON.stringify(counts));
 	const grid = counts["grid"]!, lines = counts["lines"]!;
 	expect(grid.boxWrites, "the vertical box is not written to on a preview frame at all").toBe(0);
-	// Per frame, not in total: sixty frames of a pinch and sixty scroll events, so one write a frame is sixty.
 	expect(grid.pinchWrites - lines.pinchWrites, `a pinch frame writes no more under grid (grid ${grid.pinchWrites}, lines ${lines.pinchWrites} over 60 frames)`).toBeLessThan(60);
 	expect(grid.pinchReads - lines.pinchReads, `a pinch frame forces no more style reads under grid (grid ${grid.pinchReads}, lines ${lines.pinchReads} over 60 frames)`).toBeLessThan(60);
 	expect(grid.scrollWrites - lines.scrollWrites, `a scrolled frame writes no more under grid (grid ${grid.scrollWrites}, lines ${lines.scrollWrites} over 60 events)`).toBeLessThan(60);
 	expect(grid.scrollReads - lines.scrollReads, `a scrolled frame forces no more style reads under grid (grid ${grid.scrollReads}, lines ${lines.scrollReads} over 60 events)`).toBeLessThan(60);
 }, 300_000);
 
-/**
- * H, I, J and the stacking question. The stylesheet paints BOTH axes on a grid scroller by default: the
- * box is the overlay's, and a scroller with no overlay on it - or one in the frames before the overlay's first pass -
- * would otherwise show lined paper where the user chose grid. The scroller gives up its vertical layer only under
- * `handwriting-paper-grid-split`, which the overlay adds in the same call that puts the box in the page.
- */
 it("H: a grid scroller with no overlay on it still paints both axes itself", async () => {
 	const { page, close } = await mount("grid");
 	try {
@@ -384,8 +316,6 @@ it("H: a grid scroller with no overlay on it still paints both axes itself", asy
 				out.push(value.slice(start).trim());
 				return out;
 			};
-			// A grid scroller of its own, with no overlay and no class: what Obsidian paints before this plugin has
-			// touched a pane, and what the NotePaper probe page reads.
 			const bare = document.createElement("div");
 			bare.className = "markdown-source-view mod-cm6";
 			const scroller = document.createElement("div");
@@ -414,8 +344,6 @@ it("I: the split class and the box arrive together and leave together, on every 
 			const fixture = (window as any).viewportFixture;
 			const sc = document.querySelector(".cm-scroller") as HTMLElement;
 			const out: unknown[] = [];
-			// Every frame between a paper change and its settle, not just the state either side: a class without a box
-			// paints nothing where the grid's columns belong, and a box without the class paints them twice.
 			const watch = async (phase: string, change: () => void): Promise<void> => {
 				change();
 				for (let i = 0; i < 12; i++) {
@@ -474,30 +402,20 @@ it("J: the preview copy still carries both axes with the split class on", async 
 	} finally { await close(); }
 }, 240_000);
 
-/**
- * THE STACKING QUESTION, measured rather than reasoned about. The box is `z-index: -1` inside the
- * scroller. A negative child paints behind its PARENT'S OWN BACKGROUND unless that parent is a stacking context, so a
- * theme that gives the scroller an opaque `background-color` could hide the vertical rules outright. This cell counts
- * the vertical rules in the pixels with such a colour in place, against the same strip without it.
- */
 it("the vertical rules survive an opaque background-color on the scroller", async () => {
 	const { page, close } = await mount("grid");
 	try {
 		const where = await page.evaluate(() => {
 			const sc = document.querySelector(".cm-scroller") as HTMLElement, r = sc.getBoundingClientRect();
-			// The text is ink a profile would read as paper; hidden, not removed, so the plan does not move.
 			const style = document.createElement("style");
 			style.textContent = ".cm-line, .cm-widgetBuffer { visibility: hidden !important; } canvas { visibility: hidden !important; }";
 			document.head.appendChild(style);
 			const cs = getComputedStyle(sc);
 			return { clip: { x: Math.round(r.left + 6), y: Math.round(r.top + 6), width: Math.min(420, Math.floor(r.width) - 12), height: 18 },
 				position: cs.position, zIndex: cs.zIndex, isolation: cs.isolation,
-				// WHERE that z-index comes from, so the answer is not "it happened to work here": inline style, then the
-				// stylesheet rules that match this element at all.
 				inlineZ: sc.style.zIndex, inlinePosition: sc.style.position,
 				stackingContext: cs.position !== "static" && cs.zIndex !== "auto" };
 		});
-		/** Vertical rules in a strip: columns whose median grey is darker than halfway to the rule colour. */
 		const rules = async (): Promise<number> => {
 			const d = decodePng(await page.screenshot({ clip: where.clip }));
 			let n = 0, wasDark = false;
@@ -516,7 +434,6 @@ it("the vertical rules survive an opaque background-color on the scroller", asyn
 		};
 		const plain = await rules();
 		await page.evaluate(() => {
-			// What a theme does: an opaque colour on the scroller itself, under its own paper.
 			(document.querySelector(".cm-scroller") as HTMLElement).style.backgroundColor = "rgb(255, 255, 255)";
 		});
 		const opaque = await rules();

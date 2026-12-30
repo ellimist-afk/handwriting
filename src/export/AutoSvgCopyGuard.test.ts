@@ -1,4 +1,3 @@
-/** When the automatic svg copy leaves a file alone: read-only ink, a page that never held a stroke, an empty file at a copy name. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoSvgCopy, COPY_EVERY_MS, OPEN_READ_WAIT_MS, type AutoSvgCopyHost } from "./AutoSvgCopy";
 import { markOwedOnSaves, svgCopyHost, tellInkReads } from "./AutoSvgCopyHost";
@@ -19,13 +18,10 @@ function stroke(id: string, xs: number[] = [10, 20, 30], y = 40): InkStroke {
 	return { id, tool: "pen", color: "#1e1e1e", width: 4, points, bbox: computeBBox(points, 4), createdAt: 0 };
 }
 
-/** A copy another device made of the page's ink, under the stamp of that device's save. */
 const theirCopy = (): string => inkToSvg([stroke("theirs"), stroke("more", [5, 15], 80)], undefined, { pageId: ID, stamp: "stamp-theirs" });
 const copyOf = (strokes: readonly InkStroke[], stamp: string): string => inkToSvg(strokes, undefined, { pageId: ID, stamp });
-/** Every file the copy could have made beside the note. */
 const besideNote = (files: Map<string, string>): string[] => [...files.keys()].filter((p) => p.startsWith("Guard/Lecture.ink")).sort();
 
-/** A copier over one note and a vault in memory. A failed create can leave an empty file, as a cut-off write does. */
 function rig(seed: Array<[string, string]> = []) {
 	const files = new Map(seed);
 	let tick = 1;
@@ -81,7 +77,6 @@ function rig(seed: Array<[string, string]> = []) {
 	return { host, files, writes, page, fail, on };
 }
 
-/** Lets every timer due within `ms` fire, and the work they start run. */
 async function run(ms = 0): Promise<void> {
 	await vi.advanceTimersByTimeAsync(ms);
 	for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(0);
@@ -116,7 +111,6 @@ describe("cell 1: a note whose ink is held read-only", () => {
 	const ROADS: Road[] = ["made", "rewritten", "emptied"];
 	const cases = LOCKS.flatMap(([why, lock]) => ROADS.map((road) => [why, road, lock] as const));
 
-	/** The copier reads the note's ink through the plugin's host, over the real inline ink store. */
 	function lockedRig(lock: Lock | null, ink: InkStroke[], seed: Array<[string, string]>) {
 		const rec = inlineInk.record(NOTE);
 		rec.load = "yes";
@@ -135,7 +129,6 @@ describe("cell 1: a note whose ink is held read-only", () => {
 		const ink = road === "emptied" ? [] : [stroke("mine")];
 		const seed: Array<[string, string]> = road === "made" ? [] : [[COPY, theirCopy()]];
 		const r = lockedRig(lock, ink, seed);
-		// The page held a stroke on this device earlier.
 		if (road === "emptied") r.copier.inkRead(ID, [stroke("earlier")]);
 		r.copier.opened(NOTE);
 		await run(OPEN_READ_WAIT_MS + 1000);
@@ -210,7 +203,6 @@ describe("cell 2: a device whose page never held a stroke", () => {
 		expect(r.files.get(COPY)).toBe(emptyCopySvg({ pageId: ID, stamp: "stamp-mine" }));
 	});
 
-	/** The copier behind the plugin's save wrapper: each save hands the page as this device holds it. */
 	function saving() {
 		const r = rig([[COPY, theirCopy()]]);
 		const copier = new AutoSvgCopy(r.host);
@@ -264,7 +256,6 @@ describe("cell 2: a device whose page never held a stroke", () => {
 		expect(r.files.get(COPY)).toBe(emptyCopySvg({ pageId: ID, stamp: "stamp-mine" }));
 	});
 
-	/** The copier behind the plugin's read, adoption and save wrappers; the first read finds `firstRead`, or no file. */
 	function syncing(firstRead: InkStroke[] | null) {
 		const r = rig([[COPY, copyOf([stroke("theirs")], "stamp-theirs")]]);
 		const copier = new AutoSvgCopy(r.host);
@@ -376,7 +367,6 @@ describe("cell 3: an empty file at a copy name", () => {
 		const theirs = "<svg>written by something else</svg>";
 		const exists = r.host.exists;
 		let filled = false;
-		// The search looks at later names after it found the empty file; the file is filled while it does.
 		r.host.exists = async (path) => {
 			if (path === SIBLING && !filled) {
 				filled = true;

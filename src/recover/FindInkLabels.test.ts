@@ -1,4 +1,3 @@
-// Rows the read-only find could get wrong: which note, which id, which date, and files that only look like no one's.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "../persistence/PageStore";
 import { slidesSidecarId } from "../slides/SlidesSections";

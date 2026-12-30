@@ -13,9 +13,7 @@ describe("bounded camera Y measurement", () => {
 	it("bounds both screen and backing displacement at nonunit scales", () => {
 		const prior: CameraOriginY = { y: 20, basis };
 		expect(stableCameraOriginY(20.001, prior, basis, .15, 2, .3)).toBe(20);
-		// Screen cap rejects this even though the backing cap permits it.
 		expect(stableCameraOriginY(20.004, prior, basis, .15, 2, .3)).toBe(20.004);
-		// Backing cap rejects this even though the screen cap permits it.
 		expect(stableCameraOriginY(20.001, prior, basis, .1, 2, 16)).toBe(20.001);
 	});
 	it("adopts cumulative real movement and reversals without walking the reference", () => {

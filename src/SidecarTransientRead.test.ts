@@ -1,27 +1,3 @@
-/**
- * A sidecar read that THROWS is not damage (2026-09-27).
- *
- * User report: on Obsidian start a healthy note showed "Handwriting cannot read
- * the saved ink for this note" and stopped saving it. PageStore.load's outer
- * catch reported every throw - a failed adapter.read included - as a damaged
- * payload, and InlineInkStore armed the save lock and the notice on that flag.
- * Nothing then lifted the lock without a reopen: the live-reload poll never
- * watched a page it had not read cleanly (no known mtime), and adoptExternal
- * refused a damaged record outright. Ink drawn after the notice was lost on
- * quit even once the file was healthy again.
- *
- * The rule:
- *  (a) a thrown read is transient: no notice, no write, presence "unknown",
- *      retried on the next poll or reload. Silence is bounded: the first stroke
- *      on the note, or 60 s of reads that keep throwing, gives one plain notice.
- *  (b) a damaged lock keeps polling the file; a clean read heals the note and
- *      saves the ink drawn while it was locked.
- *  A payload that was read and does not parse (A), decodes lossy (B), or a bad
- *  .tmp with no live file (D) is still damage, with the existing notice.
- *
- * The real InlineInkStore over the real PageStore over an in-memory adapter,
- * driven by the production live-reload poll extracted from main.ts.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -46,12 +22,9 @@ const TRANSIENT_TEXT =
 	"Handwriting: this note's ink file could not be read yet. New ink on it is not saved until it loads.";
 const HEALED_TEXT = "is readable again";
 
-/** A FakeAdapter whose reads of chosen paths throw, as a sync client or cloud placeholder can make them. */
 class FlakyAdapter extends FakeAdapter {
-	/** Reads of LIVE that will throw; Infinity keeps throwing. */
 	failLiveReads = 0;
 	liveReads = 0;
-	/** Served in place of the file's bytes for this many LIVE reads (after the throws). */
 	servedInstead: string[] = [];
 
 	async read(path: string): Promise<string> {
@@ -90,7 +63,6 @@ function pageWith(...ids: string[]): PageData {
 	return p;
 }
 
-/** Path B: the JSON parses, one point does not decode (a NaN written by JSON.stringify as null). */
 const LOSSY = JSON.stringify({
 	schemaVersion: 1,
 	pageId: PAGE_ID,
@@ -164,7 +136,6 @@ function boot(files: Record<string, string>): void {
 	);
 }
 
-/** One poll tick per simulated second, `seconds` times. */
 async function pollFor(seconds: number): Promise<void> {
 	for (let i = 0; i < seconds; i++) {
 		await vi.advanceTimersByTimeAsync(1000);

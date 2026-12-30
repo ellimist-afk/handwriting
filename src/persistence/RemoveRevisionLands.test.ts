@@ -1,22 +1,3 @@
-/**
- * Deleting a note never destroys a revision another device syncs in while the
- * delete runs. The revision lands right before one adapter call the delete
- * makes, one run per call index, until a run makes fewer calls than the index:
- * that run is the delete with no revision. In every run with a revision, the
- * revision ends live or in the ink trash, byte for byte.
- *
- * The hook counts calls and nothing else. It never waits for a method or a
- * path, so a delete that changes its calls or their order is still tried at
- * each call it makes.
- *
- * Arms (each run builds a fresh vault and a fresh store):
- *  A  no save queued, the page pinned by a load; the live file is an empty page.
- *  B  as A, never loaded, so the delete looks the page up.
- *  C  a save queued (its write failed); the live file is the bytes this session loaded.
- *  D  as C, but the queued page is empty (everything erased inside the debounce).
- *  E  as A, with an earlier session's flush carrier beside the page.
- *  F  a save queued with this session's own flush carrier, which the queued page covers.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
@@ -49,7 +30,6 @@ function pageOf(id: string, ...labels: string[]): PageData {
 	return p;
 }
 
-/** Another device's revision: a stroke id unique to the run, and a top-level field this build does not know. */
 function revisionPage(k: number): string {
 	const page = JSON.parse(serializePage(pageOf("X", `other-${k}`))) as Record<string, unknown>;
 	page.laterField = { run: k };
@@ -60,13 +40,11 @@ function carrierOf(pageText: string): string {
 	return `{"flushBase":null,"page":${pageText}}`;
 }
 
-/** The page a carrier holds, as the store writes it into the trash. */
 function pageFormOf(carrier: string): string {
 	const raw = JSON.parse(carrier) as { page: unknown };
 	return serializePage(parsePage(JSON.stringify(raw.page), "X").data);
 }
 
-/** A page file as the store writes it after a read, so fields a read fills in compare equal; null when it does not parse. */
 function readForm(text: string): string | null {
 	const parsed = parsePage(text, "X");
 	return parsed.damaged ? null : serializePage(parsed.data);
@@ -76,7 +54,6 @@ function isCarrier(text: string): boolean {
 	return text.startsWith(`{"flushBase"`);
 }
 
-/** Stroke ids of a page file, or of the page inside a carrier; null when it does not parse. */
 function idsIn(text: string): string[] | null {
 	let inner = text;
 	if (isCarrier(text)) {
@@ -93,7 +70,6 @@ function idsIn(text: string): string[] | null {
 const STRANDED = serializePage(pageOf("X", "stranded"));
 const OLD_CARRIER = carrierOf(serializePage(pageOf("X", "flushed")));
 
-/** The vault, with the folder listing a restore needs, counting every call the delete makes. */
 class CountingAdapter extends FakeAdapter {
 	armed = false;
 	n = 0;
@@ -104,7 +80,6 @@ class CountingAdapter extends FakeAdapter {
 	fired = false;
 	thrown = false;
 	calls: string[] = [];
-	/** Each file's bytes at the start of the delete, with the call number of the remove that took them off the disk. */
 	watched = new Map<string, number | undefined>();
 
 	private tick(call: string): void {
@@ -167,10 +142,6 @@ class CountingAdapter extends FakeAdapter {
 	}
 }
 
-/**
- * As CountingAdapter, and a write of a generation in the trash empties its file and then fails, as a write the app is
- * killed in. With no queued page the one trash write is the carrier's page, under -flush or as a plain generation.
- */
 class TruncatingAdapter extends CountingAdapter {
 	truncated = false;
 
@@ -184,7 +155,6 @@ class TruncatingAdapter extends CountingAdapter {
 	}
 }
 
-/** A newer build's page: its one stroke is under a point key this build does not read. */
 const FUTURE = `{"schemaVersion":3,"pageId":"X","surface":"inline","strokes":[{"id":"n1","ptsq":[0,0,10,0]}]}`;
 
 function freshStore(fake: FakeAdapter): PageStore {
@@ -193,15 +163,10 @@ function freshStore(fake: FakeAdapter): PageStore {
 
 interface Arm {
 	name: string;
-	/** Builds the vault and the store. `ready` runs right before the delete, with no await between them. */
 	setup(fake: CountingAdapter): Promise<{ store: PageStore; ready?: () => void }>;
-	/** Stroke ids of the queued page, when it holds any. */
 	queued?: string[];
-	/** The kept revision's trash name carries -external. */
 	external: boolean;
-	/** What a restore opens when the revision is in the trash and no live file is left. */
 	restores(k: number): string[];
-	/** The delete with no revision: files gone, files added (tag and stroke ids), files changed. */
 	clean: { removed: string[]; added: string[] };
 }
 
@@ -264,9 +229,7 @@ const ARMS: Arm[] = [
 		},
 		external: false,
 		restores: (k) => [`other-${k}`],
-		// The carrier holds every stroke of the empty live page and names no saves in flight, so load would open it: the
-		// delete files its page as a plain generation, which a restore opens.
-		clean: { removed: [LIVE, CARRIER], added: ["plain:flushed"] },
+		clean: { removed: [LIVE, CARRIER], added: ["flush:flushed"] },
 	},
 	{
 		name: "F",
@@ -296,13 +259,11 @@ interface Run {
 	revision: string;
 	before: Map<string, string>;
 	after: Map<string, string>;
-	/** The adapter's mutation log for the delete alone. */
 	log: string[];
 	watched: Map<string, number | undefined>;
 	removeError: string | null;
 	queuedAgain: boolean;
 	ownTmp: boolean;
-	/** What a fresh store opens, when the delete left no live file. */
 	restored: string[] | null;
 }
 
@@ -310,7 +271,6 @@ interface Opts {
 	target?: string;
 	refuse?: boolean;
 	seed?: (fake: CountingAdapter) => void;
-	/** The revision's text, in place of revisionPage(k). */
 	revision?: string;
 }
 
@@ -358,7 +318,6 @@ async function runOne(a: Arm, k: number, mode: "land" | "throw", opts: Opts): Pr
 	};
 }
 
-/** Runs k = 1, 2, ... until a run makes fewer than k calls; that last run is the delete with no revision (or no failure). */
 async function sweep(a: Arm, mode: "land" | "throw", opts: Opts = {}): Promise<{ runs: Run[]; ended: boolean }> {
 	const runs: Run[] = [];
 	for (let k = 1; k <= CAP; k++) {
@@ -375,7 +334,6 @@ function where(r: Run): string {
 
 const inTrash = (path: string): boolean => path.startsWith(TRASH);
 
-/** Where the run's revision is kept: the target path itself or a trash file, byte for byte (a carrier also as its page). */
 function keptAt(r: Run, target: string): string | null {
 	const form = target === CARRIER ? pageFormOf(r.revision) : null;
 	for (const [path, text] of r.after) {
@@ -520,8 +478,6 @@ describe("a revision landing during a delete is never destroyed", () => {
 			const bad: string[] = [];
 			for (const r of runs) {
 				const tmps = [...r.after].filter(([p, text]) => inTrash(p) && tagOf(p) === "tmp" && text === STRANDED);
-				// With no queued page (A) the carrier is judged as load judges it, against the live bytes the delete moved:
-				// a plain generation when load would open it, -flush when not. With a queued page (C) it stays -flush.
 				const tags = name === "A" ? ["flush", "plain"] : ["flush"];
 				const flushes = [...r.after].filter(([p, text]) => inTrash(p) && tags.includes(tagOf(p)) && text === flushed);
 				if (tmps.length !== 1) bad.push(`${where(r)}: ${tmps.length} -tmp generations hold the stranded save`);
@@ -541,8 +497,6 @@ describe("a revision landing during a delete is never destroyed", () => {
 			for (const r of runs.filter((x) => x.thrown)) {
 				const onDisk = [...r.after.values()];
 				for (const [text, removedAt] of r.watched) {
-					// A carrier is also kept by a page file holding its page: the queued generation, when the queued page
-					// covers it, is written straight from memory, without the fields a read fills in.
 					const form = isCarrier(text) ? pageFormOf(text) : null;
 					const kept = onDisk.includes(text) || (form !== null && onDisk.some((t) => !isCarrier(t) && readForm(t) === form));
 					if (kept) continue;

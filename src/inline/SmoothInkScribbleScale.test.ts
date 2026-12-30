@@ -1,11 +1,3 @@
-/**
- * Smooth ink at the lift, two edges, through the overlay's real penDown, penRaw and penUp:
- * - a pen scribble that erases is decided on the stroke as drawn, as before smooth ink, and is never fitted;
- *   a scribble that erases nothing lands as plain ink and settles like any pen stroke;
- * - a give the pen paused holds the scale the stroke was mapped with through the lift: the stroke settles at that
- *   scale, and the ease goes on from a later frame (resumePinchGive requests it; it does not run inside the lift).
- * The fit and the scribble check are the real ones, wrapped to see what they were handed.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrokeBuilder } from "../ink/StrokeBuilder";
 import { type InkStroke } from "../ink/Stroke";
@@ -32,14 +24,11 @@ const path = "smooth-ink-scribble-scale.md";
 const fitCalls = vi.mocked(fitStrokeAtLift);
 const scribbleCalls = vi.mocked(scribbleEraseTargets);
 const gap = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
-/** The parts of a stroke the page draws and the file keeps. */
 const kept = (s: InkStroke) => JSON.stringify({ points: s.points, bbox: s.bbox, width: s.width, tool: s.tool, color: s.color });
 const pointsOf = (s: InkStroke) => JSON.stringify(s.points);
 const ids = (list: readonly InkStroke[]): string[] => list.map((s) => s.id);
 
-/** A hand-like line: a slow wave with a 0.6 px tremor. */
 const WAVE: Array<[number, number]> = Array.from({ length: 60 }, (_, i) => [20 + i * 3, 100 + 10 * Math.sin(i / 10) + 0.6 * Math.sin(i * 2.7)]);
-/** The scribble the scribble-erase lift test erases a three-stroke word with. */
 const SCRIBBLE: Array<[number, number]> = scribble("scribble", 96, 204, 101, 117).points.map((p) => [p.x, p.y]);
 
 function rig(opts: { scale?: number } = {}) {
@@ -65,7 +54,6 @@ function rig(opts: { scale?: number } = {}) {
 		filePath: () => path, updateHandwritingPageClass(){}, repaintPath(){}, updateExtent(){}, recordCommitDiagnostics(){},
 		scheduleRepaint(){}, hidePenCursor(){}, hideEraserCursor(){}, schedulePresentProbe(){}, drawPredictedTail(){},
 		syncCamera(){}, recordPenDownState(){}, ensurePenTools(){}, startFrameTicker(){}, probeSample(){},
-		// The note's strokes as this pane shows them; no line anchors in this rig, so the store's own.
 		noteStrokes: (p: string) => inlineInk.strokes(p), frontierCache: { invalidate(){} }, emptyNoticeGate: { claim(){} },
 		backingNow: () => 1, dispatchInk: (op: InkOp) => ops.push(op),
 	});
@@ -74,7 +62,6 @@ function rig(opts: { scale?: number } = {}) {
 		v.penDown({ x, y, pressure: 0.5, timestamp: 0 }, { pointerType: "pen", pointerId: 7, buttons: 1, button: 0 });
 	const raw = (x: number, y: number) => { t += 8; v.penRaw([{ x, y, pressure: 0.5, timestamp: t }], { timeStamp: t }); };
 	const up = () => v.penUp({ type: "pointerup", pointerType: "pen", pointerId: 7, buttons: 0, pressure: 0 });
-	/** The stroke the builder finished at the lift: the stroke as drawn. */
 	const drawn = (): InkStroke => {
 		const out = finished.mock.results.at(-1)?.value as InkStroke[] | undefined;
 		expect(out, "the lift never finished a stroke").toHaveLength(1);
@@ -89,7 +76,6 @@ function rig(opts: { scale?: number } = {}) {
 	return { v, ops, drawn, saved, line };
 }
 
-/** Not a discriminator unless the real fit would move this stroke at this tolerance. */
 async function fitWouldMove(stroke: InkStroke, tol: number): Promise<void> {
 	const real = await vi.importActual<typeof import("../ink/FitAtLift")>("../ink/FitAtLift");
 	expect(kept(real.fitStrokeAtLift(stroke, tol)), "the fit would not move this stroke: the cell cannot tell fitted from drawn").not.toBe(kept(stroke));
@@ -117,7 +103,6 @@ afterEach(() => {
 
 describe("a pen scribble at the lift, with smooth ink on", () => {
 	it("a scribble that erases is decided on the stroke as drawn: the same erase set with smooth ink on and off, and the fit is not called for it", async () => {
-		/** The page with a three-stroke word, the scribble over it lifted with smooth ink on or off. */
 		const scribbleOver = (shaping: boolean) => {
 			inlineInk.applyRemove(path, ids(inlineInk.strokes(path)));
 			inlineInk.applyAdd(path, [...wordNeighbours().slice(0, 1), ...threeStrokeWord(), ...wordNeighbours().slice(1)]);
@@ -166,7 +151,6 @@ describe("a give the pen paused, at the lift", () => {
 		const raf = vi.fn(() => 5);
 		const give = { from: 1.7, to: 1.5, startedAt: 0, raf: 0, centroid: { x: 0, y: 0 }, stepping: false, scrollLeft: 0, scrollTop: 0, paused: true };
 		Object.assign(r.v, { pinchGive: give, pinchScaleNow: 1.6 });
-		// winRef is a getter (the view's own window), so the rig's window takes the frame request.
 		Object.assign(r.v.view.dom.ownerDocument.defaultView, { requestAnimationFrame: raf, cancelAnimationFrame(){} });
 		r.line(WAVE);
 		const asDrawn = r.drawn(), after = r.saved();

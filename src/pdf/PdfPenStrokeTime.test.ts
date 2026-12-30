@@ -1,13 +1,3 @@
-/**
- * The time a pdf pen stroke stores. The note and slides surfaces start the builder at pen-down, so a point's `t` is
- * milliseconds since the stroke's first sample. The pdf pen path never started its builder, so each point stored the
- * browser's absolute event time (seven to nine digits after a window has been open for hours). Nothing drawn depends
- * on it: every reader takes differences inside one stroke, and the outline never reads `t`.
- *
- * Two things are held here. New pdf ink stores `t` relative to its first sample. And a stroke already on disk with
- * absolute `t` comes back with the same outline as the same stroke with relative `t`, so old ink is read as it is.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { strokeOutline } from "../ink/StrokeOutline";
@@ -28,7 +18,6 @@ function sample(x: number, y: number, timestamp: number): PenSample {
 	return { x, y, pressure: 0.5, timestamp, tiltX: 0, tiltY: 0 };
 }
 
-/** A controller over one page, with every stroke it commits kept in `ink()`. */
 function rig() {
 	let ink: InkStroke[] = [];
 	const boxes: PageBox[] = [{ pageNumber: 1, leftPx: 0, topPx: 0, widthPx: 600, heightPx: 800 }];
@@ -62,7 +51,6 @@ function rig() {
 		penUp(ev?: PointerEvent): void;
 	};
 	pen.boundScroller = scroller;
-	// The wet layers only draw: every property and call on them answers a no-op.
 	const quiet = (): unknown => new Proxy(function () {}, { get: () => quiet(), apply: () => quiet(), set: () => true });
 	const pair = new Proxy({ wetCanvas: { getContext: () => context } } as Record<string, unknown>, {
 		get: (t, k) => (k in t ? t[k as string] : quiet()),

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { StrokeBuilder } from "./StrokeBuilder";
 
-/** A builder fed (x, y, pressure, t) samples, started at time 0. */
 function build(samples: Array<[number, number, number, number]>, minDist = 0.15, device?: "mouse"): StrokeBuilder {
 	const b = new StrokeBuilder("pen", "#000000", 2, minDist, device);
 	b.start(0);
@@ -78,7 +77,6 @@ describe("a finished stroke's shape", () => {
 });
 
 describe("the release filter at the edges of its bands", () => {
-	// A confident run, then a light tail that travels: the shape that is cut at the lift.
 	const tail = (confident: number, light: number): Array<[number, number, number, number]> => [
 		[0, 0, confident, 0],
 		[10, 0, confident, 10],

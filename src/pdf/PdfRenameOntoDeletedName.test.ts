@@ -1,10 +1,3 @@
-/**
- * A same-bytes copy renamed onto the name of a PDF deleted moments before. With ink of its own, moved from its old
- * name, it keeps that ink, and the deleted ink goes where a plain delete puts it, strokes whole. With none, the
- * deleted ink is of its bytes and claims the name: it is the copy's, as at a recreation at the name. Through the
- * plugin and the real stores, with an in-memory vault (the same harness as PdfIdentityRouting.test.ts), plus the
- * plugin's own rename handler.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -24,13 +17,9 @@ import { PdfInkStore } from "./PdfInkStore";
 import { parsePage } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
 
-/** The PDF that is deleted, and the name the copy is renamed onto. */
 const NAME = "Form.pdf";
-/** The copy's name before the rename. It exists, with the same bytes, when NAME is deleted. */
 const COPY = "Form copy.pdf";
 
-// Execute the production host registration, including its load options, rather
-// than reconstructing that adapter in this fixture.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -64,7 +53,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** One vault (disk + file list) shared by any number of plugin sessions. */
 function vault() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -75,18 +63,15 @@ function vault() {
 		);
 		return { files, folders: [] };
 	};
-	// Every PDF here holds the same bytes: "Make a copy" of one file.
 	const pdfBytes = new TextEncoder().encode(
 		"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n" + "x".repeat(5000) + "\n%%EOF\n"
 	);
 	const files = new Set<string>();
-	/** This device's local storage, which outlives a plugin session. */
 	const local = new Map<string, unknown>();
 	function sidecar(id: string) {
 		const bytes = adapter.files.get(`.handwriting/${id}.json`);
 		return bytes === undefined ? undefined : parsePage(bytes, id).data;
 	}
-	/** The strokes of every ink file in the trash, one list per file. */
 	function trashInk(): string[][] {
 		return [...adapter.files.entries()]
 			.filter(([p]) => p.includes("/trash/"))
@@ -104,12 +89,6 @@ function pdfFile(path: string) {
 	});
 }
 
-/**
- * A plugin session (fresh memory) over the shared vault. Its vault events are
- * the plugin's own registrations; `layoutReady` is the workspace's flag.
- * `pendingStore` restores and saves deletions in their grace the way the
- * plugin does at load.
- */
 function session(v: ReturnType<typeof vault>, opts: { layoutReady?: boolean; pendingStore?: boolean } = {}) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const pdfStore = new PdfInkStore();
@@ -143,9 +122,6 @@ function session(v: ReturnType<typeof vault>, opts: { layoutReady?: boolean; pen
 		registerEvent: () => {},
 		register: () => {},
 	});
-	// The rename handler starts the claim moves in the background: the no-pane one, and with a pane holding the claim
-	// the move of the file's other inks (FOLLOWUPS 550). The moves themselves run unchanged; they are only kept here,
-	// so a rename can be waited for.
 	const moves: Promise<void>[] = [];
 	const moveClaim = HandwritingPlugin.prototype.movePdfClaimOnRename;
 	plugin.movePdfClaimOnRename = (file: TFile, oldPath: string) => {
@@ -180,17 +156,14 @@ function session(v: ReturnType<typeof vault>, opts: { layoutReady?: boolean; pen
 	function draw(id: string, s: InkStroke) {
 		pdfStore.replaceAll(id, [...pdfStore.strokes(id), s]);
 	}
-	/** The vault removes the file, then the plugin's real delete handler runs. */
 	async function deleteFile(path: string) {
 		v.files.delete(path);
 		await plugin.onFileDeleted(pdfFile(path));
 	}
-	/** The vault adds the file, then every create handler the plugin registered runs. */
 	async function createFile(path: string) {
 		v.files.add(path);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(path));
 	}
-	/** The vault moves the file, then every rename handler the plugin registered runs, and any claim move it started. */
 	async function renameFile(from: string, to: string) {
 		expect(v.files.has(from), `precondition: ${from} exists before the rename`).toBe(true);
 		expect(vaultOn.get("rename")?.length, "precondition: the plugin listens for renames").toBeGreaterThan(0);
@@ -202,7 +175,6 @@ function session(v: ReturnType<typeof vault>, opts: { layoutReady?: boolean; pen
 	return { store, pdfStore, plugin, open, close, draw, deleteFile, createFile, renameFile };
 }
 
-/** A later session opens `path` and finds `id` with exactly this ink. */
 async function expectOpens(v: ReturnType<typeof vault>, path: string, id: string, ink: string[]) {
 	const s = session(v);
 	const opened = await s.open(path);
@@ -210,14 +182,12 @@ async function expectOpens(v: ReturnType<typeof vault>, path: string, id: string
 	expect(s.pdfStore.strokes(opened.id).map((x) => x.id)).toEqual(ink);
 }
 
-/** A later session opens `path` and finds it blank. */
 async function expectBlank(v: ReturnType<typeof vault>, path: string) {
 	const s = session(v);
 	const opened = await s.open(path);
 	expect(s.pdfStore.strokes(opened.id).map((x) => x.id), `${path} opened wearing ink`).toEqual([]);
 }
 
-/** One session with one inked PDF per path, each closed again. */
 async function inked<const P extends readonly string[]>(
 	v: ReturnType<typeof vault>,
 	paths: P,
@@ -240,14 +210,12 @@ async function inked<const P extends readonly string[]>(
 	return { s, ids: ids as { [K in keyof P]: string } };
 }
 
-/** Run every grace out and let each retirement finish. */
 async function settleGrace(s: ReturnType<typeof session>) {
 	await vi.advanceTimersByTimeAsync(10_001);
 	await vi.waitFor(() => expect(s.pdfStore.pendingClaims().size).toBe(0));
 	await s.store.flush();
 }
 
-/** NAME is deleted with COPY in the vault: the deletion counts COPY as existing and NAME as gone. */
 async function deleteName(s: ReturnType<typeof session>) {
 	await s.deleteFile(NAME);
 	const existing = s.pdfStore.pendingClaims().get(NAME);
@@ -256,13 +224,11 @@ async function deleteName(s: ReturnType<typeof session>) {
 	expect(existing?.has(NAME), "precondition: the deleted name is not among the paths that existed at the delete").toBe(false);
 }
 
-/** The deleted ink is where a plain delete puts it: no ink file left for it, and in the trash whole. */
 function expectDeletedInkTrashed(v: ReturnType<typeof vault>, deleted: string) {
 	expect(v.sidecar(deleted), "the deleted PDF's ink file still claims the name after the grace").toBeUndefined();
 	expect(v.trashInk(), "the trash holds the deleted PDF's ink, strokes whole, and nothing else").toEqual([["ink-0"]]);
 }
 
-/** The ink of the copy's bytes stayed with the copy on the name: it claims the name, and nothing is in the trash. */
 function expectInkKeptOnName(v: ReturnType<typeof vault>, kept: string) {
 	expect(v.sidecar(kept)?.pdfPaths, "the ink of the copy's bytes does not claim the name after the grace").toEqual([NAME]);
 	expect(v.trashInk(), "ink went to the trash").toEqual([]);
@@ -373,7 +339,6 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name, inside the g
 		vi.useFakeTimers();
 		await deleteName(first);
 		await first.renameFile(COPY, NAME);
-		// Quit inside the grace: the deletion is saved.
 		first.pdfStore.cancelPendingDeletes();
 		expect(v.local.size, "precondition: the deletion was saved").toBe(1);
 		const next = session(v, { pendingStore: true });
@@ -411,7 +376,6 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name, inside the g
 		await first.store.flush();
 		first.pdfStore.cancelPendingDeletes();
 		expect(v.local.size, "precondition: the deletion was saved").toBe(1);
-		// An earlier build saved the same list without the key `moved`.
 		const [key, text] = [...v.local][0]!;
 		const list = JSON.parse(text as string) as Record<string, unknown>[];
 		expect(list.filter((e) => Array.isArray(e.moved)), "precondition: this build saved the ink the copy came with").toHaveLength(1);
@@ -532,14 +496,10 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name, inside the g
 	});
 });
 
-/** A second PDF with the same bytes, deleted just after the first. */
 const SECOND = "Form 2.pdf";
-/** The deleted file's own new name, as a sync client lands it: a create after the delete. */
 const MOVED = "Form moved.pdf";
-/** Where this device keeps the deletions in their grace across a restart. */
 const PENDING_KEY = "handwriting-pdf-pending-deletes";
 
-/** NAME, then SECOND, deleted (both inked, same bytes), COPY in the vault throughout. */
 async function deleteBoth(s: ReturnType<typeof session>) {
 	await deleteName(s);
 	await vi.advanceTimersByTimeAsync(500);
@@ -640,7 +600,6 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name: more doors a
 		vi.useFakeTimers();
 		await deleteName(s);
 		await s.renameFile(COPY, NAME);
-		// The first pane's load is held, so the second pane chooses while the first is still loading.
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => (release = resolve));
 		let holding = false;
@@ -654,8 +613,6 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name: more doors a
 		}) as typeof s.pdfStore.ensureLoaded;
 		const first = s.open(NAME);
 		await vi.waitFor(() => expect(holding, "precondition: the first pane is loading its ink file").toBe(true));
-		// The second pane's identification can end only after the first pane's opening ends, so it is started, seen to
-		// choose while the first still loads, and awaited after the release.
 		const opening = s.open(NAME);
 		await vi.waitFor(() => expect(s.plugin.pdfIds.size, "precondition: the second pane chose while the first is still loading").toBe(2));
 		release();
@@ -696,7 +653,6 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name: more doors a
 	});
 });
 
-/** Counts each time the plugin writes the waiting-deletions list to this device's local storage. */
 function countListSaves(s: ReturnType<typeof session>) {
 	const app = s.plugin.app as { saveLocalStorage: (key: string, value: unknown) => void };
 	const save = app.saveLocalStorage;
@@ -790,9 +746,7 @@ describe("a same-bytes copy renamed onto any other name inside the grace", () =>
 	});
 });
 
-/** The name the copy goes on to after the deleted name. */
 const LEFT = "Form final.pdf";
-/** Another file with the same bytes and its own ink. It exists, under this name, when NAME is deleted. */
 const OTHER = "Form other.pdf";
 
 describe("a same-bytes copy renamed onto a just-deleted PDF's name and away again inside the grace", () => {
@@ -855,7 +809,6 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name and away agai
 		await deleteName(first);
 		await first.renameFile(COPY, NAME);
 		await first.renameFile(NAME, LEFT);
-		// Quit inside the grace: the deletion is saved.
 		first.pdfStore.cancelPendingDeletes();
 		expect(v.local.size, "precondition: the deletion was saved").toBe(1);
 		const next = session(v, { pendingStore: true });
@@ -922,8 +875,6 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name and away agai
 		await deleteName(s);
 		await vi.advanceTimersByTimeAsync(5_000);
 		await s.renameFile(COPY, NAME);
-		// The move beside the pane off the name finds the ink folder unlisted (two listings failed in a row, as
-		// PageStore.listIds tells it) and tries again 10 s on, past the grace. Every other listing works.
 		const listIds = s.store.listIds.bind(s.store);
 		const listing = { armed: false, failed: 0, calls: 0 };
 		s.store.listIds = async (prefix: string) => {
@@ -944,16 +895,13 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name and away agai
 		expect(s.plugin.pdfFiles.get(pane.root), "precondition: the pane followed both renames").toBe(LEFT);
 		expect(listing.failed, "precondition: the move beside the pane off the name failed on the listing").toBe(1);
 		await s.createFile(NAME);
-		// The grace runs out with the move still waiting: the name came back, so the retirement keeps the ink there.
 		await vi.advanceTimersByTimeAsync(5_001);
 		await vi.waitFor(() => expect(s.pdfStore.pendingClaims().size).toBe(0));
 		await s.store.flush();
 		expect(v.sidecar(deleted)?.pdfPaths, "precondition: the retirement kept the deleted PDF's ink on the name").toEqual([NAME]);
-		// The move's try 10 s on, after the deletion it found at the rename has ended.
 		const calls = listing.calls;
 		await vi.advanceTimersByTimeAsync(5_000);
 		await vi.waitFor(() => expect(listing.calls, "precondition: the move's try 10 s on listed the ink folder").toBeGreaterThan(calls));
-		// From its listing on, the try is promise callbacks: the advance lets them all run first.
 		await vi.advanceTimersByTimeAsync(0);
 		await s.store.flush();
 		s.close(pane.root);
@@ -972,8 +920,6 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name and away agai
 		vi.useFakeTimers();
 		await deleteName(s);
 		await s.renameFile(COPY, NAME);
-		// The claim move the copy's leave starts waits until the copy has been renamed again. The vault keeps one
-		// file object through both renames, so by then that move reads the copy's last name.
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => (release = resolve));
 		let leaving: { path: string } | undefined;

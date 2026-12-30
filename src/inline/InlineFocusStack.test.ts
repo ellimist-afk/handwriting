@@ -3,7 +3,6 @@ import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
 import { focusStackNote, holdKeyboardForEveryPen } from "./InlineFocus";
 import { clearInlinePenTrace, formatInlinePenTrace } from "./InlinePenRouterTrace";
 
-/** A V8 stack as the browser reports it: the header line, then one line per frame. */
 function stackOf(...frames: string[]): string {
 	return ["Error", ...frames.map((frame) => `    at ${frame}`)].join("\n");
 }
@@ -71,10 +70,6 @@ describe("focusin row stack note", () => {
 	});
 });
 
-/**
- * The row as the trace holds it: a pen-down through the editor's own hold, one focusin, then the row text.
- * The helper cells above never reach the row's call site; this cell does.
- */
 describe("focusin row as written to the trace", () => {
 	afterEach(() => {
 		setDiagnosticsEnabled(false);
@@ -112,7 +107,6 @@ describe("focusin row as written to the trace", () => {
 	});
 });
 
-/** The first note element for one frame, so each cell names the frame it tests. */
 describe("frame paths that carry an @", () => {
 	const noteOf = (frame: string) => focusStackNote(stackOf("listener (x)", frame, "listener (x)", "listener (x)")).split(" | ")[0];
 
@@ -133,7 +127,6 @@ describe("frame paths that carry an @", () => {
 	});
 });
 
-/** The stack as a JavaScriptCore engine writes it: frame lines carry no "at " prefix. */
 describe("JavaScriptCore frames", () => {
 	const rawNoteOf = (frame: string) => focusStackNote(["Error", "listener (x)", frame, "listener (x)", "listener (x)"].join("\n")).split(" | ")[0];
 

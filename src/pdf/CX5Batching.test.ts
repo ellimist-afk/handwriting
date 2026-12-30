@@ -184,7 +184,6 @@ describe("PDF live edits and lasso paint are frame bounded", () => {
 			r.pen.penRaw([sample(225,235)]);
 			expect(pdf.strokes(id)[0]!.points[0]!.x).toBe(100);
 			expect(saves).not.toHaveBeenCalled();
-			// No animation-frame drain: penUp itself must apply and persist the move.
 			r.pen.penUp();
 			expect(saves).toHaveBeenCalledTimes(1);
 			expect(pdf.strokes(id)[0]!.points[0]!.x).toBe(110);

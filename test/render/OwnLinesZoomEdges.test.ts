@@ -1,9 +1,3 @@
-/**
- * A THEME THAT SIZES ITS OWN LINES, ZOOMED IN: A NARROWED PANE RE-SIZES THE LINE.
- *
- * One cell on the page of OwnLinesZoomLineWidth.test.ts (the same note: two pictures above eight lines, a word written on
- * the last), under the vendored Minimal 9.0.2 with Readable line length on. See the cell for its claim.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -34,13 +28,10 @@ inlineInk.attachHost({ readPageId: p => ids.get(p) ?? null, claimId: async (p, i
 const frame = () => new Promise(r => requestAnimationFrame(() => r()));
 const rendered = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
-// 800 px of pane: Minimal's .cm-content is the whole pane, so 88% of it is about 704 px against a 640 px line, and
-// that term binds from about k 1.1. Obsidian's own theme pins the content at its readable width instead.
 let PANE_W = 800;
 const PANE_H = 900, HOST_LEFT = 200;
 let rig = null;
 
-/** A picture as Obsidian draws one in a line: the line holds an .internal-embed.image-embed holding the img. */
 class Pic extends WidgetType {
 	constructor(src) { super(); this.src = src; }
 	eq(o) { return o.src === this.src; }
@@ -104,7 +95,6 @@ window.ownLinesZoom = {
 		setPenInk(true); setScrollExpansionEnabled(true);
 		setInlineTool("pen"); setInkColorHex("pen", "#ff00ff"); setInkSizeMult("pen", 4);
 		const path = "own-lines-zoom.md";
-		// Two pictures wider than any line, so each is held to its line's width: 1280 x 400, 200 px tall in a 640 px line.
 		const srcs = [await picture(1280, 400, "#406080"), await picture(1280, 400, "#608040")];
 		const doc = ["line 0 alpha beta gamma", "![[pic-0.png]]", "line 2 alpha beta gamma", "![[pic-1.png]]",
 			...Array.from({ length: 8 }, (_, i) => "line " + (i + 4) + " alpha beta gamma delta")].join("\\n");
@@ -115,7 +105,6 @@ window.ownLinesZoom = {
 			editorInfoField.init(() => ({ app: { commands: { executeCommandById: () => false } }, file: { path }, editor: {} })), inkOverlayExtension(),
 			EditorView.theme({ "&": { width: PANE_W + "px", height: PANE_H + "px" }, ".cm-scroller": { overflowY: "auto", overflowX: "hidden" }, ".cm-content": { fontFamily: "monospace", fontSize: "16px", lineHeight: "24px" } })] }) });
 		const sizer = installSizer(view);
-		// The pictures are drawn, and the editor has measured them, before any ink is written.
 		for (let i = 0; i < 60 && [...view.contentDOM.querySelectorAll(".image-embed img")].some(i => !(i.complete && i.naturalWidth > 0)); i++) await frame();
 		view.requestMeasure(); await settle(12);
 		const overlay = overlayForPath(path);
@@ -127,7 +116,6 @@ window.ownLinesZoom = {
 		await settle(12);
 		return { strokes: inlineInk.strokes(path).length, natural: sample("natural"), word: { x: x + 40, y }, pane: pane.getBoundingClientRect().toJSON() };
 	},
-	/** The router's two-finger pinch about a client point, spread 300 -> 300 x to over steps frames, then the settle. */
 	async pinch(to, steps, cx, cy) {
 		const { overlay } = rig, router = overlay.router, from = overlay.pinchScaleNow;
 		const spread0 = 300, spread1 = 300 * to / from;
@@ -139,7 +127,6 @@ window.ownLinesZoom = {
 		for (let j = 1; j <= 16; j++) await rendered();
 		for (let j = 1; j <= 90 && overlay.overscrollBounceReadout && overlay.overscrollBounceReadout().active; j++) await rendered();
 	},
-	/** The pane narrowed to w with the note zoomed; the resize observer is left to see it. */
 	async narrow(w, phase) {
 		rig.pane.style.width = w + "px"; PANE_W = w;
 		for (let i = 0; i < 16; i++) await rendered();
@@ -162,7 +149,7 @@ let script = "";
 
 beforeAll(async () => {
 	const b = await build({ stdin: { contents: PAGE, resolveDir: fileURLToPath(new URL(".", import.meta.url)), loader: "ts", sourcefile: "ownLinesZoomEdgesPage.ts" },
-		bundle: true, write: false, format: "iife", platform: "browser", alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) } });
+		bundle: true, write: false, format: "iife", platform: "browser", alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) } });
 	script = b.outputFiles[0]!.text;
 	browser = await chromium.launch({ headless: true });
 }, 180_000);
@@ -186,11 +173,6 @@ async function open(paneW: number, ink = true) {
 	return { page, m, errors };
 }
 const pinch = (page: any, m: any, to: number) => page.evaluate(([t, cx, cy]: number[]) => (window as any).ownLinesZoom.pinch(t, 30, cx, cy), [to, m.word.x, m.word.y]);
-// Same theme, zoomed to 200% in an 800 px pane, then the pane narrowed to 641 px. The line's natural width at 641 px is
-// read from a second note opened at that width at 100%. The claim, at rest: the line-width variable is that content
-// width, and the line is that box width times the zoom.
-// With Infinite Canvas on, an inked note's column is held at the width its ink was drawn at in any pane: narrowing the pane
-// leaves the line-width variable and the line where they were at 800 px. The uninked twin below keeps the old claim.
 it("zoomed in under a theme that sizes its own lines, an inked note keeps its line at the held width when the pane narrows (Minimal, 800 to 641 px)", async () => {
 	const fresh = await open(641);
 	const want = fresh.m.natural;
@@ -213,7 +195,6 @@ it("zoomed in under a theme that sizes its own lines, an inked note keeps its li
 	} finally { await page.close(); }
 }, 180_000);
 
-// The uninked twin, the control: a note with no ink has no width to hold, so the line still follows the pane.
 it("zoomed in under a theme that sizes its own lines, a narrowed pane gives an uninked note's line its new width (Minimal, 800 to 641 px)", async () => {
 	const fresh = await open(641, false);
 	const want = fresh.m.natural;

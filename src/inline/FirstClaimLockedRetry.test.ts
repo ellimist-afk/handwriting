@@ -1,12 +1,3 @@
-/**
- * A first-stroke page id write that fails because another program holds the note locked is tried again on a timer: three
- * more times, 30 s after each failure, and never while a pen is down on the note. At the close it is tried once more; ink
- * whose id is still not written counts as waiting, so the close's own notice shows. The page id notice shows once.
- *
- * The rig is FirstClaimLocked.test.ts's (the real claimNotePageId on a prototype-backed plugin, the real inlineInk, the
- * real PageStore over FakeAdapter, the real finishPersistence), plus a host that answers whether a pen is down on the
- * note, and the close notice caught from `Notice`.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const signals = vi.hoisted(() => ({ closeNotices: [] as string[] }));
@@ -31,7 +22,6 @@ import type { InkStroke } from "../ink/Stroke";
 
 const NOTE = "budget.md";
 const VALID = "---\ntitle: budget\n---\nBody text\n";
-/** The stated count and spacing of the timed tries. */
 const RETRIES = 3;
 const SPACING_MS = 30_000;
 
@@ -65,11 +55,8 @@ function obsidianCache(text: string): { frontmatter?: Record<string, string>; se
 interface Rig {
 	fake: FakeAdapter;
 	note: { text: string };
-	/** vault.process calls still to reject as a locked file. */
 	locks: { left: number };
-	/** A pen down on the note, as the host's panesQuiet answers it. */
 	pen: { down: boolean };
-	/** Every vault.process call: the fake clock when it came and whether a pen was down then. */
 	calls: Array<{ at: number; penDown: boolean }>;
 	plugin: {
 		claimNotePageId(p: string, id: string): Promise<{ pageId: string }>;
@@ -150,23 +137,19 @@ function idsOnDisk(r: Rig, id: string | null): string[] | null {
 	return parsePage(text, id).data.strokes.map((s) => s.id);
 }
 
-/** The fake clock, in ms since the cell's first stroke. */
 let start = 0;
 const since = (): number => Date.now() - start;
 
-/** Run the fake clock forward to `ms` after the first stroke. */
 async function at(ms: number): Promise<void> {
 	await vi.advanceTimersByTimeAsync(ms - since());
 }
 
-/** The unload path: finishPersistence with the clock running, as at a real close. */
 async function closeApp(r: Rig): Promise<void> {
 	const done = r.plugin.finishPersistence();
 	await vi.advanceTimersByTimeAsync(5000);
 	await done;
 }
 
-/** The tries, as ms after the first stroke. */
 function triesAt(r: Rig): number[] {
 	return r.calls.map((c) => c.at - start);
 }

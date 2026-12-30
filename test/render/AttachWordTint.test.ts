@@ -1,8 +1,3 @@
-/**
- * Double-click a word: its attached ink gets a faint tint of the selection colour, and nothing else does.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/AttachWordTint.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -17,7 +12,6 @@ const PAGE_ID = "word-tint-0001";
 const P1 = "The chemist wrote benzene here.", P2 = "Then beside the ring she drew more.", P3 = "Paragraph target words.", P4 = "A last line with plain words.";
 const TEXT = "A first line of the note.\n\n" + P1 + "\n\n" + P2 + "\n\n" + P3 + "\n\n" + P4;
 const at = (w: string) => TEXT.indexOf(w);
-/** Each group: its id, its target, and the word a test double-clicks. */
 const GROUPS = [
 	{ id: "g-word", target: targetAt(TEXT, at("benzene"), at("benzene") + 7, "range"), word: "benzene" },
 	{ id: "g-long", target: targetAt(TEXT, at("beside the ring"), at("beside the ring") + 15, "range"), word: "ring" },
@@ -38,7 +32,6 @@ import { editorInfoField } from "./iphoneObsidianStub";
 import { parsePage } from "../../src/model/PageData";
 
 installObsidianDom();
-// A device that has seen a pen: with mouse ink off, the mouse is the editor's, so a double-click selects a word.
 markPenHardwareSeen();
 const ids = new Map(), sidecars = new Map();
 let saves = 0;
@@ -87,7 +80,6 @@ function devRect(r) {
 	const p0 = dev(a.x, a.y), p1 = dev(b.x, b.y);
 	return { x: Math.floor(p0.x), y: Math.floor(p0.y), w: Math.ceil(p1.x) - Math.floor(p0.x), h: Math.ceil(p1.y) - Math.floor(p0.y) };
 }
-/** The selection colour as rgb and alpha, read the way a canvas reads it. */
 function selectionColour() {
 	const raw = getComputedStyle(p.view.dom).getPropertyValue("--text-selection").trim();
 	const g = document.createElement("canvas").getContext("2d"); g.fillStyle = "#000000"; g.fillStyle = raw;
@@ -95,7 +87,6 @@ function selectionColour() {
 	if (hex) return { raw, rgb: [0, 2, 4].map(i => parseInt(hex[1].slice(i, i + 2), 16)), a: 1 };
 	return rgba ? { raw, rgb: [1, 2, 3].map(i => Number(rgba[i])), a: rgba[4] === undefined ? 1 : Number(rgba[4]) } : { raw, rgb: null, a: 0 };
 }
-/** Translucent pixels in the group's box within 30 per channel of the selection colour: the tint over the empty parts. */
 function tintIn(group) {
 	const d = devRect(shownBox(group.strokeIds)), c = p.overlay.committedCanvas, g = c.getContext("2d"), sel = selectionColour();
 	const x = Math.max(0, d.x), y = Math.max(0, d.y), w = Math.min(c.width - x, d.w), h = Math.min(c.height - y, d.h);
@@ -132,7 +123,6 @@ window.awt = {
 		saves = 0;
 		return true;
 	},
-	/** The middle of the character at this offset, client px. */
 	at(pos) { return center(pos); },
 	async quiet() { await quiet(p.view); return true; },
 	read(groups) {
@@ -145,7 +135,6 @@ window.awt = {
 			json: JSON.stringify({ a: inlineInk.attachments(path), s: inlineInk.strokes(path) }), saves,
 		};
 	},
-	/** Two taps of a pen or a finger: each a pointerdown, its compatibility mousedown (detail 1, then 2), and the ups. */
 	async tapTwice(pos, pointerType) {
 		const c = center(pos), el = document.elementFromPoint(c.x, c.y);
 		const opt = { bubbles: true, cancelable: true, clientX: c.x, clientY: c.y, button: 0 };
@@ -158,7 +147,6 @@ window.awt = {
 		await quiet(p.view);
 		return true;
 	},
-	/** A light/dark switch as the app's css-change handler meets it: the body class changes, then every overlay repaints. */
 	async theme(cls) {
 		document.body.classList.remove("theme-dark", "theme-light");
 		document.body.classList.add(cls);
@@ -192,7 +180,6 @@ async function openPage() {
 	return page;
 }
 
-/** Four short strokes per group, 30 world units right of its line's start and 8 below its top. */
 function strokesOf(gi: number) {
 	const ref = prep?.refs[gi] ?? { x: 100, y: 100 + 60 * gi }, out: Array<{ id: string; tool: string; color: string; width: number; createdAt: number; pts: number[] }> = [];
 	for (let k = 0; k < 4; k++) {
@@ -215,7 +202,6 @@ function sidecarText() {
 
 type Read = { sel: number[]; ranges: number; doc: string; follows: boolean[]; tint: number[]; targets: Array<number[] | null>; sel0: { raw: string; rgb: number[] | null; a: number }; inkSelected: boolean; gen: number; strokes: number; json: string; saves: number };
 
-/** A fresh page with the three groups open: the read at open, and helpers on it. */
 async function opened() {
 	const page = await openPage(), errors: string[] = [];
 	page.on("pageerror", (e) => errors.push(String(e.message).slice(0, 200)));
@@ -321,7 +307,6 @@ it("Triple-click, Shift+arrow and a drag across the word give no tint; a double-
 		for (let i = 0; i < 7; i++) await t.page.keyboard.press("Shift+ArrowRight");
 		await t.quiet();
 		const shift = await t.read();
-		// A press inside the selected word would drag that text; a click elsewhere first lets the drag select.
 		const away = await t.word("plain");
 		await t.page.mouse.click(away.x, away.y);
 		await t.quiet();

@@ -22,28 +22,9 @@ import { CameraState } from "../camera/coordinates";
 import { document as pdfDocumentFixture, streamObject } from "../../test/pdf-fixture";
 import { PdfInkController } from "../pdf/PdfInkController";
 
-/**
- * THE COMPLAINT, AS A SUITE.
- *
- * Public, from the Reddit thread: ink drawn on the dark theme with the
- * palette's near-white pen exports onto a white page and is invisible. Alan
- * ruled the direction - asked whether an export should reproduce the screen
- * or guarantee readable ink, "guarantee readable ink" - so what is pinned
- * here is the GUARANTEE, path by path, and the two things the guarantee is
- * not allowed to cost: the hue you chose, and the highlighter.
- *
- * Every path is asserted SEPARATELY and on purpose. This defect survived four
- * paint paths precisely because one painter was fixed and the rest were
- * assumed, and Flatten - which was about to be recommended publicly as the
- * workaround - had it too.
- */
-
 const WHITE = "#ffffff";
-/** A dark destination, for the half of the rule that points the other way. */
 const NEAR_BLACK = "#1e1e1e";
-/** The palette's white pen: the exact colour the complaint was about. */
 const PEN_WHITE = "#f4f4f2";
-/** The palette's highlighter yellow, which the mirror rule would have missed. */
 const YELLOW = "#ffd60a";
 const NAVY = "#004F8B";
 const GREEN = "#008C3A";
@@ -64,11 +45,6 @@ function contrastOn(hex: string, destination: string): number {
 	return contrastRatio(lumOf(hex), lumOf(destination));
 }
 
-/**
- * Hue in degrees, computed independently of the module under test - the point
- * of the assertion is that the rule's own conversion did not drift the hue,
- * so sharing its arithmetic would defeat it.
- */
 function hueOf(hex: string): number {
 	const [r, g, b] = rgbOf(hex).map((v) => v / 255) as [number, number, number];
 	const max = Math.max(r, g, b);
@@ -99,7 +75,6 @@ function strokeOf(color: string, tool: "pen" | "highlighter" = "pen", page?: num
 	};
 }
 
-/** Enough of a 2d context to capture what colour a stroke was painted with. */
 function fakeCtx(): CanvasRenderingContext2D {
 	return {
 		fillStyle: "",
@@ -122,7 +97,6 @@ function fakeCtx(): CanvasRenderingContext2D {
 	} as unknown as CanvasRenderingContext2D;
 }
 
-/** Every colour a PDF content stream sets, as hex, in the order written. */
 function pdfFills(content: string): string[] {
 	const out: string[] = [];
 	const re = /(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) rg/g;
@@ -143,16 +117,6 @@ function latin1(bytes: Uint8Array): string {
 	return s;
 }
 
-/**
- * PATH 5's painter: the PDF snip, run by the real controller over one page the
- * viewer has not rendered (so the snip paints its own white ground), with the
- * page assumption handed to it the way main.ts hands it the setting. The fuller
- * cases - the viewer's page crop, a dark page, the production construction
- * site, a live setting change and the scope ending before the encode - are in
- * src/pdf/PdfSnipDestination.test.ts. What this returns is the context's
- * fillStyle once the snip has painted: the ink's, because the ink is the last
- * thing the snip fills, and the white ground's if no ink was painted at all.
- */
 async function pdfSnipFill(assumption: PdfPageAssumption, stroke: InkStroke): Promise<string> {
 	const page = {
 		tagName: "DIV",
@@ -217,8 +181,6 @@ beforeEach(() => {
 
 describe("the rule: readable at the destination", () => {
 	it("rescues the pen the complaint was about", () => {
-		// ACCEPTANCE 1. Against unchanged production this fails with the input
-		// colour, because the export painters emit the stored value.
 		const out = readableInkColor(PEN_WHITE, WHITE);
 		expect(
 			contrastOn(out, WHITE),
@@ -227,9 +189,6 @@ describe("the rule: readable at the destination", () => {
 	});
 
 	it("rescues highlighter yellow when it is a PEN, and leaves the highlighter alone", () => {
-		// ACCEPTANCE 2. This pair is what separates a contrast rule from the
-		// mirror: #ffd60a is not neutral, so a neutrality-gated rule waves it
-		// through at about 1.4:1 on white.
 		expect(contrastOn(YELLOW, WHITE)).toBeLessThan(EXPORT_MIN_CONTRAST);
 
 		const asPen = readableInkColor(YELLOW, WHITE, "pen");
@@ -244,15 +203,10 @@ describe("the rule: readable at the destination", () => {
 	});
 
 	it("moves lightness and never hue", () => {
-		// ACCEPTANCE 3. The dark rule protects hues by refusing non-neutral
-		// colours outright. A contrast rule cannot: it MUST touch the yellow.
-		// So the weaker promise is the one asserted - the hue survives.
 		const asPen = readableInkColor(YELLOW, WHITE, "pen");
 		expect(asPen).not.toBe(YELLOW);
 		expect(hueOf(asPen), "yellow stayed yellow").toBeCloseTo(hueOf(YELLOW), 0);
 
-		// Navy on a dark page is the case the module header warns about from
-		// the other side: a luminance-only rule repaints blue annotations grey.
 		const navyOnDark = readableInkColor(NAVY, NEAR_BLACK);
 		expect(navyOnDark).not.toBe(NAVY);
 		expect(hueOf(navyOnDark), "navy stayed navy").toBeCloseTo(hueOf(NAVY), 0);
@@ -260,8 +214,6 @@ describe("the rule: readable at the destination", () => {
 	});
 
 	it("leaves hues that already read on the destination exactly as they were", () => {
-		// Both of these clear 3:1 on white unaided (navy 8.4:1, green 4.4:1),
-		// so the rule has no business touching them at all.
 		expect(contrastOn(NAVY, WHITE)).toBeGreaterThanOrEqual(EXPORT_MIN_CONTRAST);
 		expect(contrastOn(GREEN, WHITE)).toBeGreaterThanOrEqual(EXPORT_MIN_CONTRAST);
 		expect(readableInkColor(NAVY, WHITE)).toBe(NAVY);
@@ -269,8 +221,6 @@ describe("the rule: readable at the destination", () => {
 	});
 
 	it("stops a hued pen at the target instead of crushing it to black", () => {
-		// ACCEPTANCE 4. A page of coloured annotations all driven to #000 is a
-		// different complaint arriving by the same route.
 		const out = readableInkColor(YELLOW, WHITE);
 		expect(out, `${YELLOW} was crushed to black`).not.toBe("#000000");
 		expect(contrastOn(out, WHITE), `${YELLOW} -> ${out} overshot the target`).toBeLessThan(
@@ -278,9 +228,6 @@ describe("the rule: readable at the destination", () => {
 		);
 	});
 
-	// FOLLOWUPS 378. A grey pen that fails on a light page used to stop at the
-	// target too, so the white pen, #dddddd and #cccccc all arrived as the same
-	// mid grey near #959595. Now a neutral pen there is the palette's black.
 	it.each([PEN_WHITE, "#dddddd", "#cccccc"])(
 		"a neutral %s pen that fails on a white page exports as the palette's black",
 		(c) => {
@@ -326,7 +273,6 @@ describe("the rule: readable at the destination", () => {
 	});
 
 	it("cites its threshold rather than inventing one", () => {
-		// WCAG 2.1 SC 1.4.11 (Non-text Contrast): 3:1 for graphical objects.
 		expect(EXPORT_MIN_CONTRAST).toBe(3);
 	});
 });
@@ -340,11 +286,6 @@ describe("the setting gates the rule, and nothing else does", () => {
 		setInkExportReadability(false);
 		expect(exportInkColor(PEN_WHITE, WHITE)).toBe(PEN_WHITE);
 		expect(inkSvgLayers([strokeOf(PEN_WHITE)], WHITE).pen[0]!.color).toBe(PEN_WHITE);
-		// The PDF writer quantises each channel to two decimals, so the stored
-		// colour cannot be compared as an exact hex through that path - it
-		// comes back a rounding step away. What the setting promises is that
-		// the ink was NOT adapted, and an unreadable ratio is exactly that.
-		// (This rounding is also why the rule aims a hair past its target.)
 		const off = pdfFills(inkToPdf([strokeOf(PEN_WHITE)]));
 		expect(off.length).toBe(1);
 		expect(contrastOn(off[0]!, WHITE)).toBeLessThan(EXPORT_MIN_CONTRAST);
@@ -358,16 +299,6 @@ describe("the setting gates the rule, and nothing else does", () => {
 
 describe("the five paint paths, each asserted on its own", () => {
 	it("PATH 2, Flatten: ink appended to an existing PDF page adapts", () => {
-		// Flatten was about to be recommended publicly as the workaround for
-		// this complaint. It is better on sharpness and page breaks and
-		// IDENTICAL on colour - it would have handed over the same ghost page.
-		//
-		// This case was briefly inverted on 2026-09-08 and is RESTORED here on
-		// Alan's ruling ("ink readable on white pages"), not on anyone else's
-		// judgement. Assuming white does cost readability on grey and dark
-		// stock - see the sweep in InkPdfFlattenDestination.test.ts - and his
-		// answer to that was a toggle rather than a different default. The OFF
-		// branch is the case directly below.
 		const src = pdfDocumentFixture(1, () => "/Contents 4 0 R ", "", [
 			streamObject("BT /F1 12 Tf (hello) Tj ET"),
 		]);
@@ -388,10 +319,6 @@ describe("the five paint paths, each asserted on its own", () => {
 	});
 
 	it("PATH 2 on \"keep\": the stored colour is written through", () => {
-		// The third state of Alan's dropdown. "keep" is for the person on
-		// mid-tone stock, for whom BOTH guesses are wrong; they get 1.4.12's
-		// bytes back. (A dark page is served by "lighten" instead - see
-		// InkPdfFlattenDestination.test.ts.)
 		const src = pdfDocumentFixture(1, () => "/Contents 4 0 R ", "", [
 			streamObject("BT /F1 12 Tf (hello) Tj ET"),
 		]);
@@ -404,8 +331,6 @@ describe("the five paint paths, each asserted on its own", () => {
 
 		const fills = pdfFills(latin1(r.bytes));
 		expect(fills.length).toBeGreaterThan(0);
-		// Below the target on white, which is the POINT of the off branch and
-		// not a failure of it.
 		for (const f of fills) {
 			expect(contrastOn(f, WHITE), `flattened ink written as ${f}`).toBeLessThan(
 				EXPORT_MIN_CONTRAST
@@ -430,23 +355,16 @@ describe("the five paint paths, each asserted on its own", () => {
 	});
 
 	it("PATH 1, the print/export vector layer: adapts when handed the page", () => {
-		// This is the painter `usePrintVector` calls, with the destination it
-		// passes. Whether Obsidian's own export FIRES that swap is a runtime
-		// question `embedInkPrintSwaps()` answers in the app - see the handback.
 		const adapted = inkSvgLayers([strokeOf(PEN_WHITE)], WHITE);
 		expect(
 			contrastOn(adapted.pen[0]!.color, WHITE),
 			`print vector emitted ${adapted.pen[0]!.color}`
 		).toBeGreaterThanOrEqual(EXPORT_MIN_CONTRAST);
 
-		// And with no destination named, the stored colour still leaves - which
-		// is what the LIVE rendered layer wants.
 		expect(inkSvgLayers([strokeOf(PEN_WHITE)]).pen[0]!.color).toBe(PEN_WHITE);
 	});
 
 	it("PATH 4, the note snip: ink is readable on the white page the snip paints", () => {
-		// The snip draws through the shared committed renderer, so the scope is
-		// how it says where the ink is going.
 		const ctx = fakeCtx();
 		withInkDestination(WHITE, () => {
 			drawStroke(ctx, CAM, strokeOf(PEN_WHITE), undefined, true);
@@ -458,10 +376,6 @@ describe("the five paint paths, each asserted on its own", () => {
 	});
 
 	it("PATH 5, the PDF snip: ink is readable on the page the setting declares", async () => {
-		// The snip paints the viewer's page under its ink and cannot see what
-		// colour that page is, so the destination is the page the user declares
-		// ("Ink color on PDFs"). Against fed59a8c this fails with
-		// the stored colour: the snip declared no destination at all.
 		const painted = await pdfSnipFill("darken", strokeOf(PEN_WHITE));
 		expect(contrastOn(painted, WHITE), `pdf snip painted ${painted}`).toBeGreaterThanOrEqual(
 			EXPORT_MIN_CONTRAST
@@ -511,8 +425,6 @@ describe("what the rule is not allowed to change", () => {
 	});
 
 	it("draw time is unchanged: no destination, no adjustment", () => {
-		// The hot path pays one module-level null check and nothing else. On
-		// screen there is never a destination, so the colour is the stored one.
 		expect(inkColorFor(strokeOf(PEN_WHITE))).toBe(PEN_WHITE);
 		expect(inkColorFor(YELLOW)).toBe(YELLOW);
 	});

@@ -3,8 +3,6 @@ import { inlineInk, overlayForPath, viewportScrollLifetime } from "../../src/inl
 import { settleAnchorLines } from "../../src/inline/InkOverlayPinch";
 import { settleLineApplied } from "../../src/inline/InkOverlayZoomApi";
 import { frames, point } from "./issue48EmbedZoomPage";
-// Trace rows for the issue 48 cell, 1.4.24 modules only: the settle-measure hold and the
-// finger-line maps exist from 1.4.24 on. Reads only; every wrapper calls the original and is taken off before the return.
 const path = "issue-48.md";
 type Row = Record<string, unknown>;
 function snapshot(o: any, view: EditorView): Row {
@@ -30,7 +28,6 @@ async function trace(arm: "plus" | "pinch" | "fit", obsidian = false) {
  const o = overlayForPath(path) as any, view = o.view as EditorView;
  const attempts: Row[] = [], warns: string[] = [], wrapped = new WeakSet<object>();
  const realWarn = console.warn, realRequest = view.requestMeasure, realCommit = o.commitCameraScale, commits: Row[] = [];
- // The hold and its preconditions at every commit, and who called.
  o.commitCameraScale = function (next: number, scroll?: unknown, settleHold?: unknown, ...rest: unknown[]) {
   const hold = this.panAnchorHold;
   const row: Row = { next, scroll: scroll ?? null, settleHold: settleHold === undefined ? "undefined" : settleHold === null ? null : "object",
@@ -80,7 +77,6 @@ async function trace(arm: "plus" | "pinch" | "fit", obsidian = false) {
   const before = snapshot(o, view);
   let ok: boolean;
   if (arm === "plus") ok = o.zoomNoteBy(2);
-  // Fit, measured only: its commit carries no hold.
   else if (arm === "fit") ok = o.fitHandwriting() === "fit";
   else {
    await new Promise<void>(r => setTimeout(r, 400));

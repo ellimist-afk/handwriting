@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { DWELL_MS, snapKindOf, snapStroke, type SnappedKind } from "./ShapeSnap";
 import { InkPoint, InkStroke, computeBBox } from "./Stroke";
 
-/** A seeded hand: the same wobble every run, so the cells never flake. */
 function hand(seed: number): (amp: number) => number {
 	let s = seed | 0;
 	return (amp) => {
@@ -18,7 +17,6 @@ interface Q {
 	y: number;
 }
 
-/** The pen along a path of corners, a sample every 5 world units, each sample off by up to `amp`; it ends on the last corner. */
 function drawn(path: readonly Q[], amp: number, seed: number): InkPoint[] {
 	const jit = hand(seed);
 	const out: InkPoint[] = [];
@@ -37,7 +35,6 @@ function drawn(path: readonly Q[], amp: number, seed: number): InkPoint[] {
 	return out;
 }
 
-/** Append a stationary hold at the final point, so the snap is requested. */
 function withDwell(points: InkPoint[]): InkPoint[] {
 	const last = points[points.length - 1]!;
 	const out = [...points];
@@ -53,16 +50,11 @@ function snapped(points: InkPoint[]): InkStroke | null {
 	return snapStroke(strokeOf(withDwell(points)));
 }
 
-/** What a held stroke snaps to: its kind, or null when it stays as drawn. */
 function snapsTo(points: InkPoint[]): SnappedKind | null {
 	const s = snapped(points);
 	return s ? (snapKindOf(s) ?? null) : null;
 }
 
-/**
- * The points of an arrow of shaft `len` from (300, 300), turned by `turn`: its tail, tip, the barb ends at the tip (b1,
- * b2) and at the tail (a1, a2), barbs `barb` of the shaft long at `deg` degrees off it.
- */
 function arrow(len: number, turn: number, barb = 0.25, deg = 30) {
 	const c = Math.cos(turn);
 	const s = Math.sin(turn);
@@ -91,7 +83,6 @@ describe("a held arrow snaps to a clean one", () => {
 				const s = snapped(drawn([a.tail, a.tip, a.b1, a.tip, a.b2], 1, len + turn * 10));
 				expect(s).not.toBe(null);
 				expect(snapKindOf(s!)).toBe("arrow");
-				// The shaft runs tail to tip and the head's two barbs are the same length either side of it.
 				const pts = s!.points;
 				expect(near(pts[0]!, a.tail, 4)).toBe(true);
 				const tipAt = pts.reduce((best, p) => (Math.hypot(p.x - a.tail.x, p.y - a.tail.y) > Math.hypot(best.x - a.tail.x, best.y - a.tail.y) ? p : best));

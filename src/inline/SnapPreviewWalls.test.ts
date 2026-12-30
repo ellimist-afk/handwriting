@@ -1,14 +1,3 @@
-/**
- * A SNAPPED FIGURE RESIZED BY THE DRAG STOPS AT THE TOP AND LEFT WALLS.
- *
- * Top and left are bounded: nothing goes above the top or past the left wall, where nothing can scroll. The drag scales
- * a shown figure about its centre, so a figure near the top-left corner, dragged larger, used to be stored with points
- * above and left of the page. The resized figure now slides back so its own box lands on the wall: the wall at 0, or
- * where the figure's box already was past it, as the lasso slides a selection. The figure keeps the pen's width, so its
- * box keeps the same pad at every size and the points sit that pad inside the wall.
- *
- * Runs the real SnapPreview with a fit that returns a fixed figure, the screen and the note's units the same.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SnapPreview } from "./SnapPreview";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
@@ -17,13 +6,11 @@ import { DWELL_MS } from "../ink/ShapeSnap";
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-/** A square outline from (lo, lo) to (hi, hi) at width 2, so its box is padded 4 units each side. */
 function square(lo: number, hi: number): InkStroke {
 	const points = [[lo, lo], [hi, lo], [hi, hi], [lo, hi], [lo, lo]].map(([x, y], i) => ({ x: x!, y: y!, pressure: 0.5, t: i * 40 }));
 	return { id: "fig", tool: "pen", color: "#fff", width: 2, points, bbox: computeBBox(points, 4), createdAt: 1 };
 }
 
-/** Hold the pen at (30, 30) until `figure` shows, then drag from `from` to `to`; the shape the gesture end takes. */
 function dragTo(figure: InkStroke, from: { x: number; y: number }, to: { x: number; y: number }): InkStroke | null {
 	const body = square(20, 40);
 	const p = new SnapPreview({

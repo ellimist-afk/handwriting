@@ -1,10 +1,3 @@
-/**
- * New ink whose anchor top moves at its line's first box read reaches the file. A stroke drawn on a line with no box read,
- * once this surface has read boxes, is taken again under the box at that line's first read (LineAnchorNewInkBox.test.ts);
- * the move is in memory, so the page must be written again or a reopen reads the commit-time top and shows the stroke off
- * its text. Through the overlay's real line box read (requestLineBoxes, its measure's write) and the real store, with the
- * store's persist replaced by a recorder of each stroke's anchor as written.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -26,7 +19,6 @@ function strokeAt(id: string, line: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** Box tops for `lines`, each `gapPx` screen px below its height-map top, in world units. */
 function boxTops(lines: number[], gapPx: number): Map<number, number> {
 	return new Map(lines.map((n) => [n, (layout.lineTop(n) + gapPx) / PX_PER_WORLD]));
 }
@@ -55,12 +47,10 @@ function rig(path: string) {
 		lineAnchorsMoved: () => {},
 		view: { requestMeasure: (req: { write: (m: unknown) => void }) => req.write(next) },
 	});
-	/** One line box read of `lines`, `gapPx` off the map, through the overlay's measure request. */
 	const readBoxes = (lines: number[], gapPx: number) => {
 		next = { path, tops: boxTops(lines, gapPx), reads: lines.length, wait: false };
 		overlay.requestLineBoxes();
 	};
-	/** A pen commit on `line`: the anchor is taken, the stroke goes in the store, the page is written. */
 	const draw = (id: string, line: number) => {
 		const s = strokeAt(id, line);
 		anchors.anchorNew(path, s);
@@ -73,7 +63,6 @@ function rig(path: string) {
 	return { anchors, rec, writes, readBoxes, draw };
 }
 
-/** The note opened again from `written`: a fresh surface over strokes carrying the anchors as written, its boxes read. */
 function reopen(path: string, written: Written, lines: number[], gapPx: number) {
 	const src = written.map(({ id, anchor }) => {
 		const line = anchor?.line ?? 1;
@@ -89,8 +78,6 @@ function reopen(path: string, written: Written, lines: number[], gapPx: number) 
 
 describe("an anchor top moved at its line's first box read is written to the page", () => {
 	it("a stroke drawn on line 9 after line 3 was read 3 px off the map sits on its text after a reopen", () => {
-		// Defect: the first box read of line 9 moves the new stroke's anchor top in memory and asks for no write, so the page
-		// keeps the commit-time top and a reopen shows the stroke 3 px off its text until the next ink write.
 		const path = "box-write-moved.md";
 		const { anchors, writes, readBoxes, draw } = rig(path);
 		const s3 = draw("s3", 3);
@@ -112,7 +99,6 @@ describe("an anchor top moved at its line's first box read is written to the pag
 	});
 
 	it("control: a box read that moves no anchor top asks for no write", () => {
-		// Defect: the write is asked on every box read, not only when one moved a top.
 		const path = "box-write-control.md";
 		const { anchors, writes, readBoxes, draw } = rig(path);
 		const low = draw("low", 20);

@@ -1,22 +1,3 @@
-/**
- * A NOTE HIDDEN BEHIND ANOTHER TAB HOLDS NO INK BUFFERS.
- *
- * Obsidian hides a note behind another tab with display:none, and the note's editor and its ink overlay stay alive. The overlay
- * releases its six ink canvases when its box measures zero (releaseBackings, the zero-size branch of the resize path). The
- * report this file answers: a hidden note keeps about 160 MB of ink buffers until it closes. This file counts them with real canvases:
- * every canvas the overlay holds, one level into the objects it owns (the extent raster, a build in progress, a stand-in), at
- * width x height x 4 bytes each, summed.
- *
- * Cells (one per arm of the oracle):
- *   1. at 100 percent: after the pane is hidden the overlay holds no backing bytes. The control: the six canvases are covered by
- *      the existing release, so this cell is green when that release works through a real hide.
- *   2. at 10 percent, where the extent raster is built: the same count after the hide. Red while the extent raster stays.
- *   3. re-show: the pane shown again repaints the ink into reallocated canvases at once, in no more repaint frames than the
- *      first show took, and every repaint is inside the scroll-cost bound.
- *
- * Fixture: 4000 synthetic strokes (the pan-bake rig's seeded generator), pane 1184 x 824, device scale 2.
- * Run: npx vitest run --config vitest.render.mts test/render/HiddenPaneBackings.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -56,8 +37,6 @@ function syntheticInk(count: number): string {
 }
 const FIXTURE = syntheticInk(COUNT);
 
-// The shared page rig plus the overlay lookup, in one bundle so the overlay is the rig's own. `held` walks what the overlay holds,
-// two levels deep, and sums every canvas once: its backing store is width x height x 4 bytes while it has a size.
 const ENTRY = `import "./panBakeRepaintPage.ts";
 import { overlayForPath } from "../../src/inline/InkOverlay";
 (window as any).hidden = {
@@ -164,8 +143,6 @@ it("a hidden note shown again repaints its ink at once, in one whole-layer repai
 		console.log("RESHOW " + JSON.stringify(dump.reshow));
 		expect(shown.bytes, "the shown note holds its canvases again").toBeGreaterThan(1_000_000);
 		expect(inked, "the committed canvas has ink on it once the note is shown, never blank").toBeGreaterThan(1000);
-		// The first show painted the whole layer once, then two frames with no strip to draw. Showing again must do the same: one
-		// whole-layer repaint, never a second.
 		const whole = painted.filter((r: any) => r.work === "all");
 		const other = painted.filter((r: any) => r.work !== "all" && r.work !== "strips:0");
 		expect({ whole: whole.length, other: other.length }, `repaint frames to show the note again (${JSON.stringify(painted.map((r: any) => r.work))})`).toEqual({ whole: 1, other: 0 });

@@ -1,19 +1,3 @@
-/**
- * The bug report's pen-down record (`recordDownUnsafe`, read back as "last
- * pen-down" in the controller's report) ends in the point where the ink will
- * be painted and its DELTA from the pen. That record is the evidence an
- * offset hunt starts from, so a page with the ink under the nib must read
- * DELTA 0.00, 0.00.
- *
- * At high zoom the overlay canvas covers only a BAND of the page
- * (`placeBanded`): its screen rectangle is the band's, not the page's. These
- * cells drive the record with a band painted on the overlay and the pen put
- * exactly where the band's raster puts the ink, and pin a page the band covers
- * whole to the lines the record has always printed.
- *
- * No layout here: the scroller, the overlay canvas and its page div are plain
- * objects carrying the rectangles and sizes a real pane would report.
- */
 import { describe, expect, it } from "vitest";
 
 import { PdfInkController } from "./PdfInkController";
@@ -29,7 +13,6 @@ interface Scene {
 	scale: number;
 	overlayRect: { left: number; top: number; width: number; height: number };
 	paintedBand: PageBandBox | null;
-	/** The page div's own size (clientWidth/clientHeight), or null for a canvas with no parent. */
 	pageEl: { clientWidth: number; clientHeight: number } | null;
 }
 
@@ -50,7 +33,6 @@ function record(scene: Scene): string {
 		scrollTop: scene.scroll.top,
 	} as unknown as HTMLElement;
 	const ev = { clientX: scene.client.x, clientY: scene.client.y, pointerType: "pen" } as PointerEvent;
-	// The pen path's own conversion: client to scroller, then to content.
 	const sample: PenSample = {
 		x: scene.client.x - scene.scrollerRect.left,
 		y: scene.client.y - scene.scrollerRect.top,
@@ -64,16 +46,11 @@ function record(scene: Scene): string {
 	return controller.lastDownDebug ?? "";
 }
 
-// A letter page (612 x 792 pt) at 800%: 4896 x 6336 css px, far past the band.
 const PAGE_800: PageBox = { pageNumber: 2, leftPx: 10, topPx: 20, widthPx: 4896, heightPx: 6336 };
 const SCROLLER = { left: 100, top: 50 };
 
 describe("the bug report's pen-down DELTA on a page the overlay covers only a band of", () => {
 	it("a band in the middle of the page, ink under the nib: DELTA 0.00, 0.00", () => {
-		// Page on screen at (100 + 10 - 2000, 50 + 20 - 3000) = (-1890, -2930);
-		// the band starts 1800, 2800 css px into it, so the overlay sits at
-		// (-90, -130). The pen at (500.5, 400.25) is page css (2390.5, 3330.25),
-		// which the band's raster paints at -90 + 590.5 = 500.5, -130 + 530.25 = 400.25.
 		const text = record({
 			client: { x: 500.5, y: 400.25 },
 			scrollerRect: SCROLLER,
@@ -89,9 +66,6 @@ describe("the bug report's pen-down DELTA on a page the overlay covers only a ba
 	});
 
 	it("a band at the page's top-left corner, smaller than the page, ink under the nib: DELTA 0.00, 0.00", () => {
-		// Scrolled to the top: the page and the band both start at (110, 70) on
-		// screen, but the band is 1400 x 1200 of a 4896 x 6336 page. The pen at
-		// (500.5, 400.25) is page css (390.5, 330.25), painted at 110 + 390.5, 70 + 330.25.
 		const text = record({
 			client: { x: 500.5, y: 400.25 },
 			scrollerRect: SCROLLER,
@@ -107,9 +81,6 @@ describe("the bug report's pen-down DELTA on a page the overlay covers only a ba
 });
 
 describe("the bug report's pen-down record on a page the overlay covers whole: the lines it has always printed", () => {
-	// 150%, the page div mid-resize: the overlay's rectangle (917.37 x 1187.11)
-	// is not the probe's box (918 x 1188), so the record's ratio term is not 1
-	// and its arithmetic shows in the second decimal.
 	const BOX: PageBox = { pageNumber: 3, leftPx: 41, topPx: 10, widthPx: 918, heightPx: 1188 };
 	const base: Scene = {
 		client: { x: 412.25, y: 333.5 },

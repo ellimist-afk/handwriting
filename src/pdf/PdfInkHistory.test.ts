@@ -1,10 +1,3 @@
-/**
- * Undo is judged by one property: after undo, the strokes are exactly what
- * they were - same contents, same ORDER. Order is the half that gets missed,
- * because a list that looks right can still have brought a stroke back on top
- * of what was covering it.
- */
-
 import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "../ink/Stroke";
 import { InkOp } from "../inline/InkHistory";
@@ -40,8 +33,6 @@ describe("applyOp", () => {
 	});
 
 	it("restores z-order from indices", () => {
-		// The half that gets missed. Bringing an erased stroke back at the end
-		// puts it on top of whatever was drawn over it.
 		const op: InkOp = { type: "add", path: ID, strokes: [stroke("x")], indices: [1] };
 		expect(ids(applyOp(base, op))).toEqual(["a", "x", "b", "c"]);
 	});
@@ -66,7 +57,6 @@ describe("applyOp", () => {
 		const out = applyOp(base, op);
 		expect(out[1]!.points[0]!.x).toBe(base[1]!.points[0]!.x + 5);
 		expect(out[1]!.bbox.y).toBe(base[1]!.bbox.y - 3);
-		// A bbox left behind breaks culling and eraser hit-testing silently.
 		expect(out[0]!.points[0]!.x).toBe(base[0]!.points[0]!.x);
 	});
 
@@ -98,8 +88,6 @@ describe("the ring", () => {
 	}
 
 	it("returns the list exactly, for every kind of operation", () => {
-		// The property the whole feature rests on, checked against each op
-		// rather than against the one that was easiest to write.
 		const base = [stroke("a"), stroke("b"), stroke("c")];
 		const cases: InkOp[] = [
 			{ type: "add", path: ID, strokes: [stroke("d")] },
@@ -131,8 +119,6 @@ describe("the ring", () => {
 	});
 
 	it("drops the redo branch once you do something else", () => {
-		// Otherwise Ctrl+Y pastes in work from a timeline the user abandoned,
-		// on top of what they did instead.
 		const h = new PdfInkHistory();
 		h.record({ type: "add", path: ID, strokes: [stroke("a")] });
 		h.undo();
@@ -157,9 +143,6 @@ describe("the ring", () => {
 	});
 
 	it("carries the document on every op", () => {
-		// An undo pressed after the pane switched files must act on the pdf the
-		// ink belongs to, never on whatever is on screen. Putting strokes back
-		// into the wrong document is corruption, not a surprise.
 		const h = new PdfInkHistory();
 		h.record({ type: "add", path: "pdf-one", strokes: [stroke("a")] });
 		expect(h.undo()!.path).toBe("pdf-one");

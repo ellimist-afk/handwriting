@@ -22,9 +22,6 @@ describe("pen ink switch", () => {
 		setPenInk(false);
 		expect(penInkEnabled()).toBe(false);
 	});
-	// The session-only decision, as an assertion rather than a comment: this
-	// module holds the whole of the state, so if a persistence path is ever
-	// added it has to be added HERE, and this test is what a reader lands on.
 	it("holds no writer but setPenInk - nothing here can reach data.json", async () => {
 		const mod = await import("./PenInk");
 		expect(Object.keys(mod).sort()).toEqual([

@@ -1,21 +1,7 @@
-/**
- * AUTO-SAVE INK AS SVG, the setting row: its words, default off, and what the row's toggle and a synced settings file
- * do to the automatic svg copy. The copier's own steps are src/export/AutoSvgCopy.test.ts.
- *
- * WHAT RUNS FOR REAL: the plugin's onload, loadSettings, the settings tab's definitions and its setControlValue,
- * onExternalSettingsChange, the page store's save, and the copier behind it. Faked: the vault, local storage, and the
- * open note's ink (one note, Lecture.md, holding one stroke). Cells:
- *   1. the row: last in Export, a toggle, the title and description word for word.
- *   2. default off: only a stored true reads on.
- *   3. off gives no copy: a note's save and the app hidden write no svg; on, the same steps write one.
- *   4. turning on makes no files: nothing is written until the ink changes, and nothing owed from before carries over.
- *   5. a settings file synced in does what the toggle does.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import { installFakeWindow } from "../../test/routerHarness";
 
-// Turning the row on asks first (AutoSvgCopyAsk.test.ts); here each ask keeps its answer and the cells answer yes.
 const asks = vi.hoisted(() => [] as ((yes: boolean) => void)[]);
 vi.mock("./AutoSvgCopyAsk", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
@@ -86,13 +72,9 @@ const INK = [stroke("s1")];
 type Plugin = Record<string, any> & { onload(): Promise<void>; onunload(): void; settings: Record<string, unknown> };
 type Rig = {
 	plugin: Plugin;
-	/** Every .svg path the vault was asked to create or write, in order. */
 	svgWrites: string[];
-	/** What data.json holds: the last object saveData was handed. */
 	saved(): Record<string, unknown> | null;
-	/** The file as another device would have synced it in. */
 	setDisk(raw: unknown): void;
-	/** The copier's owed list as this device's local storage holds it, or null when never stored. */
 	storedOwed(): unknown;
 };
 
@@ -154,8 +136,6 @@ async function loadPlugin(raw: unknown, owedBefore?: string[]): Promise<Rig> {
 	};
 	const plugin = new (HandwritingPlugin as unknown as new (a: unknown, m: unknown) => Plugin)(app, {});
 	Object.assign(plugin, {
-		// The copy does not ship in this release, so the plugin's own switch reads off whatever is stored
-		// (ShipsWithoutAttachSvgAdvanced.test.ts). These cells turn the copy on directly: it reads the stored value.
 		svgCopyOn(this: Plugin): boolean {
 			return this.settings?.autoSvgCopy === true;
 		},
@@ -182,7 +162,6 @@ async function loadPlugin(raw: unknown, owedBefore?: string[]): Promise<Rig> {
 	await plugin.onload();
 	live = plugin;
 	vi.useFakeTimers();
-	// The open note Lecture.md and its ink, as the copy's host reads them.
 	vi.spyOn(inlineInk, "pathForPageId").mockImplementation((id: string) => (id === ID ? NOTE : null));
 	vi.spyOn(inlineInk, "isLoaded").mockImplementation((p: string) => p === NOTE);
 	vi.spyOn(inlineInk, "strokes").mockImplementation(((p: string) => (p === NOTE ? INK : null)) as never);
@@ -224,31 +203,26 @@ function tabFor(plugin: Plugin) {
 type Row = { type?: string; heading?: string; name?: string; desc?: string; aliases?: unknown; items?: Row[]; control?: { type: string; key: string } };
 const flatten = (rows: Row[]): Row[] => rows.flatMap((r) => (r.items ? flatten(r.items) : [r]));
 
-/** Lets the settings write a toggle schedules land in saveData: the save chain is promises only. */
 async function flushSaves(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
 
-/** Runs the copier's timers and the promises between them. */
 async function run(): Promise<void> {
 	for (let i = 0; i < 40; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** A stroke on Lecture.md: its page handed to the store's save, as the pen does. */
 function writeOnNote(rig: Rig): void {
 	const page = emptyPage(ID);
 	page.strokes = [...INK];
 	rig.plugin.store.schedule(ID, page);
 }
 
-/** The app hidden: every owed copy starts now; then the copies run to their end. */
 async function hideApp(rig: Rig): Promise<void> {
 	rig.plugin.svgCopy.hidden();
 	await run();
 }
 
 describe("cell 1: the row", () => {
-	// The row is on the page only while the copy ships; ShipsWithoutAttachSvgAdvanced.test.ts holds it off the page now.
 	it.skipIf(!AUTO_SVG_COPY_SHIPS)("sits first in Modes, the section right after Files and right before Ink, above Pen only mode: a toggle on autoSvgCopy with the title and description word for word", async () => {
 		const { plugin } = await loadPlugin({});
 		const defs = tabFor(plugin).getSettingDefinitions();
@@ -256,7 +230,7 @@ describe("cell 1: the row", () => {
 		const at = groups.findIndex((d) => d.heading === "Modes");
 		expect(groups.map((d) => d.heading ?? d.items?.[0]?.name).slice(at - 1, at + 2), "Modes between Files and Ink").toEqual(["Files", "Modes", "Ink"]);
 		const rows = flatten(groups[at]?.items ?? []);
-		expect(rows.map((r) => r.name), "the Modes rows").toEqual([TITLE, ...(AUTO_ATTACH_SHIPS ? ["Automatic ink attaching mode"] : []), "Pen only mode (touch off)"]);
+		expect(rows.map((r) => r.name), "the Modes rows").toEqual([TITLE, ...(AUTO_ATTACH_SHIPS ? ["Automatic ink attach mode"] : []), "Pen only mode (touch off)"]);
 		const row = rows[0]!;
 		expect(row.desc).toBe(DESC);
 		expect(row.control).toEqual({ type: "toggle", key: "autoSvgCopy" });

@@ -23,11 +23,6 @@ function stroke(height: number): InkStroke {
 	} as unknown as InkStroke;
 }
 
-/**
- * A tab's reading-view root (`.markdown-preview-view`). Obsidian keeps it
- * connected but `display: none` while the tab is in Live Preview, so it
- * measures 0x0 until the tab goes back to reading view.
- */
 function readingViewRoot() {
 	const attrs = new Map<string, string>();
 	const observers: Array<() => void> = [];
@@ -94,14 +89,13 @@ describe("a hidden reading view repaints the note it shows NOW when it is shown 
 		const tab = readingViewRoot();
 		attachEmbedInk(tab as unknown as HTMLElement, "prev.md", ink.get("prev.md")!);
 
-		tab.hide(); // the tab switches to Live Preview
-		embedInkChanged("prev.md"); // a stroke on prev.md: hidden root is left to the size watch
+		tab.hide();
+		embedInkChanged("prev.md");
 		expect(embedInkSizeWatchCount()).toBe(1);
 
-		// file-open: the same tab now shows next.md (main.ts -> embedInkFileOpened).
 		embedInkFileOpened({ contains: (n: Node) => (n as unknown) === tab }, "next.md");
 
-		tab.show(); // back to reading view: the size watch fires
+		tab.show();
 		expect(asked.at(-1)).toBe("next.md");
 		expect(tab.getAttribute(MARKER)?.startsWith("next.md@")).toBe(true);
 	});
@@ -117,7 +111,6 @@ describe("a hidden reading view repaints the note it shows NOW when it is shown 
 		embedInkChanged("old.md");
 		expect(embedInkSizeWatchCount()).toBe(1);
 
-		// main.ts rename handler: the store moves the record, then the layers follow.
 		ink.set("new.md", ink.get("old.md")!);
 		ink.delete("old.md");
 		embedInkRenamed("old.md", "new.md");

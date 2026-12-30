@@ -6,12 +6,10 @@ import { latin1 } from "../pdf/PdfSyntax";
 import { document } from "../../test/pdf-fixture";
 import { EXPORT_MIN_CONTRAST, contrastRatio, relativeLuminance, resetInkTheme, setInkExportReadability } from "./InkTheme";
 
-/** The palette's light pen and black pen, a hued pen, and the highlighter yellow. */
 const NEAR_WHITE = "#f4f4f2";
 const BLACK_INK = "#1c1f26";
 const NAVY = "#004F8B";
 const YELLOW = "#ffd60a";
-/** The near-white pen and the yellow highlighter as written untouched. */
 const STORED_RG = "0.96 0.96 0.95 rg";
 const HIGHLIGHTER_RG = "1 0.84 0.04 rg";
 
@@ -32,7 +30,6 @@ function flattenedBytes(strokes: readonly InkStroke[], mode: PdfPageAssumption):
 	return r.bytes;
 }
 
-/** The pen fills written after the page's own content, as #rrggbb. */
 function fills(text: string): string[] {
 	const out: string[] = [];
 	const re = /(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) rg/g;
@@ -49,7 +46,6 @@ function contrastOn(hex: string, page: string): number {
 	return contrastRatio(lum(hex), lum(page));
 }
 
-/** FNV-1a over the bytes, with their length. */
 function digest(b: Uint8Array): string {
 	let h = 0x811c9dc5;
 	for (const x of b) h = Math.imul(h ^ x, 0x01000193) >>> 0;

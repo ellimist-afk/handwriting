@@ -1,4 +1,3 @@
-/** Real deck, toolbar, canvas and trusted browser input; Obsidian shell/storage are fixtures. */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -34,7 +33,6 @@ async function open(nestedExit = false, unmatched = false): Promise<Page> {
 }
 
 const button = (page: Page, label: string) => page.locator(`button[aria-label="${label}"],button[data-tip-label="${label}"]`);
-// Bucket insertion order can change after clear/undo; drawing order within a slide cannot.
 const bySlide = (strokes: InkStroke[]) => [...strokes].sort((a, b) => (a.page ?? 0) - (b.page ?? 0));
 
 async function penDraw(page: Page) {
@@ -113,7 +111,6 @@ describe("mounted presentation controls", () => {
 			await button(page, "Undo").click();
 			expect(bySlide((await page.evaluate(() => window.presentation.probe())).saved.strokes)).toEqual(bySlide(initial.saved.strokes));
 			await penDraw(page);
-			// MobileTools refreshes its enabled state on the next animation frame.
 			await expect.poll(() => button(page, "Undo").getAttribute("aria-disabled")).toBe("false");
 			expect(await page.evaluate(() => window.presentation.holdUndo())).toBe(true);
 			await page.locator("#exit-icon").click();

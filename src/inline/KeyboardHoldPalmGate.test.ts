@@ -1,8 +1,3 @@
-/**
- * The keyboard the pen holds down stays held for a touch the palm gate swallows at landing; a finger with no pen near, a
- * mouse, or a blur gives it back, as before. Through a real router and the real hold; stubbed: window, performance.now and
- * the editor's root and content.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { holdKeyboardForEveryPen } from "./InlineFocus";
@@ -27,7 +22,6 @@ afterEach(() => {
 const PEN = 9;
 const TOUCH = 21;
 
-/** An editor whose root holds the router's scroller (`owned` false: it does not), with the pen keyboard hold on. */
 function editor(opts: { fingerInk?: boolean; owned?: boolean } = {}) {
 	const scroller = fakeEl() as ReturnType<typeof fakeEl> & Record<string, unknown>;
 	Object.assign(scroller, {
@@ -56,20 +50,17 @@ function editor(opts: { fingerInk?: boolean; owned?: boolean } = {}) {
 		removeEventListener: (t: string, h: () => void) => { if (t === "blur") blurs.delete(h); },
 	};
 	unholds.push(holdKeyboardForEveryPen({ hasFocus: true, contentDOM: content, dom: root, scrollDOM: scroller } as never, () => null));
-	/** One event `dt` ms after the last: a pointerdown reaches the root's capture listeners first, then the router. */
 	const fire = (type: string, pointerType: string, id: number, x: number, y: number, buttons: number, dt = 16) => {
 		clock += dt;
 		const ev = penEvent(type, clock, { pointerId: id, pointerType, x, y, pressure: buttons ? 0.5 : 0, buttons });
 		if (type === "pointerdown") for (const h of [...rootDown]) h(ev);
 		scroller.handlers.get(type)?.(ev);
 	};
-	/** A quick stroke: its pen-down places the hold. */
 	const stroke = (dt = 30) => {
 		fire("pointerdown", "pen", PEN, 200, 200, 1, dt);
 		fire("pointermove", "pen", PEN, 220, 210, 1);
 		fire("pointerup", "pen", PEN, 220, 210, 0);
 	};
-	/** The pen in hover range, no contact: `n` hover reports 16 ms apart. */
 	const hover = (n: number, dt = 30) => {
 		for (let i = 0; i < n; i++) fire("pointermove", "pen", PEN, 200 + i, 200, 0, i === 0 ? dt : 16);
 	};

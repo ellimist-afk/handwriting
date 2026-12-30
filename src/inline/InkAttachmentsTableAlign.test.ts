@@ -1,14 +1,3 @@
-/**
- * A word in a table cell beside markup (a `<br>`, a link) whose letters the word also holds: the editor reads the word's
- * own drawn letters, for its place and for the circle that takes it.
- *
- * Alan, 2026-11-17: "need this as a bug fix: cant link drawings to text in a table." Product rule: attached ink follows
- * its word (Alan 11-08), the one exception to "ink never follows text", attached ink only.
- *
- * The same bare overlay over a fake Live Preview view as AttachTable.test.ts, trimmed to one resting zoom and Live
- * Preview: text lines CW world px a character, the table one block widget whose DOM is the recorded one
- * (tableWidgetDom.testutil.ts), reached by view.domAtPos, 16 px left of the text column.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { BlockType } from "@codemirror/view";
@@ -24,7 +13,6 @@ import { appendFileSync } from "node:fs";
 
 declare module "node:fs" { export function appendFileSync(path: string, data: string): void; }
 declare const process: { env: Record<string, string | undefined> };
-/** HW_TABLE_ATTACH_OUT=<path>: each cell's TABLE-ALIGN line is appended there too (passing cells' console is not kept). */
 const OUT = process.env.HW_TABLE_ATTACH_OUT ?? "";
 const note = (line: string) => {
 	console.log(line);
@@ -41,7 +29,6 @@ function strokeOf(id: string, pts: [number, number][]): InkStroke {
 const loop = (id: string, x0: number, x1: number, y0: number, y1: number) =>
 	strokeOf(id, [[x0, (y0 + y1) / 2], [(x0 + x1) / 2, y0], [x1, (y0 + y1) / 2], [(x0 + x1) / 2, y1], [x0 + 2, (y0 + y1) / 2]]);
 
-/** A note whose table's second body cell in row 1 is `cell`. */
 const linesWith = (cell: string) => [
 	"Text above the table here",
 	"",
@@ -196,7 +183,6 @@ function rig(path: string, lines: readonly string[]) {
 		damage: { addRect: noop },
 		refreshStrip: noop,
 	});
-	/** Where the last `word` in the cell's shown text is drawn, world units (scale 1). */
 	const wordAt = (row: number, col: number, word: string): Box => {
 		const td = widget().cell(row, col)!, texts: FText[] = [];
 		const walk = (n: FEl | FText) => { if (n instanceof FText) { if (!n.hidden()) texts.push(n); } else n.childNodes.forEach((c) => walk(c as FEl | FText)); };
@@ -216,7 +202,6 @@ function rig(path: string, lines: readonly string[]) {
 		throw new Error("unreachable");
 	};
 	const cellBox = (row: number, col: number): Box => widget().cell(row, col)!.rect;
-	/** Attach on a circle around the last `word` drawn in row 1, column 1: its one record, or null. */
 	const attachOn = async (word: string): Promise<AttachmentRecord | null> => {
 		const b = wordAt(1, 1, word), td = cellBox(1, 1);
 		inlineInk.record(path).strokes = [loop("c", b.left - 4, b.right + 4, Math.max(td.top + 6, b.top - 4), Math.min(td.bottom - 6, b.bottom + 4))];
@@ -226,7 +211,6 @@ function rig(path: string, lines: readonly string[]) {
 		const list = inlineInk.attachments(path);
 		return list.length === 1 ? (list[0] as AttachmentRecord) : null;
 	};
-	/** The document position of the last `word` on line `n`. */
 	const posOf = (n: number, word: string) => state.doc.line(n).from + state.doc.line(n).text.lastIndexOf(word);
 	const text = () => state.doc.toString();
 	return { overlay, wordAt, attachOn, posOf, text };
@@ -235,14 +219,12 @@ function rig(path: string, lines: readonly string[]) {
 const near = (a: number, b: number, tol = 0.5) => Math.abs(a - b) <= tol;
 
 describe("a word in a cell beside markup that holds its letters: the editor reads the word's own drawn letters", () => {
-	// The cell's source with the word in braces (the braces are not in the note).
 	const CASES = [
 		"beta<br>{bob}",
 		"x<br>{rb}",
 		'[a](u "t") {t}',
 		"{bob}<br>x",
 		"beta<br>{gamma}",
-		// Between two <br>s that hold its letters.
 		"a<br>{b}<br>c",
 		"1<br>{r}<br>2",
 		"x<br>{br}<br>y",

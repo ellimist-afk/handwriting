@@ -1,19 +1,3 @@
-/**
- * Ctrl+V with copied ink on the clipboard, in a PDF pane and in a note.
- *
- * Copying ink puts a marker line on the system clipboard ("handwriting-ink/v1
- * <token> (n strokes)"). In a note, the editor's paste handler sees the marker,
- * pastes the ink and keeps the marker out of the text. A PDF pane binds keydown
- * on its root and nothing for paste, so the same Ctrl+V pastes no ink there,
- * and when the viewer's find bar has focus the marker is typed into it.
- *
- * The PDF cells mount a real controller on a stand-in leaf whose root records
- * every listener it is given, then deliver a paste event to that root the way
- * the browser would: to its capture and bubble listeners, with the event's
- * target inside the pane. The event's default action (the text landing in the
- * focused input) happens unless a listener prevents it, so `defaultPrevented`
- * is the question "did the marker reach the input".
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const platform = vi.hoisted(() => ({ isMobileApp: false }));
@@ -68,7 +52,6 @@ function pdfStroke(id: string, x: number): InkStroke {
 
 type Listener = { type: string; fn: (ev: Event) => void; capture: boolean };
 
-/** Minimal element: attributes, a parent chain, and a record of its listeners. */
 class N {
 	attrs = new Map<string, string>();
 	parentElement: N | null = null;
@@ -112,7 +95,6 @@ class N {
 	}
 }
 
-/** A PDF leaf as Obsidian builds it, with the find bar inside the pdf container. */
 function buildPdfLeaf() {
 	const leafContent = new N("DIV", "workspace-leaf-content");
 	const viewContent = leafContent.add(new N("DIV", "view-content"));
@@ -155,7 +137,6 @@ function mountPdf() {
 	return { controller, leaf, ink: () => ink, notices };
 }
 
-/** A paste event as the browser builds it: clipboard text, a target, a default action. */
 function pasteEvent(text: string, target: unknown) {
 	let prevented = false;
 	const ev = {
@@ -174,7 +155,6 @@ function pasteEvent(text: string, target: unknown) {
 	return ev;
 }
 
-/** Deliver to the root's capture listeners, then its bubble listeners: the root is an ancestor of the target. */
 function deliverToRoot(root: N, ev: ReturnType<typeof pasteEvent>): number {
 	const ours = root.listeners.filter((l) => l.type === "paste");
 	for (const l of ours.filter((l) => l.capture)) l.fn(ev as unknown as Event);
@@ -182,7 +162,6 @@ function deliverToRoot(root: N, ev: ReturnType<typeof pasteEvent>): number {
 	return ours.length;
 }
 
-/** A real pasteInkHere on a note overlay with just its host chrome replaced (as InlinePasteReveal.test.ts builds it). */
 function noteOverlay(path: string): InkOverlayPlugin {
 	const noop = (): void => undefined;
 	let fileReady = false;
@@ -304,8 +283,6 @@ describe("Ctrl+V with copied ink on the clipboard", () => {
 	it("in a PDF, Ctrl+V with a marker from an earlier copy pastes no ink and says so", () => {
 		const r = mountPdf();
 		try {
-			// A second copy names new ink: the first marker, replayed from a
-			// clipboard manager's history, no longer names what is held.
 			copyInk([pdfStroke("copied-again", 400)], DOC, null, "pdf");
 			const ev = pasteEvent(marker, r.leaf.page);
 			const heard = deliverToRoot(r.leaf.leafContent, ev);
@@ -320,12 +297,6 @@ describe("Ctrl+V with copied ink on the clipboard", () => {
 	});
 });
 
-/**
- * After a Ctrl+V on a PDF the pasted ink is what is selected, as after a paste in a note. The user copies a selected
- * stroke and presses Ctrl+V: the copies land on the copied page, a step off the originals. If the old selection stays
- * on the originals, the pasted ink is not marked, a Delete straight after removes the originals the user meant to
- * keep, and a drag moves them instead of the copies.
- */
 describe("Ctrl+V on a PDF selects what it pasted", () => {
 	beforeEach(() => clearInkClipboard());
 	afterEach(() => clearInkClipboard());

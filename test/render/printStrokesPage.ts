@@ -1,14 +1,3 @@
-/**
- * The page for PrintStrokes.test.ts: a heavily inked note in the Export to PDF shape (div.print > view, every block in a
- * div of its own), its print layer built by the beforeprint swap, and what that layer holds.
- *
- * The ink (printStrokesInk.ts): seeded rows of handwriting-like pen strokes on one page, in long runs of one colour,
- * and two highlighter strokes across the first rows. A long run of one colour is the case that folded: the run printed
- * as one fill holding every stroke in it.
- *
- * - `mountPrint(rows, perRow)`: builds the note, paints it, fires beforeprint, returns the print layer's counts.
- * - `endPrint()`: afterprint.
- */
 import { attachEmbedInkOnceReady, initEmbedInkColumnWidth, initEmbedInkRefresh, teardownEmbedInk } from "../../src/inline/EmbedInk";
 import { heavyInk } from "./printStrokesInk";
 import { installObsidianDom } from "./obsidianDom";
@@ -42,7 +31,6 @@ w.mountPrint = async (rows: number, perRow: number) => {
 		layer: layer !== null,
 		penStrokes: pen,
 		highlighterStrokes: strokes.length - pen,
-		// Pen paths sit on the layer itself; the highlighter runs sit in its one <g>.
 		penPaths: layer ? layer.querySelectorAll(":scope > path").length : 0,
 		highlighterPaths: layer ? layer.querySelectorAll(":scope > g > path").length : 0,
 	};

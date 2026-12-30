@@ -1,8 +1,3 @@
-/**
- * Ink attached to text through the overlay's editor update: a document change moves an
- * attached group by its line block's top delta read from the height map, writes the mapped list to the store as a real
- * edit and repaints; typing below it changes nothing and writes nothing. A bare overlay, a fake view: no DOM, no layout read.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -43,7 +38,6 @@ function rig(path: string) {
 
 describe("attached ink through the overlay's editor update", () => {
 	it("two lines typed above move the group two lines, write the mapped list as a real edit and repaint", () => {
-		// Defect: the overlay never feeds the follow a document change, so attached ink stays while its words move down.
 		const path = "attach-overlay-above.md";
 		const { overlay, writes, moved, change } = rig(path);
 		change(0, "a\nb\n");
@@ -54,7 +48,6 @@ describe("attached ink through the overlay's editor update", () => {
 	});
 
 	it("typing below the group moves nothing, writes nothing and repaints nothing", () => {
-		// Defect: every keystroke writes the sidecar or repaints the whole note.
 		const path = "attach-overlay-below.md";
 		const { overlay, writes, moved, change } = rig(path);
 		change(DOC.length, "more");
@@ -99,11 +92,8 @@ describe("a follow move while the index waits for its rebuild (row 1 counters)",
 	}
 
 	it("an index waiting for its rebuild still hands the layer the swept rectangles: no whole paint, no index edit", () => {
-		// Defect: a note just opened leaves the index dirty, every new line above a group takes the fallback, and the
-		// attached layer paints whole on each line move (row 1 at f8f6bd0d: 5 layer paints, all whole, 0 index rebuilds).
 		const { calls, rects, overlay } = moveRig(true);
 		expect(calls).toEqual(["moved"]);
-		// The swept rectangle reaches from the members' old top (85 + 4, padded) past their new bottom, 40 lower.
 		expect(rects[0]).toHaveLength(1);
 		expect(rects[0]![0]!.y).toBeLessThan(89);
 		expect(rects[0]![0]!.y + rects[0]![0]!.height).toBeGreaterThan(40 + 90 + 4);
@@ -111,8 +101,6 @@ describe("a follow move while the index waits for its rebuild (row 1 counters)",
 	});
 
 	it("a built index takes each member from its old place to its new one, then the rectangles", () => {
-		// Defect: the skip for a dirty index also skips a built one, and lasso and eraser hit the members where they were.
-		// One replaceMoved per member (StrokeIndex X1 holds it to remove and insertLike).
 		const { calls, overlay } = moveRig(false);
 		expect(calls).toEqual(["replace", "replace", "moved"]);
 		expect(overlay.indexDirty).toBe(false);

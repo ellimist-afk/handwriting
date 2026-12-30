@@ -1,14 +1,3 @@
-/**
- * Word edits on an overlay with no mount (a section pop-up of the note). Backspace and cut on a tinted word there take
- * no ink: the editor's own text edit happens, no ink step is sent, the session's list, its strokes and the file stay as
- * they were. A word cut in the note's pane, refused by the pop-up's paste, stays on the ink clipboard and pastes back in
- * the pane. Control: Backspace on the tinted word in the note's own pane takes the word and its ink, as now.
- *
- * Rig: the pop-up and pane editors of PopupPasteCutWord.test.ts, copied (element tree, fake view, the real overlay
- * by its constructor, the pane's container set after an inert build and the ink half of its update, each overlay's
- * follow fed the session's list as the note's load gives it). The tint is set as
- * the double-click gives it; the editor's own text edit is mirrored when no handler takes the event.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -66,7 +55,6 @@ const WORD_FROM = NOTE_TEXT.indexOf(WORD);
 const WORD_TO = WORD_FROM + WORD.length;
 const NOTE_CUT = NOTE_TEXT.slice(0, WORD_FROM) + NOTE_TEXT.slice(WORD_TO);
 const SECTION_CUT = NOTE_CUT.slice(SECTION_FROM, SECTION_TO - WORD.length);
-/** The word's place in the pop-up's text. */
 const POP_FROM = WORD_FROM - SECTION_FROM;
 const POP_TO = POP_FROM + WORD.length;
 
@@ -88,7 +76,6 @@ function group(id: string, strokeIds: string[], word: string, y: number): Attach
 
 const fileGroups = (): AttachmentRecord[] => [group("g-in", ["in-a"], "inside", 96), group("g-out", ["out-a"], "outside", 24)];
 
-/** A small element tree with an ancestor walk and a class list, so the ownership gate decides for itself. */
 class Node {
 	readonly classes: Set<string>;
 	readonly children: Node[] = [];
@@ -145,13 +132,11 @@ class Clip {
 	clearData(): void { this.m.clear(); }
 }
 
-/** The word edit handlers as attachTargetExtension installs them on every editor. */
 function wordEditHandler(name: "cut" | "paste" | "keydown"): (event: unknown, view: unknown) => boolean {
 	const ext = attachTargetExtension() as unknown as { inner?: { domEventHandlers?: Record<string, unknown> } }[];
 	return ext[2]?.inner?.domEventHandlers?.[name] as (event: unknown, view: unknown) => boolean;
 }
 
-/** The note's ink and groups in the store; every save is kept. */
 async function loadNote(): Promise<PageData[]> {
 	const written: PageData[] = [];
 	inlineInk.attachHost({
@@ -181,7 +166,6 @@ async function flush(): Promise<void> {
 
 type Overlay = InkOverlayPlugin & Record<string, unknown>;
 
-/** An overlay on an editor holding `doc`: in a section pop-up (never mounted), or the note's own pane (mounted). */
 function editor(doc: string, caret: number, popup: boolean) {
 	const win = {
 		setTimeout: () => 0,
@@ -240,7 +224,6 @@ function editor(doc: string, caret: number, popup: boolean) {
 	const ov = new InkOverlayPlugin(view as never) as unknown as Overlay;
 	built = true;
 	if (!popup) Object.assign(ov, { container: { remove: noop }, refFontPx: FONT_REF, scheduleRepaint: noop, redrawSelectionUI: noop });
-	// The follow holds the session's list, so its groups follow their text.
 	ov.lineAnchors.follow.setList(inlineInk.attachments(NOTE));
 	const call = (name: string, ...a: unknown[]): unknown => (ov[name] as (...x: unknown[]) => unknown).apply(ov, a);
 	view.dispatch = (input: Transaction | TransactionSpec) => {
@@ -273,14 +256,12 @@ function press(e: Editor, clicks: number): void {
 	e.ov.handleEditorMouseDown({ detail: clicks } as never);
 }
 
-/** A double-click on the word at from..to: the selection and the tint on the inside word's group. */
 function tintWord(e: Editor, from: number, to: number): void {
 	press(e, 2);
 	e.send({ selection: EditorSelection.single(from, to) });
 	setTint(e.ov, { path: NOTE, from, to, ids: ["g-in"] });
 }
 
-/** Backspace through the word edit handler; the editor's own delete of the selection when the handler does not take it. */
 function backspace(e: Editor): boolean {
 	const ev = { key: "Backspace", altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, preventDefault: noop };
 	const took = wordEditHandler("keydown")(ev, e.view);
@@ -291,7 +272,6 @@ function backspace(e: Editor): boolean {
 	return took;
 }
 
-/** A cut through the word edit handler; the editor's own cut of the selection when the handler does not take it. */
 function cut(e: Editor, clip: Clip): boolean {
 	const took = wordEditHandler("cut")({ clipboardData: clip, preventDefault: noop }, e.view);
 	if (!took) {
@@ -302,7 +282,6 @@ function cut(e: Editor, clip: Clip): boolean {
 	return took;
 }
 
-/** A paste through the word edit handler; the editor's own text paste when the handler does not take it. */
 function paste(e: Editor, clip: Clip): boolean {
 	const took = wordEditHandler("paste")({ clipboardData: clip, preventDefault: noop }, e.view);
 	if (!took) {
@@ -328,7 +307,6 @@ describe("word edits on an overlay with no mount", () => {
 	it("Backspace on the tinted word in the pop-up: the text goes, the ink and the file stay", async () => {
 		const written = await loadNote();
 		await flush();
-		// The tinted group stored at the pop-up word's own offsets, so the tint finds it and only the mount gate stops the edit.
 		inlineInk.setAttachments(NOTE, inlineInk.attachments(NOTE).map((a) => (a.id === "g-in" ? { ...(a as AttachmentRecord), target: targetAt(SECTION, POP_FROM, POP_TO, "range") } : a)), false);
 		const pop = editor(SECTION, POP_FROM, true);
 		expect([pop.ov.container, pop.state().sliceDoc(POP_FROM, POP_TO)], "premise: never mounted, the word in its text").toEqual([null, WORD]);
@@ -347,7 +325,6 @@ describe("word edits on an overlay with no mount", () => {
 	it("cut of the tinted word in the pop-up: the text goes, the ink, the ink clipboard and the file stay", async () => {
 		const written = await loadNote();
 		await flush();
-		// The tinted group stored at the pop-up word's own offsets, so the tint finds it and only the mount gate stops the edit.
 		inlineInk.setAttachments(NOTE, inlineInk.attachments(NOTE).map((a) => (a.id === "g-in" ? { ...(a as AttachmentRecord), target: targetAt(SECTION, POP_FROM, POP_TO, "range") } : a)), false);
 		const pop = editor(SECTION, POP_FROM, true);
 		expect(pop.ov.container, "premise: never mounted").toBe(null);

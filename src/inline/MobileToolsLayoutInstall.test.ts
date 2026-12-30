@@ -1,32 +1,3 @@
-/**
- * The strip's layout lives in MobileToolsLayout.ts and is installed on
- * MobileTools.prototype when MobileTools.ts loads: the overflow fold, the
- * corner, the header clearance and the transform that places the strip and the
- * pill. Four things a type check cannot see are held here, as the install tests
- * of the other split files hold them for theirs.
- *
- * LOAD ORDER. MobileTools.ts imports the install function, and the layout file
- * imports a value back (foldOrder, a module variable it reads at call time), so
- * the two modules form a cycle. Most tests import MobileTools.ts first. This
- * file imports the layout file first, and one cell loads the two in each order
- * from a clean module graph, so a cycle that only works in one order fails
- * here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when the
- * strip was dragged or the pane resized on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * layout file declares each once, so a half-finished move cannot pass with the
- * old copy still shadowing the new one.
- *
- * ONE DOOR. The layout file names nothing of the strip beyond the list below.
- *
- * The transform and corner cells run the moved text on a bare strip: the
- * transform is the one writer of the strip's and the pill's transform, and a
- * toolbar drag calls it on every pointer move.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installMobileToolsLayout } from "./MobileToolsLayout";
@@ -37,13 +8,11 @@ import layoutRaw from "./MobileToolsLayout.ts?raw";
 
 const MOVED = ["layoutOverflow", "setCorner", "applyHeaderClearance", "paintTransform"] as const;
 
-/** Every name the layout file takes from the strip, and nothing else. */
 const FROM_STRIP = ["MobileTools", "foldOrder"];
 
 const stripSrc = stripRaw.replace(/\r\n/g, "\n");
 const layoutSrc = layoutRaw.replace(/\r\n/g, "\n");
 
-/** A strip with no host, as the other install tests build theirs: the prototype and the fields a call reads. */
 function bareStrip(fields: Record<string, unknown>): MobileTools {
 	const strip = Object.create(MobileTools.prototype) as MobileTools;
 	for (const [key, value] of Object.entries(fields)) {
@@ -52,7 +21,6 @@ function bareStrip(fields: Record<string, unknown>): MobileTools {
 	return strip;
 }
 
-/** An element that records every transform written to it. */
 function recorder(): { setCssStyles: (s: { transform: string }) => void; written: string[] } {
 	const written: string[] = [];
 	return { written, setCssStyles: (s) => void written.push(s.transform) };
@@ -82,7 +50,7 @@ describe("layout methods on the strip prototype", () => {
 	it("paintTransform writes the dodge plus the drag offset to the strip and the pill, with a lift while a drag has moved", () => {
 		const el = recorder();
 		const pill = recorder();
-		const strip = bareStrip({ el, pill, dodge: { x: 1, y: 2 }, dragOffset: { x: 3, y: 4 }, drag: null });
+		const strip = bareStrip({ el, pill, dodge: { x: 1, y: 2 }, panelShift: 0, dragOffset: { x: 3, y: 4 }, drag: null });
 		strip.paintTransform();
 		expect(el.written).toEqual(["translate(4px, 6px)"]);
 		expect(pill.written).toEqual(["translate(4px, 6px)"]);
@@ -100,7 +68,7 @@ describe("layout methods on the strip prototype", () => {
 	it("paintTransform clears the transform when nothing offsets the strip and nothing lifts it", () => {
 		const el = recorder();
 		const pill = recorder();
-		const strip = bareStrip({ el, pill, dodge: { x: 0, y: 0 }, dragOffset: { x: 0, y: 0 }, drag: null });
+		const strip = bareStrip({ el, pill, dodge: { x: 0, y: 0 }, panelShift: 0, dragOffset: { x: 0, y: 0 }, drag: null });
 		strip.paintTransform();
 		expect(el.written).toEqual([""]);
 		expect(pill.written).toEqual([""]);

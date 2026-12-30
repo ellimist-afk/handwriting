@@ -1,15 +1,3 @@
-// A change check that meets a PDF view with no file, the view's file back before the check's retry.
-//
-// A change check that finds the view with no file at that instant (the viewer re-rendering, a layout change, a leaf
-// becoming active) holds the pane, marks it, and asks again after the settle. The mark is how the plugin's sync knows,
-// when the view's file comes back at the same path, that the pane still has a check owed. When the retry meets the file
-// and identifies the pane itself, nothing is owed any more, and the mark must go there: left in place, the next sync on
-// the same path (the next layout change or leaf activation) starts one more check over bytes that did not change, and
-// that check, as every check that identifies a pane, forgets the tab's undo and selection.
-//
-// The rig is PdfChangedTwiceKeepsInk.test.ts's, cut down to what this needs: the real plugin's change check and
-// identification over the real PageStore and PdfInkStore, a fake vault whose ops queue one behind another on the fake
-// clock, desktop's ranged head read, and a pane whose controller counts each time its undo is forgotten.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Platform } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -19,11 +7,8 @@ import { PdfInkStore } from "./PdfInkStore";
 import { sha256 } from "./Sha256";
 import type { InkStroke } from "../ink/Stroke";
 
-/** One queued vault op, ms on the fake clock. */
 const OP_MS = 5;
-/** One head digest, off the queue, ms on the fake clock. */
 const DIGEST_MS = 1;
-/** Any ranged head read, outside the queue. */
 const HEAD_MS = 1;
 
 const after = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -54,14 +39,12 @@ function stroke(id: string): InkStroke {
 	};
 }
 
-/** Run the fake clock far past every op and digest the work can start, then hand back its result. */
 async function drive<T>(work: Promise<T>, ms = 10_000): Promise<T> {
 	work.catch(() => {});
 	await vi.advanceTimersByTimeAsync(ms);
 	return work;
 }
 
-/** Every op waits for the one before it to settle, then takes its time: CapacitorAdapter's `this.promise.then(t, t)`. */
 function oneQueue(opMs: number) {
 	let tail: Promise<unknown> = Promise.resolve();
 	function run<T>(op: () => Promise<T>): Promise<T> {
@@ -81,7 +64,6 @@ function pdf(fill: string, length: number) {
 }
 
 type Leaf = { view: { file: { path: string } | undefined; containerEl: HTMLElement } };
-/** The pane's controller as the change check reads it, with a count of the times its undo was forgotten. */
 type Controller = { refresh(): void; refreshStrip(): void; forgetHistory(): void; idle: boolean; forgot: number };
 type Pane = { root: HTMLElement; leaf: Leaf; id: string; controller: Controller };
 
@@ -94,7 +76,6 @@ function session() {
 		files: [...adapter.files.keys()].filter((p) => p.startsWith(folder + "/") && !p.slice(folder.length + 1).includes("/")),
 		folders: [],
 	});
-	// A is the inked PDF that changes (more than 64 KiB, so its head is a part of it).
 	const pdfs = new Map([["A.pdf", pdf("a", 70000)]]);
 	const queue = oneQueue(OP_MS);
 	for (const name of ["exists", "read", "write", "rename", "remove", "mkdir", "stat", "list"] as const) {
@@ -103,14 +84,12 @@ function session() {
 	}
 	const readBinary = (file: { path: string }) => queue.run(async () => pdfs.get(file.path)!.slice().buffer);
 	Platform.isDesktopApp = true;
-	// The ranged read's node fs, as openRangedFile reaches it through the renderer's require.
 	adapter.getFullPath = (path) => `/vault/${path}`;
 	vi.stubGlobal("require", (mod: string) => {
 		if (mod !== "fs") throw new Error(`no ${mod} here`);
 		return {
 			promises: {
 				open: async (full: string) => {
-					// An open handle reads the file it opened, also after a rename.
 					const file = pdfs.get(full.slice("/vault/".length))!;
 					return {
 						read: async (buffer: Uint8Array, offset: number, length: number, position: number) => {
@@ -145,7 +124,6 @@ function session() {
 		},
 		store, pdfStore, pdfInk: new Map(), pdfIds: new Map(), pdfFiles: new Map(),
 	});
-	// Every identification, so the test can wait for each to end.
 	const resolutions: Promise<void>[] = [];
 	const resolve = plugin.resolvePdfId as (...args: unknown[]) => Promise<void>;
 	plugin.resolvePdfId = function (this: unknown, ...args: unknown[]) {
@@ -153,7 +131,6 @@ function session() {
 		resolutions.push(done);
 		return done;
 	};
-	// Every change check, the one a held pane's settle starts included.
 	const passes: Promise<void>[] = [];
 	const check = plugin.onPdfModified as (...args: unknown[]) => Promise<void>;
 	plugin.onPdfModified = function (this: unknown, ...args: unknown[]) {
@@ -161,7 +138,6 @@ function session() {
 		passes.push(done);
 		return done;
 	};
-	/** A tab opens the file: the plugin's sync mounts a controller and identifies the pane. */
 	async function open(path: string): Promise<Pane> {
 		const root = { isConnected: true } as unknown as HTMLElement;
 		const controller: Controller = {
@@ -182,8 +158,6 @@ function session() {
 		expect(id, "production resolution must bind a PDF identity").toMatch(/^pdf-[0-9a-f]+(?:-\d+)?$/);
 		return { root, leaf, id, controller };
 	}
-	/** The view's file is back at its path: the leaf's file is set again, and the plugin's sync runs, as at the next layout
-	 * change or leaf activation. */
 	function fileBack(pane: { leaf: Leaf }, path: string) {
 		pane.leaf.view.file = { path };
 		plugin.syncPdfControllers();
@@ -192,14 +166,12 @@ function session() {
 }
 type Session = ReturnType<typeof session>;
 
-/** Give A's bytes version `n`: a head byte, so each version is its own ink id. */
 function version(s: Session, n: number) {
 	const changed = s.pdfs.get("A.pdf")!.slice();
 	changed[100] = 110 + n;
 	s.pdfs.set("A.pdf", changed);
 }
 
-/** Every check, the held ones' retries included, and every identification, to their ends; then every write. */
 async function settleAll(s: Session) {
 	for (let n = 0; n < 3; n++) await drive(Promise.all([...s.passes, ...s.resolutions]));
 	await drive(s.store.flush());
@@ -222,7 +194,6 @@ it("a change check meets the view with no file, the file is back before the retr
 	expect(idNow, "premise: the retry identified the tab on A's new version").not.toBe(pane.id);
 	const forgot = pane.controller.forgot;
 
-	// The next layout change or leaf activation: the plugin's sync, with the view's file at the same path.
 	s.fileBack(pane, "A.pdf");
 	const waiting = s.plugin.pdfModifyTimers?.size ?? 0;
 	await settleAll(s);

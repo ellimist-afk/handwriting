@@ -1,8 +1,3 @@
-/**
- * A finger after a pen lift whose pen then left hover range: it pans on its first move, and every palm rule around
- * that holds. Times follow a recorded tablet: lift, a hover sample 36 ms later, the leave 45 ms after the lift, the
- * finger 251 ms after it. Real routers. Stubbed: callbacks, window, performance.now.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
@@ -33,10 +28,8 @@ afterEach(() => {
 });
 
 const FINGER = 20;
-/** Another part of the app: an element the pane does not hold. */
 const ELSEWHERE = { nodeType: 1 };
 
-/** A note pane's router; `leaveEntry` false builds it with no leave entry in its callbacks, as the PDF's is. */
 function pane(leaveEntry = true) {
 	const el = fakeEl() as ReturnType<typeof fakeEl> & Record<string, unknown>;
 	Object.assign(el, {
@@ -56,7 +49,6 @@ function pane(leaveEntry = true) {
 			...extra,
 		} as unknown as PointerEvent);
 	};
-	/** One pen stroke; returns the lift time. */
 	const write = (): number => {
 		send("pointerdown", "pen", 9, 200, 200, 1);
 		clock += 16;
@@ -84,7 +76,6 @@ function pane(leaveEntry = true) {
 	return { el, router, rec, send, write, hover, leave, fingerDown, fingerMove, fingerUp, top, swallowed };
 }
 
-/** The record's rows: pen lift, hover +36, leave +45 (to `to`), then the clock at lift + `fingerAt`. */
 function liftHoverLeave(p: ReturnType<typeof pane>, fingerAt: number, to: unknown = null): number {
 	const lift = p.write();
 	clock = lift + 36;
@@ -95,7 +86,6 @@ function liftHoverLeave(p: ReturnType<typeof pane>, fingerAt: number, to: unknow
 	return lift;
 }
 
-/** Lands the finger, makes one move of `dy` px 16 ms later; whether it was held and whether that move panned. */
 function landAndMove(p: ReturnType<typeof pane>, dy: number, w = FINGER) {
 	const blockedBefore = p.router.palmsBlocked;
 	p.fingerDown(w);
@@ -307,7 +297,6 @@ describe("the record rows", () => {
 		big.hover();
 		clock += 50;
 		big.send("pointerdown", "touch", 31, 300, 400, 1, { width: 64, height: 64 });
-		// A wide touch landing alone that travels within 50 ms earns its pan; this one travels later and stays held.
 		clock += 80;
 		big.send("pointermove", "touch", 31, 300, 370, 1, { width: 64, height: 64 });
 		clock += 16;
@@ -324,7 +313,6 @@ describe("the record rows", () => {
 		p.hover();
 		p.leave(ELSEWHERE);
 		p.hover();
-		// A real pane element is a node; the harness fake has no nodeType until given one.
 		Object.assign(p.el, { nodeType: 1 });
 		p.leave(p.el);
 		const rows = notes("pointerleave");

@@ -1,14 +1,3 @@
-/**
- * A NOTICE ABOUT A PDF THAT WAS RENAMED AFTER ITS PANE CLOSED NAMES THE FILE BY ITS CURRENT PATH.
- *
- * A save that fails or a conflict copy can be reported after the PDF's pane has closed. The notice names the file through
- * notePathFor, which for a PDF with no pane answers from `pdfPathById`, the path the session resolved the ink id from
- * (main.ts, resolvePdfId). The vault rename handler moves `pdfFiles` and the sidecar's path claim for a renamed PDF but does not
- * touch `pdfPathById`, so after "Lecture.pdf" is renamed to "Lecture 2.pdf" the notice still says "Lecture.pdf", a file that
- * is no longer there.
- *
- * Loads the real onload with a stub vault that keeps the rename handler, then fires the rename as Obsidian does.
- */
 import { afterEach, describe, expect, it } from "vitest";
 import { TFile } from "obsidian";
 import { installFakeWindow } from "../test/routerHarness";

@@ -1,27 +1,3 @@
-/**
- * Slice 1 of the strip-tap trace gap (1.4.10-strip-trace).
- *
- * The owner's own "Bug report" trace shows every failing pen tap as
- * `window-pointerdown ... composed path does NOT include a Handwriting
- * editor scroller` and then nothing - no claim, no click, no suppression.
- * That line alone cannot say whether the tap landed on the pen-toolbar
- * strip (mounted OUTSIDE the scroller by design - MobileTools.ts) or on
- * nothing at all, because InlinePenRouter.ts's window mirror never asked
- * the strip anything. `InlinePenCallbacks.describeChrome` is the seam: the
- * overlay hands the router an optional callback, and the mirror calls it -
- * ONLY for a pen pointerdown whose composed path misses every live
- * scroller - folding the answer into that SAME trace line.
- *
- * This pins the router's half of that seam against the real router (the
- * same harness TraceReplay.test.ts and AbandonStrokeOnSwitch.test.ts
- * drive): `describeChrome` is called with the pointerdown's actual hit
- * element, and its return value lands in the trace line. MobileTools' own
- * `traceState` - what a real overlay actually passes as `describeChrome` -
- * has no harness here that renders real CSS or a real DOM tree (the same
- * limitation AbandonStrokeOnSwitch.test.ts's header notes for `setInking`),
- * so it is stubbed, the same way that file stubs the overlay's callbacks.
- */
-
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
 import {
@@ -30,22 +6,38 @@ import {
 	InlinePenCallbacks,
 	InlinePenRouter,
 } from "./InlinePenRouter";
-import { fakeEl, installFakeWindow, winHandlers } from "../../test/routerHarness";
+import { fakeEl, installFakeWindow } from "../../test/routerHarness";
+
+type WindowAdd = (type: string, fn: (e: Event) => void, opts?: unknown) => void;
+const windowPointerDowns: Array<(e: Event) => void> = [];
+function windowPointerDown(ev: PointerEvent): void {
+	expect(windowPointerDowns.length, "no window pointerdown listener was added").toBeGreaterThan(0);
+	for (const fn of windowPointerDowns) fn(ev as unknown as Event);
+}
 
 let uninstallWindow: () => void = () => {};
+let restoreAdd: () => void = () => {};
 beforeAll(() => {
 	uninstallWindow = installFakeWindow();
 	setDiagnosticsEnabled(true);
+	const w = window as unknown as { addEventListener: WindowAdd };
+	const add = w.addEventListener;
+	w.addEventListener = (type, fn, opts) => {
+		if (type === "pointerdown") windowPointerDowns.push(fn);
+		add.call(w, type, fn, opts);
+	};
+	restoreAdd = () => void (w.addEventListener = add);
 });
 afterAll(() => {
+	restoreAdd();
 	setDiagnosticsEnabled(false);
 	uninstallWindow();
 });
 afterEach(() => {
 	clearInlinePenTrace();
+	windowPointerDowns.length = 0;
 });
 
-/** Every callback InlinePenCallbacks requires, all no-ops. */
 function noopCallbacks(): InlinePenCallbacks {
 	return {
 		onPenDown: () => {},
@@ -58,11 +50,6 @@ function noopCallbacks(): InlinePenCallbacks {
 	};
 }
 
-/**
- * A pen pointerdown as the window-capture mirror sees it. `composedPath` is
- * what decides "for us" or not (same as production); `target` stands in for
- * `composedPath()[0]` here since this fake path is one element deep.
- */
 function windowPenDown(hit: unknown): PointerEvent {
 	return {
 		type: "pointerdown",
@@ -101,18 +88,13 @@ describe("InlinePenRouter window mirror: describeChrome (Slice 1)", () => {
 			cb
 		);
 
-		const fn = winHandlers.get("pointerdown");
-		expect(fn).toBeDefined();
-		fn!(windowPenDown(hitTarget));
+		windowPointerDown(windowPenDown(hitTarget));
 
 		const events = captureInlinePenTrace({}).events;
 		const line = events.find((e) => e.type === "window-pointerdown");
 		expect(line).toBeDefined();
 		expect(line!.note).toContain("does NOT include a Handwriting editor scroller");
 		expect(line!.note).toContain("STUB-CHROME-STATE is-inking=false strip-part=pill");
-		// describeChrome must see the actual hit element - composedPath()[0],
-		// not a placeholder and not the event's own (possibly retargeted)
-		// `target` read some other way.
 		expect(seenTarget).toBe(hitTarget);
 
 		router.dispose();
@@ -134,8 +116,7 @@ describe("InlinePenRouter window mirror: describeChrome (Slice 1)", () => {
 			cb
 		);
 
-		const fn = winHandlers.get("pointerdown");
-		fn!(windowPenDown(scrollEl));
+		windowPointerDown(windowPenDown(scrollEl));
 
 		const events = captureInlinePenTrace({}).events;
 		const line = events.find((e) => e.type === "window-pointerdown");
@@ -156,8 +137,7 @@ describe("InlinePenRouter window mirror: describeChrome (Slice 1)", () => {
 			noopCallbacks()
 		);
 
-		const fn = winHandlers.get("pointerdown");
-		fn!(windowPenDown(hitTarget));
+		windowPointerDown(windowPenDown(hitTarget));
 
 		const events = captureInlinePenTrace({}).events;
 		const line = events.find((e) => e.type === "window-pointerdown");

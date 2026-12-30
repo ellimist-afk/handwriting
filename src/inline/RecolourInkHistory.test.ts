@@ -1,7 +1,3 @@
-/**
- * A colour step in the editor history is an ink step, including one an earlier load of the plugin wrote (known by its
- * shape): its undo keeps the scroll and the caret, never jumps to where the caret was when the colour was set.
- */
 import { describe, expect, it, vi } from "vitest";
 import { EditorState, StateEffect, Transaction, type TransactionSpec } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
@@ -14,7 +10,6 @@ vi.mock("../diag/UndoHistoryTrace", () => ({
 	undoTraceIdentityForView: () => ({}),
 }));
 
-/** An effect type from an earlier load of the plugin: not `inkEffect`, but carrying an ink op's shape. */
 const legacy = StateEffect.define<unknown>();
 
 function editor() {

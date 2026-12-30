@@ -1,10 +1,3 @@
-/**
- * THE SAVE'S STAMPS, TAKEN IN PARTS, EQUAL THE WHOLE-TEXT STAMP. On the 25 MB MCB EXAM 3 page the save stamped its new
- * text whole after the sliced serializer (24 to 37 ms with the join) and the file it replaces whole (46 ms), each one
- * main-thread task. The stamp is now fed as the serializer builds the text, and the replaced file is stamped in slices.
- * The stamp is the store's identity for its own bytes: a different value makes the store keep its own last file as a
- * conflict copy, or take another writer's file for its own. Every case here compares with contentStamp itself.
- */
 import { describe, expect, it } from "vitest";
 import { SCHEMA_VERSION, parsePage, serializePage, serializePageSlicedStamped, type PageData } from "../model/PageData";
 import { translateStroke } from "../objects/Selection";
@@ -17,10 +10,8 @@ function alanPage(): PageData {
 
 const alanText = (): string => serializePage(alanPage());
 
-/** Text with characters outside the basic plane, so a split can fall between the two halves of a surrogate pair. */
 const PAIRS = "ink ✍️ 🖊️ 𝒜𝒝 and 😀😀😀 end";
 
-/** A fixed sequence of numbers in [0, 1), so a failure names the same splits every run. */
 function seeded(seed: number): () => number {
 	let s = seed >>> 0;
 	return () => {
@@ -32,7 +23,6 @@ function seeded(seed: number): () => number {
 	};
 }
 
-/** The text cut at `n` points, in order; a cut may repeat, so empty parts occur too. */
 function cut(text: string, n: number, seed: number): string[] {
 	const rnd = seeded(seed);
 	const at = Array.from({ length: n }, () => Math.floor(rnd() * (text.length + 1))).sort((a, b) => a - b);

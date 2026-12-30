@@ -1,48 +1,3 @@
-/**
- * THE REGISTERED INK COMMANDS MUST ACT ON THE EDITOR THE USER IS LOOKING AT.
- *
- * With two editors A then B open on the same note, A holding a selection and
- * the ACTIVE editor B holding its own, `activeInkSurface()` (main.ts) resolved
- * its inline answer through `overlayForPath(file.path)` (InkOverlay.ts), which
- * answers the FIRST mounted overlay showing that path - A. So the palette and
- * the hotkeys deleted A's stroke, put the history step in A, and copied A's
- * ink. B's Undo could not restore what B's Delete took, because the step was
- * never in B's history.
- *
- * FOUR COMMANDS come through here, verified by id in commands/RegisterCommands.ts rather than taken
- * from a description: `delete-selected-ink`, `copy-selected-ink`,
- * `cut-selected-ink` and `paste-ink`. Delete by hotkey is the most destructive
- * of the four, and a hotkey is how people delete.
- *
- * NOT A NEW REGRESSION. The same bare `overlayForPath(file.path)` stands at
- * `refs/heads/1.4.12:1007`. This is shipped exposure, not something this
- * release introduced.
- *
- * THIS IS NOT THE STRIP. A strip button knows the overlay it is mounted on and
- * is already corrected by interception inside `InkOverlay.ts` - see
- * `InlineStripSelectionRouting.test.ts`, which drives that host path and
- * deliberately stands in for the registered command. This file drives the
- * REGISTERED COMMAND itself: the actual `addCommand` blocks and the actual
- * `activeInkSurface` / `pdfControllerWithSelection` methods, lifted out of
- * `main.ts`, `commands/RegisterCommands.ts` and `pdf/PdfClaims.ts` source and transpiled - the house pattern of
- * `ConcurrentExports.test.ts` - bound to the REAL `InkOverlayPlugin`, the REAL
- * `inlineInk` store, real `SelectionModel` selections, the real ink clipboard,
- * and a REAL headless CodeMirror history. Nothing about the routing is
- * re-implemented here, because a test that reimplements a routing bug cannot
- * see it.
- *
- * `editorInfoField` IS A REAL CODEMIRROR STATE FIELD HERE. The shipped
- * `obsidian` test stub exports it as `{}`, which no real `EditorState` can
- * answer, so this file mocks the module with a genuine `StateField` carrying a
- * distinct `Editor` object and a distinct `TFile` per editor. It is the same
- * field `InkOverlay.ts` reads in `filePath()`, so `showsPath`, `overlayForPath`
- * and the active-editor lookup all read ONE source of truth - and an identity
- * test cannot pass by quietly comparing paths instead.
- *
- * `overlayForPath` ITSELF IS UNCHANGED, asserted at the end: its
- * first-mounted-wins policy is still what the background callers get. The fix
- * is a narrower lookup beside it, not a change to that global policy.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction } from "@codemirror/state";
 import { history, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
@@ -56,11 +11,6 @@ import { tl } from "./i18n/tl";
 
 const notices = vi.hoisted(() => ({ said: [] as string[] }));
 
-/**
- * `Notice` counts what the user was told; `editorInfoField` becomes a REAL
- * `StateField` so a real `EditorState` can carry per-editor identity. The
- * production module and this file import the same instance through this mock.
- */
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
 	const { StateField } = await import("@codemirror/state");
@@ -92,7 +42,6 @@ import { clearInkClipboard, clipboardSize, pasteInk } from "./inline/InkClipboar
 import { lassoDeleteNotice } from "./inline/InlineSelectionDelete";
 import { inkApplied, inkEffect, inkHistorySupport, type InkOp } from "./inline/InkHistory";
 
-/** The gesture path rebinds, which constructs observers Node does not have. */
 class NoopObserver {
 	observe(): void {}
 	unobserve(): void {}
@@ -102,13 +51,10 @@ const g = globalThis as unknown as Record<string, unknown>;
 g.ResizeObserver ??= NoopObserver;
 g.MutationObserver ??= NoopObserver;
 
-// ---- the real source, lifted -----------------------------------------------
-
 const source = mainSource.replace(/\r\n/g, "\n");
 const claims = claimsSource.replace(/\r\n/g, "\n");
 const commands = [commandsSource, exportCommandsSource].join("\n").replace(/\r\n/g, "\n");
 
-/** A source slice, with both ends proven present and unique. */
 function slice(startMarker: string, endMarker: string, from: string = source): string {
 	expect(from.split(startMarker), `start marker not unique: ${startMarker}`).toHaveLength(2);
 	const start = from.indexOf(startMarker);
@@ -131,9 +77,6 @@ const COPY_BLOCK = slice('\t\tthis.addCommand({\n\t\t\tid: "copy-selected-ink",'
 const CUT_BLOCK = slice('\t\tthis.addCommand({\n\t\t\tid: "cut-selected-ink",', "\n\t\t});", commands);
 const PASTE_BLOCK = slice('\t\tthis.addCommand({\n\t\t\tid: "paste-ink",', "\n\t\t});", commands);
 
-// Fail closed if the shapes these tests assume ever move: every one of the four
-// commands must still choose its surface through the one method, and that
-// method must still be the place the active file is read.
 expect(SURFACE_BLOCK).toContain("getActiveFile()");
 for (const block of [DELETE_BLOCK, COPY_BLOCK, CUT_BLOCK, PASTE_BLOCK]) {
 	expect(block.match(/this\.activeInkSurface\(\)/g)).toHaveLength(1);
@@ -148,7 +91,6 @@ const build = (code: string, given: Deps): unknown => {
 	return new Function(...names, js(code))(...names.map((n) => deps[n]));
 };
 
-/** Only what the PDF branch of the surface method reads off a controller. */
 type PdfController = {
 	hasSelection: boolean;
 	identified: boolean;
@@ -161,14 +103,6 @@ type PdfController = {
 
 type Surface = { kind: "inline"; overlay: InkOverlayPlugin } | { kind: "pdf"; controller: PdfController } | null;
 
-/**
- * The two private methods, as real methods on a real prototype.
- *
- * The whole `InkOverlay` module namespace is spread in as the dependency set
- * deliberately: whatever lookup `activeInkSurface` reaches for is the REAL
- * exported one, and this file did not have to change between the red run
- * against unmodified production and the green one to introduce a new name.
- */
 const methods = build(`class Lifted { ${SURFACE_BLOCK} }\n${PDF_SELECTION_BLOCK}\nLifted.prototype.pdfControllerWithSelection = pdfControllerWithSelection;\nreturn Lifted.prototype;`, {
 	...InkOverlayModule,
 	View: class {},
@@ -180,7 +114,6 @@ const methods = build(`class Lifted { ${SURFACE_BLOCK} }\n${PDF_SELECTION_BLOCK}
 type CommandSpec = { id: string; checkCallback: (checking: boolean) => boolean };
 type PluginStub = Record<string, unknown>;
 
-/** The four commands, registered the way the real `onload` registers them. */
 function registerCommands(host: PluginStub, routineNotices = true): Record<string, CommandSpec> {
 	const captured: Record<string, CommandSpec> = {};
 	const self = { ...host, addCommand: (spec: CommandSpec) => void (captured[spec.id] = spec) };
@@ -190,12 +123,6 @@ function registerCommands(host: PluginStub, routineNotices = true): Record<strin
 			lassoDeleteNotice,
 			copySelectionNotice,
 			cutSelectionNotice,
-			// The copy and cut sentences became branch-aware when the routine
-			// ones moved behind the developer switch (2026-09-09). These cases
-			// are about WHICH EDITOR a command acts on, and the notice is how
-			// they observe it - so the switch is held ON here and every string
-			// assertion below is unchanged. The gating itself is proven in
-			// RoutineNoticesBehindDevMode.test.ts, not weakened here.
 			routineNoticesVisible: () => routineNotices,
 			copySelectionNoticeIsRoutine,
 			cutSelectionNoticeIsRoutine,
@@ -221,9 +148,6 @@ function pdfController(hasSelection: boolean, identified = true): PdfController 
 	};
 }
 
-// ---- fixtures ---------------------------------------------------------------
-
-/** A stroke whose x says which editor's selection it came from. */
 function stroke(id: string, x: number): InkStroke {
 	return {
 		id,
@@ -253,7 +177,6 @@ function editorNamed(name: string): Editor {
 	return { name } as unknown as Editor;
 }
 
-/** The active-editor info the workspace hands back for a pane. */
 function info(file: TFile | null, editor: Editor | undefined): MarkdownFileInfo {
 	return { app: {}, file, editor, hoverPopover: null } as unknown as MarkdownFileInfo;
 }
@@ -267,25 +190,8 @@ type Fixture = {
 	unmount(): void;
 };
 
-/**
- * A real `InkOverlayPlugin` in the real `instances` set, behind a REAL
- * CodeMirror state that carries `editorInfoField` - so `filePath()`,
- * `showsPath()` and the active-editor lookup all read the field the shipped
- * code reads - and a REAL history, so "the step went to B and not to A" is the
- * mechanism `undo` actually uses rather than a bookkeeping stand-in.
- *
- * Construction is two-phase for the reason `InlineStripSelectionRouting.test.ts`
- * gives: `mount()` builds canvases this environment has no DOM for, and it
- * bails when the field lookup is `undefined`, so it is allowed to bail and the
- * fields it would have set are supplied by hand afterwards. Only host chrome is
- * stubbed - repaints, the selection redraw, and the paste scroll-into-view,
- * which needs a laid-out canvas.
- */
 function mountOverlay(file: TFile, editor: Editor): Fixture {
 	const noop = (): void => undefined;
-	// The note's own editor root, for the gate `pasteInkHere` now asks
-	// (`ownsMarkdownEditorRoot`, issue 22): the editor is its own source view,
-	// inside no other editor, table or embed.
 	const dom: Record<string, unknown> = {
 		closest: (sel: string) => (sel === ".markdown-source-view" ? dom : null),
 		parentElement: { setCssStyles: noop, closest: () => null },
@@ -311,7 +217,6 @@ function mountOverlay(file: TFile, editor: Editor): Fixture {
 			scrollTop: 0,
 			scrollLeft: 0,
 		},
-		// `mount()` reads this once at construction and stays inert on undefined.
 		state: { field: () => undefined },
 	};
 	const overlay = new InkOverlayPlugin(view as never) as unknown as Record<string, unknown>;
@@ -323,8 +228,6 @@ function mountOverlay(file: TFile, editor: Editor): Fixture {
 	overlay.repaintPath = noop;
 	overlay.updateExtent = noop;
 	overlay.syncCamera = noop;
-	// Chrome: a paste scrolls what it pasted into view, which needs a laid-out
-	// canvas. WHERE the paste landed is asserted from the store, not from here.
 	overlay.selectionBounds = () => null;
 
 	const mine = info(file, editor);
@@ -337,9 +240,6 @@ function mountOverlay(file: TFile, editor: Editor): Fixture {
 		const tr = trOrSpec instanceof Transaction ? trOrSpec : cm.update(trOrSpec as never);
 		cm = tr.state;
 		view.state = cm;
-		// What the real ViewPlugin's `update()` does first on every
-		// transaction, with the same guard: the original gesture already put
-		// its change in the store, so only a re-dispatch (undo/redo) applies.
 		if (!tr.annotation(inkApplied)) {
 			for (const effect of tr.effects) {
 				if (effect.is(inkEffect)) {
@@ -387,11 +287,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 			.selection;
 	}
 
-	/**
-	 * The plugin the four registered callbacks run against: the real lifted
-	 * `activeInkSurface`, the real lifted `pdfControllerWithSelection`, and a
-	 * workspace answering exactly what the shipped method asks it.
-	 */
 	function commandsFor(opts: {
 		activeFile: TFile | null;
 		activeEditor?: MarkdownFileInfo | null;
@@ -424,7 +319,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 		return inlineInk.strokes(path).map((s) => s.id);
 	}
 
-	/** What the clipboard is holding, by the x that says whose stroke it is. */
 	function clipboardXs(): number[] {
 		return pasteInk("clipboard-probe.md").map((s) => s.points[0]!.x);
 	}
@@ -436,7 +330,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 		redo({ state: f.state(), dispatch: f.dispatch } as never);
 	}
 
-	/** A then B on one note, A holding `a` (x10) and B holding `b` (x110). */
 	function twoPanes(path: string): { file: FakeFile; a: Fixture; b: Fixture } {
 		const file = tfile(path);
 		inlineInk.applyAdd(file.path, [stroke("a", 10), stroke("b", 110)]);
@@ -446,8 +339,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 		selection(b.overlay).selectExactly(["b"]);
 		return { file, a, b };
 	}
-
-	// ---- the defect ---------------------------------------------------------
 
 	it("Delete removes ONLY b, and the sole undo step is B's", () => {
 		const { file, a, b } = twoPanes("case-delete.md");
@@ -463,9 +354,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 	});
 
 	it("the history step goes into B, and A's history stays empty", () => {
-		// Its own case, asserted before anything about the store, so the
-		// WRONG-OWNER receipt is legible on its own: the depths are the half
-		// of this defect that makes B's Undo unable to restore what B deleted.
 		const { file, a, b } = twoPanes("case-history-owner.md");
 
 		commandsFor({ activeFile: file, activeEditor: b.info })["delete-selected-ink"]!.checkCallback(false);
@@ -481,7 +369,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 		undoIn(b);
 
 		expect(ids(file.path).sort()).toEqual(["a", "b"]);
-		// The restored stroke is the original, not a reconstruction.
 		const restored = inlineInk.strokes(file.path).find((s) => s.id === "b");
 		expect(restored?.points[0]?.x).toBe(110);
 		expect(undoDepth(a.state())).toBe(0);
@@ -516,15 +403,12 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 		expect(notices.said).toEqual(["Handwriting: cut 1 stroke(s)"]);
 	});
 
-	// ---- the active editor's own empty selection ----------------------------
-
 	it("A holds a selection and the active B is empty: every command says so and touches nothing", () => {
 		const file = tfile("case-empty.md");
 		inlineInk.applyAdd(file.path, [stroke("a", 10)]);
 		const a = mount(file, editorNamed("A"));
 		const b = mount(file, editorNamed("B"));
 		selection(a.overlay).selectExactly(["a"]);
-		// B: nothing selected.
 		const commands = commandsFor({ activeFile: file, activeEditor: b.info });
 
 		commands["delete-selected-ink"]!.checkCallback(false);
@@ -538,9 +422,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 		expect(undoDepth(b.state())).toBe(0);
 	});
 
-	// ---- refusals -----------------------------------------------------------
-
-	/** Every command unavailable, nothing copied, nothing mutated anywhere. */
 	function expectRefused(commands: Record<string, CommandSpec>, path: string, before: string[]): void {
 		for (const id of ["delete-selected-ink", "copy-selected-ink", "cut-selected-ink", "paste-ink"]) {
 			expect(commands[id]!.checkCallback(true), `${id} should be unavailable`).toBe(false);
@@ -569,8 +450,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 
 	it("SAME PATH, DIFFERENT TFile: refused, because identity is not a path", () => {
 		const { file, b } = twoPanes("case-twin.md");
-		// A different TFile object naming the same path - what `overlayForPath`
-		// cannot tell apart, and the reason this lookup compares objects.
 		const twin = tfile(file.path);
 		expect(twin.path).toBe(file.path);
 		expect(twin).not.toBe(file);
@@ -580,9 +459,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 
 	it("a reused editor carrying old metadata: refused", () => {
 		const { file, b } = twoPanes("case-reused.md");
-		// Obsidian reuses editors, so B's Editor object can turn up paired
-		// with a file it no longer shows. The overlay's own field still says
-		// case-reused.md, so the pairing does not match and nothing is chosen.
 		const elsewhere = tfile("some-other-note.md");
 		expectRefused(commandsFor({ activeFile: elsewhere, activeEditor: info(elsewhere, b.editor) }), file.path, [
 			"a",
@@ -610,8 +486,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 		expect(undoDepth(b.state())).toBe(0);
 		expect(notices.said).toEqual([]);
 	});
-
-	// ---- preserved behaviour ------------------------------------------------
 
 	it("one editor: an ordinary delete still works", () => {
 		const file = tfile("case-single.md");
@@ -646,9 +520,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 
 	it("an ordinary rename keeps the same TFile, so the command still lands in B", () => {
 		const { file, a, b } = twoPanes("case-rename.md");
-		// A rename mutates the path on the SAME TFile object. Identity holds,
-		// so B is still B - the case a path comparison would also pass, and an
-		// over-strict identity check would break.
 		file.path = "case-renamed.md";
 		inlineInk.applyAdd(file.path, [stroke("a", 10), stroke("b", 110)]);
 		selection(a.overlay).selectExactly(["a"]);
@@ -660,8 +531,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 		expect(undoDepth(b.state())).toBe(1);
 		expect(undoDepth(a.state())).toBe(0);
 	});
-
-	// ---- paste, the fourth caller -------------------------------------------
 
 	it("Paste lands in the ACTIVE editor's note, owns its undo step and shows success with the switch ON", () => {
 		const { file, a, b } = twoPanes("case-paste.md");
@@ -715,8 +584,6 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 		expect(notices.said).toEqual(["Handwriting: the ink clipboard is empty, copy selected ink first"]);
 		expect(ids(file.path)).toEqual([]);
 	});
-
-	// ---- the PDF branch, unchanged ------------------------------------------
 
 	it("the ACTIVE pdf pane wins even with an empty selection, over a background pane holding one", () => {
 		const pdf = tfile("doc.pdf");
@@ -776,11 +643,8 @@ describe("the registered ink commands act on the ACTIVE editor", () => {
 			pdf: [{ root, path: pdf.path, controller: pdfController(false, false) }],
 		});
 		expect(commands["paste-ink"]!.checkCallback(true)).toBe(false);
-		// Delete is not gated on identification and stays available.
 		expect(commands["delete-selected-ink"]!.checkCallback(true)).toBe(true);
 	});
-
-	// ---- the global policy this fix must NOT have changed -------------------
 
 	it("overlayForPath still answers the FIRST mounted overlay, unchanged", () => {
 		const { file, a, b } = twoPanes("case-policy.md");

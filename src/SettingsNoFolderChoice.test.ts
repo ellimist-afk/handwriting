@@ -1,4 +1,3 @@
-// A settings file that holds no ink folder name takes the folder lookup an empty settings file takes.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => ({ messages: [] as unknown[] }));
@@ -28,7 +27,6 @@ const SETTINGS_FILE = ".obsidian/plugins/handwriting/data.json";
 const INK_IN_HANDWRITING = { handwriting: ["handwriting/page-1.json"] };
 const INK_IN_DOT_HANDWRITING = { ".handwriting": [".handwriting/page-1.json"] };
 
-// The plugin's own settings methods over a data.json holding `text` and a vault holding `folders`.
 function plugin(text: string, folders: Record<string, string[]> = {}) {
 	const g = globalThis as unknown as { document?: unknown; window?: unknown };
 	g.document ??= { body: { classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } } };
@@ -83,7 +81,6 @@ function plugin(text: string, folders: Record<string, string[]> = {}) {
 	return { p, file };
 }
 
-// Loads, saves, and prints the three places the folder shows.
 async function loadAndSave(text: string, folders: Record<string, string[]>) {
 	const { p, file } = plugin(text, folders);
 	await proto.loadSettings.call(p);
@@ -124,7 +121,6 @@ describe("a settings file with no folder name in a vault that keeps its ink in h
 	});
 });
 
-// A vault held in memory: file paths to their text, plus the folders made along the way.
 function memoryVault(start: Record<string, string>) {
 	const files = new Map(Object.entries(start));
 	const dirs = new Set<string>();

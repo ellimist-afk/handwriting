@@ -4,8 +4,6 @@ import { describe, expect, it } from "vitest";
 import { EN } from "./en";
 import { tl } from "./tl";
 
-// Every routed screen string shows the English it showed before the table: english-base.txt lists each site's text, expressions as {}.
-
 const SLOT = /\{[A-Za-z_][A-Za-z0-9_]*\}/g;
 const IMPORT = /import \{ tl(?: as ([A-Za-z_$][\w$]*))? \} from "(?:\.\.?\/)+(?:i18n\/)?tl";/;
 
@@ -13,12 +11,11 @@ function sources(dir: string, out: string[] = []): string[] {
 	for (const e of readdirSync(dir, { withFileTypes: true })) {
 		const path = join(dir, e.name);
 		if (e.isDirectory()) sources(path, out);
-		else if (/\.ts$/.test(e.name) && !/\.(test|d|fixture|testutil)\.ts$/.test(e.name)) out.push(path.split("\\").join("/"));
+		else if (/\.ts$/.test(e.name) && !/\.(test|test\.util|d|fixture|testutil)\.ts$/.test(e.name)) out.push(path.split("\\").join("/"));
 	}
 	return out;
 }
 
-/** Each tl() call in src as file + key; key null when the call does not open with a string literal. */
 function calls(): { file: string; key: string | null }[] {
 	const out: { file: string; key: string | null }[] = [];
 	for (const file of sources("src")) {
@@ -40,7 +37,7 @@ const sorted = (xs: string[]) => [...xs].sort((a, b) => (a < b ? -1 : a > b ? 1 
 
 describe("English list", () => {
 	it("base list is whole", () => {
-		expect(base.length).toBe(684);
+		expect(base.length).toBe(719);
 	});
 
 	it("every call names its key as a string literal", () => {

@@ -19,7 +19,6 @@ type CompactTail = TailRenderer & {
 	prepareLive?: (head: Head | null, prediction: Prediction | null) => void;
 };
 
-/** `translate`: whether the page's CSS.supports answers yes for the translate property; "missing" = no CSS.supports. */
 function rig(translate: boolean | "missing" = true) {
 	const writes: string[] = [];
 	const styleWrites: string[] = [];
@@ -86,8 +85,6 @@ describe("inline tail backing policy", () => {
 		tail.configureInlineBacking?.(1000, 600, 2, 0.3, false);
 		style.left = "23px"; style.top = "31px";
 		style.right = "9px"; style.bottom = "11px";
-		// Far enough from the band's corner that the centred tile has a
-		// non-zero origin: envelope 394..476 x 294..336 css px, grid 10.
 		tail.prepareLive?.({ ...head, from: { x: 400, y: 300 }, to: { x: 414, y: 312 } },
 			{ ...prediction, fromX: 414, fromY: 312, points: [{ x: 470, y: 330, pressure: 0.7, timestamp: 1 } as PenSample] });
 		expect(style.left).toBe("0px");
@@ -205,8 +202,6 @@ describe("inline tail backing policy", () => {
 		expect(tail.provenBlank, "a released tail is not known blank").toBe(true);
 	});
 
-	// Landing cells. The fallback counter counts switches from a tile to the
-	// full surface; a stroke that fits must never make one.
 	type Counted = { readonly fullFallbackTotal?: number };
 	const fallbacks = (tail: TailRenderer) => {
 		const n = (tail as TailRenderer & Counted).fullFallbackTotal;
@@ -219,19 +214,14 @@ describe("inline tail backing policy", () => {
 		const tile = { width: canvas.width, height: canvas.height };
 		const before = fallbacks(tail);
 		writes.length = 0;
-		// Fast: 20 css px between events (about 5 px per ms at 4 ms events), a
-		// wide nib (radius 6 at zoom 2 = 12 px) and three predicted points out to
-		// the 24 px distance cap. The device measured tips up to 9.84 px.
 		const cam = { x: 0, y: 0, zoom: 2 };
 		let maxW = 0, maxH = 0;
 		for (let i = 0; i < 40; i++) {
-			const x = 30 + i * 10, y = 30 + i * 5;  // world; x2 on screen: 20 px, 10 px per event
+			const x = 30 + i * 10, y = 30 + i * 5;
 			const sx = x * 2, sy = y * 2;
 			const points = [1, 2, 3].map(k => ({ x: sx + 20 + k * 8 * 0.894, y: sy + 10 + k * 8 * 0.447, pressure: 0.7, timestamp: k } as PenSample));
 			tail.prepareLive?.({ ...head, cam, from: { x, y }, to: { x: x + 10, y: y + 5 }, hwWorld: 6 },
 				{ fromX: sx + 20, fromY: sy + 10, lineWidthPx: 24, points });
-			// The envelope in backing px, the renderer's own padding rule: radius
-			// plus max(2, 2 / backing) around every covered point.
 			const xs = [sx, sx + 20, ...points.map(p => p.x)], ys = [sy, sy + 10, ...points.map(p => p.y)];
 			const pad = 12 + 2;
 			maxW = Math.max(maxW, Math.ceil((Math.max(...xs) + pad) * 2) - Math.floor((Math.min(...xs) - pad) * 2));
@@ -252,7 +242,6 @@ describe("inline tail backing policy", () => {
 		const before = fallbacks(tail);
 		tail.prepareLive?.(head, prediction);
 		expect(fallbacks(tail) - before).toBe(0);
-		// A jump wider than the tile (256 css px): the head spans 300 px.
 		tail.prepareLive?.({ ...head, from: { x: 100, y: 100 }, to: { x: 400, y: 120 } }, null);
 		expect(canvas.width, "the oversized envelope did not take the full surface").toBe(2000);
 		expect(fallbacks(tail) - before, "one oversized envelope, one fallback").toBe(1);
@@ -264,8 +253,6 @@ describe("inline tail backing policy", () => {
 
 	it("carries a compact tile off the joint grid without reallocating", () => {
 		const { canvas, tail, writes } = rig();
-		// Backing 1.5 at CSS scale 1 has joint grid 3: a 1 css px carry is 2
-		// backing px, off the grid.
 		tail.configureInlineBacking?.(1000, 600, 1.5, 1, false);
 		tail.prepareLive?.({ ...head, from: { x: 400, y: 300 }, to: { x: 414, y: 312 } }, null);
 		const size = { width: canvas.width, height: canvas.height };
@@ -287,9 +274,6 @@ describe("inline tail backing policy", () => {
 		expect(canvas.width).toBe(2000);
 	});
 
-	// Landing guard: the compact tile is placed with the CSS translate
-	// property, which an old WebView ignores. Without it the tail keeps the
-	// full surface and never writes translate.
 	for (const support of [false, "missing"] as const) {
 		it(`without CSS translate support (${support === false ? "supports says no" : "no CSS.supports"}), the tail is the full band and writes no translate`, () => {
 			const { canvas, tail, writes, styleWrites } = rig(support);

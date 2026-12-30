@@ -1,4 +1,3 @@
-/** Restore onto a never-inked note in Source mode: the restored ink keeps the kept copy's heights, whenever the page id write reaches the editor. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type SelectionRange, type TransactionSpec } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
@@ -14,27 +13,18 @@ import { lookups } from "../../test/recover/findHarness";
 import { replaceHostFor } from "../recover/ReplaceInkHost";
 
 const PATH = "restore-source-rows.md";
-/** One row of text, px: the id block's three rows are 72.78 px, as the app measured. */
 const ROW = 24.26;
 const ID_ROWS = 3 * ROW;
-/** The scroller's top on screen and its size, px; the text's left edge. */
 const BOX = 100, VIEW_H = 800, VIEW_W = 1000, LEFT = 40;
-/** A note of 200 short lines and no frontmatter, never inked. */
 const DOC = Array.from({ length: 200 }, (_, i) => `line ${i + 1} of the note`).join("\n");
-/** The scroll before Restore: line 41 at the view's top. */
 const SCROLL = 40 * ROW;
-/** The kept copy's stroke heights, world units: where Restore must put them. */
 const KEPT = [1236.5, 1310.25];
-/** A pen stroke's height, world units, drawn on line 50 before the id rows show. */
 const PEN_Y = 49 * ROW + 23.6;
-/** The note's font size, px: the pane's latched one and the kept copy's. */
 const FONT_PX = 16;
 
 let claims: { path: string; id: string }[] = [];
 let landing: { resolve: (r: { pageId: string; futureVersion?: number }) => void; reject: (err: Error) => void }[] = [];
-/** Each save handed to the host: every stroke's top as it was handed. */
 let saves: Map<string, number>[] = [];
-/** Restore's own ink file write, held open till the cell lets it land; null when it lands at once. */
 let inkWrite: { release: () => void } | null = null;
 let holdInkWrite = false;
 
@@ -85,7 +75,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The editor's DOM as ownsMarkdownEditorRoot reads it: inside a Markdown source view. */
 function editorDom() {
 	const doc = {};
 	const sourceView = { ownerDocument: doc, querySelector: (sel: string) => (sel === ".cm-editor" ? dom : null) };
@@ -98,7 +87,6 @@ function editorDom() {
 	return dom;
 }
 
-/** One open Source mode editor of the note: one row per line, frontmatter rows shown as text, the text's top on screen is the ink layer's top. */
 function sourcePane() {
 	let state = EditorState.create({ doc: DOC });
 	const screen = { scrollTop: SCROLL, updateState: 0 };
@@ -130,7 +118,6 @@ function sourcePane() {
 		posAtCoords: (c: { x: number; y: number }) => posAt(c.y),
 		coordsAtPos: (pos: number) => rect(pos),
 		domAtPos: (pos: number) => ({ node: { nodeType: 3, length: 1, nodeValue: "l", ownerDocument: { createRange: () => ({ setStart() {}, setEnd() {}, getClientRects: () => [rect(pos)] }) } }, offset: 0 }),
-		/** The editor's measure reads are not run here: the scroll requests in the dispatch stand for its measure. */
 		requestMeasure() {},
 		dispatch: (input: Transaction | TransactionSpec) => {
 			const tr = input instanceof Transaction ? input : state.update(input);
@@ -142,7 +129,6 @@ function sourcePane() {
 				const u = { view, state, startState, transactions: [tr], docChanged: tr.docChanged, changes: tr.changes, geometryChanged: false, viewportChanged: false, heightChanged: false } as unknown as ViewUpdate;
 				overlay.update(u);
 			} finally { screen.updateState = 0; }
-			// The editor's measure: its scroll handlers take a request first (the overlay's own takes the write's), else the default scroll.
 			for (const e of tr.effects) {
 				const t = e.value as { range?: SelectionRange; yMargin?: number; isSnapshot?: boolean } | null;
 				if (!t || typeof t !== "object" || !t.range || t.yMargin === undefined || !("isSnapshot" in t)) continue;
@@ -164,7 +150,6 @@ function sourcePane() {
 	instances.add(overlay);
 	return {
 		sent,
-		/** Obsidian's reload after our write: one range replaced from the start, holding the written bytes. */
 		writeLands(id: string) {
 			const old = state.doc.toString();
 			view.dispatch({ changes: { from: 0, to: old.length, insert: claimMarkdown(old, id).content }, userEvent: "set" });
@@ -172,17 +157,14 @@ function sourcePane() {
 	};
 }
 
-/** A stroke's world top in the store now: its first point's height. */
 function top(id: string): number {
 	const s = inlineInk.strokes(PATH).find((x) => x.id === id);
 	if (!s) throw new Error(`no stroke ${id} in the store`);
 	return s.points[0]!.y;
 }
 
-/** Everything queued in this task runs; no timer and no frame. */
 async function beforePaint() { for (let i = 0; i < 6; i++) await Promise.resolve(); }
 
-/** The plugin's own Restore host, over the store above. */
 function restoreHost() {
 	const plugin = Object.create(HandwritingPlugin.prototype) as HandwritingPlugin;
 	Object.assign(plugin, {
@@ -192,7 +174,6 @@ function restoreHost() {
 	return replaceHostFor(plugin, lookups());
 }
 
-/** The kept copy's page under the note's new id. */
 function keptPage(id: string): PageData {
 	const page = emptyPage(id);
 	page.surface = "inline";
@@ -201,7 +182,6 @@ function keptPage(id: string): PageData {
 	return page;
 }
 
-/** Restore's first step on a note with no id (ReplaceInk write -> host.claimNoteId): the store claims one, and the claim lands. */
 async function claimLands(): Promise<string> {
 	await inlineInk.ensureLoaded(PATH);
 	const claimed = inlineInk.claimNoteId(PATH);
@@ -213,12 +193,10 @@ async function claimLands(): Promise<string> {
 	return id;
 }
 
-/** Restore's swap through the plugin's own call site (ReplaceInkHost restoreOpen). */
 async function handOver(id: string): Promise<void> {
 	expect(await restoreHost().restoreOpen!(id, keptPage(id)), "the swap found no open note").toBe(true);
 }
 
-/** The restored strokes sit at the kept copy's heights in the store, within 0.5. */
 function expectRestoredHeld(where: string) {
 	KEPT.forEach((y, i) => {
 		const sid = `r${i + 1}`;
@@ -226,7 +204,6 @@ function expectRestoredHeld(where: string) {
 	});
 }
 
-/** A save holds the restored strokes at the kept copy's heights, within 0.5. */
 function expectSaveHeld(save: Map<string, number>, where: string) {
 	KEPT.forEach((y, i) => {
 		const sid = `r${i + 1}`;
@@ -243,7 +220,6 @@ describe("Restore onto a never-inked note in Source mode", () => {
 		const id = await claimLands();
 		await handOver(id);
 		KEPT.forEach((y, i) => expect(top(`r${i + 1}`), "the swap put the stroke elsewhere").toBe(y));
-		// Obsidian's editor gets the page id write only now (the hold rig's h1 order).
 		e.writeLands(id);
 		await beforePaint();
 		await vi.advanceTimersByTimeAsync(10_000);

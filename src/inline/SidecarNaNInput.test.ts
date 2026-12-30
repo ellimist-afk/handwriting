@@ -1,15 +1,3 @@
-/**
- * Can the public pen input path put a non-finite coordinate into a
- * stroke? The sidecar writer has no finite or MAX_COORD guard, so such a point
- * would be written as null and the file would read back as damaged (path B).
- * The writer guard is parked behind this cell: red means the guard is
- * in scope, green means it stays parked and this cell stays as the tripwire.
- *
- * The input path is InlinePenRouter.sampleFrom, the one place a pointer event
- * becomes a note-space sample. It reads `rect`, `scaleProvider` and `originPan`.
- * `rect` is a DOMRect, which the browser keeps finite; the scale and the pan are
- * live fields on the surface and are the hostile inputs here.
- */
 import { describe, expect, it } from "vitest";
 import { InlinePenRouter } from "./InlinePenRouter";
 

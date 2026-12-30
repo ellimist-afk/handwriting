@@ -5,8 +5,6 @@ import { DWELL_MS, snapKindOf, snapStroke, type SnappedKind } from "./ShapeSnap"
 import { computeBBox, type InkPoint, type InkStroke } from "./Stroke";
 import { StrokeBuilder } from "./StrokeBuilder";
 
-/** His one-stroke arrows, pentagons and hexagon from a device run snap to those figures; the rest he drew keeps what it did. */
-
 interface Dump {
 	scale: number;
 	strokes: { n: string; base: string; points: [number, number, number, number][] }[];
@@ -19,11 +17,6 @@ function saved(n: string): InkPoint[] {
 	return s.points.map(([x, y, pressure, t]) => ({ x, y, pressure, t }));
 }
 
-/**
- * The stroke as the snap preview fits it: the samples up to the hold (DWELL_MS after the last one past the hold's slack,
- * 4 screen px at the note's scale) through the pen's builder, read with the release filter. Saved points are on the
- * builder's grid already, so the builder takes them as given.
- */
 function atHold(n: string, scale: number): InkStroke[] {
 	const pts = saved(n);
 	const slack = visualToNote(4, scale);
@@ -53,7 +46,6 @@ function heldKind(n: string, scale: number): SnappedKind | null {
 	return s ? (snapKindOf(s) ?? null) : null;
 }
 
-/** Furthest over nearest distance of the outline from its centre: 1 / cos(180 deg / n) for a regular figure of n sides. */
 function spread(points: readonly InkPoint[]): number {
 	const ring = points.slice(0, -2);
 	const cx = ring.reduce((a, p) => a + p.x, 0) / ring.length;
@@ -62,9 +54,7 @@ function spread(points: readonly InkPoint[]): number {
 	return Math.max(...radii) / Math.min(...radii);
 }
 
-/** The note scale of the device run, and 1. */
 const SCALES = [dump.scale, 1];
-/** His arrows whose ends fell near each other: shaft, then a barb, back towards the tip, the other barb (or the head first). */
 const ARROWS = ["#82", "#83", "#84", "#87", "#88", "#89", "#91", "#92", "#93"].map((n) => `a887867a${n}`);
 const FIGURES: Array<[string, SnappedKind, number]> = [
 	["a887867a#73", "pentagon", 5],
@@ -101,7 +91,6 @@ describe("his pentagons and hexagon snap to the regular figure, corners uneven",
 
 describe("the rest of what he drew keeps what it did", () => {
 	const named = new Set([...ARROWS, ...FIGURES.map(([n]) => n), "a887867a#94"]);
-	/** A pentagram try: the star snap may take it. */
 	const STAR_TRIES = new Set(["a887867a#72"]);
 	for (const s of dump.strokes.filter((x) => !named.has(x.n)))
 		it(`${s.n}, held as saved, ${s.base === "none" ? "stays as drawn" : `still snaps to a ${s.base}`}`, () => {
@@ -122,12 +111,10 @@ describe("a one-stroke arrow whose head breaks the hand-arrow bounds stays as dr
 	const S = 150;
 	const TIP = { x: 300, y: 300 };
 	const TAIL = { x: TIP.x + S, y: TIP.y };
-	/** A barb point `r` shafts from the tip at `deg` off the shaft, above (1) or below (-1) it. */
 	const barb = (r: number, deg: number, side: 1 | -1) => ({
 		x: TIP.x + r * S * Math.cos((deg * Math.PI) / 180),
 		y: TIP.y - side * r * S * Math.sin((deg * Math.PI) / 180),
 	});
-	/** The pen along straight legs through `path`, a sample every 5 units, held at the end. */
 	function heldAs(path: ReadonlyArray<{ x: number; y: number }>): string {
 		const pts: InkPoint[] = [];
 		for (let c = 0; c < path.length - 1; c++) {

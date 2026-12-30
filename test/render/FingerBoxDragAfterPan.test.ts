@@ -1,42 +1,3 @@
-/**
- * A FINGER DRAGS THE LASSO BOX THE WHOLE WAY, RIGHT AFTER A FINGER PAN AND WITH NO PAN FIRST.
- *
- * Reported on a Windows tablet with Infinite Canvas on and the tip in lasso mode: a finger on the box moves it "a little
- * bit" and stops. Unit cells drive the router with script-made pointer events, which no browser can take over as a pan,
- * so they cannot see this. Here every contact is real input through Chromium's own pipeline: the pen through
- * Input.dispatchMouseEvent (pointerType pen), the finger through Input.dispatchTouchEvent. The browser hit-tests, reads
- * touch-action at contact, and may start a native pan and cancel the pointer, as on the device.
- *
- * The page: a real CodeMirror note with the real overlay and pen router, the desktop Windows platform stub, Infinite
- * Canvas on (so the host owns two-finger zoom and the standing guard writes touch-action none), the tip in lasso mode.
- * One stroke is drawn by the pen and selected by a pen lasso loop, then the pen stays away past the palm window.
- *
- *   - after a pan: one finger pans the page on empty text and lifts; 150 ms later one finger lands on the box and drags
- *     it 200 px up, then lifts.
- *   - no pan first: the same drag with nothing before it.
- *
- * The bar for both: the box moved by the whole drag (world delta times zoom within 10% of 200 px), and the browser
- * cancelled no pointer during the drag. Every row also records, at the drag's contact, the scroller's inline and computed
- * touch-action and whether the router held its guard, the touch and pointer events the page saw (trusted, cancelable),
- * and the scroll and pan the drag caused.
- *
- * Obsidian is fingerArmObsidian.ts: the iPhone stub plus a counted displayTooltip the shared stub does not export yet.
- *
- * Capture rows: the page also records every touch gotpointercapture and lostpointercapture with its target, and every
- * row carries the router's activePenId as the event reached the window (before the router saw it). Each real-touch cell
- * prints a CAPTURE line: the capture rows of the drag, and two readings.
- *   - loss reading (unplanted): one lostpointercapture on a cm-line before the lift, after the drag's first move and
- *     before its second; activePenId equals the touch's id at the loss and is null at the second move.
- *   - plant reading (capture plant): no lostpointercapture before the lift, and the box moved the whole drag.
- *
- * Two controls run on the same page, the same box and the same contact point: script-made finger PointerEvents, and the
- * real pen through CDP. Both must move the box the whole 200 px.
- *
- * HW_FINGER_ARM_PLANT=1 writes touch-action none on the scroller after the pan's lift and before the drag's contact,
- * with two frames to commit it. HW_FINGER_ARM_PLANT=capture has the scroller take the pointer capture at the drag's
- * pointerdown, from a window listener that runs before the router's own. HW_FINGER_ARM_OUT=<file> writes every row
- * as JSON.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -74,7 +35,6 @@ const events = [];
 
 let capturePlant = false;
 const describe = (t) => t instanceof Element ? t.tagName.toLowerCase() + "." + t.className.toString().slice(0, 60) : String(t);
-// Window capture, installed before the plugin: what the page actually received, in order.
 for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "gotpointercapture", "lostpointercapture", "touchstart", "touchmove", "touchend", "touchcancel"]) {
 	window.addEventListener(type, (e) => {
 		const pt = e.pointerType ?? "touch-event";
@@ -96,8 +56,6 @@ for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", 
 		events.push(row);
 	}, { capture: true });
 }
-// The capture plant: added after the recorder, so the drag's pointerdown row is written first; on the window, so it
-// runs before the router's listener on the scroller.
 window.addEventListener("pointerdown", (e) => {
 	if (!capturePlant || phase !== "drag" || e.pointerType !== "touch" || !rig) return;
 	const sc = rig.view.scrollDOM;
@@ -137,7 +95,6 @@ window.fingerArm = {
 	},
 	setTip(m) { setTipMode(m); },
 	strokes() { return inlineInk.strokes(rig.path).length; },
-	/** Client point at the centre of where the router would give a lone finger to the selection; null if nowhere. */
 	boxPoint() {
 		const router = rig.overlay.router, r = rig.pane.getBoundingClientRect();
 		router.refreshRect();
@@ -209,7 +166,6 @@ async function penStroke(cdp: CDPSession, pts: Array<[number, number]>): Promise
 	await pen(cdp, "mouseReleased", last[0], last[1], 0);
 }
 
-/** One finger from a to b in `steps` moves, about a frame apart, then lifts. */
 async function fingerDrag(cdp: CDPSession, a: { x: number; y: number }, b: { x: number; y: number }, steps: number): Promise<void> {
 	await touch(cdp, "touchStart", a.x, a.y);
 	try {
@@ -225,7 +181,6 @@ async function fingerDrag(cdp: CDPSession, a: { x: number; y: number }, b: { x: 
 
 type Ev = Record<string, unknown>;
 
-/** The drag's capture rows and the two readings, each held, failed, or n/a when the run does not test it. */
 function captureReading(drag: Ev[], moved: number, real: boolean) {
 	const lift = drag.findIndex((e) => e.type === "pointerup" || e.type === "pointercancel");
 	const beforeLift = lift < 0 ? drag : drag.slice(0, lift);
@@ -266,7 +221,6 @@ async function runCell(panFirst: boolean, kind: "real" | "made" | "pen" = "real"
 		const cdp = await context.newCDPSession(page);
 		const m = await call(page, "mount");
 		const L = m.pane.left, T = m.pane.top;
-		// One stroke by the pen, then a pen lasso loop around it; the tip stays in lasso mode.
 		await penStroke(cdp, Array.from({ length: 24 }, (_, i) => [L + 500 + i * 8, T + 420 + (i % 2 ? 24 : 0)] as [number, number]));
 		await call(page, "settle", 10);
 		const strokes = await call(page, "strokes");
@@ -274,7 +228,6 @@ async function runCell(panFirst: boolean, kind: "real" | "made" | "pen" = "real"
 		const cx = L + 592, cy = T + 432, R = 150, N = 36;
 		await penStroke(cdp, Array.from({ length: N + 1 }, (_, i) => [cx + R * Math.cos((2 * Math.PI * i) / N), cy + R * 0.6 * Math.sin((2 * Math.PI * i) / N)] as [number, number]));
 		await call(page, "settle", 6);
-		// Past the palm window: no pen near when the finger lands.
 		await wait(900);
 		const before = await call(page, "read");
 		let panRead = null;

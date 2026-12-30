@@ -1,19 +1,3 @@
-/**
- * C2 red-first cells for audit items 109 and 110.
- * Written red-first behind HANDWRITING_C2_CELLS=1; the fix commit (lane EI2) dropped
- * that condition, so every cell runs. Rig: the real InkOverlayPlugin behind a real CodeMirror
- * EditorState and a stubbed DOM (the InkOverlay-2-2 fixture, copied).
- *
- * 109 (audit 109): a note switch during a held stroke resets the gesture but
- *   never stops the frame ticker; the pen lift then finds no builder and is a
- *   no-op, so the rAF loop runs on. A rename of the open note takes the
- *   `renamedFrom` branch (it keeps the gesture), so
- *   the audit's rename trigger no longer resets anything; the switch is what
- *   still does.
- * 110 (audit 110): a sidecar read that finishes after unmount passes
- *   loadInk's only guard (`filePath() === path`) and updateHandwritingPageClass
- *   creates a fresh MutationObserver on the dead overlay.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import type { InkStroke } from "../ink/Stroke";
@@ -104,8 +88,6 @@ function mountOverlay(file: TFile): Fixture {
 		devicePixelRatio: 1,
 	};
 	const doc = { defaultView: win };
-	// The editor root: `.markdown-source-view` is the root itself, not inside a
-	// table cell or a nested editor, so ownsMarkdownEditorRoot() answers true.
 	const dom: Record<string, unknown> = {
 		ownerDocument: doc,
 		parentElement: { setCssStyles: noop, closest: () => null, classList },
@@ -137,7 +119,6 @@ function mountOverlay(file: TFile): Fixture {
 	const view: Record<string, unknown> = {
 		dom,
 		scrollDOM: scroller,
-		// mount() reads this at construction and stays inert on undefined.
 		state: { field: () => undefined },
 	};
 	const overlay = new InkOverlayPlugin(view as never) as unknown as Priv;
@@ -149,7 +130,6 @@ function mountOverlay(file: TFile): Fixture {
 	overlay.repaintPath = noop;
 	overlay.updateExtent = noop;
 	overlay.syncCamera = noop;
-	// Paint layers mount() would have built; the branch clears them.
 	overlay.wet = { clear: noop };
 	overlay.highlightWet = { clear: noop };
 	overlay.highlightWetCanvas = { setCssStyles: noop };
@@ -167,7 +147,6 @@ function mountOverlay(file: TFile): Fixture {
 		view.state = EditorState.create({ doc: "# note\n\nbody\n", extensions: [editorInfoField.init(() => info)] });
 	};
 	view.state = EditorState.create({ doc: "# note\n\nbody\n", extensions: [editorInfoField.init(() => info)] });
-	// What mount() sets on a real mount: the path and the file object it names.
 	overlay.lastPath = overlay.filePath();
 	overlay.lastFile = overlay.currentFile();
 	return {
@@ -181,7 +160,6 @@ function mountOverlay(file: TFile): Fixture {
 	};
 }
 
-/** A viewport-moving update with no transactions: what a scroll produces. */
 function scrollUpdate(f: Fixture) {
 	return {
 		transactions: [],
@@ -205,7 +183,6 @@ function readout(f: Fixture) {
 	};
 }
 
-/** The reader has scrolled down, zoomed (Infinite Canvas on) and lassoed a stroke. */
 function readerState(f: Fixture, path: string) {
 	inlineInk.applyAdd(path, [stroke("a", 10)]);
 	f.scroller.scrollTop = 1234;
@@ -222,7 +199,7 @@ describe("C2-109: the frame ticker follows the gesture", () => {
 	const live: Priv[] = [];
 	afterEach(() => {
 		for (const o of live.splice(0)) {
-			try { o.destroy(); } catch { /* DOM-less fake */ }
+			try { o.destroy(); } catch { }
 		}
 	});
 	function holdStroke(f: Fixture): { overlay: Ticker; cancelled: number[] } {
@@ -230,7 +207,6 @@ describe("C2-109: the frame ticker follows the gesture", () => {
 		const cancelled: number[] = [];
 		const win = (overlay as unknown as { winRef: { cancelAnimationFrame(n: number): void } }).winRef;
 		win.cancelAnimationFrame = (n: number) => void cancelled.push(n);
-		// A pen is down: pen-down started the metrics ticker.
 		overlay.frameTicking = true;
 		overlay.frameTickToken = {};
 		overlay.frameRaf = 77;
@@ -265,7 +241,6 @@ describe("C2-109: the frame ticker follows the gesture", () => {
 		const { overlay, cancelled } = holdStroke(f);
 		f.setFile(tfile("c2/109-other.md"));
 		overlay.update(scrollUpdate(f));
-		// The switch reset the gesture: the lift that would stop the ticker has nothing to lift.
 		expect(overlay.lastPath).toBe("c2/109-other.md");
 		expect(overlay.frameTicking, "the rAF loop is still running after the gesture was dropped").toBe(false);
 		expect(cancelled).toEqual([77]);
@@ -292,9 +267,9 @@ describe("C2-110: a sidecar read that finishes after unmount does not revive the
 		(globalThis as unknown as Record<string, unknown>).MutationObserver = CountingObserver;
 		const f = mountOverlay(tfile(path));
 		const overlay = f.overlay as Ticker;
-		overlay.loadInk(path); // the read is in flight
-		overlay.destroy(); // plugin disabled / reloaded meanwhile
-		await new Promise((r) => setTimeout(r, 0)); // the read finishes
+		overlay.loadInk(path);
+		overlay.destroy();
+		await new Promise((r) => setTimeout(r, 0));
 		return overlay;
 	}
 
@@ -309,7 +284,7 @@ describe("C2-110: a sidecar read that finishes after unmount does not revive the
 		await new Promise((r) => setTimeout(r, 0));
 		expect(observers.created).toBe(1);
 		expect(observers.live).toBe(1);
-		try { overlay.destroy(); } catch { /* DOM-less fake */ }
+		try { overlay.destroy(); } catch { }
 	});
 
 	it("after destroy() no observer is created or left observing", async () => {
@@ -319,17 +294,14 @@ describe("C2-110: a sidecar read that finishes after unmount does not revive the
 	});
 });
 
-// Obsidian reuses one editor, and so one overlay, across notes. The canvas answer is per note (its frontmatter, else the
-// global setting), so a note opened in a pane that showed a canvas note must take its own answer, not keep the old one.
 describe("a note switch takes the opened note's own canvas answer", () => {
 	const live: Priv[] = [];
 	afterEach(() => {
 		setCanvasNoteOverrideForTest(null);
 		for (const o of live.splice(0)) {
-			try { o.destroy(); } catch { /* DOM-less fake */ }
+			try { o.destroy(); } catch { }
 		}
 	});
-	/** Global setting off; only "canvas.md" has Infinite Canvas on by its frontmatter. */
 	function withOverride(): void {
 		setCanvasNoteOverrideForTest({
 			canvasForNote: (path: string | null, globalDefault: boolean) => (path === "switch/canvas.md" ? true : globalDefault),
@@ -340,10 +312,7 @@ describe("a note switch takes the opened note's own canvas answer", () => {
 		withOverride();
 		const f = mountOverlay(tfile(path));
 		live.push(f.overlay);
-		// What mount() sets on a real mount: this note's own canvas answer.
 		(f.overlay as Priv & { canvasMode: boolean }).canvasMode = path === "switch/canvas.md";
-		// The router's momentum answer as mount() leaves it: this note's own. The stub keeps the setter and the field it
-		// sets; every other router call the switch makes is a no-op.
 		const router = {
 			canvasMomentumDisabled: path === "switch/canvas.md",
 			setCanvasMomentumDisabled(on: boolean) { this.canvasMomentumDisabled = on; },

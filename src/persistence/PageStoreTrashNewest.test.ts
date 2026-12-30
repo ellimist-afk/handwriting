@@ -1,17 +1,3 @@
-/**
- * A restored note whose newest trashed ink cannot be read the first time. Deleting a note moves its ink file into the
- * ink folder's trash, one generation per delete, and a note that comes back (from Obsidian's .trash, or undeleted by a
- * sync client) loads with no live ink file, so the load puts the newest generation in the trash back as the live file.
- * Before the fix a newest generation whose read threw, or whose bytes came back cut short, was passed over on that
- * one look: the next older generation was moved back instead and became the note's ink, and the newer strokes stayed
- * in the trash, where no later load looks again because the live file is there.
- *
- * Wanted: the newest generation is read once more when its first read throws or its bytes do not read whole, at once,
- * with no wait. Read whole the second time, it comes back. A read that fails both times ends as before: the next
- * older generation comes back, and the newest stays in the trash, byte for byte. A new note is never locked. A newest
- * that is gone because another device restored the note, its live file landing, is never written over by an older
- * generation: the live paths are looked at once more before one is moved back.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -40,11 +26,6 @@ function pageOf(id: string, ...labels: string[]): PageData {
 	return p;
 }
 
-/**
- * The in-memory vault, with a trash listing as the host gives it, and reads that can be made to fail the way a file
- * held open by another program fails (Node's EBUSY), or to come back cut short the way a file a sync client is still
- * writing does. Every read is counted per path.
- */
 function disk() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -91,18 +72,12 @@ function disk() {
 	};
 	return {
 		adapter,
-		/** The next `n` reads of `path` throw (Infinity: every one). */
 		readThrows(path: string, n: number) {
 			throwing.set(path, n);
 		},
-		/** The next `n` reads of `path` return its first half only. */
 		readCut(path: string, n: number) {
 			cut.set(path, n);
 		},
-		/**
-		 * The next read of `path` finds it gone: its bytes have just been moved to `to`, the way sync lands another
-		 * device's restore (the generation out of the trash, the live file written), and the read throws ENOENT.
-		 */
 		readFindsMovedTo(path: string, to: string) {
 			moves.set(path, to);
 		},
@@ -125,7 +100,6 @@ function store(d: Disk) {
 	return new PageStore({ vault: { adapter: d.adapter } } as never, ".handwriting", () => clock);
 }
 
-/** A generation in `folder`'s trash, as a delete leaves it: `<pageId>-<stamp>.json`, or `-external` when set aside. */
 function trash(d: Disk, folder: string, pageId: string, stamp: number, text: string, external = false): string {
 	const path = `${folder}/trash/${pageId}-${stamp}${external ? "-external" : ""}.json`;
 	d.adapter.files.set(path, text);
@@ -136,12 +110,10 @@ function trash(d: Disk, folder: string, pageId: string, stamp: number, text: str
 const json = (id: string, ...labels: string[]) => JSON.stringify(pageOf(id, ...labels));
 const ids = (page: { data: PageData } | null | undefined) => page?.data.strokes.map((x) => x.id);
 
-/** Every live ink file of `pageId`, trash excluded, in both well-known folders. */
 function live(d: Disk, pageId: string): string[] {
 	return [...d.adapter.files.keys()].filter((p) => p.endsWith(`/${pageId}.json`) && !p.includes("/trash/")).sort();
 }
 
-/** Two generations in the configured folder's trash: the older holds one stroke, the newest that stroke and another. */
 function twoGenerations(d: Disk) {
 	const older = trash(d, ".handwriting", "p1", 5_000_000, json("p1", "s1"));
 	const newestText = json("p1", "s1", "s2");
@@ -202,8 +174,6 @@ describe("a restored note whose newest trashed ink fails its first read", () => 
 	it("the newest is read twice at most and each older generation once, then the older one comes back", async () => {
 		const d = disk();
 		const { older, newest } = twoGenerations(d);
-		// Ten failures: a retry that never stops reads it whole on the eleventh try, so the count tells it apart
-		// without waiting on a test timeout.
 		d.readThrows(newest, 10);
 		const back = await store(d).load("p1");
 		expect(d.reads(newest), "reads of the newest generation").toBe(2);

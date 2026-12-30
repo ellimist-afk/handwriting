@@ -1,29 +1,3 @@
-/**
- * A contact that owns nothing gives back the ease it cancelled, as an ease, with no jump.
- *
- * Off-centre pinch-out 100% -> 10%, canvas on, the same glide TapDuringGlide drives. 100ms into the post-lift glide one
- * contact lands on the pane, is held for three frames and lifts: a mouse click (mouse ink off), a pen tap with pen input
- * off on a device that has seen a pen, a palm the pen gate swallows (pen hovering beside it), and a finger tap as the
- * control. InlinePenRouter.pointerDown calls onViewportInput for every one of them, which cancels the playing ease and
- * folds what it still owed into the pan; the lift has to give that back through onAllContactsLifted
- * (InkOverlay.resumeStrandedPan). The finger tap always did; the other three ended elsewhere and left the page frozen
- * mid-glide.
- *
- * Every arm, read off painted positions (the content's rect against the pane's, both axes):
- *   - the first frame after the down sits within 1 px of the last frame before it (the cancel moves nothing);
- *   - read right after the lift, before any frame, the page sits within 1 px of the last held frame (the give-back
- *     starts where the page stands; an instant close to the bound fails here);
- *   - the first painted frame after the lift moves the page no faster, in px per ms of its own frame interval, than
- *     the glide's last frame before the contact did: the ease's own first step is not a jump, and the contact never
- *     speeds the page up. A rate, not a distance, so a long frame on either side does not decide it: the eased
- *     remainder R starts at 3R/500 px/ms, which is the glide's own rate at the contact times the share of its 500 ms
- *     still to run, so always less;
- *   - an ease is playing on that frame;
- *   - the page comes to rest at its bound, and nothing is left playing.
- *
- * Logs the cancelOverscrollBounce entry (build-time patch on its own guard line, source on disk untouched) so the
- * premise - the contact genuinely cancelled a playing ease - is checked, not assumed.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -52,7 +26,6 @@ inlineInk.attachHost({ readPageId: p => ids.get(p) ?? null, claimId: async (p, i
 	loadSidecar: async id => (sidecars.has(id) ? parsePage(sidecars.get(id), id) : null), scheduleSidecar: save, scheduleSidecarNow: async (id, p) => save(id, p), notify: () => {} });
 
 const frame = () => new Promise(r => requestAnimationFrame(() => r()));
-// Resolves with the frame's own timestamp: the ease reads its clock off it, so the per-frame rates below do too.
 const rendered = () => new Promise(r => requestAnimationFrame(ts => setTimeout(() => r(ts), 0)));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
 const PANE_W = 1397.5, PANE_H = 800, HOST_LEFT = 300;
@@ -94,7 +67,6 @@ window.giveBackProbe = {
 		rig = { pane, view, overlay, sizer, path };
 		return sample("natural");
 	},
-	/** kind: "mouse" | "pen" | "palm" | "finger". */
 	async contactDuringGlide(kind) {
 		const { overlay, pane, view } = rig, router = overlay.router;
 		if (kind === "pen") { markPenHardwareSeen(); setPenInk(false); }
@@ -108,14 +80,12 @@ window.giveBackProbe = {
 		for (let i = 1; i <= steps; i++) { touch(spread0 + (spread1 - spread0) * i / steps); router.updatePinch(ev("pointermove")); await rendered(); }
 		router.endPinch(ev("pointerup"), { x: cx, y: cy }); router.touchPos.clear();
 		for (let j = 1; j <= 6; j++) { const ft = await rendered(); rows.push(sample("glide-" + j, ft)); }
-		// The contact, well away from the pinch centre.
 		const tx = r.left + 20, ty = r.top + 20;
 		const pointerType = kind === "mouse" ? "mouse" : kind === "pen" ? "pen" : "touch";
 		const id = kind === "mouse" ? 1 : kind === "pen" ? 970 : 950;
 		const init = (buttons) => ({ bubbles: true, cancelable: true, pointerId: id, pointerType, clientX: tx, clientY: ty, isPrimary: true,
 			button: 0, buttons, pressure: buttons ? 0.5 : 0, width: kind === "palm" ? 40 : 1, height: kind === "palm" ? 40 : 1 });
 		if (kind === "palm") {
-			// The pen hovers beside the hand: the gate blocks a touch that lands now.
 			view.scrollDOM.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, cancelable: true, pointerId: 960, pointerType: "pen",
 				clientX: tx + 200, clientY: ty + 200, isPrimary: true, buttons: 0, pressure: 0 }));
 		}
@@ -141,7 +111,7 @@ beforeAll(async () => {
 	const to = 'if (offset && state) console.log("CANCEL-BOUNCE-ACTIVE", JSON.stringify({x:offset.x,y:offset.y}));\n\t\tif (!offset || (!state && offset.x === 0 && offset.y === 0)) return;';
 	let planted = 0;
 	const b = await build({ stdin: { contents: PAGE, resolveDir: fileURLToPath(new URL(".", import.meta.url)), loader: "ts", sourcefile: "giveBackPage.ts" },
-		bundle: true, write: false, format: "iife", platform: "browser", alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) },
+		bundle: true, write: false, format: "iife", platform: "browser", alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) },
 		plugins: [{ name: "cancel-log", setup(builder) {
 			builder.onLoad({ filter: /src[\\/]inline[\\/]InkOverlayPenSupport\.ts$/ }, args => {
 				const text = readFileSync(args.path, "utf8");

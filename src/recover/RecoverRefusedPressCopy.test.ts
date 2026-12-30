@@ -1,4 +1,3 @@
-// Recover ink rows for the copy a Delete all ink press keeps: a refused press's copy, a deleting press's copy, and older builds' copies.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
 import { history, undo as undoCommand } from "@codemirror/commands";
@@ -37,10 +36,8 @@ import HandwritingPlugin from "../main";
 const F = ".handwriting";
 const T = `${F}/trash`;
 const FOLDERS = [F, "handwriting"];
-/** The words a deleted-ink row and its question open with. */
 const DELETED = "You deleted this ink";
 
-/** A disk the press, the list and Restore all use; it can hold a trash write open once. */
 class PressDisk extends ReplaceDisk {
 	pauseTrash = false;
 	private release: (() => void) | null = null;
@@ -118,13 +115,10 @@ interface Note {
 	store: PageStore;
 	strokes: () => string[];
 	press: () => Promise<void>;
-	/** The trash copies of this note's page. */
 	trash: () => string[];
-	/** One Undo through the note's real editor history; true when it ran. */
 	undo: () => boolean;
 }
 
-/** An open note with ink, on a real store over `disk`, with the shipped Delete all ink behind `press`. */
 async function noteWithInk(disk: PressDisk, ids: string[]): Promise<Note> {
 	const n = ++serial;
 	const path = `press-${n}.md`;
@@ -180,7 +174,6 @@ async function noteWithInk(disk: PressDisk, ids: string[]): Promise<Note> {
 	};
 }
 
-/** Ways a press is refused after its copy is on disk, each done while the copy is being written. */
 const REFUSALS: [string, (note: Note) => void][] = [
 	["the note locked while its copy was made", (note) => {
 		(inlineInk as unknown as { byPath: Map<string, { futureLocked: boolean }> }).byPath.get(note.path)!.futureLocked = true;
@@ -190,7 +183,6 @@ const REFUSALS: [string, (note: Note) => void][] = [
 	}],
 ];
 
-/** Presses Delete all ink, refused by `refuse`; returns the copy the press left. */
 async function refusedPress(note: Note, refuse: (note: Note) => void): Promise<string> {
 	const before = note.strokes();
 	note.disk.pauseTrash = true;
@@ -208,7 +200,6 @@ async function refusedPress(note: Note, refuse: (note: Note) => void): Promise<s
 	return copies[0]!;
 }
 
-/** Presses Delete all ink and lets it delete; returns the copy the press left. */
 async function deletingPress(note: Note): Promise<string> {
 	await note.press();
 	await note.store.flush();
@@ -252,7 +243,6 @@ describe("a refused Delete all press's copy does not read as a delete", () => {
 	});
 });
 
-/** One file of each kept kind an older build may have left, for a page no note shows. */
 function olderCopies(): Record<string, string> {
 	const q = (names: string[]) => pageText("Q", names);
 	return {
@@ -310,7 +300,6 @@ describe("no kept copy is deleted, renamed or rewritten", () => {
 	});
 });
 
-/** The trash names 1.5.3 lists as a row it can put back, and never opens as a note's own ink: `<id>-<ms>[-n]-<word>.json` in trash/. */
 function namedFor153(copy: string, pageId: string): boolean {
 	const at = `${T}/${pageId}-`;
 	if (!copy.startsWith(at) || !copy.endsWith(".json")) return false;
@@ -348,7 +337,6 @@ interface PdfInk {
 	trash: () => string[];
 }
 
-/** A PDF's ink on a real store over `disk`, with the shipped Delete all ink for a PDF behind `press`. */
 async function pdfWithInk(disk: PressDisk, ids: string[]): Promise<PdfInk> {
 	const store = new PageStore({ vault: { adapter: disk } } as never);
 	disk.externalWrite(`${F}/${PDF_ID}.json`, pageText(PDF_ID, ids, { surface: "pdf", coordSpace: PDF_COORD_SPACE, pdfPaths: [PDF_PATH] }));
@@ -366,7 +354,6 @@ async function pdfWithInk(disk: PressDisk, ids: string[]): Promise<PdfInk> {
 	};
 }
 
-/** Presses Delete all ink on the PDF, refused by a stroke landing while its copy is made; returns the copy it left. */
 async function refusedPdfPress(ink: PdfInk): Promise<string> {
 	const before = ink.strokes();
 	ink.disk.pauseTrash = true;
@@ -418,7 +405,6 @@ describe("a refused Delete all press on a PDF", () => {
 	});
 });
 
-/** Presses Delete all ink, lets it delete, then Undoes it; returns the copy the press left. */
 async function pressThenUndo(note: Note): Promise<string> {
 	const before = note.strokes();
 	const copy = await deletingPress(note);
@@ -457,7 +443,6 @@ const TB = (id: string) => ({ id, x: 1, y: 1, width: 100, z: 1 });
 const PIC = (id: string) => ({ id, x: 1, y: 50, width: 40, height: 40, z: 2 });
 const COPY = `${T}/Q-4000-wipe.json`;
 
-/** A disk whose calls on one path throw. */
 function throwingOn(path: string, call: "read" | "exists"): PressDisk {
 	const disk = new PressDisk();
 	const real = disk[call].bind(disk) as (p: string) => Promise<never>;

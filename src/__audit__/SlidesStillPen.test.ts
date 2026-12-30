@@ -1,19 +1,3 @@
-/**
- * A slides pen that rests still for 300 ms.
- *
- * Claim: a PEN resting still for 300 ms loses its ink in the slides surface. The silence
- * deadline (SILENT_LIFT_QUIET_MS) is armed for every pen contact and only moves when an
- * event arrives; SlidesInkSurface.ts onPointerEnd says a motionless contact produces no
- * move events. If the nib sends nothing while still, the deadline ends the contact as a
- * silent lift, commitStroke treats the unpromoted contact as a tap and drops it, and every
- * later move and the pointerup are ignored (the session is idle).
- *
- * The cells assert the CORRECT behaviour, so they go red only if the bug is real. The
- * control cells must stay green under any fix. Not checked on hardware: whether a real
- * still pen nib sends no move events. The rig is copied from Slides-2-1.test.ts (the mouse
- * version of this claim), with pen events; the surface under test is the real SlidesDeck.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -287,23 +271,18 @@ class FakeWin {
 	}
 
 	addEventListener(): void {
-		/* never fired here */
 	}
 
 	removeEventListener(): void {
-		/* ditto */
 	}
 
 	readonly MutationObserver = class {
 		observe(): void {
-			/* not driven */
 		}
 		disconnect(): void {
-			/* nothing */
 		}
 	};
 
-	/** Pending timers with their delays, for the precondition asserts. */
 	pendingDelays(): number[] {
 		return [...this.timers.values()].map((t) => t.delay);
 	}
@@ -323,9 +302,7 @@ interface Rig {
 	scheduled: Array<{ id: string; page: PageData }>;
 	savedNow: Array<{ id: string; page: PageData }>;
 	dispatch(type: string, over?: Partial<AnyEvent>): void;
-	/** A click on the deck (Reveal's navigation click): `stopped` is whether the guard swallowed it. */
 	click(): { stopped: boolean };
-	/** Reveal moves to another slide: the `present` class moves and `slidechanged` fires. */
 	navigate(index: number): void;
 }
 
@@ -339,7 +316,6 @@ function makeRig(opts: { load?: () => Promise<ParseResult | null> } = {}): Rig {
 	reveal.rect = { left: 0, top: 0, width: 1000, height: 800 };
 	reveal.clientWidth = 1000;
 	reveal.clientHeight = 800;
-	// A 960x700 deck drawn at half scale: k = 0.5.
 	slides.rect = { left: 20, top: 25, width: 480, height: 350 };
 	slides.clientWidth = 960;
 	slides.clientHeight = 700;
@@ -421,25 +397,16 @@ function sessionPhase(rig: Rig): string {
 	return (rig.deck as unknown as { session: { phase: string } }).session.phase;
 }
 
-/** Screen x -> deck-logical x at the rig's k = 0.5 (slides.left = 20). */
 const lx = (screenX: number): number => (screenX - 20) * 2;
 
-/**
- * The rig's screen is whole-pixel and every move is a whole number of device
- * px, so the pen's coarse-grid smoothing is on: after a stroke's first sample,
- * each stored point is the mean of its sample and the one before, and the lift
- * stores the last sample as itself. `mid(a, b)` is that mean in deck-logical x.
- */
 const mid = (a: number, b: number): number => (lx(a) + lx(b)) / 2;
 
-/** A pen contact on the rig: the pen sends `pen` events with pressure and the tip button. */
 const pen = (over: Partial<AnyEvent> = {}): Partial<AnyEvent> => ({ pointerType: "pen", buttons: 1, pressure: 0.5, ...over });
 
 async function settle(): Promise<void> {
 	await new Promise((r) => setTimeout(r, 0));
 }
 
-/** Every point x (deck-logical) of every stroke in the last save. */
 function savedXs(rig: Rig): number[] {
 	return lastStrokes(rig).flatMap((s) => s.points.map((p) => p.x));
 }
@@ -488,7 +455,6 @@ describe("slides pen at rest: the 300 ms silence deadline under a pen that sends
 		const rig = makeRig();
 		await settle();
 		rig.dispatch("pointerdown", pen({ timeStamp: 1000 }));
-		// No events while the nib rests: the deadline fires at 300 ms.
 		clock.mockReturnValue(1301);
 		rig.win.runTimers(SILENT_LIFT_QUIET_MS);
 		clock.mockReturnValue(1400);
@@ -540,7 +506,6 @@ describe("slides pen at rest: the 300 ms silence deadline under a pen that sends
 			rig.dispatch("pointermove", pen({ clientX: x, clientY: 100, timeStamp: t }));
 		}
 		expect(sessionPhase(rig)).toBe("drawing");
-		// The nib rests at the corner: nothing arrives for 400 ms, the deadline fires inside the pause.
 		clock.mockReturnValue(1332);
 		rig.win.runTimers(SILENT_LIFT_QUIET_MS);
 		rig.win.runTimers(SILENT_LIFT_QUIET_MS);
@@ -566,7 +531,6 @@ describe("slides pen at rest: the 300 ms silence deadline under a pen that sends
 	});
 
 	it("control: a pen that stops sending and never lifts is ended by the deadline, so a real silent lift still commits", async () => {
-		// The deadline exists for a pen that left the glass with no pointerup. The fix for the cells above must keep this.
 		const clock = vi.spyOn(performance, "now");
 		clock.mockReturnValue(1000);
 		const rig = makeRig();
@@ -591,23 +555,19 @@ describe("slides pen at rest: the 300 ms silence deadline under a pen that sends
 	});
 });
 
-/** Screen y -> deck-logical y at the rig's k = 0.5 (slides.top = 25). */
 const ly = (screenY: number): number => (screenY - 25) * 2;
 
-/** How many undo steps the deck holds: undoes until there is nothing left to undo. */
 function undoSteps(rig: Rig): number {
 	let n = 0;
 	while (rig.deck.run("undo")) n++;
 	return n;
 }
 
-/** Every saved stroke as its list of [x, y] in deck-logical units, in saved order. */
 function savedPoints(rig: Rig): Array<Array<[number, number]>> {
 	return lastStrokes(rig).map((s) => s.points.map((p): [number, number] => [p.x, p.y]));
 }
 
 describe("slides pen rest: a later sample from the same contact writes again", () => {
-	/** A rig on a mocked clock; `done` puts both back. */
 	async function start(load?: () => Promise<ParseResult | null>) {
 		const clock = vi.spyOn(performance, "now");
 		clock.mockReturnValue(1000);
@@ -622,7 +582,6 @@ describe("slides pen rest: a later sample from the same contact writes again", (
 			at(t);
 			rig.dispatch("pointerup", pen({ clientX: x, clientY: y, buttons: 0, pressure: 0, timeStamp: t, ...over }));
 		};
-		/** The deadline: the clock is past the quiet window and the timers run (twice: the guard's own drop is armed by the first). */
 		const rest = (t: number): void => {
 			at(t);
 			rig.win.runTimers(SILENT_LIFT_QUIET_MS);
@@ -635,7 +594,6 @@ describe("slides pen rest: a later sample from the same contact writes again", (
 		return { rig, at, move, up, rest, done };
 	}
 
-	/** Down at (100,100), then two samples out to (180,100): the opening stroke of most cells. */
 	function opening(r: Awaited<ReturnType<typeof start>>): void {
 		r.rig.dispatch("pointerdown", pen({ clientX: 100, clientY: 100, timeStamp: 1000 }));
 		r.move(1016, 140, 100);
@@ -653,9 +611,6 @@ describe("slides pen rest: a later sample from the same contact writes again", (
 		r.up(1448, 300, 100);
 		await settle();
 		expect(lastStrokes(r.rig)).toHaveLength(1);
-		// A range, not an exact x: smoothing stores means, so an exact value can be
-		// absent while the ink it guards is there. The opening stroke ends at
-		// lx(180); anything right of it came after the hover.
 		expect(Math.max(...savedXs(r.rig)), "nothing after the hover is ink").toBeLessThanOrEqual(lx(180));
 		r.done();
 	});
@@ -682,7 +637,6 @@ describe("slides pen rest: a later sample from the same contact writes again", (
 		r.up(1400, 100, 100);
 		const click = r.rig.click();
 		await settle();
-		// The builder gives a held dot its usual nudged second point, so the dot is checked as one stroke whose points all sit at the point held.
 		const dot = savedPoints(r.rig);
 		expect(dot, "one dot").toHaveLength(1);
 		expect(dot[0]!.length).toBeGreaterThan(0);
@@ -703,14 +657,11 @@ describe("slides pen rest: a later sample from the same contact writes again", (
 		r.rig.dispatch("pointerdown", pen({ pointerId: 2, clientX: 400, clientY: 300, timeStamp: 1400 }));
 		r.move(1416, 440, 300, { pointerId: 2 });
 		r.up(1432, 440, 300, { pointerId: 2 });
-		// The first contact's pointer speaks again, long after the new contact is done.
 		r.move(1448, 500, 300);
 		r.move(1464, 540, 300);
 		r.up(1480, 540, 300);
 		await settle();
 		expect(lastStrokes(r.rig)).toHaveLength(2);
-		// A range, not exact xs: smoothing stores means. The new contact ends at
-		// lx(440); the old contact's samples are all right of it.
 		expect(Math.max(...savedXs(r.rig)), "the old contact adds nothing").toBeLessThanOrEqual(lx(440));
 		r.done();
 	});
@@ -756,8 +707,6 @@ describe("slides pen rest: a later sample from the same contact writes again", (
 		r.move(1816, 260, 180);
 		r.up(1832, 260, 180);
 		await settle();
-		// Each stroke after a rest starts as given, then means, then its own
-		// last sample again at its end.
 		const midY = (a: number, b: number): number => (ly(a) + ly(b)) / 2;
 		expect(savedPoints(r.rig), "lift point stored: on a whole-pixel grid each point is the mean of its sample and the one before, and the lift stores the last sample as itself").toEqual([
 			[[lx(100), ly(100)], [mid(100, 140), ly(100)], [mid(140, 180), ly(100)], [lx(180), ly(100)]],

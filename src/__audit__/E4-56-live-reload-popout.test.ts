@@ -1,29 +1,3 @@
-/**
- * E4 probe for audit item 56 (finding ids L-compat-5, main-1-2,
- * L-lifecycle-7, L-multiview-9): live reload stops for popout windows
- * whenever the main window is minimized.
- *
- * Claim: the live-reload tick returns early on the bare `document.hidden`,
- * which in Obsidian desktop is always the main window's document. With the
- * main window minimized and a note or PDF open in a visible popout, no tick
- * checks anything, so another device's ink never arrives in the popout, and
- * the next local save there moves that ink into a conflict file.
- *
- * Production code driven: the real registered poll, sliced out of main.ts and
- * executed by src/testUtils/LiveReloadTestHarness.ts, as the sync suites do,
- * with the plugin's own pane census method on `this` (read off the prototype,
- * so this file loads before the method exists). A pane is either a PDF
- * controller whose root lives in a popout, or a note: an inline reload
- * binding (InkOverlay's census, stood in here) whose attachment lives in a
- * popout. Popouts are built by test/popoutWindow.ts; the `document` handed to
- * the poll is the main window's.
- *
- * Asserts the CORRECT behaviour: a visible popout PDF or note keeps the poll
- * checking while the main window is hidden. Controls: with every window
- * hidden the tick is skipped, and with the main window visible it checks even
- * when the only pane sits in a hidden popout (the main window holds embeds and
- * the slides deck).
- */
 import { describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { installLiveReloadPoll } from "../testUtils/LiveReloadTestHarness";
@@ -31,7 +5,6 @@ import { makePopoutWindow } from "../../test/popoutWindow";
 
 const census = (HandwritingPlugin.prototype as unknown as Record<string, unknown>).reloadPanesHidden;
 
-/** InkOverlay's inline pane census, stood in: one binding per note pane the cell opens. */
 const inline = vi.hoisted(() => ({ bindings: [] as Array<{ attachment: { ownerDocument: unknown } }> }));
 vi.mock("../inline/InkOverlay", async (importOriginal) => ({
 	...(await importOriginal<object>()),

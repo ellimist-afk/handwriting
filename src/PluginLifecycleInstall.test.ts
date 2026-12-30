@@ -1,26 +1,3 @@
-/**
- * The unload, persistence and slides ink start methods live in
- * PluginLifecycle.ts and are installed on HandwritingPlugin.prototype when
- * main.ts loads. Four things a type check cannot see are held here, as the
- * install tests of the other split files hold them for theirs.
- *
- * LOAD ORDER. main.ts imports the install function, and the new file imports
- * one value back (hideOwnedNotices, read at call time), so the two modules form
- * a cycle. This file imports the new file first, and one cell loads main first
- * in a fresh module graph, so a cycle that only works in the usual order fails
- * here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the
- * descriptor a class method has. onunload is the one Obsidian calls by name;
- * left out of the install it would still type-check, because the interface
- * declares it, and the plugin would stop cleaning up on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * new file declares each once.
- *
- * ONE DOOR. The new file names nothing of main beyond the list below, and only
- * hideOwnedNotices as a value.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installPluginLifecycle } from "./PluginLifecycle";
@@ -37,9 +14,9 @@ const MOVED = [
 	"finishPersistence",
 	"openPenDiagnostics",
 	"startSlidesInk",
+	"startBoardInk",
 ] as const;
 
-/** Every name the new file takes from main, and nothing else; the values among them. */
 const FROM_MAIN = ["HandwritingPlugin", "hideOwnedNotices"];
 const VALUES_FROM_MAIN = ["hideOwnedNotices"];
 
@@ -79,7 +56,6 @@ describe("unload, persistence and slides ink start on the plugin prototype", () 
 		try {
 			onunload.call(plugin);
 		} catch {
-			// A bare plugin may lack what later steps read; only the first step is held here.
 		}
 		expect(seen[0]).toBe("set unloaded");
 		expect(target.unloaded).toBe(true);

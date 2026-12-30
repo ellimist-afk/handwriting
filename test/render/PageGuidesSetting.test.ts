@@ -1,17 +1,3 @@
-/**
- * PAGE GUIDES SETTING, the render half.
- *
- * The setting off puts `handwriting-page-guides-off` on the body (src/settings/PageGuidesSetting.test.ts holds the
- * class's roads); styles.css hides the guides' box under it. On the real note rig (noteViewportCameraPage.ts,
- * Infinite Canvas on), with the shipped styles.css:
- *   - on at rest, the box is up and paints the guides' gradient (premise);
- *   - the class put on live: the box computes display none, on the same page, no reopen;
- *   - the class taken off live: the box shows and paints the gradient again, still no reopen;
- *   - a page that opens with the class: hidden from the first frame, and shown once it comes off.
- * On lined paper and on paper none, the two papers PageGuidesPreview.test.ts runs.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/PageGuidesSetting.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";

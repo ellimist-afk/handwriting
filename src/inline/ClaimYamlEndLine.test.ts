@@ -7,7 +7,6 @@ vi.mock("obsidian", async (importOriginal) => {
 		normalizePath: (p: string) => p.replace(/\\/g, "/").replace(/\/+/g, "/"),
 		Notice: class {
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -17,7 +16,6 @@ import HandwritingPlugin from "../main";
 import { parseMarkdownPage } from "../model/MarkdownPage";
 import { claimMarkdown } from "./InlineClaim";
 
-// The first claim on a note whose frontmatter block ends with a YAML end line (`...`) before its closing fence.
 const NEW = "a1b2c3d4-0000-4000-8000-0000000000e3";
 const OTHER = "a1b2c3d4-0000-4000-8000-0000000000e4";
 const EOLS: [label: string, eol: string][] = [
@@ -26,28 +24,20 @@ const EOLS: [label: string, eol: string][] = [
 ];
 const LINES = ["---", "title: A", "tags: [a, b]", "...", "---", "body text", ""];
 const note = (eol: string): string => LINES.join(eol);
-/** The same note with only the id line added, just above the `...` line. */
 const withId = (eol: string): string => [...LINES.slice(0, 3), `handwriting-page-id: ${NEW}`, ...LINES.slice(3)].join(eol);
-// What Obsidian reads from that block before the claim: one document, so the claim is not refused as unreadable.
 const OBSIDIAN_READS = { title: "A", tags: ["a", "b"] };
 
-/** The frontmatter lines of a note, between its two fences. */
 function frontmatterLines(text: string, eol: string): string[] {
 	const lines = text.split(eol);
 	const close = lines.indexOf("---", 1);
 	return lines.slice(1, close);
 }
 
-/**
- * Lines that hold YAML after the block's first `...` line. Obsidian reads the block with a YAML parse that starts a
- * second document after `...` and throws, and the cache then has no frontmatter at all. Empty means one document.
- */
 function afterYamlEnd(fm: string[]): string[] {
 	const end = fm.findIndex((l) => /^\.\.\.[ \t]*$/.test(l));
 	return end < 0 ? [] : fm.slice(end + 1).filter((l) => l.trim() !== "" && !l.trim().startsWith("#"));
 }
 
-/** claimNotePageId on one note, with Obsidian's read of its frontmatter given. */
 async function claimThroughPlugin(text: string, obsidianReads: Record<string, unknown>) {
 	const path = "c/note.md";
 	const notes = new Map([[path, text]]);

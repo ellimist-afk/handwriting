@@ -1,11 +1,3 @@
-/**
- * Sidecar schema v2: integer-delta point packing. Writes stay v1 until the
- * fleet can read v2; what ships NOW is the reader plus the encoder, so the
- * later flip is one constant. The oracle for every round-trip is the v1
- * parse of the same page - v2 must reproduce it exactly (both formats
- * quantize identically: x/y to 2dp, pressure to 3dp, t to 1ms).
- */
-
 import { describe, expect, it } from "vitest";
 
 import {

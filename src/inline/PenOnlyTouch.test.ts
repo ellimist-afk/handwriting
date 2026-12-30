@@ -1,4 +1,3 @@
-/** Pen only: a finger on a note does nothing while it is on; the pen scrolls in the margins with Infinite Canvas off. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mountOverlay, RigDocument, RigEl, RigWin, type MountedOverlay } from "./mountRig.test.util";
@@ -14,7 +13,6 @@ import { setPenInk } from "./PenInk";
 import type { PenSample } from "../input/PointerRouter";
 
 type Gate = typeof import("./PenOnlyTouch");
-/** A build without the module: a switch that does nothing. */
 const ABSENT = { setPenOnly: () => {}, penOnlyEnabled: () => false, resetPenOnlyForTest: () => {} } as unknown as Gate;
 let loaded = false;
 const load = async (): Promise<Gate> => {
@@ -27,8 +25,6 @@ const load = async (): Promise<Gate> => {
 		return ABSENT;
 	}
 };
-
-// ---- a browser's routing over the mount rig --------------------------------------------------------------------
 
 interface Listener {
 	target: unknown;
@@ -50,9 +46,7 @@ function record(proto: { addEventListener: unknown; removeEventListener: unknown
 interface Routed {
 	prevented: boolean;
 	stopped: boolean;
-	/** The scroller's own listeners (the router's) were reached. */
 	scroller: boolean;
-	/** The editor under the scroller was reached. */
 	editor: boolean;
 }
 
@@ -61,7 +55,6 @@ interface FakeEvent {
 	target: unknown;
 	defaultPrevented: boolean;
 	stopped: boolean;
-	/** stopImmediatePropagation: later listeners on the same node are skipped too. */
 	halted: boolean;
 	preventDefault(): void;
 	stopPropagation(): void;
@@ -90,7 +83,6 @@ function fakeEvent(type: string, target: unknown, fields: Record<string, unknown
 	};
 }
 
-/** Window capture listeners in the order they were added, then the scroller's when the target is inside it, then the editor. */
 function route(m: MountedOverlay, ev: FakeEvent): Routed {
 	const win = m.doc.defaultView;
 	for (const l of listeners.filter((x) => x.target === win && x.type === ev.type)) {
@@ -126,7 +118,6 @@ function touch(m: MountedOverlay, type: string, id: number, x: number, y: number
 	}));
 }
 
-/** One finger lands at (x, y0), drags to y1 and lifts; the scroller scrolls unless the touch was prevented. Returns each routing. */
 function fingerDrag(m: MountedOverlay, target: unknown, x: number, y0: number, y1: number): Routed[] {
 	const out: Routed[] = [];
 	out.push(finger(m, "pointerdown", 41, x, y0, target));
@@ -147,8 +138,6 @@ function routerOf(m: MountedOverlay): { touchPos: Map<number, unknown>; lastTouc
 
 const GATE_TYPES = ["pointerdown", "pointermove", "pointerup", "pointercancel", "touchstart", "touchmove", "touchend", "touchcancel"];
 
-// ---- a bare overlay for penDown and penRaw ---------------------------------------------------------------------
-
 interface Scroller {
 	scrollLeft: number;
 	scrollTop: number;
@@ -161,7 +150,6 @@ interface Bare {
 	inked: () => number;
 }
 
-/** A real `InkOverlayPlugin` without mount: the fields penDown's ink and pan branches read. Column 200 to 600. */
 function bare(canvasOn: boolean): Bare {
 	const noop = (): void => undefined;
 	const classes = new Set<string>();
@@ -241,17 +229,14 @@ function penEv(x: number, y: number): PointerEvent {
 	return { clientX: x, clientY: y, buttons: 1, button: 0, pointerType: "pen" } as unknown as PointerEvent;
 }
 
-/** A pen tip lands at (x, y); a pan then drags straight to (x, y + dy) in ten steps. An ink stroke is left at its down. */
 function penDrag(b: Bare, x: number, y: number, dy: number): void {
 	proto.penDown.call(b.inst, sample(x, y), penEv(x, y));
 	if (b.inst.mode !== "pan") return;
 	for (let i = 1; i <= 10; i++) proto.penRaw.call(b.inst, [sample(x, y + (dy * i) / 10)], penEv(x, y + (dy * i) / 10));
 }
 
-/** Bare overlays given a gate, taken off after each cell. */
 const bareGates: object[] = [];
 
-/** Mounts the gate for a bare overlay on a pane 0 to 800 wide; the canvas answer is the overlay's own. */
 function bareGate(gate: Gate, b: Bare, win: RigWin = new RigWin()): RigEl {
 	const pane = new RigEl("div", new RigDocument(), "workspace-leaf-content");
 	const strip = { host: () => pane as unknown as HTMLElement, canvasOn: () => b.inst.canvasMode === true };
@@ -261,22 +246,17 @@ function bareGate(gate: Gate, b: Bare, win: RigWin = new RigWin()): RigEl {
 	return pane;
 }
 
-/** The edge strips under `el`, at any depth. */
 function stripsUnder(el: RigEl): RigEl[] {
 	return el.children.flatMap((c) => (c.classes.has("handwriting-pen-only-strip") ? [c] : stripsUnder(c)));
 }
 
-/** Re-reads a mounted note's canvas and pen state for its strips; a build without it does nothing. */
 function refreshGate(gate: Gate, owner: unknown): void {
 	(gate as { refreshPenOnlyGate?: (o: unknown) => void }).refreshPenOnlyGate?.(owner);
 }
 
-// ---- cells -----------------------------------------------------------------------------------------------------
-
 const mounted: MountedOverlay[] = [];
 let notes = 0;
 
-/** A fresh note path each mount. */
 function mount(): MountedOverlay {
 	const m = mountOverlay(`pen-only-${notes++}.md`);
 	mounted.push(m);
@@ -367,7 +347,6 @@ describe("pen only: touch off on the note", () => {
 			pointerType: "pen", pointerId: 8, isPrimary: true, clientX: 300, clientY: 300, buttons: 1, button: 0, pressure: 0.5,
 			timeStamp: clock, width: 1, height: 1, tiltX: 0, tiltY: 0, getCoalescedEvents: () => [],
 		}));
-		// No touchType on the contact.
 		const t = touch(m, "touchstart", 63, 300, 300, m.contentDOM);
 		const end = touch(m, "touchend", 63, 300, 300, m.contentDOM);
 		expect(pen.scroller, "claim: Keyboard mode, the gate kept the pen from the note").toBe(true);
@@ -512,7 +491,6 @@ describe("pen only: touch off on the note", () => {
 		gate.setPenOnly(true);
 		const m = mount();
 		const oldWin = m.doc.defaultView;
-		// A new window whose body takes the pen cursor's append.
 		const newWin = Object.assign(new RigWin(), { document: { body: { appendChild: (): void => undefined } } });
 		m.doc.defaultView = newWin;
 		(m.o as { windowMoved(win: unknown): void }).windowMoved(newWin);
@@ -609,7 +587,6 @@ describe("pen only: touch off on the note", () => {
 		m.destroy();
 		mounted.splice(mounted.indexOf(m), 1);
 		expect(shown(), "claim: strips left after unmount").toBe(0);
-		// A canvas-on mount stops scroll momentum with scrollTo, which the rig's scroller lacks.
 		const rig = RigEl.prototype as unknown as { scrollTo?: () => void };
 		rig.scrollTo = () => {};
 		try {
@@ -620,7 +597,6 @@ describe("pen only: touch off on the note", () => {
 				expect((n.o as { canvasMode: boolean }).canvasMode, `premise: the ${route} canvas answer is not on at mount`).toBe(true);
 				expect(stripsUnder(n.root).length, `claim: a note mounted with the ${route} canvas answer on, not two strips`).toBe(2);
 			}
-			// The note's own canvas answer flips through the real override listener, as a frontmatter change does.
 			let answer = false;
 			const heard: Array<(p: string) => void> = [];
 			setScrollExpansionEnabled(false);
@@ -642,7 +618,6 @@ describe("pen only: touch off on the note", () => {
 			answer = false;
 			for (const l of [...heard]) l(fo.filePath());
 			expect(stripsUnder(f.root).length, "claim: the note's canvas turned off, strips left").toBe(0);
-			// The same pane opens a canvas-on note after a plain one, through the overlay's own update.
 			setCanvasNoteOverrideForTest({ canvasForNote: (p: string | null) => p === "pen-only-canvas.md", onChanged: () => () => {} } as unknown as CanvasNoteOverride);
 			const s = mount();
 			const switchTo = (path: string): void => {
@@ -697,17 +672,14 @@ describe("pen only: touch off on the note", () => {
 		o.canvasMode = true;
 		refreshGate(gate, m.o);
 		expect(stripsUnder(m.root).length, "premise: a canvas note with pen only on mounted without two strips").toBe(2);
-		// The pane's box, as the browser lays it out: 0x0 while the tab is behind another, 800x600 once it fronts.
 		const box = { w: 0, h: 0 };
 		const c = m.container as unknown as Record<string, unknown>;
 		c.getBoundingClientRect = () => ({ left: 0, top: 0, right: box.w, bottom: box.h, width: box.w, height: box.h, x: 0, y: 0 });
 		Object.defineProperties(c, { offsetWidth: { get: () => box.w }, offsetHeight: { get: () => box.h } });
 		o.view.scaleX = 1;
-		// The paper lines and the paint are not under test and need a styled page the rig lacks.
 		const stand = m.o as { updatePaperSpacing: () => void; repaint: () => void };
 		stand.updatePaperSpacing = () => {};
 		stand.repaint = () => {};
-		// The overlay's own resize, as the ResizeObserver runs it; the rig stands the instance's copy down.
 		const resize = (): void => (InkOverlayPlugin.prototype as unknown as { handleResize(this: unknown): void }).handleResize.call(m.o);
 		resize();
 		expect(o.scaleGeometryValid, "premise: a 0x0 pane left the geometry valid").toBe(false);
@@ -726,7 +698,6 @@ describe("pen only: touch off on the note", () => {
 	it("M1 on, canvas off: with the lines narrower than the content box, as Minimal lays them, a pen beside the lines pans and inside them inks", async () => {
 		const gate = await load();
 		gate.setPenOnly(true);
-		// The content box spans the pane, 0 to 800; its lines sit centred in it, 200 to 600.
 		const line = {
 			classList: { contains: (c: string) => c === "cm-line" },
 			children: [],
@@ -831,9 +802,675 @@ describe("pen only: touch off on the note", () => {
 			expect(right?.style.right, `claim: the pen down at x ${x} left the right strip over the new track`).toBe("12px");
 		}
 	});
+
+	it("FP1 row 1, canvas on: a finger drag that starts on an edge strip is handled as with pen only off", async () => {
+		const gate = await load();
+		for (const x of [20, 780]) {
+			const { on, off } = await twins(gate, canvasOn, (m) => drag(m, 81, x, 400, x, 200));
+			expect(on.eatenAtWindow, `claim: a strip drag at x ${x} was eaten at the window`).toBe(0);
+			expect(asOff(on, off), `claim: a strip drag at x ${x} was not handled as with pen only off`).toEqual(off);
+		}
+	});
+
+	it("FP3 row 3, canvas off: a finger drag that starts beside the text column is handled as with pen only off", async () => {
+		const gate = await load();
+		for (const x of [100, 700]) {
+			const { on, off } = await twins(gate, canvasOff, (m) => drag(m, 82, x, 400, x, 200));
+			expect(on.eatenAtWindow, `claim: a margin drag at x ${x} was eaten at the window`).toBe(0);
+			expect(asOff(on, off), `claim: a margin drag at x ${x} was not handled as with pen only off`).toEqual(off);
+		}
+	});
+
+	it("FP2 rows 2 and 4: a finger drag that starts in the body stays eaten, canvas on and off", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		for (const [prep, x] of [[canvasOn, 400], [canvasOff, 400], [canvasOn, 300]] as const) {
+			const m = mount();
+			prep(gate, m);
+			const out = outcome(m, drag(m, 83, x, 400, x, 200));
+			expect(out.eatenAtWindow, `claim: a body drag at x ${x} was not eaten whole`).toBe(out.events);
+			expect(out.heard, `claim: a body drag at x ${x} reached the router`).toBe(false);
+			expect(out.scrollTop, `claim: a body drag at x ${x} scrolled the note`).toBe(500);
+		}
+	});
+
+	it("FP11 row 11: a drag that starts on a strip or in the margin and runs into the body is handled as with pen only off to its lift", async () => {
+		const gate = await load();
+		for (const [prep, x0] of [[canvasOn, 20], [canvasOff, 100]] as const) {
+			const { on, off } = await twins(gate, prep, (m) => drag(m, 84, x0, 400, 400, 200));
+			expect(on.eatenAtWindow, `claim: a drag from x ${x0} into the body was eaten at the window`).toBe(0);
+			expect(asOff(on, off), `claim: a drag from x ${x0} into the body was not handled as with pen only off`).toEqual(off);
+		}
+	});
+
+	it("FP7 row 7, canvas on: a pinch whose first finger lands on a strip reaches the router's pinch, as with pen only off", async () => {
+		const gate = await load();
+		const { on, off } = await twins(gate, canvasOn, (m) => pinch(m, { id: 85, x: 20, y: 300 }, { id: 86, x: 400, y: 300 }));
+		expect(on.eatenAtWindow, "claim: a strip-first pinch was eaten at the window").toBe(0);
+		expect(on.pinch, "claim: a strip-first pinch did not begin a pinch in the router").toBe(true);
+		expect(asOff(on, off), "claim: a strip-first pinch was not handled as with pen only off").toEqual(off);
+	});
+
+	it("FP7b row 7 limit: a pinch whose first finger lands in the body stays eaten, its second finger on a strip too", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const m = mount();
+		canvasOn(gate, m);
+		const out = outcome(m, pinch(m, { id: 87, x: 400, y: 300 }, { id: 88, x: 20, y: 300 }));
+		expect(out.eatenAtWindow, "claim: a body-first pinch was not eaten whole").toBe(out.events);
+		expect(out.heard, "claim: a body-first pinch reached the router").toBe(false);
+	});
+
+	it("FP10 row 10: a tap on a strip or in the margin reaches the router but does nothing: no overlay tap, no caret, either stream first", async () => {
+		const gate = await load();
+		for (const order of ["pointer", "touch"] as const) {
+			for (const [prep, x] of [[canvasOn, 20], [canvasOff, 100]] as const) {
+				const taps: number[] = [];
+				const [off, on] = [false, true].map((side) => {
+					gate.setPenOnly(false);
+					const m = mount();
+					prep(gate, m);
+					gate.setPenOnly(side);
+					const tap = vi.spyOn(m.o as unknown as TapOverlay, "tapReleasesSelection");
+					const out = outcome(m, tapAt(m, 89, x, 300, order));
+					taps.push(tap.mock.calls.length);
+					return out;
+				}) as [Outcome, Outcome];
+				const at = `${order} first, a tap at x ${x}`;
+				expect(off.heard, `premise: pen only off, ${at} did not reach the router`).toBe(true);
+				expect(taps[0], `premise: pen only off, ${at} did not reach the overlay's tap`).toBe(1);
+				expect(on.eatenAtWindow, `claim: ${at} was eaten at the window`).toBe(0);
+				expect(on.heard, `claim: ${at} did not reach the router`).toBe(true);
+				expect(taps[1], `claim: ${at} ran the overlay's tap`).toBe(0);
+				expect(on.touchendPrevented, `claim: ${at} was left to place the caret and raise the keyboard`).toEqual([true]);
+			}
+		}
+	});
+
+	it("FP10q row 10: a strip finger whose pointer lift never comes, or that ends in a cancel, marks no later tap", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const m = mount();
+		canvasOn(gate, m);
+		const tap = vi.spyOn(m.o as unknown as TapOverlay, "tapReleasesSelection");
+		const lost: Touchpoint = { id: 150, x: 20, y: 300 };
+		step(m, "down", lost, [], "touch");
+		step(m, "up", lost, [], "touch only");
+		const cancelled = { identifier: 151, clientX: 20, clientY: 300, radiusX: 5, radiusY: 5, target: m.contentDOM };
+		step(m, "down", { id: 151, x: 20, y: 300 }, [], "touch");
+		clock += 16;
+		route(m, fakeEvent("touchcancel", m.contentDOM, { changedTouches: [cancelled], touches: [] }));
+		route(m, fakeEvent("pointercancel", m.contentDOM, {
+			pointerType: "touch", pointerId: 151, isPrimary: true, clientX: 20, clientY: 300, buttons: 0, button: 0, pressure: 0,
+			timeStamp: clock, width: 10, height: 10, tiltX: 0, tiltY: 0, getCoalescedEvents: () => [],
+		}));
+		vi.spyOn(m.o.router as { penOff(): boolean }, "penOff").mockReturnValue(true);
+		const taps = [152, 150, 151].map((id) => {
+			const before = tap.mock.calls.length;
+			tapAt(m, id, 400, 300);
+			return tap.mock.calls.length - before;
+		});
+		expect(taps[0], "premise: with no tool on the tip, a tap with a new id did not reach the overlay's tap").toBe(1);
+		expect(taps[1], "claim: a tap that reuses the id of a strip finger whose pointer lift never came ran no overlay tap").toBe(1);
+		expect(taps[2], "claim: a tap that reuses the id of a cancelled strip finger ran no overlay tap").toBe(1);
+	});
+
+	it("FP10a row 10: a strip tap over a selection's Attach button never reaches the overlay's tap", async () => {
+		const gate = await load();
+		const r = await stripTap(gate, 140, (o) => {
+			o.selection.selectExactly(["s1"]);
+			vi.spyOn(o, "selectionBounds").mockReturnValue({ minX: 0, minY: 0, maxX: 10, maxY: 10 });
+			const button = vi.spyOn(o, "attachButtonAt").mockReturnValue(true);
+			return () => button.mock.calls.length;
+		});
+		expect(r.off.took, "premise: pen only off, the overlay's tap did not take the tap on the Attach button").toEqual([true]);
+		expect(r.on.taps, "claim: a strip tap reached the overlay's tap, which works the Attach button").toBe(0);
+		expect(r.on.effect, "claim: a strip tap asked for the Attach button").toBe(0);
+		expect(r.on.touchendPrevented, "claim: a strip tap over the Attach button was left to place the caret").toEqual([true]);
+	});
+
+	it("FP10b row 10: a strip tap over an attached group's pin selects nothing", async () => {
+		const gate = await load();
+		const r = await stripTap(gate, 141, (o) => {
+			const pin = vi.spyOn(o, "attachPinAt").mockReturnValue({ id: "pin-1" });
+			return () => pin.mock.calls.length;
+		});
+		expect(r.off.took, "premise: pen only off, the overlay's tap did not take the tap on the pin").toEqual([true]);
+		expect(r.on.taps, "claim: a strip tap reached the overlay's tap, which selects a pin's group").toBe(0);
+		expect(r.on.effect, "claim: a strip tap asked for a pin").toBe(0);
+	});
+
+	it("FP10c row 10: a strip tap keeps a live ink selection", async () => {
+		const gate = await load();
+		const r = await stripTap(gate, 142, (o) => {
+			o.selection.selectExactly(["s1"]);
+			vi.spyOn(o, "selectionBounds").mockReturnValue(null);
+			const drop = vi.spyOn(o, "dissolveSelection").mockImplementation(() => {});
+			return () => drop.mock.calls.length;
+		});
+		expect(r.off.effect, "premise: pen only off, a tap off the selection did not let it go").toBe(1);
+		expect(r.on.taps, "claim: a strip tap reached the overlay's tap, which lets a selection go").toBe(0);
+		expect(r.on.effect, "claim: a strip tap let the ink selection go").toBe(0);
+	});
+
+	it("FP10L row 10: a long press on a strip opens no menu, selects nothing and places no caret", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const m = mount();
+		canvasOn(gate, m);
+		const menu = (): Routed => route(m, fakeEvent("contextmenu", m.contentDOM, { clientX: 20, clientY: 300, button: 0, pointerType: "touch" }));
+		const none = menu();
+		const f: Touchpoint = { id: 143, x: 20, y: 300 };
+		step(m, "down", f);
+		clock += 800;
+		const held = menu();
+		const select = route(m, fakeEvent("selectstart", m.contentDOM, {}));
+		const tap = vi.spyOn(m.o as unknown as TapOverlay, "tapReleasesSelection");
+		const up = step(m, "up", f);
+		expect(none.stopped && !none.scroller, "claim: with no strip finger down, the gate ate a menu at the window").toBe(false);
+		expect([held.prevented, held.stopped && !held.scroller], "claim: a long press on a strip opened the menu").toEqual([true, true]);
+		expect(select.prevented, "claim: a long press on a strip began a selection").toBe(true);
+		expect(tap.mock.calls.length, "claim: a long press on a strip ran the overlay's tap").toBe(0);
+		expect(up[1]?.prevented, "claim: a long press's lift on a strip was left to place the caret").toBe(true);
+	});
+
+	it("FP10Lw row 10: a long press's menu that comes after the strip finger lifts, as Windows sends it, opens nothing; after a short tail menus are left alone", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const m = mount();
+		canvasOn(gate, m);
+		const eaten = (r: Routed): boolean => r.stopped && !r.scroller;
+		const menu = (pointerType: string): Routed => route(m, fakeEvent("contextmenu", m.contentDOM, { clientX: 20, clientY: 300, button: 0, pointerType }));
+		for (const [order, id] of [["pointer", 146], ["touch", 147]] as const) {
+			const f: Touchpoint = { id, x: 20, y: 300 };
+			step(m, "down", f, [], order);
+			clock += 800;
+			step(m, "up", f, [], order);
+			const after = menu("touch");
+			const select = route(m, fakeEvent("selectstart", m.contentDOM, {}));
+			clock += 1000;
+			const later = [menu("touch"), route(m, fakeEvent("selectstart", m.contentDOM, {}))];
+			expect([after.prevented, eaten(after)], `claim: ${order} first, a menu just after a long press's lift on a strip opened`).toEqual([true, true]);
+			expect(select.prevented, `claim: ${order} first, a selection just after a long press's lift on a strip began`).toBe(true);
+			expect(later.map(eaten), `claim: ${order} first, the gate ate a menu or a selection a second after the lift`).toEqual([false, false]);
+		}
+		step(m, "down", { id: 148, x: 20, y: 300 });
+		step(m, "up", { id: 148, x: 20, y: 300 });
+		expect(eaten(menu("mouse")), "claim: the gate ate a mouse's right click just after a strip finger's lift").toBe(false);
+	});
+
+	it("FP10Lp: the tail after a strip finger's lift is the router's own tail after a pen's lift", async () => {
+		const gateTail = ((await load()) as unknown as { PEN_ONLY_HOLD_TAIL_MS?: unknown }).PEN_ONLY_HOLD_TAIL_MS;
+		const routerTail = ((await import("./InlinePenRouter")) as unknown as { OWNERSHIP_TAIL_MS?: unknown }).OWNERSHIP_TAIL_MS;
+		expect(typeof routerTail, "premise: the router's tail after a pen's lift is not exported").toBe("number");
+		expect(gateTail, "claim: the tail after a strip finger's lift is not the router's").toBe(routerTail);
+	});
+
+	it("FP12 row 12: a palm first on a strip is eaten like a body touch, and a centre finger after it stays eaten, either stream first", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		for (const order of ["pointer", "touch"] as const) {
+			const m = mount();
+			canvasOn(gate, m);
+			const k = order === "touch" ? 10 : 0;
+			const palm: Touchpoint = { id: 90 + k, x: 20, y: 400, size: 90 };
+			const body: Touchpoint = { id: 91 + k, x: 400, y: 300 };
+			const moved = { ...body, y: 200 };
+			const down = step(m, "down", palm, [], order);
+			const later = [...step(m, "down", body, [palm], order), ...step(m, "move", moved, [palm], order), ...step(m, "up", moved, [palm], order)];
+			step(m, "up", palm, [], order);
+			expect(pointersEaten(down), `claim: ${order} first, a palm on a strip was let through`).toEqual([true]);
+			expect(pointersEaten(later), `claim: ${order} first, a centre finger after a palm on a strip was let through`).toEqual([true, true, true]);
+		}
+	});
+
+	it("FP12g row 12: a palm first on a strip or in the margin is eaten whole on both streams, so it never scrolls; a finger drag after it passes", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		let id = 160;
+		for (const order of ["pointer", "touch"] as const) {
+			for (const [prep, x] of [[canvasOn, 20], [canvasOn, 780], [canvasOff, 100]] as const) {
+				const m = mount();
+				prep(gate, m);
+				id += 2;
+				const palm: Touchpoint = { id, x, y: 400, size: 90 };
+				const moved = [{ ...palm, y: 350 }, { ...palm, y: 300 }];
+				const palmSteps = [...step(m, "down", palm, [], order), ...moved.flatMap((p) => step(m, "move", p, [], order)), ...step(m, "up", moved[1]!, [], order)];
+				const after = drag(m, id + 1, x, 400, x, 200);
+				const at = `${order} first, a palm at x ${x}`;
+				expect(palmSteps.filter((s) => s.type.startsWith("touch")).map((s) => s.prevented && s.stopped && !s.scroller), `claim: ${at} had a touch event left to the browser or the note`).toEqual([true, true, true, true]);
+				expect(pointersEaten(palmSteps), `claim: ${at} had a pointer event let through`).toEqual([true, true, true, true]);
+				expect(pointersEaten(after).some(Boolean), `claim: after ${at} lifted, a finger drag there was eaten`).toBe(false);
+			}
+		}
+	});
+
+	it("FP12b row 12: a palm joining a strip pan is eaten; the pan's finger keeps to its lift and no new finger joins", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const m = mount();
+		canvasOn(gate, m);
+		const pan: Touchpoint = { id: 120, x: 20, y: 400 };
+		const palm: Touchpoint = { id: 121, x: 60, y: 500, size: 90 };
+		const late: Touchpoint = { id: 122, x: 400, y: 300 };
+		const pan2 = { ...pan, y: 300 };
+		const panDown = step(m, "down", pan);
+		const palmDown = step(m, "down", palm, [pan]);
+		const panMove = step(m, "move", pan2, [palm]);
+		const lateDown = step(m, "down", late, [pan2, palm]);
+		const panUp = step(m, "up", pan2, [palm, late]);
+		step(m, "up", late, [palm]);
+		step(m, "up", palm);
+		expect(pointersEaten(panDown), "premise: a strip finger's down was eaten at the window").toEqual([false]);
+		expect(pointersEaten(palmDown), "claim: a palm joining a strip pan was let through").toEqual([true]);
+		expect(pointersEaten([...panMove, ...panUp]), "claim: the pan's own finger was taken when a palm joined").toEqual([false, false]);
+		expect(pointersEaten(lateDown), "claim: a finger joined a strip pan after a palm did").toEqual([true]);
+	});
+
+	it("FP12c row 12: a palm on the touch stream alone, first on a strip, opens nothing for a centre finger", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const m = mount();
+		canvasOn(gate, m);
+		const palm: Touchpoint = { id: 123, x: 20, y: 400, size: 90 };
+		const body: Touchpoint = { id: 124, x: 400, y: 300 };
+		step(m, "down", palm, [], "touch only");
+		const later = [...step(m, "down", body, [palm]), ...step(m, "up", body, [palm])];
+		step(m, "up", palm, [], "touch only");
+		expect(pointersEaten(later), "claim: a centre finger joined after a palm's touch on a strip").toEqual([true, true]);
+	});
+
+	it("FP12d row 12: a strip finger that spreads to a palm closes its pan to new fingers", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const m = mount();
+		canvasOn(gate, m);
+		const pan: Touchpoint = { id: 125, x: 20, y: 400 };
+		const flat = { ...pan, y: 350, size: 90 };
+		const late: Touchpoint = { id: 126, x: 400, y: 300 };
+		step(m, "down", pan);
+		step(m, "move", flat);
+		const lateDown = step(m, "down", late, [flat]);
+		step(m, "up", late, [flat]);
+		step(m, "up", flat);
+		expect(pointersEaten(lateDown), "claim: a finger joined a strip pan whose finger had spread to a palm").toEqual([true]);
+	});
+
+	it("FP12e: after a palm closed a pan and every finger lifted, a fresh strip-first pinch is let through whole", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const m = mount();
+		canvasOn(gate, m);
+		const pan: Touchpoint = { id: 127, x: 20, y: 400 };
+		const palm: Touchpoint = { id: 128, x: 60, y: 500, size: 90 };
+		step(m, "down", pan);
+		step(m, "down", palm, [pan]);
+		step(m, "up", pan, [palm]);
+		step(m, "up", palm);
+		const fresh = pinch(m, { id: 129, x: 20, y: 300 }, { id: 130, x: 400, y: 300 });
+		expect(pointersEaten(fresh).some(Boolean), "claim: a strip-first pinch after a closed pan was eaten in part").toBe(false);
+	});
+
+	it("FP12f row 12: once a palm that joined a strip pan lifts, the pan's finger still down takes a new finger again", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const m = mount();
+		canvasOn(gate, m);
+		const pan: Touchpoint = { id: 131, x: 20, y: 400 };
+		const palm: Touchpoint = { id: 132, x: 60, y: 500, size: 90 };
+		const late: Touchpoint = { id: 133, x: 400, y: 300 };
+		step(m, "down", pan);
+		step(m, "down", palm, [pan]);
+		step(m, "up", palm, [pan]);
+		const lateDown = step(m, "down", late, [pan]);
+		step(m, "up", late, [pan]);
+		step(m, "up", pan);
+		expect(pointersEaten(lateDown), "claim: a finger was kept from a strip pan after the palm in it had lifted").toEqual([false]);
+	});
+
+	it("FP12h row 12: a strip pan's finger and a palm that joined it end in one touchend before either pointer lift; the palm's late lift is eaten, the pan's is the browser's and runs no overlay tap", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const seen: Record<string, unknown> = {};
+		const want: Record<string, unknown> = {};
+		let id = 380;
+		for (const [prep, x] of [[canvasOn, 20], [canvasOff, 100]] as const) {
+			const m = mount();
+			prep(gate, m);
+			const tap = vi.spyOn(m.o as unknown as TapOverlay, "tapReleasesSelection");
+			id += 3;
+			const pan: Touchpoint = { id, x, y: 400 };
+			const palm: Touchpoint = { id: id + 1, x: x + 40, y: 500, size: 90 };
+			step(m, "down", pan);
+			step(m, "down", palm, [pan]);
+			const contact = (q: Touchpoint) => ({ identifier: q.id, clientX: q.x, clientY: q.y, radiusX: (q.size ?? 10) / 2, radiusY: (q.size ?? 10) / 2, target: m.contentDOM });
+			clock += 16;
+			route(m, fakeEvent("touchend", m.contentDOM, { changedTouches: [contact(pan), contact(palm)], touches: [] }));
+			const lateUp = (q: Touchpoint): Step => {
+				clock += 16;
+				return { ...route(m, fakeEvent("pointerup", m.contentDOM, {
+					pointerType: "touch", pointerId: q.id, isPrimary: q.id === pan.id, clientX: q.x, clientY: q.y, buttons: 0, button: 0, pressure: 0.5,
+					timeStamp: clock, width: q.size ?? 10, height: q.size ?? 10, tiltX: 0, tiltY: 0, getCoalescedEvents: () => [],
+				})), type: "pointerup" };
+			};
+			const lifts = [lateUp(pan), lateUp(palm)];
+			const after = outcome(m, drag(m, id + 2, x, 400, x, 200));
+			const key = `x ${x}`;
+			seen[key] = { liftsEaten: pointersEaten(lifts), overlayTaps: tap.mock.calls.length, stripDragAfterEaten: after.eatenAtWindow };
+			want[key] = { liftsEaten: [false, true], overlayTaps: 0, stripDragAfterEaten: 0 };
+		}
+		expect(seen, "claim: per zone, the two late pointer lifts eaten (pan, palm), the overlay's taps, and the events eaten in a strip drag after").toEqual(want);
+	});
+
+	it("FP10d row 10: a strip tap whose lift only the window hears (the router's backstop) runs no overlay tap either", async () => {
+		const gate = await load();
+		const taps: number[] = [];
+		for (const on of [false, true]) {
+			gate.setPenOnly(false);
+			const m = mount();
+			canvasOn(gate, m);
+			gate.setPenOnly(on);
+			const tap = vi.spyOn(m.o as unknown as TapOverlay, "tapReleasesSelection");
+			const f: Touchpoint = { id: on ? 145 : 144, x: 20, y: 300 };
+			step(m, "down", f);
+			clock += 16;
+			const off = {};
+			route(m, fakeEvent("pointerup", off, {
+				pointerType: "touch", pointerId: f.id, isPrimary: true, clientX: 20, clientY: 300, buttons: 0, button: 0, pressure: 0,
+				timeStamp: clock, width: 10, height: 10, tiltX: 0, tiltY: 0, getCoalescedEvents: () => [],
+			}));
+			route(m, fakeEvent("touchend", off, { changedTouches: [{ identifier: f.id, clientX: 20, clientY: 300, radiusX: 5, radiusY: 5, target: off }], touches: [] }));
+			taps.push(tap.mock.calls.length);
+		}
+		expect(taps, "claim: a lift only the window heard ran the overlay's tap").toEqual([0, 0]);
+	});
+
+	it("FP10e row 10: a strip finger that lands on an ink selection and drags moves the page, never the selection", async () => {
+		const gate = await load();
+		const offers = (m: MountedOverlay) => vi.spyOn(m.o as unknown as { selectionTouchClaim(s: object): boolean | "pin" }, "selectionTouchClaim").mockReturnValue(true);
+		gate.setPenOnly(false);
+		const off = mount();
+		canvasOn(gate, off);
+		const offAsked = offers(off);
+		step(off, "down", { id: 146, x: 20, y: 500 });
+		expect(offAsked.mock.calls.length, "premise: pen only off, a finger on the selection was not offered to it").toBeGreaterThan(0);
+		step(off, "up", { id: 146, x: 20, y: 500 });
+		const on = mount();
+		canvasOn(gate, on);
+		gate.setPenOnly(true);
+		const onAsked = offers(on);
+		step(on, "down", { id: 147, x: 20, y: 500 });
+		expect(onAsked.mock.calls.length, "claim: a strip finger was offered to the ink selection at its down").toBe(0);
+		for (const y of [450, 400, 350, 300]) step(on, "move", { id: 147, x: 20, y });
+		step(on, "up", { id: 147, x: 20, y: 300 });
+		expect(onAsked.mock.calls.length, "claim: a strip finger was offered to the ink selection as it dragged").toBe(0);
+	});
+
+	it("FP13b row 13: a pen that comes near the note during a strip pan closes it to new fingers", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const m = mount();
+		canvasOn(gate, m);
+		const pan: Touchpoint = { id: 134, x: 20, y: 400 };
+		const late: Touchpoint = { id: 135, x: 400, y: 300 };
+		step(m, "down", pan);
+		const hover = route(m, fakeEvent("pointermove", m.contentDOM, {
+			pointerType: "pen", pointerId: 10, isPrimary: true, clientX: 500, clientY: 300, buttons: 0, button: -1, pressure: 0,
+			timeStamp: clock, width: 1, height: 1, tiltX: 0, tiltY: 0, getCoalescedEvents: () => [],
+		}));
+		const lateDown = step(m, "down", late, [pan]);
+		step(m, "up", late, [pan]);
+		step(m, "up", pan);
+		expect(hover.stopped && !hover.scroller, "premise: the pen's hover was eaten at the window").toBe(false);
+		expect(pointersEaten(lateDown), "claim: a finger joined a strip pan while the pen was near").toEqual([true]);
+	});
+
+	it("FP13c row 13: once the pen is no longer near, a new finger joins the strip pan again", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const m = mount();
+		canvasOn(gate, m);
+		const router = m.o.router as { anyGateBlocksNewTouch(now: number): boolean };
+		const pan: Touchpoint = { id: 136, x: 20, y: 400 };
+		const late: Touchpoint = { id: 137, x: 400, y: 300 };
+		step(m, "down", pan);
+		route(m, fakeEvent("pointermove", m.contentDOM, {
+			pointerType: "pen", pointerId: 11, isPrimary: true, clientX: 500, clientY: 300, buttons: 0, button: -1, pressure: 0,
+			timeStamp: clock, width: 1, height: 1, tiltX: 0, tiltY: 0, getCoalescedEvents: () => [],
+		}));
+		const nearAtHover = router.anyGateBlocksNewTouch(performance.now());
+		clock += 1000;
+		const nearLater = router.anyGateBlocksNewTouch(performance.now());
+		const lateDown = step(m, "down", late, [pan]);
+		step(m, "up", late, [pan]);
+		step(m, "up", pan);
+		expect(nearAtHover, "premise: the router did not read the pen as near at its hover").toBe(true);
+		expect(nearLater, "premise: the router still read the pen as near a second after its last hover").toBe(false);
+		expect(pointersEaten(lateDown), "claim: a finger was kept from a strip pan after the pen was no longer near").toEqual([false]);
+	});
+
+	it("FP13 row 13: a finger in the margin while the pen hovers meets the router's palm gate, as with pen only off", async () => {
+		const gate = await load();
+		const swallowed: boolean[] = [];
+		const live: boolean[] = [];
+		const { on, off } = await twins(gate, canvasOff, (m) => {
+			const router = m.o.router as { gate: { penHoverSeen(now: number): void }; penOff(): boolean; swallowedTouches: Set<number> };
+			router.gate.penHoverSeen(performance.now());
+			live.push(!router.penOff());
+			const down = step(m, "down", { id: 91, x: 100, y: 400 });
+			swallowed.push(router.swallowedTouches.has(91));
+			return [...down, ...step(m, "move", { id: 91, x: 100, y: 300 }), ...step(m, "up", { id: 91, x: 100, y: 300 })];
+		});
+		expect(live, "premise: the router was idle, so neither gate was asked").toEqual([true, true]);
+		expect(swallowed[0], "premise: pen only off, the router let a finger through while the pen hovered").toBe(true);
+		expect(on.eatenAtWindow, "claim: the gate ate more of a margin finger at the window than the router does with pen only off").toBe(off.eatenAtWindow);
+		expect(swallowed[1], "claim: a finger in the margin while the pen hovered skipped the router's palm gate").toBe(true);
+		expect(asOff(on, off), "claim: a finger in the margin while the pen hovered was not handled as with pen only off").toEqual(off);
+	});
+
+	it("FP13p: a pen's own touch on a strip never starts a pass, so a finger that joins while it is down stays eaten", async () => {
+		const gate = await load();
+		gate.setPenOnly(true);
+		const m = mount();
+		canvasOn(gate, m);
+		const twin = { identifier: 97, clientX: 20, clientY: 300, radiusX: 1, radiusY: 1, touchType: "stylus", target: m.contentDOM };
+		route(m, fakeEvent("touchstart", m.contentDOM, { changedTouches: [twin], touches: [twin] }));
+		const body = step(m, "down", { id: 98, x: 400, y: 400 }, [{ id: 97, x: 20, y: 300 }]);
+		expect(pointersEaten(body), "claim: a finger that joined while the pen's touch was down was let through").toEqual([true]);
+	});
+
+	it("FP14 row 14: a fast finger lift on a strip does what it does with pen only off", async () => {
+		const gate = await load();
+		const { on, off } = await twins(gate, canvasOn, (m) => drag(m, 92, 20, 500, 20, 100, 10, 8));
+		expect(on.eatenAtWindow, "claim: a fast strip drag was eaten at the window").toBe(0);
+		expect(asOff(on, off), "claim: a fast strip lift was not handled as with pen only off").toEqual(off);
+	});
+
+	it("FP15 row 15: a strip drag past the top of the note does what it does with pen only off", async () => {
+		const gate = await load();
+		const atTop = (g: Gate, m: MountedOverlay): void => {
+			canvasOn(g, m);
+			m.scrollDOM.scrollTop = 0;
+		};
+		const { on, off } = await twins(gate, atTop, (m) => drag(m, 93, 20, 200, 20, 500));
+		expect(on.eatenAtWindow, "claim: a strip drag past the top was eaten at the window").toBe(0);
+		expect(asOff(on, off), "claim: a strip drag past the top was not handled as with pen only off").toEqual(off);
+	});
+
+	it("FP20 row 20: a finger landing on a strip stops a running glide at its down, as with pen only off; a body tap leaves it running", async () => {
+		const gate = await load();
+		const glide = (m: MountedOverlay): void => void ((m.o.router as { flingRaf: number }).flingRaf = 7);
+		const running = (m: MountedOverlay): boolean => (m.o.router as { flingRaf: number }).flingRaf !== 0;
+		gate.setPenOnly(false);
+		const off = mount();
+		canvasOn(gate, off);
+		glide(off);
+		step(off, "down", { id: 94, x: 20, y: 300 });
+		expect(running(off), "premise: pen only off, a finger's down did not stop the glide").toBe(false);
+		step(off, "up", { id: 94, x: 20, y: 300 });
+		gate.setPenOnly(true);
+		const on = mount();
+		canvasOn(gate, on);
+		glide(on);
+		tapAt(on, 95, 400, 300);
+		expect(running(on), "claim: a body tap stopped the glide; row 20 is no change").toBe(true);
+		step(on, "down", { id: 96, x: 20, y: 300 });
+		expect(running(on), "claim: a strip finger's down left the glide running").toBe(false);
+		step(on, "up", { id: 96, x: 20, y: 300 });
+	});
 });
 
-/** Gives a bare overlay's scroller a box 0 to 800 with a `track` px scrollbar track on its right, as a desktop lays it out. */
+interface Touchpoint {
+	id: number;
+	x: number;
+	y: number;
+	size?: number;
+}
+
+function step(m: MountedOverlay, kind: "down" | "move" | "up", c: Touchpoint, others: Touchpoint[] = [], order: "pointer" | "touch" | "touch only" = "pointer"): Step[] {
+	clock += 16;
+	const size = c.size ?? 10;
+	const ptype = kind === "down" ? "pointerdown" : kind === "move" ? "pointermove" : "pointerup";
+	const ttype = kind === "down" ? "touchstart" : kind === "move" ? "touchmove" : "touchend";
+	const target = m.contentDOM;
+	const pointer = (): Step => ({ ...route(m, fakeEvent(ptype, target, {
+		pointerType: "touch", pointerId: c.id, isPrimary: others.length === 0, clientX: c.x, clientY: c.y, buttons: kind === "up" ? 0 : 1,
+		button: 0, pressure: 0.5, timeStamp: clock, width: size, height: size, tiltX: 0, tiltY: 0, getCoalescedEvents: () => [],
+	})), type: ptype });
+	const contact = (q: Touchpoint) => ({ identifier: q.id, clientX: q.x, clientY: q.y, radiusX: (q.size ?? 10) / 2, radiusY: (q.size ?? 10) / 2, target });
+	const held = kind === "up" ? others : [c, ...others];
+	const touchStep = (): Step => ({ ...route(m, fakeEvent(ttype, target, { changedTouches: [contact(c)], touches: held.map(contact) })), type: ttype });
+	if (order === "touch only") return [touchStep()];
+	if (order === "touch") {
+		const t = touchStep();
+		return [t, pointer()];
+	}
+	const p = pointer();
+	return [p, touchStep()];
+}
+
+function pointersEaten(steps: Step[]): boolean[] {
+	return steps.filter((x) => x.type.startsWith("pointer")).map((x) => x.stopped && !x.scroller);
+}
+
+interface TapOverlay {
+	tapReleasesSelection(sample: PenSample, ev: PointerEvent): boolean;
+	attachButtonAt(...args: unknown[]): boolean;
+	attachPinAt(...args: unknown[]): unknown;
+	selectionBounds(): unknown;
+	dissolveSelection(): void;
+	selection: SelectionModel;
+}
+
+async function stripTap(gate: Gate, id: number, setup: (o: TapOverlay) => () => number): Promise<Record<"off" | "on", { taps: number; took: boolean[]; effect: number; touchendPrevented: (boolean | null)[] }>> {
+	const out = {} as Record<"off" | "on", { taps: number; took: boolean[]; effect: number; touchendPrevented: (boolean | null)[] }>;
+	for (const side of ["off", "on"] as const) {
+		gate.setPenOnly(false);
+		const m = mount();
+		canvasOn(gate, m);
+		gate.setPenOnly(side === "on");
+		const o = m.o as unknown as TapOverlay;
+		const effect = setup(o);
+		const tap = vi.spyOn(o, "tapReleasesSelection");
+		const routed = tapAt(m, id, 20, 300);
+		out[side] = {
+			taps: tap.mock.calls.length,
+			took: tap.mock.results.map((r) => r.value === true),
+			effect: effect(),
+			touchendPrevented: outcome(m, routed).touchendPrevented,
+		};
+	}
+	return out;
+}
+
+type Step = Routed & { type: string };
+
+function drag(m: MountedOverlay, id: number, x0: number, y0: number, x1: number, y1: number, size = 10, moves = 4, ms = 16): Step[] {
+	const out = step(m, "down", { id, x: x0, y: y0, size });
+	let native = !out[1]!.prevented;
+	for (let i = 1; i <= moves; i++) {
+		clock += ms - 16;
+		const r = step(m, "move", { id, x: x0 + ((x1 - x0) * i) / moves, y: y0 + ((y1 - y0) * i) / moves, size });
+		native &&= !r[1]!.prevented;
+		out.push(...r);
+	}
+	if (native) m.scrollDOM.scrollTop = Math.max(0, m.scrollDOM.scrollTop - (y1 - y0));
+	out.push(...step(m, "up", { id, x: x1, y: y1, size }));
+	return out;
+}
+
+function tapAt(m: MountedOverlay, id: number, x: number, y: number, order: "pointer" | "touch" = "pointer"): Step[] {
+	return [...step(m, "down", { id, x, y }, [], order), ...step(m, "up", { id, x, y }, [], order)];
+}
+
+function pinch(m: MountedOverlay, a: Touchpoint, b: Touchpoint): Step[] {
+	const out = [...step(m, "down", a), ...step(m, "down", b, [a])];
+	let pa = a;
+	let pb = b;
+	for (let i = 1; i <= 4; i++) {
+		pa = { ...a, y: a.y - (50 * i) / 4 };
+		pb = { ...b, y: b.y + (50 * i) / 4 };
+		out.push(...step(m, "move", pa, [pb]), ...step(m, "move", pb, [pa]));
+	}
+	out.push(...step(m, "up", pb, [pa]), ...step(m, "up", pa));
+	return out;
+}
+
+function outcome(m: MountedOverlay, routed: Step[]) {
+	const r = m.o.router as { lastTouchAt: number; swallowedTouches: Set<number>; flingRaf: number; pinchStartSpread: number; touchPos: Map<number, unknown> };
+	const touchend = (x: Step): boolean => x.type === "touchend";
+	return {
+		events: routed.length,
+		eatenAtWindow: routed.filter((x) => x.stopped && !x.scroller).length,
+		routing: routed.map((x) => (touchend(x) ? { ...x, prevented: null } : x)),
+		touchendPrevented: routed.filter(touchend).map((x) => x.prevented),
+		heard: r.lastTouchAt !== Number.NEGATIVE_INFINITY,
+		swallowed: r.swallowedTouches.size,
+		held: r.touchPos.size,
+		gliding: r.flingRaf !== 0,
+		pinch: r.pinchStartSpread > 0,
+		scrollTop: m.scrollDOM.scrollTop,
+	};
+}
+
+type Outcome = ReturnType<typeof outcome>;
+
+function asOff(on: Outcome, off: Outcome): Outcome {
+	return { ...on, touchendPrevented: off.touchendPrevented };
+}
+
+function overscrollRig(m: MountedOverlay): void {
+	const win = (m.o as { winRef: RigWin }).winRef;
+	const base = win.getComputedStyle.bind(win);
+	Object.assign(win, { performance, getComputedStyle: () => ({ ...base(), direction: "ltr", getPropertyValue: () => "" }) });
+}
+
+function canvasOn(gate: Gate, m: MountedOverlay): void {
+	(m.o as { canvasMode: boolean }).canvasMode = true;
+	refreshGate(gate, m.o);
+	overscrollRig(m);
+}
+
+function canvasOff(gate: Gate, m: MountedOverlay): void {
+	(m.o as { canvasMode: boolean }).canvasMode = false;
+	refreshGate(gate, m.o);
+	overscrollRig(m);
+	const box = { left: 200, right: 600, top: 0, bottom: 2000, width: 400, height: 2000, x: 200, y: 0 };
+	for (const el of [m.contentDOM, ...m.contentDOM.children]) (el as unknown as { getBoundingClientRect: () => typeof box }).getBoundingClientRect = () => box;
+}
+
+async function twins(gate: Gate, prep: (g: Gate, m: MountedOverlay) => void, act: (m: MountedOverlay) => Step[]): Promise<{ on: Outcome; off: Outcome }> {
+	gate.setPenOnly(false);
+	const a = mount();
+	prep(gate, a);
+	const off = outcome(a, act(a));
+	gate.setPenOnly(true);
+	const b = mount();
+	prep(gate, b);
+	const on = outcome(b, act(b));
+	return { on, off };
+}
+
 function withTrack(b: Bare, track: number): void {
 	Object.assign(b.scroller, {
 		offsetWidth: 800,
@@ -843,14 +1480,12 @@ function withTrack(b: Bare, track: number): void {
 	});
 }
 
-/** The left and right edge strips under `el`. */
 function sides(el: RigEl): { left: RigEl | undefined; right: RigEl | undefined } {
 	const strips = stripsUnder(el);
 	expect(strips.length, "premise: not two strips").toBe(2);
 	return { left: strips.find((s) => s.classes.has("is-left")), right: strips.find((s) => s.classes.has("is-right")) };
 }
 
-/** Puts a ResizeObserver on `win` that the test fires by hand; each one built lands in the list. */
 function stubResizeObservers(win: object): Array<{ targets: unknown[]; off: boolean; fire(): void }> {
 	const out: Array<{ targets: unknown[]; off: boolean; fire(): void }> = [];
 	Object.assign(win, {

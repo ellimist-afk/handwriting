@@ -1,8 +1,3 @@
-/**
- * The trace-upload worker: a stored recording is found by its id however many others exist (audit 87),
- * an empty id finds nothing, and anonymous uploads expire and are rate limited per address (audit 148).
- * The real worker module runs against an in-memory stand-in for its KV namespace.
- */
 import { describe, expect, it } from "vitest";
 import worker from "../scripts/trace-worker/worker.mjs";
 

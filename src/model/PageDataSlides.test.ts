@@ -1,19 +1,3 @@
-/**
- * The slides surface's sidecar, in the schema (slides-ink-design §3.1, §4).
- *
- * Two rules are asserted here and nowhere else, because they are the whole of
- * the backward-compatibility promise:
- *
- *  - `surface: "slides"` survives a round trip, so a slides sidecar announces
- *    which coordinate world its numbers live in instead of looking like a
- *    legacy canvas page whose geometry something might reinterpret.
- *  - the sidecar's id, `<pageId>.slides`, is a LEGAL page id. It has to be:
- *    it is interpolated into a vault path by `PageStore.path`, which throws on
- *    anything `isSafePageId` refuses. And it is an id no note can carry, so no
- *    note or canvas path can ever load it - they read `handwriting-page-id`
- *    out of frontmatter, and the claim never writes the suffixed form.
- */
-
 import { describe, expect, it } from "vitest";
 
 import { PageData, emptyPage, isSafePageId, parsePage, serializePage } from "./PageData";
@@ -58,9 +42,6 @@ describe("slides sidecar schema", () => {
 	it("accepts <uuid>.slides as a page id, so PageStore can build its path", () => {
 		expect(isSafePageId("11111111-2222-3333-4444-555555555555.slides")).toBe(true);
 		expect(isSafePageId("page-1756900000000-ab12cd.slides")).toBe(true);
-		// The suffix buys no new powers: a hostile id is still refused, so a
-		// note carrying `../../x` cannot reach the ink folder's parent by
-		// asking for the slides sidecar of it.
 		expect(isSafePageId("../../x.slides")).toBe(false);
 		expect(isSafePageId(".hidden.slides")).toBe(false);
 	});
@@ -78,10 +59,6 @@ describe("slides sidecar schema", () => {
 	});
 
 	it("drops a half-written deck whole, but filters the slide list per entry", () => {
-		// The two fields fail differently and the difference is deliberate: a
-		// deck size with one number missing says nothing about the other, while
-		// each slide entry is an independent index->hash fact, so a bad one is
-		// skipped and its siblings on BOTH sides of it survive.
 		const raw = JSON.stringify({
 			schemaVersion: 1,
 			pageId: "x.slides",
@@ -126,8 +103,6 @@ describe("slides sidecar schema", () => {
 		const back = parsePage(serializePage(page), "x.slides").data;
 		expect(back.strokes).toHaveLength(1);
 		expect(back.strokes[0]!.page).toBe(3);
-		// Negative logical x is the letterbox margin left of the deck, and it
-		// has to survive: the whole viewport is inkable (design §3.4).
 		expect(back.strokes[0]!.points[0]!.x).toBe(-40);
 	});
 });

@@ -1,10 +1,3 @@
-/**
- * A first box read taken in one layout is not applied against the height map of the next. New ink taken under the map
- * before its line's box is read moves to that box at the first read. When the box arrives in Visible and agrees with the
- * map, and the view then switches to Source (the frontmatter takes height), the Visible box must not move the anchor by the
- * frontmatter height against the Source map. A first box that disagrees moves the anchor at once, in the box read's own
- * update, and the stroke stays where it is shown.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -14,8 +7,8 @@ const PATH = "box-read-across-layout.md";
 const PX_PER_WORLD = 0.11151960784313726;
 const W = 25.5;
 const PITCH = W * PX_PER_WORLD;
-const FM = 3; // frontmatter lines 1-3, body from line 4
-const FM_WORLD = FM * W; // the frontmatter height in Source, world units
+const FM = 3;
+const FM_WORLD = FM * W;
 
 const doc = Text.of(["---", "id: abc", "---", ...Array.from({ length: 27 }, (_, i) => `body ${i + 1} words`)]);
 type View = "visible" | "source";
@@ -23,7 +16,6 @@ let view: View = "visible";
 const layoutOf = (v: View): LineLayout => ({
 	lines: doc.lines,
 	lineText: (n) => doc.line(n).text,
-	// Visible: the frontmatter takes no height, every line above the body sits at the body's top. Source: every line a pitch.
 	lineTop: (n) => (v === "source" ? (n - 1) * PITCH : Math.max(0, n - 1 - FM) * PITCH),
 	pxPerWorld: PX_PER_WORLD,
 	bodyFrom: FM + 1,
@@ -35,14 +27,12 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** Box tops (world) of lines in a view: line 7 painted `gap7` px below the view's height map, every other line on it. */
 function tops(v: View, lines: number[], gap7: number): Map<number, number> {
 	return new Map(lines.map((n) => [n, (layouts[v].lineTop(n) + (n === 7 ? gap7 : 0)) / PX_PER_WORLD]));
 }
 
 const round = (x: number): number => Math.round(x * 1000) / 1000;
 
-/** Line 4 inked and its box read on the map; new ink on line 7 with no box read yet, then line 7's first box read in Visible. */
 function setUp(gap7: number): { a: LineAnchors; s4: InkStroke; s7: InkStroke; all: InkStroke[]; top7: number } {
 	view = "visible";
 	const a = new LineAnchors(() => layouts[view]);
@@ -65,7 +55,6 @@ function setUp(gap7: number): { a: LineAnchors; s4: InkStroke; s7: InkStroke; al
 	return { a, s4, s7, all, top7 };
 }
 
-/** Switch to Source, read its boxes, switch back to Visible and read its boxes: the values each step shows. */
 function acrossViews(a: LineAnchors, s4: InkStroke, s7: InkStroke, all: InkStroke[], gap7: number) {
 	const top0 = s7.lineAnchor!.top;
 	view = "source";
@@ -81,14 +70,10 @@ function acrossViews(a: LineAnchors, s4: InkStroke, s7: InkStroke, all: InkStrok
 	return { movedAtSwitch, topShift, dySource, dyVisible, dySource4, dyVisible4 };
 }
 
-/** The anchor holds across both switches: one frontmatter height down in Source, at its drawn place in Visible. */
 const HOLDS = { movedAtSwitch: false, topShift: 0, dySource: FM_WORLD, dyVisible: 0, dySource4: FM_WORLD, dyVisible4: 0 };
 
 describe("a first box read taken in one layout is not applied against the height map of the next", () => {
 	it("line 7's box agrees in Visible, then the switch to Source: the new stroke keeps its anchor top", () => {
-		// Defect: the first-box move compared the epoch the anchor was taken in with the box read's, both Visible, so at the
-		// switch it moved the anchor by the Visible box against the Source map: top one frontmatter height up, the stroke two
-		// heights down in Source and one in Visible.
 		const { a, s4, s7, all } = setUp(0);
 		expect(a.takeBoxTopMoved(), "premise: line 7's agreeing box moves nothing").toBe(false);
 		expect(acrossViews(a, s4, s7, all, 0)).toEqual(HOLDS);

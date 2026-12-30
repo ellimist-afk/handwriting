@@ -1,23 +1,5 @@
-/**
- * A PDF renamed while no pane shows it, while the ink folder will not list, so its claim move waits; then the PDF is
- * deleted. Before the fix the deletion took only ink whose claims named its new name, and the move's next try read the
- * gone file and was dropped. The ink kept claiming the old name, a name with no file, and a later copy of the same bytes
- * opened on it instead of blank. Wanted: the deleted PDF's ink goes to the trash, as for a PDF deleted with no rename,
- * whether the deletion's retirement runs while the move still waits or after the move was dropped; and a copy of the same
- * bytes opens blank, in the session and after a relaunch. The same for a pane opened on the renamed PDF before the delete,
- * which claimed the new name beside the old.
- *
- * Beside it, the old name's own road: a file made at the old name and deleted while the move waits took the renamed PDF's
- * ink with it. Wanted: the renamed PDF keeps its ink. The controls keep what is right today: another document's ink on
- * the old name, a move with no delete, a copy made in the grace or put back at the old name, a rename onto a name whose
- * deletion waits, and a sync's delete and create at the same path.
- *
- * Harness: the one in PdfInkFolderListingFails.test.ts, copied as it stands (through the plugin and the real stores on an
- * in-memory vault; a relaunch is a new plugin session over the same vault).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// What the plugin told the user through Obsidian's Notice. The stub's Notice is an empty class, so it is replaced here.
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -38,10 +20,8 @@ import { PdfInkStore } from "./PdfInkStore";
 import { parsePage, serializePage } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
 
-/** The notice every caller of an identification shows when it fails (PdfClaims, the shipped text). */
 const NOT_IDENTIFIED = "Handwriting: could not identify this PDF - ink is disabled for it. Reopening the file retries.";
 const INK = ".handwriting";
-// Execute the production host registration, including its load options, rather than reconstructing that adapter here.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -66,7 +46,6 @@ function stroke(x: number, id: string): InkStroke {
 	};
 }
 
-/** The bytes of one document. Another `tag` is another document (another content family). */
 function doc(tag: string): Uint8Array {
 	return new TextEncoder().encode(`%PDF-1.4\n% ${tag}\n1 0 obj << /Type /Catalog >> endobj\n` + "x".repeat(5000) + "\n%%EOF\n");
 }
@@ -83,23 +62,16 @@ afterEach(() => {
 
 type Vault = ReturnType<typeof vault>;
 
-/**
- * How the host rejects a listing. Desktop: Node's error, with its code. Mobile: the code only when the message says
- * "does not exist", so another message carries none.
- */
 type Host = "desktop" | "mobile";
 
-/** One vault: the ink folders, the PDF list with each file's bytes, local storage, and how many live listings fail. */
 function vault(host: Host = "desktop") {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
 	};
 	const failing = { left: 0, calls: 0 };
-	/** Every listing of a folder that is not there, in order: each one rejected. */
 	const absent: string[] = [];
 	const inFolder = (folder: string) =>
 		[...adapter.files.keys()].filter((p) => p.startsWith(folder + "/") && !p.slice(folder.length + 1).includes("/"));
-	/** The next listing of the live ink folder, once started, waits here until released (holdListing). */
 	let listGate: Gate | undefined;
 	adapter.list = async (folder: string) => {
 		if (folder === INK && listGate) {
@@ -109,7 +81,6 @@ function vault(host: Host = "desktop") {
 			await gate.released;
 		}
 		const files = inFolder(folder);
-		// The host reads the folder first: one that is not there rejects at the read.
 		if (files.length === 0 && !adapter.dirs.has(folder)) {
 			absent.push(folder);
 			if (host === "mobile") throw new Error(`could not open folder ${folder}`);
@@ -119,14 +90,12 @@ function vault(host: Host = "desktop") {
 			failing.calls++;
 			if (failing.left > 0) {
 				failing.left--;
-				// Then it stats each entry; one gone since the read rejects the whole listing, with that entry's ENOENT.
 				if (host === "mobile") throw new Error(`could not stat ${folder}/pdf-sync.json.tmp`);
 				throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${folder}/pdf-sync.json.tmp'`), { code: "ENOENT" });
 			}
 		}
 		return { files, folders: [] };
 	};
-	// A folder is there while it holds a file, as on disk.
 	const exists = adapter.exists.bind(adapter);
 	adapter.exists = async (p: string) => (await exists(p)) || inFolder(p).length > 0;
 	const files = new Map<string, Uint8Array>();
@@ -135,27 +104,23 @@ function vault(host: Host = "desktop") {
 		const bytes = adapter.files.get(`${INK}/${id}.json`);
 		return bytes === undefined ? undefined : parsePage(bytes, id).data;
 	}
-	/** The strokes of every ink file in the trash, one list per file, sorted. */
 	function trashInk(): string[][] {
 		return [...adapter.files.entries()]
 			.filter(([p]) => p.includes("/trash/"))
 			.map(([p, bytes]) => parsePage(bytes, p).data.strokes.map((s) => s.id))
 			.sort();
 	}
-	/** The next `n` listings of the live ink folder fail (Infinity: until `listingWorks`). */
 	function listingFails(n: number) {
 		failing.left = n;
 	}
 	function listingWorks() {
 		failing.left = 0;
 	}
-	/** The next listing of the live ink folder waits, once it has started, until `release`; it reads the folder then. */
 	function holdListing() {
 		const { gate, hold } = gated();
 		listGate = gate;
 		return hold;
 	}
-	/** Every live ink file's claims, by id, as saved: what an open must leave as it found it when it fails. */
 	function claims(): Record<string, string[]> {
 		const out: Record<string, string[]> = {};
 		for (const [p, bytes] of adapter.files) {
@@ -165,23 +130,19 @@ function vault(host: Host = "desktop") {
 		}
 		return out;
 	}
-	/** A PDF deleted while closed, its ink moved to the trash as a retirement moves it. */
 	function trashed(path: string, id: string) {
 		files.delete(path);
 		adapter.files.set(`${INK}/trash/${id}-5000000.json`, adapter.files.get(`${INK}/${id}.json`)!);
 		adapter.files.delete(`${INK}/${id}.json`);
 	}
-	/** An ink file's saved text, as on disk (undefined: no file). */
 	function inkText(id: string) {
 		return adapter.files.get(`${INK}/${id}.json`);
 	}
 	return { adapter, files, local, sidecar, trashInk, listingFails, listingWorks, holdListing, failing, absent, claims, trashed, inkText };
 }
 
-/** A step held at its start: `reached` is called when it starts, and it goes on once `released` settles. */
 type Gate = { reached: () => void; released: Promise<void> };
 
-/** A gate, and its handle for the cell: `started` settles when the step reaches it, `release` lets it go on. */
 function gated() {
 	let reached!: () => void;
 	let release!: () => void;
@@ -199,21 +160,16 @@ function pdfFile(path: string) {
 	});
 }
 
-/** A plugin session (fresh memory) over the vault, with the plugin's own vault events, the layout ready. */
 function session(v: Vault) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const pdfStore = new PdfInkStore();
 	const vaultOn = new Map<string, ((...a: unknown[]) => unknown)[]>();
-	/** Per path, the next read of that PDF's bytes waits, once started, until released (holdRead). */
 	const readGates = new Map<string, Gate>();
-	/** Paths whose PDF bytes cannot be read this session: every read throws (readFails). */
 	const unreadable = new Set<string>();
-	/** Every read of a PDF's bytes this session, by path, in order. */
 	const reads: string[] = [];
 	const app = {
 		vault: {
 			adapter: v.adapter,
-			// Each with its size, as the vault keeps it for every file.
 			getFiles: () => [...v.files.entries()].map(([path, bytes]) => ({ path, extension: "pdf", stat: { size: bytes.length } })),
 			readBinary: async (file: { path: string }) => {
 				reads.push(file.path);
@@ -252,7 +208,6 @@ function session(v: Vault) {
 		registerEvent: () => {},
 		register: () => {},
 	});
-	// The rename handler starts the no-pane claim move in the background; kept here so a rename can be waited for.
 	const moves: Promise<void>[] = [];
 	const moveClaim = HandwritingPlugin.prototype.movePdfClaimOnRename;
 	plugin.movePdfClaimOnRename = (file: TFile, oldPath: string) => {
@@ -260,15 +215,9 @@ function session(v: Vault) {
 		moves.push(move);
 		return move;
 	};
-	// The host's notice for an ink file that cannot be read yet goes through blockNotice; a plain Notice stands in.
 	installPdfHost.call(plugin, Notice, (m: string) => new Notice(m));
 	plugin.onloadVaultEvents();
-	// The deletions still in their grace are saved where the next launch finds them, as at onload.
 	plugin.attachPdfPendingDeletes();
-	/**
-	 * Open `path` in a new pane. An identification that fails is caught as each of its callers in the plugin catches
-	 * it, with the shipped notice (PdfClaims: the pane switch, the leaf change, a change on disk).
-	 */
 	async function open(path: string) {
 		expect(v.files.has(path), `precondition: ${path} exists in the vault`).toBe(true);
 		const root = { isConnected: true } as unknown as HTMLElement;
@@ -294,29 +243,24 @@ function session(v: Vault) {
 	function draw(id: string, s: InkStroke) {
 		pdfStore.replaceAll(id, [...pdfStore.strokes(id), s]);
 	}
-	/** The PDF list loses the file, then the plugin's real delete handler runs. */
 	async function deleteFile(path: string) {
 		v.files.delete(path);
 		await plugin.onFileDeleted(pdfFile(path));
 	}
-	/** The PDF list gains the file with these bytes, then every create handler the plugin registered runs. */
 	async function createFile(path: string, bytes: Uint8Array) {
 		v.files.set(path, bytes);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(path));
 	}
-	/** The file's bytes change in place (another app saved it, or sync brought a new version), then every modify handler runs. */
 	async function changeFile(path: string, bytes: Uint8Array) {
 		expect(v.files.has(path), `precondition: ${path} exists before the change`).toBe(true);
 		v.files.set(path, bytes);
 		for (const handler of vaultOn.get("modify") ?? []) await handler(pdfFile(path));
 	}
-	/** The vault moves the file and its bytes, then every rename handler the plugin registered runs, and any claim move it started. */
 	async function renameFile(from: string, to: string) {
 		await renameStarting(from, to);
 		await Promise.all(moves.splice(0));
 		await store.flush();
 	}
-	/** The same, the claim move it starts left running (taken back by `movesSettled`). */
 	async function renameStarting(from: string, to: string) {
 		const bytes = v.files.get(from);
 		expect(bytes, `precondition: ${from} exists before the rename`).toBeDefined();
@@ -324,22 +268,18 @@ function session(v: Vault) {
 		v.files.set(to, bytes!);
 		for (const handler of vaultOn.get("rename") ?? []) await handler(pdfFile(to), from);
 	}
-	/** Every claim move a rename started, settled, failed or not. */
 	async function movesSettled() {
 		await Promise.allSettled(moves.splice(0));
 		await store.flush();
 	}
-	/** The next read of the PDF at `path` waits, once started, until `release`; it reads the file as it is then. */
 	function holdRead(path: string) {
 		const { gate, hold } = gated();
 		readGates.set(path, gate);
 		return hold;
 	}
-	/** Every later read of the PDF at `path` throws, as a file that cannot be read. */
 	function readFails(path: string) {
 		unreadable.add(path);
 	}
-	/** Open `path`, read the ink it shows, close it. */
 	async function inkAt(path: string): Promise<{ id: string | undefined; strokes: string[]; failed: boolean; error: unknown }> {
 		const o = await open(path);
 		const strokes = o.id === undefined ? [] : pdfStore.strokes(o.id).map((x) => x.id);
@@ -351,7 +291,6 @@ function session(v: Vault) {
 
 type Session = ReturnType<typeof session>;
 
-/** Open `path` in `s`, draw one stroke, save, close. Returns the ink id. */
 async function inkOn(s: Session, path: string, strokeId: string, x = 10): Promise<string> {
 	const o = await s.open(path);
 	expect(o.id, `precondition: ${path} opened on an ink id`).toBeDefined();
@@ -372,22 +311,16 @@ async function retirementRuns(s: Session, ms = 10_001) {
 	await s.store.flush();
 }
 
-/** The ink id's live file and every stroke list in the trash. */
 function inkEnd(v: Vault, inked: string) {
 	return { live: v.adapter.files.has(`${INK}/${inked}.json`), trash: v.trashInk() };
 }
 
-/** How many claim moves have been dropped on an error so far, as the plugin logs each one (runDetached). */
 function movesDropped() {
 	const errors = vi.spyOn(console, "error");
 	return () =>
 		errors.mock.calls.filter(([m]) => typeof m === "string" && /^\[handwriting\] move (a PDF ink claim on rename|the ink claim of )/.test(m)).length;
 }
 
-/**
- * In a new session with the listing failing, the inked PDF at Notes.pdf renamed to Old.pdf with no pane. The move's first
- * try fails on the listing and waits 10 s for its next.
- */
 async function renameWaits(v: Vault, inked: string) {
 	const s = session(v);
 	const dropped = movesDropped();
@@ -401,44 +334,34 @@ async function renameWaits(v: Vault, inked: string) {
 	return { s, dropped };
 }
 
-/** Notes.pdf inked in one session, then renamed as renameWaits does. */
 async function renamedWhileUnlisted(v: Vault) {
 	v.files.set("Notes.pdf", doc("notes"));
 	const inked = await inkOn(session(v), "Notes.pdf", "ink-0");
 	return { inked, ...(await renameWaits(v, inked)) };
 }
 
-/** The move's try at 10 s: it reads the head, fails on the listing again, and waits 20 s more (due at 30 s). */
 async function retryFailsOnListing(v: Vault, s: Session, inked: string, dropped: () => number) {
 	const calls = v.failing.calls;
 	await vi.advanceTimersByTimeAsync(10_001);
-	// The try runs off the timer queue and hashes the head with the real digest: it can still be running here.
 	await vi.waitFor(() => expect(v.failing.calls, "precondition: the move's try at 10 s listed the ink folder").toBeGreaterThan(calls));
-	// From its listing on, its failure and the timer for its next try are promise callbacks: the advance lets them all run first.
 	await vi.advanceTimersByTimeAsync(0);
 	await s.store.flush();
 	expect(dropped(), "precondition: the move's try at 10 s was not dropped").toBe(0);
 	expect(v.sidecar(inked)?.pdfPaths ?? [], "precondition: the move still waits").toEqual(["Notes.pdf"]);
 }
 
-/** Every timer due in the next minute run, the store flushed, and the real clock back. */
 async function minuteLater(s: Session) {
 	await vi.advanceTimersByTimeAsync(60_000);
 	await s.store.flush();
 	vi.useRealTimers();
 }
 
-/** What `path` opens on, here and after a relaunch. */
 async function opensOn(v: Vault, s: Session, path: string) {
 	const here = await s.inkAt(path);
 	const next = await session(v).inkAt(path);
 	return { here: { failed: here.failed, strokes: here.strokes }, relaunch: { failed: next.failed, strokes: next.strokes } };
 }
 
-/**
- * After the deletion: the ink is in the trash, strokes whole, with no live file left, and a copy of the same bytes opens
- * blank, here and after a relaunch. Every part is read before the one assert, so a red run shows each.
- */
 async function deletedInkGone(v: Vault, s: Session, inked: string, when: string) {
 	const end = inkEnd(v, inked);
 	await s.createFile("Copy.pdf", doc("notes"));
@@ -453,7 +376,6 @@ describe("a PDF renamed while its claim move waits on the ink folder's listing, 
 	it("the move dropped before the retirement runs: the ink goes to the trash, and a copy of the same bytes opens blank, also after a relaunch", async () => {
 		const v = vault();
 		const { inked, s, dropped } = await renamedWhileUnlisted(v);
-		// The delete at 5 s: its grace ends at 15 s, after the move's next try at 10 s.
 		await vi.advanceTimersByTimeAsync(5_000);
 		await s.deleteFile("Old.pdf");
 		v.listingWorks();
@@ -473,7 +395,6 @@ describe("a PDF renamed while its claim move waits on the ink folder's listing, 
 		const readsAt = s.reads.length;
 		await s.deleteFile("Old.pdf");
 		v.listingWorks();
-		// The grace ends at about 20 s; the move's next try is due at 30 s.
 		await retirementRuns(s);
 		expect(s.pdfStore.pendingClaims().has("Old.pdf"), "precondition: the deletion ended").toBe(false);
 		expect(s.reads.slice(readsAt), "precondition: the move's next try had not run when the retirement ended").not.toContain("Old.pdf");
@@ -503,7 +424,6 @@ describe("a PDF renamed while its claim move waits on the ink folder's listing, 
 		await deletedInkGone(v, s, inked, "move landed first");
 	});
 
-	// A named limit: the deletion acts only on ink of the family the move read, and here no read had ended.
 	it("LIMIT, as before: the delete lands while the move's first read of the PDF's head is still running: no content is known, so the ink stays on the old name, out of the trash, and a copy of the same bytes opens on it, also after a relaunch", async () => {
 		const v = vault();
 		v.files.set("Notes.pdf", doc("notes"));
@@ -533,8 +453,6 @@ describe("a PDF renamed while its claim move waits on the ink folder's listing, 
 		});
 	});
 
-	// The same limit, one step on: a deletion that names no old name (the copy was never renamed) moves only its own
-	// path's claim to the file that takes the ink in its grace. The old name the ink kept above stays claimed, as before.
 	it("LIMIT, as before: the copy that took the ink left on the old name is deleted, and a same-bytes file made in that grace takes the ink, which still claims the old name beside it", async () => {
 		const v = vault();
 		v.files.set("Notes.pdf", doc("notes"));
@@ -600,7 +518,6 @@ describe("a file made at a renamed PDF's old name, then deleted, while the renam
 		await s.createFile("Notes.pdf", doc("other"));
 		await s.deleteFile("Notes.pdf");
 		const text = v.inkText(inked);
-		// The grace ends at about 20 s; the move's next try is due at 30 s.
 		await retirementRuns(s);
 		expect(s.pdfStore.pendingClaims().has("Notes.pdf"), "precondition: the deletion ended").toBe(false);
 		expect(v.sidecar(inked)?.pdfPaths ?? [], "precondition: the move had not landed when the retirement ended").not.toContain("Old.pdf");
@@ -628,8 +545,6 @@ describe("a file made at a renamed PDF's old name, then deleted, while the renam
 		await retirementRuns(s);
 		expect(s.pdfStore.pendingClaims().has("Notes.pdf"), "precondition: the deletion ended").toBe(false);
 		await minuteLater(s);
-		// Its open took the waiting ink on the old name as an older version's and carried that ink's strokes into its own
-		// (the changed-on-disk road, as today), so the made ink is found in the trash by its own stroke.
 		expect(
 			{ live: v.adapter.files.has(`${INK}/${made}.json`), inTrash: v.trashInk().some((t) => t.includes("other-0")) },
 			"the ink of the file made at the old name and deleted is not in the trash"
@@ -640,13 +555,10 @@ describe("a file made at a renamed PDF's old name, then deleted, while the renam
 		const v = vault();
 		v.files.set("Notes.pdf", doc("before"));
 		const before = await inkOn(session(v), "Notes.pdf", "before-0");
-		// The file at the name changed while Obsidian was closed; the earlier ink still claims the name.
 		v.files.set("Notes.pdf", doc("notes"));
 		const inked = await inkOn(session(v), "Notes.pdf", "ink-0");
 		v.files.set("Copy.pdf", doc("notes"));
 		expect([before, inked].map((id) => v.sidecar(id)?.pdfPaths ?? []), "precondition: two inks claim the name").toEqual([["Notes.pdf"], ["Notes.pdf"]]);
-		// The new version's open carried the earlier ink's strokes into its own (the changed-on-disk road, as today): each
-		// ink is wanted in the trash as it was before the deletion.
 		const had = [before, inked].map((id) => (v.sidecar(id)?.strokes ?? []).map((x) => x.id)).sort();
 		expect(had.flat(), "precondition: each ink holds its own stroke").toEqual(expect.arrayContaining(["before-0", "ink-0"]));
 		const s = session(v);
@@ -671,7 +583,6 @@ describe("CONTROL: a PDF renamed while its claim move waits, the rest as before"
 		const v = vault();
 		v.files.set("Notes.pdf", doc("before"));
 		const other = await inkOn(session(v), "Notes.pdf", "other-0");
-		// The file at the name changed while Obsidian was closed; the earlier ink still claims the name.
 		v.files.set("Notes.pdf", doc("notes"));
 		const inked = await inkOn(session(v), "Notes.pdf", "ink-0");
 		expect(other, "precondition: two inks").not.toBe(inked);
@@ -719,7 +630,6 @@ describe("CONTROL: a PDF renamed while its claim move waits, the rest as before"
 			copy: { here: { failed: false, strokes: ["ink-0"] }, relaunch: { failed: false, strokes: ["ink-0"] } },
 			trash: [],
 		});
-		// Inside the claim write's wait: the claim this session's record holds; the next cell reads the file after the wait.
 		expect(s.pdfStore.claimedInstances((i) => i === inked)[0]?.paths ?? [], "the ink does not claim the file made in the grace").toContain("Copy.pdf");
 	});
 
@@ -730,7 +640,6 @@ describe("CONTROL: a PDF renamed while its claim move waits, the rest as before"
 		await s.createFile("Copy.pdf", doc("notes"));
 		v.listingWorks();
 		await retirementRuns(s);
-		// Past the claim write's wait before the open.
 		await vi.advanceTimersByTimeAsync(60_000);
 		await minuteLater(s);
 		const copy = await opensOn(v, s, "Copy.pdf");
@@ -756,7 +665,6 @@ describe("CONTROL: a PDF renamed while its claim move waits, the rest as before"
 		await s.renameFile("Notes.pdf", "Old.pdf");
 		expect(v.sidecar(inked)?.pdfPaths ?? [], "precondition: the move waits").toEqual(["Notes.pdf"]);
 		v.listingWorks();
-		// The grace ends at 10 s; the move's next try is due at 11 s.
 		await retirementRuns(s, 9_001);
 		expect(s.pdfStore.pendingClaims().has("Old.pdf"), "precondition: the deletion ended").toBe(false);
 		expect(dropped(), "precondition: the move was not dropped").toBe(0);
@@ -793,8 +701,6 @@ describe("CONTROL: a PDF renamed while its claim move waits, the rest as before"
 		});
 	});
 
-	// The file put back is a grace old at the delete, so it counts as standing there and not as a new name the ink could
-	// follow: only the check that no file stands at the old name keeps the deletion off the ink's claim on it.
 	it("a same-bytes file put back at the old name and opened, a grace old when the renamed PDF is deleted, keeps the ink", async () => {
 		const v = vault();
 		const { inked, s, dropped } = await renamedWhileUnlisted(v);
@@ -804,7 +710,6 @@ describe("CONTROL: a PDF renamed while its claim move waits, the rest as before"
 		await retryFailsOnListing(v, s, inked, dropped);
 		await s.deleteFile("Old.pdf");
 		v.listingWorks();
-		// The grace ends at about 20 s; the move's next try is due at 30 s.
 		await retirementRuns(s);
 		expect(s.pdfStore.pendingClaims().has("Old.pdf"), "precondition: the deletion ended").toBe(false);
 		await minuteLater(s);
@@ -821,7 +726,6 @@ describe("CONTROL: a PDF renamed while its claim move waits, the rest as before"
 		const v = vault();
 		v.files.set("Notes.pdf", doc("notes"));
 		const inked = await inkOn(session(v), "Notes.pdf", "ink-0");
-		// Another launch, Notes.pdf not here yet and a copy of its bytes is: the copy takes the ink.
 		const notes = v.files.get("Notes.pdf")!;
 		v.files.delete("Notes.pdf");
 		v.files.set("Copy.pdf", doc("notes"));
@@ -869,7 +773,6 @@ describe("CONTROL: a PDF renamed while its claim move waits, the rest as before"
 	});
 });
 
-/** The notices that said ink was carried over to a new version, so far. */
 const carriedSaid = () => shown.filter((m) => m.includes("carried over"));
 
 describe("another document saved at a renamed PDF's old name and opened, while the rename's claim move waits", () => {
@@ -878,14 +781,11 @@ describe("another document saved at a renamed PDF's old name and opened, while t
 		const { inked, s } = await renamedWhileUnlisted(v);
 		v.listingWorks();
 		const text = v.inkText(inked);
-		// Before the move's next try at 10 s.
 		await s.createFile("Notes.pdf", doc("other"));
 		const there = await s.inkAt("Notes.pdf");
 		const said = carriedSaid();
 		const written = v.inkText(inked) !== text;
 		await vi.advanceTimersByTimeAsync(60_000);
-		// The move's try at 10 s runs off the timer queue and hashes the head with the real digest: it can still be
-		// running here. Waited for, not asserted: a move that never lands shows in the one assert below.
 		await vi
 			.waitFor(async () => {
 				await s.store.flush();
@@ -907,7 +807,6 @@ describe("another document saved at a renamed PDF's old name and opened, while t
 		});
 	});
 
-	// A named limit: only ink of the family the move read is kept out of the carry, and here no read had ended.
 	it("LIMIT, as before: opened while the move's first read of the renamed PDF's head is still running: no content is known, so the renamed PDF's ink is carried in, and the move still lands", async () => {
 		const v = vault();
 		v.files.set("Notes.pdf", doc("notes"));
@@ -934,7 +833,6 @@ describe("another document saved at a renamed PDF's old name and opened, while t
 		v.files.set("Notes.pdf", doc("before"));
 		await inkOn(session(v), "Notes.pdf", "before-0");
 		v.files.set("Copy.pdf", doc("before"));
-		// Changed while Obsidian was closed.
 		v.files.set("Notes.pdf", doc("notes"));
 		const s = session(v);
 		const there = await s.inkAt("Notes.pdf");
@@ -945,15 +843,9 @@ describe("another document saved at a renamed PDF's old name and opened, while t
 	});
 });
 
-/**
- * The move's try at 10 s, run with the listing working, waited for until the ink claims the new name alone. Waited for,
- * not asserted: a try that moves nothing, or moves it beside another name, shows in the cell's one assert. Then every
- * timer due in the next minute, and the real clock back.
- */
 async function moveTried(v: Vault, s: Session, inked: string) {
 	const calls = v.failing.calls;
 	await vi.advanceTimersByTimeAsync(10_001);
-	// The try runs off the timer queue and hashes the head with the real digest: it can still be running here.
 	await vi.waitFor(() => expect(v.failing.calls, "precondition: the move's try at 10 s listed the ink folder").toBeGreaterThan(calls));
 	await vi
 		.waitFor(async () => {
@@ -964,7 +856,6 @@ async function moveTried(v: Vault, s: Session, inked: string) {
 	await minuteLater(s);
 }
 
-/** The renamed PDF's bytes after the change: a new version of the same document. */
 const newVersion = () => doc("notes, a new version");
 
 describe("a PDF renamed while its claim move waits, then changed in place before the move lands", () => {
@@ -989,7 +880,6 @@ describe("a PDF renamed while its claim move waits, then changed in place before
 		const { inked, s } = await renamedWhileUnlisted(v);
 		await s.changeFile("Old.pdf", newVersion());
 		v.listingWorks();
-		// Before the move's next try at 10 s.
 		const there = await s.inkAt("Old.pdf");
 		const said = carriedSaid().length;
 		await moveTried(v, s, inked);
@@ -1013,7 +903,6 @@ describe("a copy of a renamed PDF's bytes opened while the rename's claim move w
 		const { inked, s } = await renamedWhileUnlisted(v);
 		v.listingWorks();
 		await s.createFile("Copy.pdf", doc("notes"));
-		// Before the move's next try at 10 s.
 		const there = await s.inkAt("Copy.pdf");
 		await moveTried(v, s, inked);
 		const claims = [...(v.sidecar(inked)?.pdfPaths ?? [])].sort();
@@ -1049,7 +938,6 @@ describe("a copy of a renamed PDF's bytes opened while the rename's claim move w
 		const v = vault();
 		v.files.set("Notes.pdf", doc("notes"));
 		const inked = await inkOn(session(v), "Notes.pdf", "ink-0");
-		// Gone while Obsidian was closed; a copy of its bytes is here.
 		v.files.delete("Notes.pdf");
 		v.files.set("Copy.pdf", doc("notes"));
 		const copy = await opensOn(v, session(v), "Copy.pdf");
@@ -1066,14 +954,12 @@ describe("an older version's ink and a renamed PDF's waiting ink both claim a na
 		const v = vault();
 		v.files.set("Notes.pdf", doc("before"));
 		const other = await inkOn(session(v), "Notes.pdf", "other-0");
-		// Changed while Obsidian was closed: another document at the name; the earlier ink still claims it.
 		v.files.set("Notes.pdf", doc("notes"));
 		const inked = await inkOn(session(v), "Notes.pdf", "ink-0");
 		expect(other, "precondition: two inks").not.toBe(inked);
 		const { s } = await renameWaits(v, inked);
 		v.listingWorks();
 		shown.length = 0;
-		// Before the move's next try at 10 s: a new version of the older document saved at the name.
 		await s.createFile("Notes.pdf", doc("before, a new version"));
 		const there = await s.inkAt("Notes.pdf");
 		const otherHas = (v.sidecar(other)?.strokes ?? []).map((x) => x.id).sort();
@@ -1093,12 +979,10 @@ describe("a file made at a renamed PDF's old name, inked and deleted, the rename
 		const v = vault();
 		const { inked, s, dropped } = await renamedWhileUnlisted(v);
 		await retryFailsOnListing(v, s, inked, dropped);
-		// About 10 s now; the move's next try is due at about 30 s.
 		v.listingWorks();
 		await s.createFile("Notes.pdf", doc("other"));
 		const made = await inkOn(s, "Notes.pdf", "other-0");
 		expect(made, "precondition: the file made at the old name has its own ink").not.toBe(inked);
-		// The delete at about 25 s: its grace ends at about 35 s, after the move's try at about 30 s.
 		await vi.advanceTimersByTimeAsync(15_000);
 		expect(v.sidecar(inked)?.pdfPaths ?? [], "precondition: the move still waits at the delete").toEqual(["Notes.pdf"]);
 		await s.deleteFile("Notes.pdf");
@@ -1137,11 +1021,9 @@ describe("another document standing at a renamed PDF's old name when the renamed
 		const v = vault();
 		const { inked, s, dropped } = await renamedWhileUnlisted(v);
 		await retryFailsOnListing(v, s, inked, dropped);
-		// Another document saved at the old name, not opened in this session.
 		await s.createFile("Notes.pdf", doc("other"));
 		await s.deleteFile("Old.pdf");
 		v.listingWorks();
-		// The grace ends at about 20 s; the move's next try is due at 30 s.
 		await retirementRuns(s);
 		expect(s.pdfStore.pendingClaims().has("Old.pdf"), "precondition: the deletion ended").toBe(false);
 		await minuteLater(s);
@@ -1172,8 +1054,6 @@ describe("another document standing at a renamed PDF's old name when the renamed
 		const inGrace = await s.inkAt("Notes.pdf");
 		const saidInGrace = carriedSaid().length;
 		expect(s.pdfStore.pendingClaims().has("Old.pdf"), "precondition: the open was inside the deletion's grace").toBe(true);
-		// The retirement reads the head of the document at the old name with the real digest: it can still be running when
-		// the minute's timers have run. Waited for here, as in the cell above.
 		await retirementRuns(s);
 		expect(s.pdfStore.pendingClaims().has("Old.pdf"), "precondition: the deletion ended").toBe(false);
 		await minuteLater(s);
@@ -1219,8 +1099,6 @@ describe("another document standing at a renamed PDF's old name when the renamed
 		const v = vault();
 		const { inked, s, dropped } = await renamedWhileUnlisted(v);
 		await retryFailsOnListing(v, s, inked, dropped);
-		// Notes.pdf stands in the vault at the delete, no create event in this session: not a new file for the deletion,
-		// so no later read of it can hold the deletion; only the read at the old name can.
 		v.files.set("Notes.pdf", doc("other"));
 		s.readFails("Notes.pdf");
 		await s.deleteFile("Old.pdf");
@@ -1243,7 +1121,6 @@ describe("a same-bytes copy that stood before a renamed PDF's delete, opened in 
 	it("the copy opens blank in the grace, the ink goes to the trash, and the copy opens blank after, also after a relaunch", async () => {
 		const v = vault();
 		const { inked, s } = await renamedWhileUnlisted(v);
-		// Copy.pdf stands in the vault before the delete; no create event in this session.
 		v.files.set("Copy.pdf", doc("notes"));
 		await s.deleteFile("Old.pdf");
 		v.listingWorks();
@@ -1302,8 +1179,6 @@ describe("a same-bytes copy that stood before a renamed PDF's delete, opened in 
 		expect(v.sidecar(inked)?.pdfPaths ?? [], "the ink does not claim the file made in the grace").toContain("Copy.pdf");
 	});
 
-	// The file put back stands at the old name at the delete: the ink's claim on that name is its own, never a name the
-	// deletion takes, so no file made in the grace may take the ink from it.
 	it("CONTROL: a same-bytes file put back at the old name stands there at the delete: another same-bytes file made in the grace and opened in it opens blank, in the grace and after, and the file put back keeps the ink", async () => {
 		const v = vault();
 		const { inked, s } = await renamedWhileUnlisted(v);
@@ -1330,12 +1205,9 @@ describe("a same-bytes copy that stood before a renamed PDF's delete, opened in 
 		});
 	});
 
-	// As above, but the file at the old name was there before this session saw any create event for it, so it is not
-	// new for the deletion: only the open's check that no file stands at the old name keeps that name from waiting.
 	it("CONTROL: a same-bytes file that stood at the old name with no create event, at the delete: another same-bytes file made in the grace and opened in it opens blank, in the grace and after, and the file at the old name keeps the ink", async () => {
 		const v = vault();
 		const { inked, s } = await renamedWhileUnlisted(v);
-		// Notes.pdf stands in the vault before the delete; no create event in this session.
 		v.files.set("Notes.pdf", doc("notes"));
 		await s.deleteFile("Old.pdf");
 		await s.createFile("Copy.pdf", doc("notes"));
@@ -1390,7 +1262,6 @@ for (const listed of [false, true]) {
 			});
 		});
 
-		// The file made in the grace takes the ink as the deleted file's next name: the deletion's old name goes with it.
 		it("the ink then claims the file made in the grace alone: another document saved later at the old name opens blank with no carried notice, here and after a relaunch, and the file made in the grace keeps the ink", async () => {
 			const v = vault();
 			const { inked, s } = await renamedWhileUnlisted(v);
@@ -1439,8 +1310,6 @@ for (const listed of [false, true]) {
 			});
 		});
 
-		// As the cell before, but the document at the old name is saved and first opened after a relaunch: no open in the
-		// first session carries the ink into its claim, so this open is the one that would carry it.
 		it("another document saved at the old name after a relaunch and first opened there opens blank with no carried notice, and the file made in the grace keeps the ink", async () => {
 			const v = vault();
 			const { inked, s } = await renamedWhileUnlisted(v);
@@ -1477,9 +1346,6 @@ for (const listed of [false, true]) {
 			});
 		});
 
-		// The order turned round: another document is saved at the old name before the file made in the grace is opened.
-		// The deletion takes the old name off the ink when another document stands there, so the open does too: the file
-		// made in the grace is still the deleted file's next name, and the old name goes with the ink.
 		it("another document saved at the old name before the file made in the grace is opened: the file made in the grace takes the ink and claims its own name alone, here and after a relaunch, nothing goes to the trash, and the document at the old name opens blank with no carried notice, here and after a relaunch", async () => {
 			const v = vault();
 			const { inked, s } = await renamedWhileUnlisted(v);
@@ -1529,8 +1395,6 @@ for (const listed of [false, true]) {
 			});
 		});
 
-		// The open tells another document at the old name by reading it, as the deletion does. Unread, it could be the same
-		// bytes put back, which keep the name: the open adopts nothing, as the deletion acts on nothing and waits.
 		it("CONTROL: another document saved at the old name cannot be read: the file made in the grace and opened in it opens blank, the deletion waits, and the ink keeps both names", async () => {
 			const v = vault();
 			const { inked, s } = await renamedWhileUnlisted(v);
@@ -1564,8 +1428,6 @@ for (const listed of [false, true]) {
 			});
 		});
 
-		// Only a file the open read can free the old name. One that comes to the name later, while the open loads the ink
-		// it chose, is not read: the name stays claimed, as for the same bytes put back there.
 		it("the same bytes put back at the old name while the open of the file made in the grace loads the ink: the ink keeps the old name beside the file made in the grace", async () => {
 			const v = vault();
 			const { inked, s } = await renamedWhileUnlisted(v);
@@ -1577,7 +1439,6 @@ for (const listed of [false, true]) {
 			await s.deleteFile("Old.pdf");
 			await s.createFile("Copy.pdf", doc("notes"));
 			v.listingWorks();
-			// The open's load of the ink it chose: the same bytes are put back at the old name first.
 			let putBack = false;
 			const load = s.pdfStore.ensureLoaded.bind(s.pdfStore);
 			vi.spyOn(s.pdfStore, "ensureLoaded").mockImplementation(async (id: string) => {
@@ -1619,11 +1480,9 @@ describe("a same-bytes file made at a deleted PDF's name inside its grace, then 
 		await s.renameFile("Notes.pdf", "Old.pdf");
 		expect(v.sidecar(inked)?.pdfPaths ?? [], "precondition: the move waits").toEqual(["Notes.pdf"]);
 		expect(s.pdfStore.pendingClaims().has("Notes.pdf"), "precondition: the deletion waits at the old name at the rename").toBe(true);
-		// The grace ends at 10 s with the folder still not listing: the retirement waits and is tried again at 20 s.
 		await vi.advanceTimersByTimeAsync(5_001);
 		await s.store.flush();
 		expect(s.pdfStore.pendingClaims().has("Notes.pdf"), "precondition: the retirement at the grace's end waited").toBe(true);
-		// The move's next try is due at 15 s, before the retirement's.
 		await vi.advanceTimersByTimeAsync(2_000);
 		v.listingWorks();
 		await vi.advanceTimersByTimeAsync(3_500);
@@ -1645,11 +1504,6 @@ describe("a same-bytes file made at a deleted PDF's name inside its grace, then 
 	});
 });
 
-/**
- * Notes.pdf inked and renamed to Old.pdf while the listing fails, its move waiting; the same bytes saved again at
- * Notes.pdf; `before` run there; then that file renamed to Copy.pdf with no pane, its own move off Notes.pdf waiting.
- * Both moves try again at 10 s, fail on the listing, and wait 20 s more (due at 30 s).
- */
 async function copyRenamedOff(v: Vault, before?: (s: Session, inked: string) => Promise<void>) {
 	const { inked, s, dropped } = await renamedWhileUnlisted(v);
 	await s.createFile("Notes.pdf", doc("notes"));
@@ -1667,7 +1521,6 @@ async function copyRenamedOff(v: Vault, before?: (s: Session, inked: string) => 
 	return { inked, s, dropped };
 }
 
-/** `ms` on, the listing working: a waiting move's next try lists the ink folder, and lands or finds no ink to move. */
 async function moveTriedAgain(v: Vault, s: Session, ms: number) {
 	const calls = v.failing.calls;
 	await vi.advanceTimersByTimeAsync(ms);
@@ -1676,7 +1529,6 @@ async function moveTriedAgain(v: Vault, s: Session, ms: number) {
 	await s.store.flush();
 }
 
-/** The retirements due by `ms` on, all of them, ended (each runs in turn after the one before). */
 async function retirementsEnd(s: Session, ms = 10_001) {
 	await retirementRuns(s, ms);
 	await vi.waitFor(() => expect(s.pdfStore.pendingClaims().size, "precondition: every deletion ended").toBe(0));
@@ -1684,10 +1536,6 @@ async function retirementsEnd(s: Session, ms = 10_001) {
 	await s.store.flush();
 }
 
-/**
- * The copy and the original both gone: the ink is in the trash once, no live ink file claims the old name, and a
- * same-bytes file saved later at the old name opens blank, here and after a relaunch.
- */
 async function bothGone(v: Vault, s: Session, inked: string, when: string) {
 	const end = inkEnd(v, inked);
 	const onOldName = Object.entries(v.claims())
@@ -1701,17 +1549,12 @@ async function bothGone(v: Vault, s: Session, inked: string, when: string) {
 	).toEqual({ live: false, trash: [["ink-0"]], onOldName: [], back: { here: { failed: false, strokes: ["ink-0"] }, relaunch: { failed: false, strokes: ["ink-0"] } } });
 }
 
-// A same-bytes file renamed off the old name, its own
-// claim move waiting, stands under its new name. The ink on the old name is that file's: the original's deletion does
-// not take it.
 describe("a same-bytes file saved at a renamed PDF's old name and renamed off it while both claim moves wait, then the renamed PDF deleted", () => {
-	// B1, the order first found: the copy renamed off before the delete, the retirement before the copy's move tries again.
 	it("the ink stays out of the trash, and once the copy's move lands it claims the copy alone, which opens on it, also after a relaunch", async () => {
 		const v = vault();
 		const { inked, s } = await copyRenamedOff(v);
 		await s.deleteFile("Old.pdf");
 		v.listingWorks();
-		// The grace ends at about 20 s; both moves' next tries are due at 30 s.
 		await retirementRuns(s);
 		expect(s.pdfStore.pendingClaims().has("Old.pdf"), "precondition: the deletion ended").toBe(false);
 		expect(v.sidecar(inked)?.pdfPaths ?? [], "precondition: the copy's move had not landed when the retirement ended").not.toContain("Copy.pdf");
@@ -1730,8 +1573,6 @@ describe("a same-bytes file saved at a renamed PDF's old name and renamed off it
 		});
 	});
 
-	// B1-own: the copy opened at the old name opens on the renamed PDF's ink (G5), so a stroke drawn
-	// there is on that ink: there is no second ink of these bytes to tell apart.
 	it("the copy opened and drawn on at the old name before its rename: the ink with both strokes stays out of the trash and goes to the copy alone, also after a relaunch", async () => {
 		const v = vault();
 		const { inked, s } = await copyRenamedOff(v, async (on, renamedInk) => {
@@ -1761,8 +1602,6 @@ describe("a same-bytes file saved at a renamed PDF's old name and renamed off it
 		});
 	});
 
-	// B3a: the copy deleted too before its move lands, both deleted before either retirement; Old.pdf's
-	// retirement runs first, as it was armed first.
 	it("the copy deleted too, after the renamed PDF and before either retirement: the ink goes to the trash once, nothing claims the old name, and a same-bytes file saved there later opens blank", async () => {
 		const v = vault();
 		const { inked, s } = await copyRenamedOff(v);
@@ -1776,8 +1615,6 @@ describe("a same-bytes file saved at a renamed PDF's old name and renamed off it
 		await bothGone(v, s, inked, "copy deleted second, renamed PDF's retirement first");
 	});
 
-	// B3b: the other order of the two retirements. The copy is deleted first, so its grace
-	// ends first and its retirement runs first: retirements run in turn, each armed at its own delete.
 	it("the copy deleted before the renamed PDF, before either retirement: the ink goes to the trash once, nothing claims the old name, and a same-bytes file saved there later opens blank", async () => {
 		const v = vault();
 		const { inked, s } = await copyRenamedOff(v);
@@ -1791,8 +1628,6 @@ describe("a same-bytes file saved at a renamed PDF's old name and renamed off it
 		await bothGone(v, s, inked, "copy deleted first, its retirement first");
 	});
 
-	// B3c: the copy deleted after the renamed PDF's retirement ran, before the copy's move lands. Now that retirement
-	// keeps the ink on the old name for the copy; before this fix it already took it.
 	it("the copy deleted after the renamed PDF's retirement ran and before its move lands: the ink goes to the trash once, nothing claims the old name, and a same-bytes file saved there later opens blank", async () => {
 		const v = vault();
 		const { inked, s } = await copyRenamedOff(v);
@@ -1801,15 +1636,12 @@ describe("a same-bytes file saved at a renamed PDF's old name and renamed off it
 		await retirementRuns(s);
 		expect(s.pdfStore.pendingClaims().has("Old.pdf"), "precondition: the renamed PDF's deletion ended").toBe(false);
 		expect(v.sidecar(inked)?.pdfPaths ?? [], "precondition: the copy's move had not landed").not.toContain("Copy.pdf");
-		// About 20 s: the copy's move is due at 30 s, its grace ends at about 30 s.
 		await s.deleteFile("Copy.pdf");
 		await retirementsEnd(s);
 		await minuteLater(s);
 		await bothGone(v, s, inked, "copy deleted after the first retirement");
 	});
 
-	// Guard for the fix's `except`: the deleted file's own move off the old name still names the deleted path. Another
-	// document renamed onto that path in the grace stands there; it is not the deleted file.
 	it("CONTROL: another document renamed onto the deleted PDF's name in its grace, the copy never made: the ink goes to the trash, and that document opens blank, also after a relaunch", async () => {
 		const v = vault();
 		v.files.set("Other.pdf", doc("other"));
@@ -1818,7 +1650,6 @@ describe("a same-bytes file saved at a renamed PDF's old name and renamed off it
 		await s.deleteFile("Old.pdf");
 		v.listingWorks();
 		await s.renameFile("Other.pdf", "Old.pdf");
-		// The grace ends at about 20 s; the renamed PDF's move is due at 30 s.
 		await retirementRuns(s);
 		expect(s.pdfStore.pendingClaims().has("Old.pdf"), "precondition: the deletion ended").toBe(false);
 		const atRetirement = inkEnd(v, inked);
@@ -1836,15 +1667,11 @@ describe("a same-bytes file saved at a renamed PDF's old name and renamed off it
 	});
 });
 
-// The other order. The original is deleted while the copy still stands at the old name; the copy is
-// renamed off it inside the grace with the listing failing, and the retirement runs before the copy's move tries again.
 describe("a renamed PDF deleted while a same-bytes file stands at its old name, that file renamed off it inside the grace while both claim moves wait", () => {
 	it("the ink stays out of the trash, and once the copy's move lands it claims the copy alone, which opens on it, also after a relaunch", async () => {
 		const v = vault();
 		const { inked, s, dropped } = await renamedWhileUnlisted(v);
 		await s.createFile("Notes.pdf", doc("notes"));
-		// The renamed PDF's move tries at 10 s and fails: the copy is a grace old at the delete, so it stood at the old
-		// name then and is no new name for the ink.
 		await retryFailsOnListing(v, s, inked, dropped);
 		await s.deleteFile("Old.pdf");
 		await vi.advanceTimersByTimeAsync(2_000);
@@ -1852,7 +1679,6 @@ describe("a renamed PDF deleted while a same-bytes file stands at its old name, 
 		expect(dropped(), "precondition: neither claim move was dropped").toBe(0);
 		expect(v.sidecar(inked)?.pdfPaths ?? [], "precondition: both moves wait, the ink still claims the old name").toEqual(["Notes.pdf"]);
 		v.listingWorks();
-		// The grace ends at about 20 s; the copy's move is due at about 22 s.
 		await retirementRuns(s, 8_001);
 		expect(s.pdfStore.pendingClaims().has("Old.pdf"), "precondition: the retirement ran to its end, it did not wait").toBe(false);
 		expect(v.sidecar(inked)?.pdfPaths ?? [], "precondition: the copy's move had not landed when the retirement ended").not.toContain("Copy.pdf");
@@ -1872,10 +1698,6 @@ describe("a renamed PDF deleted while a same-bytes file stands at its old name, 
 	});
 });
 
-/**
- * The store's move of `id`'s live ink file into the trash (PageStoreRemove, after the remove has taken any queued
- * save), held at its start until released.
- */
 function holdTrashMove(v: Vault, id: string) {
 	const { gate, hold } = gated();
 	const state = { reached: false };
@@ -1891,12 +1713,10 @@ function holdTrashMove(v: Vault, id: string) {
 	return { release: hold.release, reached: () => state.reached };
 }
 
-/** The retirement's own call, spied so a cell can wait for it to end. */
 function retirementCalls() {
 	return vi.spyOn(PdfInkStore.prototype as never as { retireDeletedPath(...a: unknown[]): Promise<void> }, "retireDeletedPath");
 }
 
-/** Notes.pdf inked, renamed while the listing fails, and deleted with no open since: the ink claims the old name alone. */
 async function deletedOnOldNameAlone(v: Vault) {
 	const { inked, s } = await renamedWhileUnlisted(v);
 	await s.deleteFile("Old.pdf");
@@ -1905,7 +1725,6 @@ async function deletedOnOldNameAlone(v: Vault) {
 	return { inked, s };
 }
 
-/** A same-bytes Fresh.pdf made now and opened, let run until it has claimed the ink. The open itself may still run. */
 async function freshOpensDuringHold(s: Session, inked: string) {
 	await s.createFile("Fresh.pdf", doc("notes"));
 	const opening = s.open("Fresh.pdf");
@@ -1918,11 +1737,6 @@ async function freshOpensDuringHold(s: Session, inked: string) {
 	return { opening };
 }
 
-/**
- * After the held retirement: what the pane shows and whether its record is held; then a stroke, every timer, the live
- * file, and the new file after a relaunch. Every part is read before the one assert. `trashAtEnd`, when given, is the
- * trash read once the retirement ended: it must hold no ink.
- */
 async function paneKeepsInk(
 	v: Vault,
 	s: Session,
@@ -1949,17 +1763,13 @@ async function paneKeepsInk(
 	});
 }
 
-// The retirement works out which names stay on the ink, then awaits; an open of a same-bytes file made meanwhile adopts the ink and claims its own path. The
-// retirement must see that claim, not drop the record from under the pane.
 describe("a renamed PDF deleted while its claim move waits, its ink on the old name alone, and a same-bytes file opened while the retirement awaits", () => {
-	// B6, the road first found: the open lands while the store moves the ink file into the trash.
 	it("opened while the store moves the ink file into the trash: the pane keeps the ink, the record is held, and a stroke drawn after is saved with the old one on the new file alone, also after a relaunch", async () => {
 		const v = vault();
 		const { inked, s } = await deletedOnOldNameAlone(v);
 		const trash = holdTrashMove(v, inked);
 		const removes = vi.spyOn(s.store, "remove");
 		const runs = retirementCalls();
-		// The grace ends at 10 s.
 		await vi.advanceTimersByTimeAsync(10_001);
 		await vi.waitFor(() => expect(trash.reached(), "precondition: the retirement's remove reached the move into the trash").toBe(true));
 		const { opening } = await freshOpensDuringHold(s, inked);
@@ -1970,11 +1780,6 @@ describe("a renamed PDF deleted while its claim move waits, its ink on the old n
 		await paneKeepsInk(v, s, inked, o, "opened during the move into the trash");
 	});
 
-	// B7: the open lands in the retirement's read of whether the ink file is still the bytes this session read (an await
-	// before the remove). That read is made only for an ink file that claims no
-	// path while the record claims a name the deletion takes: here an ink file written before claims were kept, adopted
-	// at the old name while every write of it fails, so the adopted claim never reaches it. The hold is a spy on that
-	// read; the state is built by the plugin's own roads.
 	it("opened while the retirement reads whether the ink file is its own bytes: the pane keeps the ink, the record is held, and a stroke drawn after is saved with the old one on the new file alone, also after a relaunch", async () => {
 		const v = vault();
 		v.files.set("Notes.pdf", doc("notes"));
@@ -2013,26 +1818,17 @@ describe("a renamed PDF deleted while its claim move waits, its ink on the old n
 			return answer;
 		});
 		const runs = retirementCalls();
-		// The grace ends at 10 s.
 		await vi.advanceTimersByTimeAsync(10_001);
 		await vi.waitFor(() => expect(read.reached, "precondition: the retirement reached its read of whether the ink file is its own bytes").toBe(true));
 		expect(read.answer, "precondition: the retirement found the ink file still the bytes this session read").toBe(true);
-		// Writes work again from here: the next save of the ink file can land.
 		v.adapter.failWriteTimes = 0;
 		const { opening } = await freshOpensDuringHold(s, inked);
 		own.hold.release();
 		await Promise.allSettled(runs.mock.results.map((r) => r.value as Promise<void>));
 		const o = await opening;
-		// The open's claim is seen when the read ends, before any move into the trash: the retirement writes the record
-		// with the new name alone and moves nothing into the trash (unlike B6, whose open comes after that move began).
 		await paneKeepsInk(v, s, inked, o, "opened during the read of the ink file's bytes", v.trashInk());
 	});
 
-	// B7, the record let go during that read: the pane that opened on the ink closes, drawn on, and its record is let go
-	// as at any pane close (releasePdfId: written, then forgotten; the release waits on reads, not on the retirement).
-	// Opened again, the file is read in fresh and drawn on. When the read ends the retirement must count the record held
-	// then, not the one it held before the read: a write of that one would set the second open's stroke aside. The
-	// state up to the held read is B7's, built the same way.
 	it("opened, drawn on and closed while the retirement reads whether the ink file is its own bytes, then opened again and drawn on: every stroke is kept and the file claims the new name alone, also after a relaunch", async () => {
 		const v = vault();
 		v.files.set("Notes.pdf", doc("notes"));
@@ -2071,7 +1867,6 @@ describe("a renamed PDF deleted while its claim move waits, its ink on the old n
 			return answer;
 		});
 		const runs = retirementCalls();
-		// The grace ends at 10 s.
 		await vi.advanceTimersByTimeAsync(10_001);
 		await vi.waitFor(() => expect(read.reached, "precondition: the retirement reached its read of whether the ink file is its own bytes").toBe(true));
 		expect(read.answer, "precondition: the retirement found the ink file still the bytes this session read").toBe(true);
@@ -2108,7 +1903,6 @@ describe("a renamed PDF deleted while its claim move waits, its ink on the old n
 		});
 	});
 
-	// B9: the same held move with no open: the ink goes to the trash as today.
 	it("CONTROL: no open while the store moves the ink file into the trash: the ink goes to the trash, and a copy of the same bytes opens blank, also after a relaunch", async () => {
 		const v = vault();
 		const { inked, s } = await deletedOnOldNameAlone(v);

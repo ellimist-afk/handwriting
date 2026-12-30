@@ -1,4 +1,3 @@
-// A save cut off on a PDF's ink file, then the PDF opened with another ink file of the same bytes beside it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -48,7 +47,6 @@ function page(id: string, paths: string[], ids: string[]): PageData {
 	return p;
 }
 
-// A background flush's carrier for the page, built on the bytes the cut save moved aside.
 function carrier(p: PageData): string {
 	const base = contentStamp(serializePage(page(p.pageId, p.pdfPaths ?? [], ["own1"])));
 	return `{"flushBase":${JSON.stringify(base)},"flushInFlight":[],"page":${serializePage(p)}}`;
@@ -63,9 +61,7 @@ afterEach(() => {
 });
 
 interface HarnessOptions {
-	/** A folder that is there and whose listing rejects every time. */
 	rejectList?: string;
-	/** Run once, when a listing first names `name`, before that listing is answered. */
 	afterList?: { name: string; run: (adapter: FakeAdapter) => Promise<void> };
 }
 
@@ -107,7 +103,6 @@ function harness(inVault: string[], opts: HarnessOptions = {}) {
 	const plugin = Object.create(HandwritingPlugin.prototype) as any;
 	Object.assign(plugin, { app, store, pdfStore, pdfInk: new Map(), pdfIds: new Map(), pdfFiles: new Map() });
 
-	// A pane opens the PDF through the real resolvePdfId.
 	async function open(path = PDF) {
 		const root = { isConnected: true } as unknown as HTMLElement;
 		const controller = { refresh() {}, refreshStrip() {}, unmount() {}, forgetHistory() {}, idle: true };
@@ -122,7 +117,6 @@ function harness(inVault: string[], opts: HarnessOptions = {}) {
 	return { adapter, pdfStore, open, live, inkFiles };
 }
 
-// The family id of BYTES, as an open on an empty vault hands it out.
 async function familyOfBytes(): Promise<string> {
 	return harness([PDF]).open();
 }
@@ -301,7 +295,6 @@ describe("AUDIT2-F9 fix: where the open ends, and what it leaves as today", () =
 	});
 });
 
-// The production PDF host, run on a session whose vault adds and deletes files through the plugin's own handlers.
 const settingsSource = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostAt = settingsSource.indexOf("\t\tthis.pdfStore.attachHost({");
 const installPdfHost = new Function("Notice", settingsSource.slice(hostAt, settingsSource.indexOf("\n\t\t});", hostAt) + "\n\t\t});".length));
@@ -364,7 +357,6 @@ function waitSession() {
 }
 
 describe("AUDIT2-F9 bound 10: a cut save is no waiting claim", () => {
-	// A and B inked, both deleted, Two/A.pdf and Two/B.pdf created inside the grace, then Two/A.pdf opened.
 	async function openInWait(cutSave: boolean) {
 		const s = waitSession();
 		const ids: string[] = [];
@@ -406,7 +398,6 @@ describe("AUDIT2-F9 bound 10: a cut save is no waiting claim", () => {
 		expect(cut.held, "holds the paths it holds with the cut save absent:").toEqual(absent.held);
 	});
 
-	// One/B.pdf renamed to Two/B.pdf by a sync (delete, then create), its ink only a cut save, opened in the wait.
 	for (const shape of SHAPES) {
 		it(`AUDIT2-F9 bound 10 sync rename, ${shape}: a PDF renamed by delete and create, its ink only a cut save, opened in the wait, shows that ink`, async () => {
 			const family = await familyOfBytes();
@@ -430,7 +421,6 @@ describe("AUDIT2-F9 bound 10: a cut save is no waiting claim", () => {
 });
 
 describe("AUDIT2-F9 send-back 1: a cut save in a wait counts for nothing; other cut saves count as bound 2", () => {
-	// One/A.pdf and One/B.pdf inked and deleted; Two/A.pdf and Three/A.pdf created in the wait; Two/A.pdf opened.
 	async function tieInWait(cutSave: boolean) {
 		const s = waitSession();
 		const ids: string[] = [];

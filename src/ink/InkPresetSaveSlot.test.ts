@@ -1,8 +1,3 @@
-/**
- * Audit low #151: "Save current pen as preset N" writes slot N, not the last
- * slot. Driven through the real command table, the real action hook and the
- * real host, with only the store and the Notice stood in.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => ({ said: [] as string[] }));

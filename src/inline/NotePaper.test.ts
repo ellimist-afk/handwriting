@@ -115,7 +115,7 @@ describe("per-note paper", () => {
 		expect(f.app.workspace.getLeavesOfType).not.toHaveBeenCalled();
 		f.ready();
 		expect([style(f.first), style(f.second), style(f.duplicate)]).toEqual(["lines", "none", "lines"]);
-		f.paper.refresh(); // The global-default change seam does not overwrite overrides.
+		f.paper.refresh();
 		expect([style(f.first), style(f.second)]).toEqual(["lines", "none"]);
 		expect(f.processFrontMatter).not.toHaveBeenCalled();
 	});

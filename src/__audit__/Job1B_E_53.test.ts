@@ -1,9 +1,3 @@
-/**
- * Job1B_E_53: a census duplicate fixed by EDITING the copy's id value.
- * Real HandwritingPlugin.prototype buildPageIdIndex / checkPageIdentity,
- * real PageIdIndex, real inlineInk singleton. Only vault / metadata cache /
- * store host faked. Assertions state the CORRECT behaviour: red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -100,7 +94,6 @@ async function world() {
 	plugin.buildPageIdIndex();
 	expect(inlineInk.isDuplicateLocked(ORIG)).toBe(true);
 	expect(inlineInk.isDuplicateLocked(COPY)).toBe(true);
-	// The user edits one character of the copy's id (each keystroke is a metadata "changed").
 	fm.set(COPY, "shared-page-i");
 	plugin.checkPageIdentity(COPY);
 	fm.set(COPY, NEW_COPY_ID);
@@ -130,6 +123,6 @@ describe("Job1B_E_53: census duplicate fixed by editing the copy's id value", ()
 		expect.soft(inlineInk.pageIdOf(COPY), "copy's session record still names the old shared id").toBe(NEW_COPY_ID);
 		expect.soft(inlineInk.isDuplicateLocked(COPY), "copy stays duplicate-locked after its own id was changed").toBe(false);
 		expect.soft(writes, "a stroke on the copy is never written under its new id").toEqual([NEW_COPY_ID]);
-		expect(writes).not.toContain(SHARED); // never leaks into the original's sidecar
+		expect(writes).not.toContain(SHARED);
 	});
 });

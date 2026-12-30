@@ -1,12 +1,3 @@
-/**
- * What a sync reload costs the redraws that run while it lasts.
- *
- * While a note reloads from disk, the store's strokes() answers with a filtered copy of its list on every call, so each
- * caller gets a new array. The attach chrome's free list is kept by the identity of the array it was built from, so during a
- * reload every redraw builds it again. Counted over a run of redraw-shaped reads (strokes() then freeFor), with and without
- * a reload: new arrays handed out, strokes the filter visited, and freeFor's calls against the calls it answered from the
- * kept list. Printed as one JSON line. With HW_RELOAD_BOUND=1 the reload arm must hold like the steady arm.
- */
 import { beforeEach, describe, expect, it } from "vitest";
 import { appendFileSync } from "node:fs";
 import { Text } from "@codemirror/state";
@@ -65,7 +56,6 @@ beforeEach(async () => {
 	await store.ensureLoaded(PATH);
 });
 
-/** Line anchors over the store's list, with s1 and s2 in a read group, and the free list answered once. */
 function anchorsOver() {
 	const layout = (): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => (n - 1) * 40, pxPerWorld: 1 });
 	const anchors = new LineAnchors(layout);

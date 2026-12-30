@@ -1,13 +1,12 @@
-// A save held then failing as the PDF is deleted, a later batch that adds a stroke drawn after it, then back and opened.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import { installFakeWindow } from "../test/routerHarness";
 import { FakeAdapter } from "./persistence/FakeAdapter";
+import { deviceNamePart } from "./persistence/InkFolder";
 import type { InkStroke } from "./ink/Stroke";
 import pluginManifest from "../manifest.json";
 import HandwritingPlugin from "./main";
 
-// Every Notice the plugin shows, by its text.
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
@@ -41,10 +40,8 @@ vi.stubGlobal("MutationObserver", class {
 	disconnect() {}
 	takeRecords() { return []; }
 });
-// Obsidian's createFragment global: a sink that takes any element call.
 const domSink: unknown = new Proxy(() => {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => "" : domSink), apply: () => domSink });
 vi.stubGlobal("createFragment", (fill?: (f: unknown) => void) => { fill?.(domSink); return domSink; });
-// window.setInterval built on window.setTimeout, so the fake clock drives intervals too.
 const intervalTimers = new Map<number, number>();
 let nextInterval = 1;
 Object.assign(window, {
@@ -69,13 +66,14 @@ const CONFIG_DIR = ".vault-config";
 const PLUGIN_DIR = `${CONFIG_DIR}/plugins/handwriting`;
 const DATA_JSON = `${PLUGIN_DIR}/data.json`;
 const INK = ".handwriting";
+const INSTALL_ID = "a1b2c3d4-pdfstale";
+const SAVE_DEVICE = deviceNamePart(INSTALL_ID);
 
 const P = "Docs/Lecture.pdf";
 const PDF_BYTES = new TextEncoder().encode(`%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n${"x".repeat(5000)}\n%%EOF\n`);
 const GRACE = 10_000;
 const NOW = Date.parse("2026-11-26T12:00:00Z");
 
-// A fake disk that lists folders, answers a folder stat and keeps a trail of each ink write and rename with its strokes.
 class DiskAdapter extends FakeAdapter {
 	failed: string[] = [];
 	trail: string[] = [];
@@ -213,7 +211,6 @@ function standInApp(disk: DiskAdapter, local: Map<string, unknown>, problems: st
 			metadataCache.resolved = true;
 			await fire(metaOn, "resolved");
 		},
-		// A PDF on disk before the app starts: no create event, as at a vault load.
 		seed: (path: string, bytes = PDF_BYTES) => { pdfs.set(path, { bytes, file: pdfTfile(path, bytes.length) }); },
 		deletePdf: async (path: string) => {
 			const got = pdfs.get(path);
@@ -222,7 +219,6 @@ function standInApp(disk: DiskAdapter, local: Map<string, unknown>, problems: st
 			expect((vaultOn.get("delete") ?? []).length, "precondition: the plugin registered a delete handler").toBeGreaterThan(0);
 			await fire(vaultOn, "delete", got?.file);
 		},
-		// A sync or a copy wrote the bytes at a path: the file is there, then every create handler hears it.
 		createPdf: async (path: string, bytes = PDF_BYTES) => {
 			const file = pdfTfile(path, bytes.length);
 			pdfs.set(path, { bytes, file });
@@ -246,7 +242,6 @@ type Plugin = Record<string, unknown> & {
 	};
 };
 
-// The real plugin on the stand-in app; faked: the app, the disk (a held then failing write) and the clock.
 async function start(disk: DiskAdapter, local: Map<string, unknown>, problems: string[]) {
 	const host = standInApp(disk, local, problems);
 	host.seed(P);
@@ -266,7 +261,6 @@ async function start(disk: DiskAdapter, local: Map<string, unknown>, problems: s
 	});
 	await plugin.onload();
 	await host.finishStartup();
-	// A PDF pane opened as the plugin sees one: a leaf, its controller, then the plugin's own identification.
 	const open = async (path: string) => {
 		const file = host.app.vault.getFileByPath(path);
 		if (!(file instanceof TFile)) throw new Error(`precondition: the vault lists ${path}`);
@@ -283,7 +277,6 @@ async function start(disk: DiskAdapter, local: Map<string, unknown>, problems: s
 		(root as unknown as { isConnected: boolean }).isConnected = false;
 		plugin.syncPdfControllers();
 	};
-	// The open, then every retry run out (10 s doubling to 5 min): the stroke ids the pane shows after.
 	const look = async (path: string) => {
 		const o = await open(path);
 		await vi.advanceTimersByTimeAsync(11 * 60_000);
@@ -314,7 +307,6 @@ function stroke(id: string, x: number): InkStroke {
 const INK_A = [stroke("a1", 10), stroke("a2", 40), stroke("a3", 70)];
 const ADDED = [...INK_A.slice(0, 2), stroke("b1", 100)];
 
-// That ink file with its strokes renamed old1, old2 and cut to two: the same writer's shape, one field changed.
 function olderCopy(text: string): string {
 	const obj = JSON.parse(text) as Record<string, unknown> & { strokes: Record<string, unknown>[] };
 	const shape = [(o: unknown) => JSON.stringify(o), (o: unknown) => JSON.stringify(o, null, 2), (o: unknown) => JSON.stringify(o, null, "\t")]
@@ -345,7 +337,6 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-// "closed": P closed before its delete; "open": P left open, its delete takes the later batch; "none": no later batch.
 type Where = "closed" | "open" | "none";
 const AT_REMOVE: Record<Where, string> = {
 	closed: "pending false, in flight 2",
@@ -353,14 +344,10 @@ const AT_REMOVE: Record<Where, string> = {
 	none: "pending false, in flight 1",
 };
 
-// P drawn on and saved, an older plain copy of its id in trash/; one stroke erased, its save held at the disk; `later`
-// drawn after it (or, with "none", nothing more); P closed (left open with "open") and deleted, the wait run out;
-// the held save fails. Then P back and opened.
 async function failThenDeleteThenOpen(cell: string, later: readonly InkStroke[], where: Where) {
 	const disk = new DiskAdapter();
 	const problems: string[] = [];
-	const s = await start(disk, new Map<string, unknown>(), problems);
-	// Each call of the store's delete is put on the trail with where the later batch sits, then runs as it is.
+	const s = await start(disk, new Map<string, unknown>([["handwriting-install-id", INSTALL_ID]]), problems);
 	const store = s.plugin.store as unknown as {
 		remove(id: string): Promise<boolean>;
 		pending: Map<string, unknown>;
@@ -410,7 +397,7 @@ async function failThenDeleteThenOpen(cell: string, later: readonly InkStroke[],
 	const trashed = trashOf(disk, first.id);
 	console.log(`CELL ${cell}: at the delete ${atRemove.join(" | ")}; after it, live ${strokeIds(disk.files.get(live))}; trash ${trashed.map((p) => `${p} ${strokeIds(disk.files.get(p))}`).join(" | ")}; failed ${disk.failed.join(" | ") || "none"}`);
 	for (const row of disk.trail.slice(trailAt)) console.log(`CELL ${cell}: disk ${row}`);
-	expect(disk.failed, "precondition: the failure was the held save of the first erase").toEqual([`${live}.tmp ["a1","a2"]`]);
+	expect(disk.failed, "precondition: the failure was the held save of the first erase").toEqual([`${INK}/${first.id}+save-${SAVE_DEVICE}.json.tmp ["a1","a2"]`]);
 	expect(disk.files.has(live), `precondition: ${live} left its live name`).toBe(false);
 	expect(disk.files.get(older.name), "precondition: the older plain copy is in trash/").toBe(older.text);
 

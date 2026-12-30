@@ -1,12 +1,3 @@
-/**
- * A note renamed to another extension (an encryption plugin turns
- * note.md into note.mdenc; the code already knows this case, see
- * stemTwinExists). Both md rename handlers return on the NEW file's extension,
- * so the path-keyed inline record and the ownership ledger stay on "a.md".
- * A new, unrelated note created at a.md is then served the encrypted note's
- * page id: its first stroke is written into the other note's ink file.
- * Real onload; its own vault handlers are fired.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import { installFakeWindow } from "../test/routerHarness";
@@ -117,13 +108,11 @@ it("a note renamed away from .md takes its ink identity with it", async () => {
 	await inlineInk.ensureLoaded("a.md");
 	expect(inlineInk.pageIdOf("a.md"), "the note was never loaded under its id, so this cell proves nothing").toBe(ID);
 
-	// The encryption plugin renames the note.
 	const enc = tfile("a.mdenc");
 	r.files.delete("a.md");
 	r.files.set("a.mdenc", enc);
 	r.fm.delete("a.md");
 	await r.fireVault("rename", enc, "a.md");
-	// Later, a new and unrelated note is made at the old name.
 	r.files.set("a.md", tfile("a.md"));
 	r.fm.set("a.md", {});
 

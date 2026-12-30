@@ -1,4 +1,3 @@
-/** A refused page id claim runs again from the frontmatter check only when the note's id key can now be written. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -8,7 +7,6 @@ vi.mock("obsidian", async (importOriginal) => {
 		normalizePath: (p: string) => p.replace(/\\/g, "/").replace(/\/+/g, "/"),
 		Notice: class {
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -24,7 +22,6 @@ import type { InkStroke } from "../ink/Stroke";
 
 const KEY = "handwriting-page-id";
 const ID = "note-id";
-/** An id key the claim cannot swap, and the same key as a plain value. */
 const FLOW = `"${KEY}": [${ID}]`;
 const PLAIN = `${KEY}: ${ID}`;
 const used = new Set<string>();
@@ -48,7 +45,6 @@ function note(lines: string[], eol = "\n"): string {
 	return [...lines, ""].join(eol);
 }
 
-/** One note and Obsidian's frontmatter for it, which the claim and the frontmatter check both read. */
 function rig(path: string, text: string, reads: Record<string, unknown>) {
 	used.add(path);
 	const fake = new FakeAdapter();
@@ -76,7 +72,6 @@ function rig(path: string, text: string, reads: Record<string, unknown>) {
 		pageIdWatchReady: false,
 		checkOwnClaimLater: vi.fn(),
 		persistOwners: vi.fn(),
-		// The ownership half of the frontmatter check stays out of these tests.
 		recentPageIdFor: () => null,
 		declaimLater: vi.fn(),
 	}) as unknown as {
@@ -107,12 +102,10 @@ function rig(path: string, text: string, reads: Record<string, unknown>) {
 		notices,
 		claims: () => claims,
 		text: () => current,
-		/** Stroke ids in every ink file written. */
 		onDisk: (): string[] =>
 			[...fake.files.entries()]
 				.filter(([p]) => p.startsWith(".handwriting/") && p.endsWith(".json"))
 				.flatMap(([p, t]) => parsePage(t, p.slice(".handwriting/".length, -".json".length)).data.strokes.map((s) => s.id)),
-		/** The note's text or Obsidian's read of it changed: the plugin's frontmatter check runs. */
 		changed: (next: string, nextReads: Record<string, unknown>): void => {
 			current = next;
 			fm = nextReads;
@@ -121,7 +114,6 @@ function rig(path: string, text: string, reads: Record<string, unknown>) {
 	};
 }
 
-/** A stroke on the note; the claim refuses, the user is told once and nothing is written. */
 async function refused(path: string, text: string, reads: Record<string, unknown>) {
 	const r = rig(path, text, reads);
 	await inlineInk.ensureLoaded(path);
@@ -220,10 +212,8 @@ describe("a key only Obsidian's cache held", () => {
 	});
 });
 
-/** Obsidian's read of a block it cannot parse, and of one holding only blank and comment lines: no frontmatter. */
 const NO_FRONTMATTER = undefined as unknown as Record<string, unknown>;
 
-/** Counts the note reads the frontmatter check makes. */
 function countReads(): () => number {
 	let n = 0;
 	const real = inlineInk.retryRefusedClaim.bind(inlineInk);

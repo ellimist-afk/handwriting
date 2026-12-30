@@ -1,13 +1,3 @@
-/**
- * A delete of a page says whether the page's live file left. The move of the live file into the trash can fail (a
- * sync tool or a virus scanner holding the file, a storage error on a phone); the store logs that and does not throw,
- * and the file stays live. A caller that takes a resolved delete as "the file is gone" then acts on a file that is
- * still there: a deleted PDF's ink adopted by the next copy of its bytes, or a leave forgotten with the found ink still
- * claiming the copy. So the delete answers: true when no live file is left where the page lived, false when one is
- * (or the page's newest state is queued again to be written there).
- *
- * In-memory adapter with a folder listing, fake timers, the real PageStore.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
@@ -15,7 +5,6 @@ import { PageData, emptyPage, serializePage } from "../model/PageData";
 
 const LIVE = ".handwriting/X.json";
 const TRASH = ".handwriting/trash/";
-/** The page's file in the other well-known ink folder, where a delete also looks (as a load does). */
 const OTHER_LIVE = "handwriting/X.json";
 
 function pageOf(...labels: string[]): PageData {
@@ -34,7 +23,6 @@ function pageOf(...labels: string[]): PageData {
 	return p;
 }
 
-/** The vault, with a folder listing; a rename or a write can be made to fail a number of times. */
 class VaultAdapter extends FakeAdapter {
 	failRename: ((from: string, to: string) => boolean) | null = null;
 	failRenameLeft = 0;
@@ -84,7 +72,6 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-/** The live file X.json holds s1 and this store has read it. */
 async function readPage(): Promise<PageStore> {
 	fake.externalWrite(LIVE, serializePage(pageOf("s1")));
 	const store = freshStore(fake);

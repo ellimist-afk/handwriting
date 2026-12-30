@@ -1,22 +1,3 @@
-/**
- * A NOTE MERGED INTO ANOTHER LEAVES THE TARGET'S OWN INK NAMED BY NOTHING.
- *
- * Note composer's merge writes the source note's page id over the target's, appends the source's text, and trashes
- * the source. The target was not open. Five seconds later the target lets its own id go with no move: its ink file
- * and its Slides file stay under that id, named by no note and listed by nothing. Two orders reach it: the target's
- * change heard while the source is still there (the duplicate is given a fresh id with a copy of the source's ink),
- * or the source trashed first (the target ends on the source's id).
- *
- * The correct behaviour: before the target lets its old id go, its files are set beside the id it ends on, the way a
- * note open here follows an id edited on another device. With a live file there, the target's file is a copy listed
- * by fix ink de-sync against that page; with none, the target's file becomes that id's live file and the note opens
- * on its own ink.
- *
- * Real PageStore over FakeAdapter, real identity code (census, identity check, the grace timer, the follow), the real
- * delete handler for the trash, the real fork scan. The target is never loaded unless a cell says so.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -94,7 +75,6 @@ function cacheOf(text: string) {
 	return frontmatter === undefined ? { sections } : { frontmatter, sections };
 }
 
-/** The fake adapter seen through a folder listing, as the fork scan needs. */
 function listing(fake: FakeAdapter): FakeAdapter {
 	return Object.assign(Object.create(fake) as FakeAdapter, {
 		async list(dir: string): Promise<{ files: string[]; folders: string[] }> {
@@ -129,7 +109,6 @@ function vaultWith(source: Source, targetFiles: boolean): Vault {
 	return { fake, texts, files, listed: new Set(texts.keys()), cached: new Set(texts.keys()) };
 }
 
-/** One app session over `vault`; `settings` carries what the last session kept (a launch). */
 function session(vault: Vault, settings: Record<string, unknown> = { pageOwners: {}, cameras: {} }) {
 	const { fake, texts, files, listed, cached } = vault;
 	const store = new PageStore({ vault: { adapter: fake } } as never);
@@ -190,13 +169,11 @@ async function pastEveryTimer(): Promise<void> {
 	for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(2000);
 }
 
-/** Note composer's merge: the source's id over the target's, the source's text after the target's. */
 function merge(r: Rig): void {
 	const body = r.texts.get(TARGET)!.split("\n---\n")[1];
 	r.texts.set(TARGET, `---\nhandwriting-page-id: ${PA}\n---\n${body}\nSource body\n`);
 }
 
-/** The source goes to the trash: out of the listing and the cache, then the plugin's delete handler and the ink store's. */
 async function trashSource(r: Rig): Promise<void> {
 	r.listed.delete(SOURCE);
 	r.cached.delete(SOURCE);
@@ -205,15 +182,12 @@ async function trashSource(r: Rig): Promise<void> {
 	await handled;
 }
 
-/** The id the target carries now. */
 const endId = (r: Rig): string => frontmatterOf(r.texts.get(TARGET)!)!["handwriting-page-id"]!;
 
-/** Merge, trash and identity checks in one of the two orders the app can hear them; the timers not run yet. */
 async function mergeIn(r: Rig, order: Order): Promise<void> {
 	merge(r);
 	if (order === "target-heard-first") {
 		r.plugin.checkPageIdentity(TARGET);
-		// The duplicate's repair runs: a fresh id and a copy of the source's ink, written into the target's id line.
 		await vi.advanceTimersByTimeAsync(50);
 		r.plugin.checkPageIdentity(TARGET);
 		await trashSource(r);
@@ -239,13 +213,11 @@ function idsIn(r: Rig, path: string, id: string): string[] | null {
 	return t === undefined ? null : parsePage(t, id).data.strokes.map((s) => s.id);
 }
 
-/** Stroke ids of each kept copy beside `id`'s live file, by file name. */
 function copiesBeside(r: Rig, id: string): string[][] {
 	const prefix = `.handwriting/${id}.conflict-`;
 	return [...r.fake.files.keys()].filter((k) => k.startsWith(prefix)).sort().map((k) => idsIn(r, k, id) ?? []);
 }
 
-/** What fix ink de-sync lists against `id`: the stroke ids of each listed copy. */
 async function listedAgainst(r: Rig, id: string): Promise<string[][]> {
 	const host = forkHostFor({ adapter: listing(r.fake), store: r.store } as never);
 	resetForks();
@@ -260,7 +232,6 @@ function declaredId(r: Rig, id: string): string | null {
 	return t === undefined ? null : ((JSON.parse(t) as { pageId?: string }).pageId ?? null);
 }
 
-/** The old id's two files as the vault started, by id. */
 const oldFiles = (r: Rig): Map<string, string | undefined> => new Map([PB, slidesSidecarId(PB)].map((id) => [id, r.fake.files.get(file(id))]));
 
 const partDone = (r: Rig): Record<string, { held: string; id: string }> =>
@@ -312,7 +283,6 @@ describe("a note merged into another, the target not open", () => {
 });
 
 describe("a move of the target's file that fails", () => {
-	// The copy's own last step: its text renamed from the copy's tmp into place beside the page the target ends on.
 	const copyLastStep = `.handwriting/${PA}+from-${PB}.json.tmp`;
 
 	it("keeps the old id and a part-done entry, and the next round copies the file", async () => {
@@ -350,7 +320,6 @@ describe("a move of the target's file that fails", () => {
 			expect.objectContaining({ held: PB, id: PA })
 		);
 
-		// Quit, then launch: a new session over the same vault and the kept settings, rename working again.
 		for (const p of [TARGET, SOURCE]) inlineInk.handleDelete(p);
 		r.fake.failRenameTimes = 0;
 		const next = session(r, kept);
@@ -366,7 +335,6 @@ describe("a move of the target's file that fails", () => {
 describe("what stays as it is", () => {
 	it("another note still carries the target's old id: the file stays under it, that note's", async () => {
 		const r = rig();
-		// A copy of the target, synced in before the merge and not heard yet.
 		r.texts.set(COPY, `---\nhandwriting-page-id: ${PB}\n---\nTarget body\n`);
 		r.files.set(COPY, Object.assign(new TFile(), { path: COPY, extension: "md", basename: COPY.slice(0, -3) }));
 		r.listed.add(COPY);

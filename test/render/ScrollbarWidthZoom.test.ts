@@ -1,15 +1,3 @@
-/**
- * THE SCROLLBAR KEEPS ITS 100 PERCENT WIDTH AT EVERY NOTE ZOOM (Alan, 2026-10-02: "it looks kinda thick zoomed in";
- * then "yes, do the 15 minute fix"). On desktop Obsidian paints the scroller's bar from
- * `body.styled-scrollbars ::-webkit-scrollbar { width: var(--scrollbar-width) }` (12 px, every platform but macOS),
- * and the note's host scales it with the note: measured 26.8 CSS px at 1.79 and 45 at 3 under the transform form.
- *
- * The rig: the WrappedTitlePinch-style mount, desktop app, real --force-device-scale-factor flag at ratio 2 and
- * 1.8257, Obsidian's own scrollbar rules (copied below from app.css 1.13.7) under the default theme and under Minimal
- * 9.0.2. Per zoom (0.5 by pinch, 1, 1.79 and 3 by the zoom bar) the painted width of the vertical bar, in screen
- * CSS px: the scroller's rect width less its client width at the rect's own scale, less the border. It must be within
- * 1 px of the reading at 100 percent. Everything is printed.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -18,7 +6,6 @@ import { chromium, type Browser, type Page } from "playwright";
 import css from "../../styles.css?raw";
 import REAL_OBSIDIAN_CSS from "./obsidianReadableWidth";
 
-/** Obsidian 1.13.7 app.css: the styled-scrollbars rules as shipped; the size variables are its values, the colours stand-ins. */
 const OBSIDIAN_SCROLLBAR_CSS = `
 body { --scrollbar-width: 12px; --scrollbar-height: 12px; --scrollbar-border-width: 3px 3px 3px 2px; --scrollbar-radius: 12px;
   --scrollbar-bg: transparent; --scrollbar-thumb-bg: rgba(255,255,255,0.1); --scrollbar-active-thumb-bg: rgba(255,255,255,0.2); --scrollbar-native-width: auto; }
@@ -62,11 +49,6 @@ function installSizer(view) {
 	view.contentDOM.parentElement.insertBefore(sizer, view.contentDOM); sizer.appendChild(container); container.appendChild(view.contentDOM);
 	void view.scrollDOM.clientWidth; return sizer;
 }
-/**
- * The vertical bar as painted, screen CSS px, from fractional rects: the scroller's border box less a probe pinned to
- * its client box (absolute, left 0 right 0), less the borders at the rect's own scale. offsetWidth - clientWidth is
- * whole local px and read the bar up to half a local px wrong (12.53 for 11.76 at 1.79 on ratio 1.8257).
- */
 function bar() {
 	const sc = rig.view.scrollDOM, r = sc.getBoundingClientRect(), s = getComputedStyle(sc);
 	const scale = r.width / sc.offsetWidth;
@@ -77,7 +59,6 @@ function bar() {
 	const inner = probe.getBoundingClientRect().width;
 	probe.remove();
 	const host = rig.view.dom;
-	// The centring term the box write put on the host against half the scroller's spare client width, host-local px.
 	const autoLeft = Number.parseFloat(host.style.getPropertyValue("--handwriting-column-auto-left"));
 	const half = (inner / scale - rig.view.contentDOM.offsetWidth) / 2;
 	return { k: rig.overlay.pinchScaleNow, painted: r.width - inner - border * scale, local: sc.offsetWidth - sc.clientWidth - border, scale, autoLeft, half,
@@ -101,7 +82,6 @@ window.scrollbarWidthZoom = {
 		const overlay = overlayForPath(path);
 		if (!overlay) throw new Error("no overlay for " + path);
 		rig = { pane, view, overlay, path };
-		// A stroke makes the note a Handwriting page, as on the device.
 		const line = view.contentDOM.querySelectorAll(".cm-line")[6], lr = line.getBoundingClientRect(), x = lr.left + 80, y = (lr.top + lr.bottom) / 2;
 		const pen = (type, px, py, buttons) => document.elementFromPoint(px, py)?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "pen", pointerId: 901, isPrimary: true, clientX: px, clientY: py, buttons, pressure: buttons ? 0.5 : 0 }));
 		pen("pointerdown", x, y, 1); for (let i = 1; i <= 6; i++) pen("pointermove", x + 30 * i, y, 1); pen("pointerup", x + 180, y, 0);
@@ -184,9 +164,6 @@ for (const dsf of [2, ODD]) for (const { name: theme, minimal } of THEMES) it(`r
 		expect(x.errors, `${x.name}: page errors`).toEqual([]);
 		expect(x.rest.painted, "the bar exists at 100 percent").toBeGreaterThan(4);
 		expect(Math.abs(x.at.painted - x.rest.painted), `${x.name}: painted ${x.at.painted} against ${x.rest.painted} at 100 percent`).toBeLessThanOrEqual(WIDTH_BAR);
-		// The column centring subtracts the bar at the width it now paints (scrollbarLocalAt). Default theme only:
-		// Minimal centres its own lines, with no centring term. Half a local px above 1, as DesktopHostForm; 1 at 0.5,
-		// where the 100 percent bar is read as whole px (measureColumnAuto) and reads 11 for 11.5 on ratio 1.8257.
 		if (!minimal && x.at.half > 0) expect(Math.abs(x.at.autoLeft - x.at.half), `${x.name}: centring term ${x.at.autoLeft} against ${x.at.half}`).toBeLessThanOrEqual(x.to > 1 ? 0.5 : 1);
 	}
 }, 240_000);

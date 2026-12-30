@@ -1,18 +1,3 @@
-// A PDF with ink is open and changes on disk; it changes again while the change check that followed is still
-// identifying the pane (a sync that lands a big PDF in two writes more than a second apart, two quick saves from another
-// app). The second check finds the pane with no id, or with the first identification's id and no ink, so it takes no
-// ink record for it, and starts its own identification; the first check then skips the pane, because the pane's
-// identification is no longer its own (the rule that keeps a tab switched to another PDF free of the changed one's
-// ink). Nobody carries: the tab shows the newest version blank, nothing is said, and the next open in the session uses
-// that version's claim, so the ink is not carried then either.
-//
-// Want: a pane that shows the changed PDF from the first change until the checks end has its old ink carried into the
-// id it ends on, once, with today's notice, however many changes land while a check runs. The ink record a check took
-// for a pane passes to the pane's newer identification of the same PDF; it is dropped only when the pane leaves that
-// PDF. A pane switched to another PDF still gets nothing, and the changed PDF is carried at its next open.
-//
-// The rig is the one in PdfChangedThenSwitched.test.ts, unchanged: one queue for every vault op, the digest off it, the
-// changed PDF's ranged head read slow on desktop. The first cell is a review's probe, copied as written.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Platform } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -23,7 +8,6 @@ import { sha256 } from "./Sha256";
 import { pdfInkId } from "./PdfIdentity";
 import type { InkStroke } from "../ink/Stroke";
 
-// What the plugin told the user through Obsidian's Notice. The stub's Notice is an empty class, so it is replaced here.
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -38,19 +22,12 @@ vi.mock("obsidian", async (importOriginal) => {
 const CARRIED_NOTICE = "Handwriting: this PDF changed on disk. Your ink was carried over to its new version.";
 const KEPT_NOTICE = "Handwriting: this PDF changed on disk. Ink drawn before the change is kept in its old ink file; new ink goes to a new one.";
 
-/** One queued vault op, ms on the fake clock. */
 let OP_MS = 5;
-/** One head digest, off the queue, ms on the fake clock. */
 let DIGEST_MS = 1;
-/** When set, a digest takes this many ms per KiB it hashes (at least 1) instead of DIGEST_MS. */
 let DIGEST_MS_PER_KIB: number | null = null;
-/** Mobile: the whole read of the big changed PDF, one queued op. */
 const WHOLE_A_MS = 80;
-/** Desktop: the changed PDF's ranged head read, outside the queue. */
 const SLOW_HEAD_MS = 300;
-/** Desktop: any other ranged head read. */
 const FAST_HEAD_MS = 1;
-/** How long after the check starts the user switches the pane: inside the changed PDF's head read on both platforms. */
 const SWITCH_AT_MS = 10;
 
 const after = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -87,14 +64,12 @@ function stroke(id: string): InkStroke {
 }
 const ids = (strokes: readonly InkStroke[]) => strokes.map((s) => s.id);
 
-/** Run the fake clock far past every op and digest the work can start, then hand back its result. */
 async function drive<T>(work: Promise<T>, ms = 10_000): Promise<T> {
 	work.catch(() => {});
 	await vi.advanceTimersByTimeAsync(ms);
 	return work;
 }
 
-/** Every op waits for the one before it to settle, then takes its time: CapacitorAdapter's `this.promise.then(t, t)`. */
 function oneQueue(opMs: (label: string) => number) {
 	let tail: Promise<unknown> = Promise.resolve();
 	function run<T>(label: string, op: () => Promise<T>): Promise<T> {
@@ -124,7 +99,6 @@ function session(platform: "desktop" | "mobile") {
 		files: [...adapter.files.keys()].filter((p) => p.startsWith(folder + "/") && !p.slice(folder.length + 1).includes("/")),
 		folders: [],
 	});
-	// A is the inked PDF that changes (more than 64 KiB, so its head is a part of it); B is a small un-inked PDF.
 	const pdfs = new Map([["A.pdf", pdf("a", 70000)], ["B.pdf", pdf("b", 3000)]]);
 	const queue = oneQueue((label) => (label === "readBinary A.pdf" ? WHOLE_A_MS : OP_MS));
 	for (const name of ["exists", "read", "write", "rename", "remove", "mkdir", "stat", "list"] as const) {
@@ -132,12 +106,10 @@ function session(platform: "desktop" | "mobile") {
 		(adapter as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => queue.run(`${name} ${String(args[0])}`, () => own(...args));
 	}
 	const readBinary = (file: { path: string }) => queue.run(`readBinary ${file.path}`, async () => pdfs.get(file.path)!.slice().buffer);
-	/** What happened, in order: head reads ended, ink files loaded, identifications ended, switches. */
 	const events: string[] = [];
 	let slowHead: string | null = null;
 	Platform.isDesktopApp = platform === "desktop";
 	if (platform === "desktop") {
-		// The ranged read's node fs, as openRangedFile reaches it through the renderer's require.
 		adapter.getFullPath = (path) => `/vault/${path}`;
 		vi.stubGlobal("require", (mod: string) => {
 			if (mod !== "fs") throw new Error(`no ${mod} here`);
@@ -145,7 +117,6 @@ function session(platform: "desktop" | "mobile") {
 				promises: {
 					open: async (full: string) => {
 						const path = full.slice("/vault/".length);
-						// An open handle reads the file it opened, also after a rename.
 						const file = pdfs.get(path)!;
 						return {
 							read: async (buffer: Uint8Array, offset: number, length: number, position: number) => {
@@ -187,7 +158,6 @@ function session(platform: "desktop" | "mobile") {
 		},
 		store, pdfStore, pdfInk: new Map(), pdfIds: new Map(), pdfFiles: new Map(),
 	});
-	// Every identification, the one the in-place switch starts included, so a cell can wait for each to end.
 	const resolutions: Promise<void>[] = [];
 	const resolve = plugin.resolvePdfId as (...args: unknown[]) => Promise<void>;
 	plugin.resolvePdfId = function (this: unknown, ...args: unknown[]) {
@@ -197,7 +167,6 @@ function session(platform: "desktop" | "mobile") {
 		done.then(() => events.push(`identified ${path}`), () => {});
 		return done;
 	};
-	// Every change check, the one a held pane's settle starts included, with the panes it was asked for.
 	const passes: { panes: ReadonlySet<HTMLElement> | null | undefined; done: Promise<void> }[] = [];
 	const check = plugin.onPdfModified as (...args: unknown[]) => Promise<void>;
 	plugin.onPdfModified = function (this: unknown, ...args: unknown[]) {
@@ -217,17 +186,11 @@ function session(platform: "desktop" | "mobile") {
 		expect(id, "production resolution must bind a PDF identity").toMatch(/^pdf-[0-9a-f]+(?:-\d+)?$/);
 		return { root, leaf, id };
 	}
-	/** The user opens another file in the same tab: the leaf's file changes, and the plugin's own sync sees it. */
 	function switchTo(pane: Pane, path: string) {
 		events.push(`switch to ${path}`);
 		pane.leaf.view.file = { path };
 		plugin.syncPdfControllers();
 	}
-	/**
-	 * The pane's file renamed: the TFile moves, then the live-pane half of the plugin's "rename" handler
-	 * (PluginOnload.ts:298-312), its own calls in its order. Its last step, a claim move for a path no pane holds
-	 * (:320), does not run for a pane being identified (pdfPaneHoldsClaim); the cell checks that premise.
-	 */
 	function rename(pane: Pane, to: string) {
 		const from = pane.leaf.view.file.path;
 		events.push(`rename to ${to}`);
@@ -243,7 +206,6 @@ function session(platform: "desktop" | "mobile") {
 		}
 		plugin.movePdfModifiedOnRename(from, to);
 	}
-	/** Change A's bytes: a head byte, so A's new version is a new ink id. */
 	function change() {
 		const changed = pdfs.get("A.pdf")!.slice();
 		changed[100] = changed[100] === 121 ? 122 : 121;
@@ -256,14 +218,12 @@ function session(platform: "desktop" | "mobile") {
 	};
 }
 
-/** Give A's bytes version `n`: a head byte, so each version is its own ink id, and no two versions here are equal. */
 function version(s: ReturnType<typeof session>, n: number) {
 	const changed = s.pdfs.get("A.pdf")!.slice();
 	changed[100] = 110 + n;
 	s.pdfs.set("A.pdf", changed);
 }
 
-/** A open in one pane with one stroke saved; its ink file's bytes. */
 async function inkedA(s: ReturnType<typeof session>) {
 	const pane = await s.open("A.pdf");
 	s.pdfStore.commit(pane.id, stroke("a-ink"));
@@ -271,7 +231,6 @@ async function inkedA(s: ReturnType<typeof session>) {
 	return { pane, oldFile: s.saved(pane.id) };
 }
 
-/** The want on a pane that stayed on A: A's ink on the id it ends on, said once, and there again at A's next open. */
 async function expectCarriedOnce(s: ReturnType<typeof session>, pane: Pane, oldFile: string | null) {
 	const now = s.plugin.pdfIds.get(pane.root) as string;
 	expect(now, "precondition: the pane is on a new id").not.toBe(pane.id);
@@ -433,11 +392,6 @@ it("N1-switch-then-B-changes desktop, one pane: A changes, the tab is switched t
 	expect.soft(shown, "A's next open says it carried").toEqual([CARRIED_NOTICE]);
 });
 
-// The cells below pin the hand-off's own edges: what a check took for a pane and passed on is dropped only when the
-// pane leaves the PDF, a pane busy at a change is left to the check that holds it, and nothing a check took outlives
-// the check.
-
-/** The second tab's load of A's middle version ends this long after the first tab's identification ended. */
 const SECOND_TAB_LOAD_MS = 100;
 
 it("N1-own-beside desktop, two panes: A's middle version has an ink file of its own; one tab is on it, showing that ink, while the other is still identified, and A changes again while the other tab is mid-stroke; the tab that stayed shows A's old ink beside the middle version's on the newest version", async () => {
@@ -445,7 +399,6 @@ it("N1-own-beside desktop, two panes: A's middle version has an ink file of its 
 	const { pane, oldFile } = await inkedA(s);
 	const second = await s.open("A.pdf");
 	expect(second.id, "precondition: both panes on A's one ink file").toBe(pane.id);
-	// The middle version, with an ink file of its own that claims A.pdf (synced in from another device), released.
 	version(s, 1);
 	const middle = await drive(pdfInkId(s.pdfs.get("A.pdf")!, globalThis.crypto));
 	await drive(s.pdfStore.ensureLoaded(middle));
@@ -456,9 +409,6 @@ it("N1-own-beside desktop, two panes: A's middle version has an ink file of its 
 	await drive(Promise.resolve());
 	const middleFile = s.saved(middle);
 	expect(middleFile, "precondition: the middle version's own ink file is on disk").not.toBeNull();
-	// The second ask to load the middle version's ink file returns at once, the first one's read still out
-	// (PdfInkStore.loadRecord); here it ends only after that read landed, and late, so that tab's identification
-	// runs on after the other's.
 	let loads = 0;
 	const load = s.pdfStore.ensureLoaded;
 	s.pdfStore.ensureLoaded = async (id: string) => {
@@ -479,13 +429,11 @@ it("N1-own-beside desktop, two panes: A's middle version has an ink file of its 
 	for (let ms = 0; ms < 2_000 && !ended[0] && !ended[1]; ms++) await vi.advanceTimersByTimeAsync(1);
 	expect(ended[0] !== ended[1],
 		`precondition: one tab's identification ended while the other's runs (${ended.join(", ")}, loads ${loads}; ${s.events.join(", ")})`).toBe(true);
-	// The tab identified first stays on A, idle; the other is mid-stroke when A changes again.
 	const stayed = ended[0] ? tabs[0]! : tabs[1]!;
 	const held = ended[0] ? tabs[1]! : tabs[0]!;
 	expect(s.plugin.pdfIds.get(stayed.root), "precondition: the tab that stays is on the middle version").toBe(middle);
 	expect(ids(s.pdfStore.strokes(middle)),
 		`precondition: the tab that stays shows the middle version's own ink (read landed ${s.pdfStore.inkReady(middle)})`).toEqual(["middle-ink"]);
-	// A changes again while the other tab is mid-stroke: that check holds it, and asks it again after the stroke.
 	const busy = s.plugin.pdfInk.get(held.root) as { idle: boolean };
 	busy.idle = false;
 	version(s, 2);

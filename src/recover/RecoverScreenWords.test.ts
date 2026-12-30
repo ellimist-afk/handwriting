@@ -1,4 +1,3 @@
-// The Recover ink screen's words, old to new, as his page and the words file set them: one cell over the whole table, byte for byte.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { codeOnly } from "../CodeOnly";
 import { RELEASE_NOTES } from "../update/WhatsNew";
@@ -47,7 +46,6 @@ const NOTE_ROW: FoundRow = {
 const PDF_ROW: FoundRow = { ...NOTE_ROW, kind: "trash", pageId: "pdf-6a670000-0000-4000-8000-00000000b001", pdf: true, notes: [], pdfPaths: ["Papers/Kinetics.pdf"] };
 const HOST: ShowFileHost = { isDesktopApp: true, getFullPath: (p) => p, reveal: () => {}, show: () => {}, copy: () => Promise.resolve() };
 
-/** What the screen shows now, keyed by the words file's rows. */
 function screen(): Record<string, string | null> {
 	return {
 		"command name": FIND_INK_WORDS.command,
@@ -116,7 +114,7 @@ const WANTED: Record<string, string | null> = {
 	"beside Restore, note": "Puts this ink back on Lecture notes.",
 	"beside Restore, PDF not open": "Open the PDF first. Then this puts the ink back on it.",
 	"beside Restore, no note": "Open a note first. Then this puts the ink on it.",
-	"beside New note, named": "Opens this ink in a new note, Lecture notes.recover.",
+	"beside New note, named": "Opens this ink in a new note: Lecture notes.recover",
 	"beside New note, no old note": "Opens this ink in a new note.",
 	"day heading, today": "Today | Tue, Dec 1",
 	"day heading, yesterday": "Yesterday | Mon, Nov 30",

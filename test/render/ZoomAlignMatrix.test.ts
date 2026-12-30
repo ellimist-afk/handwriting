@@ -1,8 +1,3 @@
-/**
- * THE ALIGNMENT MATRIX ABOVE 1: ink lines up with its text and the pinch settles on the fingers' target at every zoom
- * above 100 percent, on the real device-scale flag, at the device ratios Alan's displays and window zooms give. The page
- * is the DesktopHostForm mount (WrappedTitlePinch shape), copied, with two reads added. See the matrix block below.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -53,7 +48,6 @@ function installSizer(view) {
 	view.contentDOM.parentElement.insertBefore(sizer, view.contentDOM); sizer.appendChild(container); container.appendChild(view.contentDOM);
 	void view.scrollDOM.clientWidth; return sizer;
 }
-/** By its text, not its index: CodeMirror drops lines above its viewport once the note scrolls, and an index then names another line. */
 const lineEl = (view, n) => { const want = n === LONG_LINE ? "word0 " : "line " + n + " "; const el = Array.from(view.contentDOM.querySelectorAll(".cm-line")).find(l => l.textContent.startsWith(want)); if (!el) throw new Error("line " + n + " is not in the DOM"); return el; };
 const textBox = view => { const range = document.createRange(); range.selectNodeContents(lineEl(view, TEXT_LINE)); const r = range.getBoundingClientRect(); return { left: r.left, cy: (r.top + r.bottom) / 2 }; };
 const wrapped = view => { if (!Array.from(view.contentDOM.querySelectorAll(".cm-line")).some(l => l.textContent.startsWith("word0 "))) return null; const range = document.createRange(); range.selectNodeContents(lineEl(view, LONG_LINE)); return new Set(Array.from(range.getClientRects()).filter(r => r.width > 0).map(r => Math.round(r.top))).size; };
@@ -114,7 +108,6 @@ window.desktopHostForm = {
 		for (let j = 1; j <= 16; j++) { await rendered(); rows.push(sample("settle-" + j)); }
 		return { rows, form: form(), column: column(), focal: { x: cx, y: cy } };
 	},
-	/** The zoom bar's own commit: one camera commit to the target, no preview. */
 	async bar(to) {
 		const { overlay } = rig;
 		if (!overlay.zoomNoteBy(to / overlay.pinchScaleNow)) throw new Error("zoom bar refused " + to);
@@ -122,10 +115,7 @@ window.desktopHostForm = {
 		for (let j = 1; j <= 16; j++) { await rendered(); rows.push(sample("settle-" + j)); }
 		return { rows, form: form(), column: column() };
 	},
-	/** Brings the stroke's line back into the pane after a commit that put it off the left edge (the zoom bar zooms about
-	 *  the pane, not the line): a reader's own horizontal scroll, whole px. */
 	async reveal() { const { view, overlay } = rig, t = textBox(view); const want = HOST_LEFT + 60; if (t.left < want) { view.scrollDOM.scrollLeft = Math.max(0, Math.round(view.scrollDOM.scrollLeft + (t.left - want) / overlay.pinchScaleNow)); await settle(12); } return textBox(view).left; },
-	/** A pinch held at its target: the preview frame stays on screen until pinchRelease. */
 	async pinchHold(to, steps, focalOffset = 0) {
 		const { view, overlay } = rig, router = overlay.router, t = textBox(view), from = overlay.pinchScaleNow, cx = t.left + focalOffset * from, cy = t.cy;
 		const spread0 = 300, spread1 = 300 * to / from;
@@ -144,9 +134,6 @@ window.desktopHostForm = {
 		for (let j = 1; j <= 16; j++) { await rendered(); rows.push(sample("settle-" + j)); }
 		return { rows, form: form(), column: column(), focal: { x: h.cx, y: h.cy } };
 	},
-	/** READING 1, no pixels: the committed backing's ink centre, coverage-weighted (alpha times magenta), mapped through the
-	 *  canvas's own client rect, against the stroke line's text range rect. Coverage weighting keeps the centre the
-	 *  stroke's own at any raster scale; a thresholded centre moves with the raster. Tags the canvas for the LayerTree. */
 	inkRead() {
 		const { view, overlay } = rig, cc = overlay.committedCanvas, w = cc.width, h = cc.height;
 		cc.id = "hw-matrix-committed"; view.scrollDOM.id = "hw-matrix-scroller";
@@ -166,11 +153,8 @@ window.desktopHostForm = {
 				return { left: sr.left, top: sr.top, sl: sc.scrollLeft, st: sc.scrollTop, scale: sx, bl: parseFloat(cs.borderLeftWidth) || 0, bt: parseFloat(cs.borderTopWidth) || 0 }; })(),
 			band: overlay.band ? { left: overlay.band.left, top: overlay.band.top } : null, backing: overlay.committedBacking ?? null, dpr: window.devicePixelRatio, container: overlay.container ? { left: overlay.container.style.left, top: overlay.container.style.top, transform: overlay.container.style.transform } : null };
 	},
-	/** A full repaint at the current camera: the backing raster drawn again where it already is. */
 	async forceRepaint() { const o = rig.overlay; o.repaint?.(); await settle(4); },
 	box() { const t = textBox(rig.view); const r = lineEl(rig.view, TEXT_LINE).getBoundingClientRect(); return { left: t.left, cy: t.cy, top: r.top, bottom: r.bottom, k: rig.overlay.pinchScaleNow, form: form().name }; },
-	/** One screenshot's read, device px: the ink's centre (magenta mask) and the text's left edge on the stroke's line, from
-	 *  the per-column contrast against the band's median, the edge interpolated where the contrast crosses half its peak. */
 	async shotRead(b64, band) {
 		const img = new Image(); img.src = "data:image/png;base64," + b64; await img.decode();
 		const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
@@ -189,8 +173,6 @@ window.desktopHostForm = {
 		let peak = 0; for (let x = x0; x < W; x++) if (col[x] > peak) peak = col[x];
 		let textLeft = null; const half = peak / 2;
 		for (let x = x0; x < W; x++) if (col[x] >= half) { textLeft = x - 1 + (half - col[x - 1]) / ((col[x] - col[x - 1]) || 1); break; }
-		// THE TEXT'S CENTRE: contrast-weighted over the glyphs between the line's left edge and the ink's own left edge less
-		// 4 device px, every row of the line. Many pixels, so the centre is sub-px; the edge alone is one column.
 		let inkMin = Infinity;
 		for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; if (d[i] > 160 && d[i + 1] < 90 && d[i + 2] > 160 && x < inkMin) inkMin = x; }
 		let tw = 0, tx = 0; const xEnd = Number.isFinite(inkMin) ? inkMin - 4 : W;
@@ -204,30 +186,6 @@ window.desktopHostForm = {
 };
 `;
 
-/**
- * THE ALIGNMENT MATRIX ABOVE 1, on the real --force-device-scale-factor flag. The device ratio is the display's ratio times the window's own zoom (2 and 1.8257, times 1,
- * 0.913 and 0.8; Alan's Orion is 2 at 91.3 percent). Each arm is the DesktopHostForm mount with Minimal and Readable
- * line length off, as Alan's test vault runs it, a pen stroke on text line 6. Arms: a 30-frame pinch in to 1.1, 1.25,
- * 1.5, 1.79, 2 and 3, a one-step pinch and the zoom bar to 1.79, and a pinch in to 3 then out to 1.5; every pinch is
- * about the line's own left edge, so the text's edge stays in the image. Per arm, settled, each against the same read at
- * 100 percent:
- * - TEXT TERM (DOM): the text line's centre against .cm-content's top over the zoom; 0.06 note px.
- * - R1, INK AGAINST ITS TEXT WITHOUT PIXELS: the committed backing's ink centre, coverage-weighted, mapped through the
- *   canvas's client rect, less the line's text range left; one device px, asserted to k 1.25, printed above. Measured 0.03 to 0.35 note px (under 0.8
- *   device px) after a settle, varying between identical runs and unchanged by a repaint: the raster's phase, named.
- * - R2', THE COMPOSITOR: the committed canvas layer's position less its rect, less the same for the text's scrolling
- *   contents layer (LayerTree), device px; one device px, asserted to k 1.25, printed above it and named open. The
- *   floor, named: after a settle at some k the two layers round to whole device px apart, under half a device px at
- *   1.826 and 1.8257 (0.45 at k 1.05) and up to 0.75 at window zooms Alan does not use (1.667 at k 1.25); nothing the
- *   overlay writes moves it (2026-10-03, three probes refuted). Where the scroller is not composited (1.461) the text
- *   paints into an ancestor layer and the canvas's own rounding is the whole reading.
- * - R3, PIXELS: the magenta ink's centre less the contrast-weighted centre of the line's glyphs left of the ink, one
- *   screenshot; printed only (the reader's floor between identical mounts is about 0.5 note px, 2.3 at k 1.1).
- * - THE SETTLE ON THE FINGERS' TARGET (pinch arms): the line's text left and centre where the focal law puts them,
- *   0.5 CSS px. The zoom bar zooms about the pane and leaves the line off its left edge; a whole-px reader's scroll brings
- *   it back before the ink reads (reveal).
- * Every reading and the cell's runtime are printed.
- */
 type Row = { phase: string; k: number; contentTop: number; textCy: number };
 const ALIGN_ODD = 1.8257418870925903;
 const ALIGN_MINIMAL = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
@@ -262,7 +220,6 @@ async function alignRead(page: Page, dsf: number) {
 }
 declare const process: { env: Record<string, string | undefined> };
 const MATRIX = process.env.HW_ALIGN_MATRIX === "1";
-// About 16 s per device ratio, 97 s the file: run with HW_ALIGN_MATRIX=1, at every gate.
 for (const ratio of [2, ALIGN_ODD]) for (const windowZoom of [1, 0.913, 0.8]) it.runIf(MATRIX)(`alignment above 1, ratio ${ratio}, window zoom ${windowZoom}: text on its line, ink on its text, settle on the fingers' target, within the named floors`, async () => {
 	const started = Date.now();
 	const dsf = ratio * windowZoom;
@@ -286,7 +243,6 @@ for (const ratio of [2, ALIGN_ODD]) for (const windowZoom of [1, 0.913, 0.8]) it
 				last = (step[0] === "pinch" ? await alignCall(page, "pinch", step[1], step[2], 0) : await alignCall(page, "bar", step[1])) as { rows: Row[]; focal?: { x: number; y: number } };
 				focal = step[0] === "pinch" ? last.focal ?? null : null;
 			}
-			// The settle is read before the zoom bar's reveal scroll moves the line back into the pane.
 			const settleBox = await alignCall(page, "box") as Box;
 			if (arm.steps.some(s => s[0] === "bar")) await alignCall(page, "reveal");
 			const end = await threeReadings(page, dsf, watch);
@@ -303,12 +259,8 @@ for (const ratio of [2, ALIGN_ODD]) for (const windowZoom of [1, 0.913, 0.8]) it
 			if (m.strokes !== 1) fails.push(`${arm.name}: ${m.strokes} strokes`);
 			if (settleBox.form !== "transform") fails.push(`${arm.name}: form ${settleBox.form}`);
 			if (Math.abs(textTerm) > 0.06) fails.push(`${arm.name}: text term ${textTerm.toFixed(3)} note px (bar 0.06)`);
-			// R1 is asserted to k 1.25 like R2': past it the same arm read 0.90 and 1.44 device px at k 3 in two runs of the same
-			// code (the settle's raster), printed and named open with the rest of 1.25 to 3.
 			if (r1 === null) fails.push(`${arm.name}: R1 unread`);
 			else if (k <= 1.25 + 1e-9 && Math.abs(r1) > 1) fails.push(`${arm.name}: R1 ink against its text ${f(r1)} device px (bar 1)`);
-			// R2' is asserted to k 1.25, one device px; above it the layer reading is printed and named open:
-			// past 1.25 it grew to 0.97 CSS px at k 3 with no reader to tell it from the pick.
 			if (r2 === null) fails.push(`${arm.name}: R2' unread: no canvas layer of its own`);
 			else if (k <= 1.25 + 1e-9 && (Math.abs(r2.x) * dsf > 1 || Math.abs(r2.y) * dsf > 1)) fails.push(`${arm.name}: R2' canvas against text layer ${f(r2.x * dsf)},${f(r2.y * dsf)} device px (bar 1)`);
 			if (settle && (Math.abs(settle.x) > 0.5 || Math.abs(settle.y) > 0.5)) fails.push(`${arm.name}: settle off the fingers' target ${f(settle.x)},${f(settle.y)} CSS px (bar 0.5)`);
@@ -321,23 +273,18 @@ for (const ratio of [2, ALIGN_ODD]) for (const windowZoom of [1, 0.913, 0.8]) it
 	expect(fails, fails.join("\n")).toEqual([]);
 }, 300_000);
 
-/** The LayerTree on one page: every layer the compositor last reported, and the committed canvas's own layer by its node. */
 async function layerWatch(page: Page, dsf: number) {
 	const cdp = await page.context().newCDPSession(page);
 	let layers: any[] = [];
 	cdp.on("LayerTree.layerTreeDidChange", (e: any) => { if (e.layers) layers = e.layers; });
 	await cdp.send("DOM.enable"); await cdp.send("LayerTree.enable");
 	return {
-		/** READING 2: the committed canvas's compositor position less its DOM rect, CSS px; null when no layer is its own. */
-		/** The scroller's scrolling-contents layer (the text's): its origin less where its DOM says it is, CSS px. */
 		async textOffset(sc: { left: number; top: number; sl: number; st: number; scale: number; bl: number; bt: number }) {
 			const doc: any = await cdp.send("DOM.getDocument", { depth: -1 });
 			const q: any = await cdp.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: "#hw-matrix-scroller" });
 			if (!q.nodeId) return null;
 			const desc: any = await cdp.send("DOM.describeNode", { nodeId: q.nodeId });
 			const own = layers.filter(x => x.backendNodeId === desc.node.backendNodeId).sort((a, b) => b.width * b.height - a.width * a.height);
-			// No layer of its own (the scroller is not composited at this ratio, measured at 1.461): the text paints into an
-			// ancestor layer at its own position, so its rounding is the ancestor's whole-px origin and nothing of its own.
 			if (!own.length) return { dx: 0, dy: 0, layers: 0, size: null };
 			const l = own[0], t = l.transform ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 			const ox = ((l.offsetX ?? 0) + t[12]) / dsf, oy = ((l.offsetY ?? 0) + t[13]) / dsf;
@@ -352,8 +299,6 @@ async function layerWatch(page: Page, dsf: number) {
 			const desc: any = await cdp.send("DOM.describeNode", { nodeId: q.nodeId });
 			const l = layers.find(x => x.backendNodeId === desc.node.backendNodeId);
 			if (!l) return null;
-			// The layer's origin on screen: each layer's offset from its parent, then its transform about its anchor, up the
-			// parent chain (2D: scale and translate only).
 			const byId = new Map(layers.map(x => [x.layerId, x]));
 			const origin = (layer: any): { x: number; y: number; sx: number; sy: number } => {
 				const p = layer.parentLayerId ? byId.get(layer.parentLayerId) : null;
@@ -363,14 +308,12 @@ async function layerWatch(page: Page, dsf: number) {
 				const lx = (layer.offsetX ?? 0) + ax + t[12] - t[0] * ax, ly = (layer.offsetY ?? 0) + ay + t[13] - t[5] * ay;
 				return { x: base.x + base.sx * lx, y: base.y + base.sy * ly, sx: base.sx * t[0], sy: base.sy * t[5] };
 			};
-			// LayerTree positions are device px; the rect is CSS px.
 			const o = origin(l);
 			return { dx: o.x / dsf - rect.left, dy: o.y / dsf - rect.top, own: true, transform: [o.sx, o.x, o.y], raw: { ox: l.offsetX, oy: l.offsetY, w: l.width, h: l.height, t: l.transform ? [l.transform[0], l.transform[5], l.transform[12], l.transform[13]] : null, parent: l.parentLayerId ?? null, rect } };
 		},
 	};
 }
 type InkRead = { inkX: number | null; inkY: number | null; textLeft: number; textCy: number; canvas: { left: number; top: number; width: number; height: number; bw: number; bh: number }; k: number; preview: boolean; container: unknown };
-/** All three readings on the current frame. Readings 1 and 3 are note px, to be taken against the rest frame's. */
 async function threeReadings(page: Page, dsf: number, watch: Awaited<ReturnType<typeof layerWatch>>) {
 	const ink = await alignCall(page, "inkRead") as InkRead;
 	const layer = await watch.canvasOffset(ink.canvas);
@@ -379,8 +322,6 @@ async function threeReadings(page: Page, dsf: number, watch: Awaited<ReturnType<
 	return { ink, layer, text, px, r1: ink.inkX === null ? null : (ink.inkX - ink.textLeft) / ink.k, r1y: ink.inkY === null ? null : (ink.inkY - ink.textCy) / ink.k, r3: px.inkMinusTextNote };
 }
 const SPLIT = process.env.HW_ALIGN_SPLIT === "1";
-// THE k 1.1 SPLIT: the three readings on a held preview frame and settled, at devices 1.826 and
-// 1.8257, k 1.05 to 1.25, two repeats each. A probe, run with HW_ALIGN_SPLIT=1; it asserts nothing.
 it.runIf(SPLIT)("split: three readings, held preview and settled, k 1.05 to 1.25 at devices 1.826 and 1.8257", async () => {
 	const out: string[] = [];
 	for (const dsf of [2 * 0.913, ALIGN_ODD]) for (const k of [1.05, 1.1, 1.15, 1.25]) for (const rep of [1, 2]) {

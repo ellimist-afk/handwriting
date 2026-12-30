@@ -1,15 +1,3 @@
-/**
- * A phone or tablet Export to PDF waits for an embedded note's ink, and never longer than its cap.
- *
- * The mobile export renders the note into `body > div.print`, awaits print() (which awaits the post-processors' returns),
- * then zooms and clones after 200 ms. An embedded note whose ink is not loaded yet gets its ink on a later tick, after the
- * picture was taken. So, on the mobile app and only for an element inside `body > div.print`, the production
- * post-processor returns a wait that settles once the ink is attached, never rejects, and gives up at a named 5 s cap.
- * Desktop, and any element outside the print container, returns nothing, as before.
- *
- * Harness: Issue22PostProcessor.test.ts's (the real plugin's onload with an Obsidian host sink); the element tree is
- * fake nodes whose closest() and matches() handle tag.class lists, [attr], and the child and descendant combinators.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Platform } from "obsidian";
 import { installFakeWindow } from "../../test/routerHarness";
@@ -59,7 +47,7 @@ async function registered() {
 		registerObsidianProtocolHandler: noop, register: noop, showWhatsNewIfDue: noop,
 		loadData: async () => ({}), saveData: async () => {} });
 	await plugin.onload();
-	expect(callbacks).toHaveLength(1);
+	expect(callbacks).toHaveLength(2);
 	return callbacks[0]!;
 }
 
@@ -109,7 +97,6 @@ function el(tag: string, cls: string, parent: FakeEl | null, ownerDocument: Fake
 	return node;
 }
 
-/** body(.is-mobile) > div.print (or a workspace leaf) > root > embed > .markdown-embed-content > section. */
 function tree(inPrint: boolean) {
 	const ownerDocument: FakeEl["ownerDocument"] = { defaultView: window };
 	const body = el("body", "is-mobile is-tablet theme-dark", null, ownerDocument);

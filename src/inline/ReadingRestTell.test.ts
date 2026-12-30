@@ -1,20 +1,3 @@
-/**
- * Attached ink at rest in a read-only view (a Reading view or an embed of the note).
- *
- * While lines are typed above a group, its members can lose their anchors, and a read-only view paints them at their stored
- * place. Once the editor is quiet the anchor pass takes the anchors back. These cells hold what reaches the views then:
- *
- * - The pass tells the note's views once when it set or changed an attached member's anchor, and never when it anchored free
- *   ink alone. The tell is the views' own (embedInkChanged): the editor's ink-changed listeners do not hear it, so a second
- *   editor pane on the note applies nothing at rest.
- * - When the note's line source moves (the metadata cache's "changed" for that path), the views of a note with an attached
- *   group repaint once from the new text, so a view whose text was read before the save does not keep the old lines. A note
- *   with no group, or a path no view shows, gets no repaint.
- *
- * The pass runs on a bare overlay whose anchors are stand-ins: anchorMeasured sets the anchors the cell names, as the real
- * one sets them on the store's own strokes. The repaint on "changed" runs through the plugin's real onload and its real
- * markdown post-processor.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./EmbedInk", async (importOriginal) => {
@@ -37,13 +20,11 @@ installFakeWindow();
 const noop = () => {};
 const told = embedInkChanged as unknown as ReturnType<typeof vi.fn>;
 
-/** A stroke through the given points, its box computed. */
 function strokeOf(id: string, pts: [number, number][]): InkStroke {
 	const points = pts.map(([x, y], i) => ({ x, y, pressure: 0.5, t: i }));
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** The store's record for `path`, emptied and given `strokes`. */
 function freshNote(path: string, strokes: InkStroke[]): void {
 	const rec = inlineInk.record(path);
 	rec.pageId = `page-${path}`;
@@ -62,10 +43,6 @@ afterEach(() => {
 describe("the anchor pass tells the note's read-only views", () => {
 	const PATH = "reading-rest.md";
 
-	/**
-	 * A bare overlay on PATH whose pass, once run, anchors the strokes named in `take`. `members`: the strokes in a readable
-	 * group. Answers the pass to run, and every path the editor's ink-changed listeners heard.
-	 */
 	function overlayOn(members: ReadonlySet<string>, take: ReadonlySet<string>) {
 		const timers: (() => void)[] = [];
 		const follow = {
@@ -74,6 +51,7 @@ describe("the anchor pass tells the note's read-only views", () => {
 		};
 		const anchors = {
 			generation: 0,
+			booked: [],
 			follow,
 			anchorMeasured(_p: string, src: readonly InkStroke[]): number {
 				let n = 0;
@@ -88,7 +66,6 @@ describe("the anchor pass tells the note's read-only views", () => {
 		};
 		const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
 		const order: string[] = [];
-		// winRef and lineAnchors are getters on the prototype: own values here.
 		Object.defineProperty(overlay, "winRef", { value: { setTimeout: (fn: () => void) => { timers.push(fn); return timers.length; } } });
 		Object.defineProperty(overlay, "lineAnchors", { value: anchors });
 		Object.assign(overlay, {
@@ -187,7 +164,6 @@ describe("a note's views repaint when its line source moves", () => {
 		matchMedia: () => ({ matches: false, addEventListener: noop, removeEventListener: noop }),
 		getComputedStyle: () => ({ getPropertyValue: () => "" }) });
 
-	// Obsidian hands a "changed" handler the file, its text and its new cache.
 	type Handler = (file: { path: string; extension: string }, data: string, cache: { frontmatter: object; sections: never[] }) => void;
 	function app(changed: Handler[]) {
 		const adapter = { exists: async () => false, read: async () => "", write: async () => {},
@@ -212,7 +188,6 @@ describe("a note's views repaint when its line source moves", () => {
 	type Callback = (el: HTMLElement, ctx: { sourcePath: string; containerEl: HTMLElement; addChild(child: Child): void;
 		getSectionInfo(el: HTMLElement): null }) => void;
 
-	/** The plugin loaded: its markdown post-processor and every metadata "changed" handler it registered. */
 	async function loaded() {
 		const callbacks: Callback[] = [], changed: Handler[] = [];
 		const plugin = new (HandwritingPlugin as unknown as new (a: unknown, m: unknown) => Record<string, unknown> & { onload(): Promise<void> })(app(changed), {});
@@ -224,14 +199,12 @@ describe("a note's views repaint when its line source moves", () => {
 			registerObsidianProtocolHandler: noop, register: noop, showWhatsNewIfDue: noop,
 			loadData: async () => ({}), saveData: async () => {} });
 		await plugin.onload();
-		expect(callbacks).toHaveLength(1);
+		expect(callbacks).toHaveLength(2);
 		return { process: callbacks[0]!, fire: (path: string) => { for (const fn of changed) fn({ path, extension: "md" }, "", { frontmatter: {}, sections: [] }); } };
 	}
 
-	/** What a cell sees of a Reading view's root: each selector it is asked, and the root itself. */
 	type SectionView = { asked: string[]; root?: HTMLElement };
 
-	/** A Reading view section of `path`, its child loaded; `view`, when given, hears its root. Answers the child, to unload. */
 	function readingSection(process: Callback, path: string, view?: SectionView): Child {
 		const root = {
 			isConnected: true, parentElement: null, ownerDocument: { defaultView: window },
@@ -253,8 +226,6 @@ describe("a note's views repaint when its line source moves", () => {
 
 	const group = { id: "g1", strokeIds: ["m1"], target: { kind: "word", from: 0, to: 4 } };
 
-	// The registry wires the views' groups provider once, at import; afterEach's teardown clears it. Wire it again, as the
-	// registry does, so each cell here reads the groups its spies give.
 	beforeEach(() => {
 		initEmbedInkAttachments((p) => inlineInk.attachments(p));
 	});
@@ -281,7 +252,6 @@ describe("a note's views repaint when its line source moves", () => {
 		expect(told).not.toHaveBeenCalled();
 	});
 
-	/** Two paragraph blocks in `root`, 24 px lines, and a three-line run between them laid open as a placement lays it. Answers the block above. */
 	function holdRoomIn(root: HTMLElement): HTMLElement {
 		const win = { getComputedStyle: () => ({ lineHeight: "24px", fontSize: "16px", getPropertyValue: () => "0px" }) };
 		const block = (top: number) => {
@@ -302,12 +272,10 @@ describe("a note's views repaint when its line source moves", () => {
 		return above;
 	}
 
-	/** Runs the queued microtasks, the placement's read again among them; no timer. */
 	async function settle(): Promise<void> {
 		for (let i = 0; i < 10; i++) await Promise.resolve();
 	}
 
-	/** A note with anchored ink and no group in a Reading view; `room`: the view holds room for a kept run. Answers the view's canvas reads after a metadata change. */
 	async function placedAgain(room: boolean): Promise<number> {
 		const { process, fire } = await loaded();
 		const s = strokeOf("a1", [[10, 90], [60, 110]]);

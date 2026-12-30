@@ -1,11 +1,3 @@
-/**
- * A sync tool's conflict copy of a PDF ink file is not a live page: the
- * live-page filter leaves it out, so when the PDF changes while no pane shows
- * it, the carry to the new version never counts the copy as an older
- * version's ink file, however new the copy is. The live ink file still
- * carries. Production identity, PDF store and PageStore run on synthetic
- * storage.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "./PageStore";
@@ -38,7 +30,6 @@ function stroke(id: string): InkStroke {
 	};
 }
 
-/** A PDF whose first 64 KiB differ by `seed`, so each one is its own content family. */
 function pdf(seed: number): Uint8Array {
 	const bytes = new TextEncoder().encode("%PDF-1.4\n" + "x".repeat(70000) + "\n%%EOF\n");
 	bytes[100] = 65 + seed;
@@ -101,15 +92,8 @@ function session(v: ReturnType<typeof vault>) {
 }
 
 const SYNCTHING = (id: string) => `${id}.sync-conflict-20261105-120000-ABCDEFG.json`;
-/** The name a Syncthing release that wrote no device part gives the same copy. */
 const SYNCTHING_NO_DEVICE = (id: string) => `${id}.sync-conflict-20170101-120000.json`;
 
-/**
- * Doc.pdf inked with "kept" and closed. With `copy`, a Syncthing copy of its
- * ink file then lands, newer, claiming the same path and holding "erased"
- * (the other device's revision, from before that stroke was erased here).
- * Then the PDF changes while closed, and a fresh session opens it.
- */
 async function changedWhileClosed(copy: boolean, name = SYNCTHING) {
 	const v = vault();
 	const first = session(v);

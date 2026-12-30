@@ -12,14 +12,11 @@ import type { StrokeWidthMode } from "./StrokeWidth";
 import { drawStroke } from "./StrokeRenderer";
 import { WetInkRenderer } from "./WetInkRenderer";
 
-/** End and joint discs of a thin stroke above 100% zoom, against the line's own width on screen. */
-
 const CAM: CameraState = { x: 0, y: 0, zoom: 1 };
 type Arc = { x: number; y: number; r: number };
 
 afterEach(() => setInkShaping(true));
 
-/** A context that records every arc; all other calls are no-ops. */
 function arcCtx(dpr = 2, width = 1, height = 1, arcs: Arc[] = []): { ctx: CanvasRenderingContext2D; arcs: Arc[]; canvas: HTMLCanvasElement } {
 	const ctx = new Proxy({} as CanvasRenderingContext2D, {
 		get(_t, prop) {
@@ -34,30 +31,21 @@ function arcCtx(dpr = 2, width = 1, height = 1, arcs: Arc[] = []): { ctx: Canvas
 	return { ctx, arcs, canvas };
 }
 
-/** A thin bent line: hw 0.05 world, so 0.8 css px wide at 800% (backing 16, dpr 2). */
 function thinBent(hw = 0.05): RibbonPt[] {
 	return [
 		{ x: 10, y: 10, hw }, { x: 12, y: 10, hw }, { x: 13, y: 12, hw }, { x: 13, y: 14, hw }, { x: 11, y: 15, hw },
 	];
 }
 
-/** The base painter's radius for a point: max(0.25, hw x zoom). */
 const baseR = (hw: number) => Math.max(0.25, hw * CAM.zoom);
 const onScreen = (r: number, backing: number, dpr: number) => 2 * r * (backing / dpr);
 const bound2 = (hw: number, backing: number, dpr: number) => Math.max(2 * hw * (backing / dpr), 0.5);
 
-/** A thin pen: 0.1 world wide at full pressure, so every half-width is 0.05 or less. */
 const THIN: PenStyle = { ...DEFAULT_PEN, color: "#000", baseWidth: 0.1 };
-/** Samples of a bent stroke, each a whole builder step or more from the last. */
 const SAMPLES: readonly (readonly [number, number])[] = [[10, 10], [11, 10], [12, 10.5], [12.5, 11.5], [12.5, 12.5], [12, 13.5], [11, 14]];
 
 type Live = { wet: Arc[]; head: Arc[]; cut: Arc[]; kept: Arc[]; stroke: InkStroke };
 
-/**
- * One stroke the way the inline band paints it: builder samples into the wet strip and the live head on the band's
- * backing (`inline`), or on a plain surface with no band (`inline` false), then the saved stroke through the committed
- * painter with the band's floor. `samples` of length 1 is a tap.
- */
 function paintLive(backing: number, dpr: number, raster: number, smoothed: boolean, samples = SAMPLES, inline = true): Live {
 	setInkShaping(smoothed);
 	const cssW = 400, cssH = 900;
@@ -97,7 +85,6 @@ function paintLive(backing: number, dpr: number, raster: number, smoothed: boole
 	return { wet: wetRec.arcs, head: headRec.arcs, cut: cutRec.arcs, kept: keptRec.arcs, stroke };
 }
 
-/** The disc floor the fix paints at a backing and dpr, in canvas px. */
 const floorAt = (backing: number, dpr: number) => (backing / dpr > 1 ? 0.25 / (backing / dpr) : 0.25);
 
 describe("above 100%, new ink's end and joint discs are no wider on screen than the line or 0.5 css px", () => {
@@ -178,7 +165,6 @@ describe("at 100% and below, every disc is the 0.25 floor disc", () => {
 	});
 });
 
-/** A tap as the base build saves it: one sample, then StrokeBuilder.finish. */
 function savedTap(width: number, widthMode?: StrokeWidthMode, device?: "mouse") {
 	const b = new StrokeBuilder("pen", "#000", width, undefined, device, widthMode);
 	b.start(0);
@@ -224,23 +210,8 @@ describe("a tap is the 0.25 dot at every zoom", () => {
 	}
 });
 
-/**
- * A hairpin: out 0.2 and straight back. Smoothed, its segment runs from the midpoint of the way out to the midpoint of
- * the way back, the same point, and bends too little at 100% to be split, so the live strip paints it as one piece
- * whose points all sit inside one save step.
- */
 const HAIRPIN: readonly (readonly [number, number])[] = [...SAMPLES, [11.2, 14], [11, 14], [10, 15]];
-/**
- * A slow start: three samples inside the first save step, then the bent line moves on.
- * A guard, green today: the builder drops a sample closer than 0.15 to the last one, so these never reach the live
- * layers. If it goes red, something live paints the 0.25 dot at the start and the head needs its own fix.
- */
 const SLOW_START: readonly (readonly [number, number])[] = [[10, 10], [10.004, 10.003], [10.008, 10.005], [10.012, 10.006], ...SAMPLES.slice(1)];
-/**
- * The bent line, then the pen held still at its tip: three more samples inside the last sample's save step.
- * A guard, green today: the head runs half a sample step, 0.075 or more, so it never sits inside one save step.
- * If it goes red, the head paints the 0.25 dot at the tip and needs its own fix.
- */
 const HELD_TIP: readonly (readonly [number, number])[] = [...SAMPLES, [11.003, 14.002], [11.001, 13.999], [11.004, 14.001]];
 
 describe("a thin new stroke at 800%: what shows live at its last frame is within 0.5 device px of the lift", () => {
@@ -257,7 +228,6 @@ describe("a thin new stroke at 800%: what shows live at its last frame is within
 			expect(isDot(live.stroke.points), "premise: the stroke is no tap").toBe(false);
 			const near = (a: Arc) => Math.abs(a.x - at.x) <= 0.01 && Math.abs(a.y - at.y) <= 0.01;
 			expect([...live.wet, ...live.head].filter(near).length, "premise: something live paints a disc there").toBeGreaterThan(0);
-			// What covers the spot: the line's own half-width (uniform THIN, so one value) or a disc centred there.
 			const covered = (arcs: Arc[]) => Math.max((THIN.baseWidth / 2) * CAM.zoom, ...arcs.filter(near).map(a => a.r));
 			const liveR = covered([...live.wet, ...live.head]), keptR = covered(live.kept);
 			expect(Math.abs(liveR - keptR) * backing, `live ${liveR} vs kept ${keptR} canvas px, in device px`).toBeLessThanOrEqual(0.5);
@@ -281,7 +251,6 @@ describe("the tail's cut matches the strip end disc it takes off", () => {
 	}
 });
 
-/** Panes whose 800% backing the area budget trims: [dpr, layout w, layout h, mobile]. */
 const TRIMMED: readonly (readonly [number, number, number, boolean])[] = [
 	[2, 800, 1200, true],
 	[3, 400, 900, true],

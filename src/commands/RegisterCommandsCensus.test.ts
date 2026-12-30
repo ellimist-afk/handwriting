@@ -1,21 +1,9 @@
-/**
- * The command ids registerCommands registers, in order, pinned literally for each pair of the two settings
- * that change the list: colorSizeCommands (the size and colour commands) and devDiagnostics (the diagnostics
- * commands). The registrations are written in phases, and a phase can live in its own file and be called from
- * registerCommands. A test that reads the source text cannot see a call that is missing or made in the wrong
- * place once the text is in another file; this one runs the real registerCommands on a bare plugin and reads
- * what it registered. The lists were taken from the commands file before any phase moved out of it.
- *
- * Without devDiagnostics the diagnostics phase still registers three commands, so a dropped call shows in all
- * four pairs. The same ids at a different place in the list fail too: the order is what the palette shows.
- */
 import { describe, expect, it } from "vitest";
 
 import { HandwritingPlugin } from "../main";
 
 type Deps = Parameters<HandwritingPlugin["registerCommands"]>[0];
 
-/** The plugin surface the registrations read while they register, on a plugin built without its constructor. */
 type BarePlugin = {
 	addCommand(command: { id: string }): unknown;
 	settings: { colorSizeCommands: boolean; devDiagnostics: boolean };
@@ -63,6 +51,8 @@ const IDS_COLOR_OFF_DEV_OFF = [
 	"canvas-note-override-cycle",
 	"toolbar-zoom-bar-toggle",
 	"pen-only-toggle",
+	"insert-block",
+	"insert-picture",
 	"export-ink-svg",
 	"export-ink-pdf",
 	"flatten-pdf-ink",
@@ -75,6 +65,7 @@ const IDS_COLOR_OFF_DEV_OFF = [
 	"paste-ink",
 	"attach-ink-to-text",
 	"detach-ink",
+	"lasso-link-to-note",
 	"delete-all-ink",
 	"inline-tool-highlighter",
 	"copy-inline-pen-trace",
@@ -96,6 +87,8 @@ const IDS_COLOR_OFF_DEV_ON = [
 	"canvas-note-override-cycle",
 	"toolbar-zoom-bar-toggle",
 	"pen-only-toggle",
+	"insert-block",
+	"insert-picture",
 	"export-ink-svg",
 	"export-ink-pdf",
 	"flatten-pdf-ink",
@@ -108,6 +101,7 @@ const IDS_COLOR_OFF_DEV_ON = [
 	"paste-ink",
 	"attach-ink-to-text",
 	"detach-ink",
+	"lasso-link-to-note",
 	"delete-all-ink",
 	"check-split-ink",
 	"inline-tool-highlighter",
@@ -147,6 +141,8 @@ const IDS_COLOR_ON_DEV_OFF = [
 	"canvas-note-override-cycle",
 	"toolbar-zoom-bar-toggle",
 	"pen-only-toggle",
+	"insert-block",
+	"insert-picture",
 	"inline-tool-eraser",
 	"inline-tool-lasso",
 	"inline-tool-space",
@@ -199,6 +195,7 @@ const IDS_COLOR_ON_DEV_OFF = [
 	"paste-ink",
 	"attach-ink-to-text",
 	"detach-ink",
+	"lasso-link-to-note",
 	"delete-all-ink",
 	"ink-color-cycle",
 	"highlighter-color-cycle",
@@ -223,6 +220,8 @@ const IDS_COLOR_ON_DEV_ON = [
 	"canvas-note-override-cycle",
 	"toolbar-zoom-bar-toggle",
 	"pen-only-toggle",
+	"insert-block",
+	"insert-picture",
 	"inline-tool-eraser",
 	"inline-tool-lasso",
 	"inline-tool-space",
@@ -275,6 +274,7 @@ const IDS_COLOR_ON_DEV_ON = [
 	"paste-ink",
 	"attach-ink-to-text",
 	"detach-ink",
+	"lasso-link-to-note",
 	"delete-all-ink",
 	"check-split-ink",
 	"ink-color-cycle",
@@ -304,19 +304,19 @@ const IDS_COLOR_ON_DEV_ON = [
 ];
 
 describe("the command ids registerCommands registers, in order", () => {
-	it("colorSizeCommands off, devDiagnostics off: 30 ids", () => {
+	it("colorSizeCommands off, devDiagnostics off: 32 ids", () => {
 		expect(registeredIds(false, false)).toEqual(IDS_COLOR_OFF_DEV_OFF);
 	});
 
-	it("colorSizeCommands off, devDiagnostics on: 48 ids", () => {
+	it("colorSizeCommands off, devDiagnostics on: 50 ids", () => {
 		expect(registeredIds(false, true)).toEqual(IDS_COLOR_OFF_DEV_ON);
 	});
 
-	it("colorSizeCommands on, devDiagnostics off: 73 ids", () => {
+	it("colorSizeCommands on, devDiagnostics off: 75 ids", () => {
 		expect(registeredIds(true, false)).toEqual(IDS_COLOR_ON_DEV_OFF);
 	});
 
-	it("colorSizeCommands on, devDiagnostics on: 91 ids", () => {
+	it("colorSizeCommands on, devDiagnostics on: 93 ids", () => {
 		expect(registeredIds(true, true)).toEqual(IDS_COLOR_ON_DEV_ON);
 	});
 });

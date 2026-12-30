@@ -1,19 +1,12 @@
-/**
- * main.ts wiring for the embed-ink registry hooks (audits 25, 118, 119).
- * main.ts cannot be loaded in a unit test, so these read its source, the same
- * way LiveReloadTestHarness does: fail closed if the call sites move.
- */
 import { describe, expect, it } from "vitest";
 import mainSource from "../main.ts?raw";
 import onloadSource from "../PluginOnload.ts?raw";
 import tabSource from "../settings/HandwritingSettingTab.ts?raw";
 import settingsSource from "../settings/PluginSettings.ts?raw";
 
-// The onload phases live in PluginOnload.ts, read here with main.ts.
 const src = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const tab = tabSource.replace(/\r\n/g, "\n");
 
-/** A case of the settings tab's setControlValue. */
 function caseBody(name: string): string {
 	const at = tab.indexOf(`case "${name}":`);
 	expect(at).toBeGreaterThan(0);
@@ -26,8 +19,6 @@ describe("main.ts calls the embed-ink hooks", () => {
 		expect(caseBody(name)).toContain("embedInkRepaintAll();");
 	});
 
-	// Since the 1.5.0 pressure lock the row hands the switch to setPressureSwitch, which repaints overlays and embeds
-	// only while unmarked ink still follows the switch (no lock yet); once locked a flip redraws nothing.
 	it("the pressureSensitivity setting repaints reading-view and embedded ink while unmarked ink follows it (audit 25)", () => {
 		expect(caseBody("pressureSensitivity")).toContain("this.plugin.setPressureSwitch(on);");
 		const settings = settingsSource.replace(/\r\n/g, "\n");

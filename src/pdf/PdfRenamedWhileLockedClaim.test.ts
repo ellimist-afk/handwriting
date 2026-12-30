@@ -1,16 +1,3 @@
-/**
- * A PDF renamed while its ink file is locked (opened while a sync was writing it): the rename moves this session's
- * claim at once, but the save is refused under the lock, so the file on disk still claims the old name. When the file
- * next read sound, that read joined the file's claims with the session's, the old name came back, and the heal's save
- * wrote it: a same-bytes file at the old name later opened wearing this ink, and ink drawn or erased on either showed
- * on both.
- *
- * These cells run the production poll, open and claim move over a real page store, with the harness of
- * PdfChangedWhileLockedKeepsInk.test.ts. Once the file reads sound, pane or no pane, neither the record nor the file
- * claims a name this session renamed the claim off. Another device's claim on another name stays, and a name renamed
- * back or claimed again is a claim again. A rename while a pane shows the PDF moves the claim as the vault's rename
- * handler does (PluginOnload.ts).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "../persistence/PageStore";
@@ -32,7 +19,6 @@ vi.mock("obsidian", async (importOriginal) => {
 });
 
 const LOCK_NOTICE = "Handwriting: this PDF's ink file could not be read yet. New ink on it is not saved until it loads.";
-// An ink file caught mid-write by a sync client: it does not parse.
 const TRUNCATED = '{"surface":"pdf","strokes":[';
 
 beforeEach(() => {
@@ -68,14 +54,8 @@ function vault() {
 }
 type Vault = ReturnType<typeof vault>;
 
-/** The PDF's first bytes, as vault() wrote them. */
 const firstBytes = () => new TextEncoder().encode("%PDF-1.4\n" + "x".repeat(70000) + "\n%%EOF\n");
 
-/**
- * One session: the production plugin methods over a real page store, and the production poll. `midSyncOnOpen`
- * makes the first ink read of the session find the file mid-write, as a sync client writing it between the claim
- * read and the load leaves it.
- */
 function session(v: Vault, midSyncOnOpen = false) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const pdfStore = new PdfInkStore();
@@ -144,7 +124,6 @@ function session(v: Vault, midSyncOnOpen = false) {
 		expect(id, "production resolution must bind a PDF identity").toMatch(/^pdf-[0-9a-f]+(?:-\d+)?$/);
 		return { root, id, controller };
 	}
-	/** Close a pane the way syncPdfControllers does: drop its maps, then release its id. */
 	function close(root: HTMLElement) {
 		leaves.splice(leaves.findIndex((l) => l.view.containerEl === root), 1);
 		const was = plugin.pdfIds.get(root);
@@ -153,7 +132,6 @@ function session(v: Vault, midSyncOnOpen = false) {
 		plugin.pdfFiles.delete(root);
 		if (was) plugin.releasePdfId(was);
 	}
-	/** One poll pass that checks the ink files (not one the idle backoff spaces out), run to its end. */
 	async function checkedTick() {
 		for (let i = 0; i < 10; i++) {
 			const checks = plugin.pollStats.checks;
@@ -163,18 +141,15 @@ function session(v: Vault, midSyncOnOpen = false) {
 		}
 		throw new Error("no poll pass checked the ink files");
 	}
-	/** Let every queued save land. */
 	async function settle() {
 		await vi.advanceTimersByTimeAsync(1000);
 		await pdfStore.settle();
 		await store.flush();
 		for (let i = 0; i < 20; i++) await Promise.resolve();
 	}
-	/** The mid-sync load waits for `until` before it reads; `entered` says it has started. */
 	function holdMidSyncLoad(until: Promise<void>) {
 		gate = until;
 	}
-	/** The next load of `id` waits for `until` before it reads; `heldLoadEntered` says it has started. */
 	function holdLoadOf(id: string, until: Promise<void>) {
 		heldLoad = { id, until };
 	}
@@ -190,10 +165,6 @@ const strokesIn = (v: Vault, path: string): string[] => {
 	return parsePage(raw!, "x").data.strokes.map((s) => s.id);
 };
 
-/**
- * Seed: an earlier session drew "disk-ink" on Paper.pdf and saved it. This session opens the PDF while a sync is
- * writing that ink file (locked), and draws "during" under the lock.
- */
 async function seed(v: Vault) {
 	const writer = session(v);
 	const first = await writer.open();
@@ -226,17 +197,14 @@ const claimsIn = (v: Vault, path: string): string[] => {
 	return [...(parsePage(raw!, "x").data.pdfPaths ?? [])].sort();
 };
 
-/** The paths the session holds for `id`, sorted; none once the record is released. */
 const sessionClaims = (s: Session, id: string): string[] =>
 	[...(s.pdfStore.claimedInstances((i) => i === id)[0]?.paths ?? [])].sort();
 
-/** The vault keeps the PDF's bytes under its new name. */
 function moveBytes(v: Vault, from: string, to: string) {
 	v.pdfs.set(to, v.pdfs.get(from)!);
 	v.pdfs.delete(from);
 }
 
-/** A vault rename while no pane shows the PDF: notePdfRenamed, then the claim move, as PluginOnload.ts wires it. */
 async function renameUnshown(s: Session, v: Vault, from = "Paper.pdf", to = "Notes.pdf") {
 	moveBytes(v, from, to);
 	s.pdfStore.notePdfRenamed(from, to);
@@ -245,10 +213,6 @@ async function renameUnshown(s: Session, v: Vault, from = "Paper.pdf", to = "Not
 	await s.settle();
 }
 
-/**
- * A vault rename while a pane shows the PDF: Obsidian moves the pane's file in place, and the rename handler
- * (PluginOnload.ts) notes it, then moves each pane's path and its id's claim.
- */
 async function renameShown(s: Session, v: Vault, from = "Paper.pdf", to = "Notes.pdf") {
 	moveBytes(v, from, to);
 	for (const leaf of s.plugin.app.workspace.getLeavesOfType("pdf")) if (leaf.view.file.path === from) leaf.view.file.path = to;
@@ -262,12 +226,10 @@ async function renameShown(s: Session, v: Vault, from = "Paper.pdf", to = "Notes
 	await s.settle();
 }
 
-/** The sync that was writing the ink file finishes: it reads sound, claiming `paths` when they are given. */
 function syncFinishes(v: Vault, oldPath: string, sound: string, paths?: string[]) {
 	v.adapter.externalWrite(oldPath, paths ? serializePage({ ...parsePage(sound, "x").data, pdfPaths: paths }) : sound);
 }
 
-/** As lockedOpen, but nothing is drawn under the lock. */
 async function lockedOpenNothingDrawn(v: Vault) {
 	const { first, oldPath, sound } = await seed(v);
 	const s = session(v, true);
@@ -435,7 +397,6 @@ describe("a PDF renamed while its ink file is locked: the old name's claim does 
 		await adoptedAfterRename(vault());
 	});
 
-	// A known case kept apart from this fix: adopting another device's newer file can still bring the old name back.
 	it.fails("after that adoption, the old name does not come back", async () => {
 		const { s, pane } = await adoptedAfterRename(vault());
 		expect(sessionClaims(s, pane.id), "the adoption brought the old name's claim back").toEqual(["Notes.pdf"]);
@@ -449,7 +410,6 @@ describe("a PDF renamed while its ink file is locked: the old name's claim does 
 		await s.checkedTick();
 		await s.settle();
 		expect({ record: sessionClaims(s, pane.id), file: claimsIn(v, oldPath) }, "precondition: the heal claims the new name only").toEqual({ record: ["Notes.pdf"], file: ["Notes.pdf"] });
-		// After the heal's save, another device that has a file at the old name claims it beside the new one.
 		const healed = parsePage(v.adapter.files.get(oldPath)!, "x").data;
 		v.adapter.externalWrite(oldPath, serializePage({ ...healed, pdfPaths: ["Notes.pdf", "Paper.pdf"], strokes: [...healed.strokes, stroke("remote", 300)] }));
 		await s.checkedTick();
@@ -458,8 +418,6 @@ describe("a PDF renamed while its ink file is locked: the old name's claim does 
 		expect(sessionClaims(s, pane.id), "the other device's claim on the old name was dropped after the heal").toEqual(["Notes.pdf", "Paper.pdf"]);
 	});
 
-	// No pane and no ink file: the record is let go at the close, so the rename finds no claim to move; the pane's
-	// path (a rename during the open) is pinned in PdfRenameDuringIdentifyKeepsOldClaim.test.ts.
 	it("a PDF with no ink file, opened and closed, then renamed with no pane: no ink file is written", async () => {
 		const v = vault();
 		const s = session(v);
@@ -472,7 +430,6 @@ describe("a PDF renamed while its ink file is locked: the old name's claim does 
 	});
 });
 
-/** A sound rename is saved; then a device that has not seen it adds a stroke and saves, and that file is adopted. */
 async function adoptedAfterRename(v: Vault) {
 	const { first, oldPath, sound } = await seed(v);
 	const s = session(v);
@@ -480,7 +437,6 @@ async function adoptedAfterRename(v: Vault) {
 	expect(pane.id).toBe(first.id);
 	await renameShown(s, v);
 	expect(claimsIn(v, oldPath), "precondition: the rename was saved").toEqual(["Notes.pdf"]);
-	// Its file still claims the old name.
 	const theirs = parsePage(sound, "x").data;
 	v.adapter.externalWrite(oldPath, serializePage({ ...theirs, pdfPaths: ["Paper.pdf"], strokes: [...theirs.strokes, stroke("remote", 300)] }));
 	await s.checkedTick();

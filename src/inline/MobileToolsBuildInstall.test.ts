@@ -1,28 +1,3 @@
-/**
- * The strip's button build lives in MobileToolsBuild.ts and is installed on
- * MobileTools.prototype when MobileTools.ts loads. Four things a type check
- * cannot see are held here, as the install tests of the other split files hold
- * them for theirs.
- *
- * LOAD ORDER. MobileTools.ts imports the install function, and the build file
- * imports values back (eraserEdge), so the two modules form a cycle. Every
- * other test imports MobileTools.ts first. This file imports the build file
- * first, so a cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. The moved name must be an own property of the prototype with the
- * descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when a
- * strip was constructed on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares no buildButtons, and the build
- * file declares it once, so a half-finished move cannot pass with the old copy
- * still shadowing the new one.
- *
- * ONE DOOR. The build file names nothing of the strip beyond the list below.
- *
- * No cell here constructs a strip: MobileTools.test.ts does, and a constructor
- * with no buildButtons fails there at once.
- */
 import { describe, expect, it } from "vitest";
 
 import { installMobileToolsBuild } from "./MobileToolsBuild";
@@ -32,7 +7,6 @@ import buildRaw from "./MobileToolsBuild.ts?raw";
 
 const MOVED = ["buildButtons"] as const;
 
-/** Every name the build file takes from the strip, and nothing else. */
 const FROM_STRIP = ["MobileTools", "MobileToolsHost", "MobileToolsOptions", "eraserEdge"];
 
 const stripSrc = stripRaw.replace(/\r\n/g, "\n");

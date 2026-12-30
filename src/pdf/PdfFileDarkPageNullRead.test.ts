@@ -1,21 +1,3 @@
-/**
- * A page canvas whose pixels cannot be read, on a page div that has an answer
- * or has none.
- *
- * The band keeps the last read of each page div's canvas as the answer a new
- * canvas on that div gives until the new canvas is read. A read that cannot
- * be done is not an answer: it must not take the place of a real one, so the
- * next canvas on that div still gives the div's last real answer while it
- * waits for its read. And a div whose only read could not be done
- * must still spare the root observer's at-once sync a pixel read on its next
- * canvas, as a div with an answer does.
- *
- * The rig is PdfFileDarkPage.test.ts's, copied as it stands less the helpers
- * these cells do not use (settle, sample, the pen and pick drivers): the controller's
- * own sync over a small element fake, the viewer probe's page list injected
- * and the pixel read stubbed to the shade each fake canvas is given, with
- * "unreadable" read as null.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOp } from "../inline/InkHistory";
 import { computeBBox, InkStroke } from "../ink/Stroke";
@@ -30,7 +12,6 @@ vi.mock("./PdfViewerProbe", async (importOriginal) => {
 	return {
 		...real,
 		probeViewer: () => probe.current,
-		// The pixel read, stubbed to the shade the fake canvas carries; every call logged.
 		readCanvasDark: (canvas: { shade?: string }) => {
 			probe.reads.push(canvas);
 			return canvas.shade === "unreadable" ? null : canvas.shade === "dark";
@@ -59,8 +40,6 @@ const PAGE_W = 600;
 const PAGE_H = 800;
 const GAP = 10;
 
-// ---- records, delivered as a browser delivers them ----
-
 interface Rec {
 	type: "childList" | "attributes";
 	target: El;
@@ -75,7 +54,6 @@ interface Watch {
 }
 let watches: Watch[] = [];
 
-/** The browser's MutationObserver as far as the root observer uses it: options honoured, one batch per microtask. */
 class FakeObserver {
 	private pending: Rec[] | null = null;
 	constructor(private readonly cb: (records: MutationRecord[]) => void) {}
@@ -123,9 +101,6 @@ function emit(rec: Rec): void {
 	}
 }
 
-// ---- one canvas's 2d context, logged ----
-
-/** One fill or stroke a canvas took, with the state it was taken in. */
 interface Paint {
 	op: string;
 	alpha: number;
@@ -197,8 +172,6 @@ class Ctx {
 	}
 }
 
-// ---- an element fake with a real child list and the records a browser writes ----
-
 interface Doc {
 	body: El;
 }
@@ -223,9 +196,7 @@ class El {
 	offsetLeft = 0;
 	offsetTop = 0;
 	ctx: Ctx | null = null;
-	/** A canvas with no 2d context to give, as a browser at its canvas memory cap. */
 	noContext = false;
-	/** For a viewer canvas: what its pixels are, as the stubbed read reports them. */
 	shade: "dark" | "light" | "unreadable" = "light";
 	constructor(readonly tag: string, cls?: string | string[]) {
 		for (const c of cls === undefined ? [] : Array.isArray(cls) ? cls : cls.split(" ")) if (c) this.classes.add(c);
@@ -258,7 +229,6 @@ class El {
 	instanceOf(): boolean {
 		return true;
 	}
-	/** Class selectors only (".a" or ".a, .b"), which is all the controller asks. */
 	closest(selector: string): El | null {
 		const want = selector.split(",").map((s) => s.trim());
 		if (!want.every((s) => /^\.[\w-]+$/.test(s))) throw new Error(`the fake's closest takes class selectors, got ${selector}`);
@@ -321,12 +291,10 @@ class El {
 	toBlob(done: (blob: Blob | null) => void): void {
 		done(new Blob(["png"]));
 	}
-	/** The scroller's page lookup by number, the one selector the controller hands it. */
 	querySelector(sel: string): El | null {
 		const n = /data-page-number="(\d+)"/.exec(sel)?.[1];
 		return n === undefined ? null : (this.all().find((c) => c.attrs["data-page-number"] === n) ?? null);
 	}
-	/** `canvas:not(.handwriting-pdf-ink)`, as the viewer probe asks it: every canvas under here that is not ours. */
 	querySelectorAll(sel: string): El[] {
 		if (sel !== `canvas:not(.${OVERLAY_CLASS})`) return [];
 		return this.all().filter((c) => c.tag === "canvas" && !c.classes.has(OVERLAY_CLASS));
@@ -334,7 +302,6 @@ class El {
 	getBoundingClientRect() {
 		return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight, right: this.clientWidth, bottom: this.clientHeight };
 	}
-	/** Listeners by type, as the router, the pinch bridge and the palm shield add them; `fire` delivers to them. */
 	readonly listeners = new Map<string, Array<(ev: unknown) => void>>();
 	addEventListener(type: string, fn: (ev: unknown) => void): void {
 		if (typeof fn !== "function") return;
@@ -344,7 +311,6 @@ class El {
 		const list = this.listeners.get(type);
 		if (list) this.listeners.set(type, list.filter((f) => f !== fn));
 	}
-	/** One event to every listener of its type, in the order they were added, as a browser dispatches it. */
 	fire(ev: { type: string }): void {
 		for (const fn of [...(this.listeners.get(ev.type) ?? [])]) fn(ev);
 	}
@@ -356,13 +322,10 @@ class El {
 	get style() {
 		return this.css;
 	}
-	/** Every element under this one, depth first. */
 	all(): El[] {
 		return this.children.flatMap((c) => [c, ...c.all()]);
 	}
 }
-
-// ---- strokes ----
 
 function stroke(id: string, tool: "pen" | "highlighter", cx: number, cy: number, color: string, page = 1): InkStroke {
 	const points = [-20, 0, 20].map((d, i) => ({ x: cx + d, y: cy, pressure: 0.5, t: i * 8 }));
@@ -371,8 +334,6 @@ function stroke(id: string, tool: "pen" | "highlighter", cx: number, cy: number,
 const penAt = (id: string, cx: number, cy: number, page = 1) => stroke(id, "pen", cx, cy, "#000000", page);
 const highlightAt = (id: string, cx: number, cy: number, page = 1) => stroke(id, "highlighter", cx, cy, "#ffd60a", page);
 const saved = () => [penAt("a", 300, 200), highlightAt("h", 300, 200)];
-
-// ---- the rig ----
 
 interface Priv {
 	mounted: boolean;
@@ -393,9 +354,7 @@ interface Priv {
 }
 
 interface Look {
-	/** Obsidian's mark on the viewer's container: "Adapt to theme" is on. */
 	themed: boolean;
-	/** The body class of the window the PDF is in. */
 	dark: boolean;
 	assumption?: PdfPageAssumption;
 }
@@ -405,25 +364,19 @@ interface Rig {
 	look: Look;
 	container: El;
 	scroller: El;
-	/** Page 1's div. */
 	page: El;
 	pageEl(n: number): El;
-	/** The viewer's whole-page canvas on page n, as it is now. */
 	viewer(n?: number): El;
-	/** The viewer draws page n again: its canvas replaced by a new element with these pixels. */
 	rerender(n: number, shade: El["shade"]): El;
 	strokes(): InkStroke[];
 	setStrokes(ink: InkStroke[]): void;
 	sync(): void;
-	/** Run every timer and animation frame the controller asked for, until none is left; how many ran. */
 	drain(): number;
-	/** Run the timers and frames queued now, once, as one frame passing; not the ones they queue. How many ran. */
 	tick(): number;
 }
 
 const cleanups: Array<() => void> = [];
 
-/** A canvas of the viewer's own, spanning its page div, as pdf.js places one. */
 function viewerCanvas(page: El, shade: El["shade"]): El {
 	const c = new El("canvas");
 	c.shade = shade;
@@ -563,28 +516,20 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** How many times this canvas's pixels were read. */
 const reads = (canvas: El) => probe.reads.filter((c) => c === canvas).length;
 
-/** The page's highlight layer: a div of ours directly under the page, holding a canvas. */
 function layerOf(page: El): { group: El; canvas: El } | null {
 	const group = page.children.find((c) => c.tag === "div" && c.classes.has(OVERLAY_CLASS));
 	const canvas = group?.children.find((c) => c.tag === "canvas" && c.classes.has(OVERLAY_CLASS));
 	return group && canvas ? { group, canvas } : null;
 }
-/** The saved pen canvas: the page's own overlay. */
 function penCanvasOf(r: Rig, n = 1): El {
 	const a = r.priv.overlays.get(n);
 	if (!a) throw new Error(`no saved-ink canvas on page ${n}`);
 	return a.canvas;
 }
 const fillsOf = (el: El) => (el.ctx?.paints ?? []).filter((p) => p.op === "fill");
-/** The group's inline blend as last written to it: "" leaves the stylesheet's multiply. */
 const blendOf = (group: El) => group.css["mixBlendMode"] ?? "";
-/**
- * A page read as dark: a group on the page blending exactly normal, the highlight opaque inside it,
- * nothing at the wash on the pen canvas, and the pen ink painted there at full strength.
- */
 function normalLayer(r: Rig, what: string, n = 1): void {
 	const layer = layerOf(r.pageEl(n));
 	expect(layer, `${what}: no highlight group on the page`).not.toBeNull();
@@ -594,7 +539,6 @@ function normalLayer(r: Rig, what: string, n = 1): void {
 	expect(fills.some((p) => p.alpha === HIGHLIGHTER_ALPHA), `${what}: a highlight is at the wash on the pen canvas`).toBe(false);
 	expect(fills.some((p) => p.alpha === 1), `${what}: the pen ink was not painted`).toBe(true);
 }
-/** The highlight layer: a group on the page, the highlight opaque inside it, nothing translucent on the pen canvas. */
 function layered(r: Rig, what: string, n = 1): void {
 	const layer = layerOf(r.pageEl(n));
 	expect(layer, `${what}: no highlight group on the page`).not.toBeNull();
@@ -609,7 +553,6 @@ function notMultiplied(r: Rig, what: string, n = 1): void {
 	expect(blend === "none" || blend === "normal", `${what}: page ${n} has a multiply highlight group (inline blend "${blend}")`).toBe(true);
 }
 
-/** The root observer's call for a page shown bare: the at-once sync (`syncShownBare`), the probe made fresh as a record does. */
 function atOnceSync(r: Rig): void {
 	const priv = r.priv as unknown as { syncShownBare?: () => void };
 	expect(typeof priv.syncShownBare, "precondition: the controller has its at-once sync").toBe("function");
@@ -617,7 +560,6 @@ function atOnceSync(r: Rig): void {
 	priv.syncShownBare!.call(r.priv);
 }
 
-/** A page read dark, then drawn again on a canvas that cannot be read, which a sync tries once. */
 function darkThenUnreadable(r: Rig): void {
 	r.sync();
 	expect(reads(r.viewer()), "precondition: the page's first canvas was read at the sync").toBe(1);

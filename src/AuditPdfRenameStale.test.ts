@@ -1,12 +1,3 @@
-/**
- * A closed PDF's ink record is forgotten once its save lands, so the next open
- * reads the sidecar as it is then, other devices' ink included. Two paths load
- * the record of a PDF no pane shows and keep it: a rename made in the vault
- * while the PDF is closed, and a delete then create of the same bytes under a
- * new name (a sync client's rename) once its grace runs out. Ink another device
- * adds meanwhile is then missing when the PDF reopens, and the next stroke here
- * saves over it, which leaves that ink only in a conflict file.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -48,7 +39,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The plugin's PDF identification over a real PageStore and PdfInkStore on a fake vault holding one PDF. */
 function rig() {
 	const adapter = new FakeAdapter() as FakeAdapter & { list(f: string): Promise<{ files: string[]; folders: string[] }> };
 	adapter.list = async (folder: string) => ({
@@ -95,7 +85,6 @@ function rig() {
 		(root as unknown as { isConnected: boolean }).isConnected = false;
 		plugin.syncPdfControllers();
 	};
-	/** Another device adds `strokeId` to the sidecar, and it syncs in. */
 	const otherDeviceAdds = (id: string, strokeId: string) => {
 		const live = `.handwriting/${id}.json`;
 		const synced = parsePage(adapter.files.get(live)!, id).data;
@@ -114,7 +103,6 @@ describe("a closed PDF whose record a rename loaded, reopened after another devi
 		r.close(a.root);
 		await vi.waitFor(() => expect(r.pdfStore.generation(a.id), "precondition: the closed PDF's record is forgotten").toBeNull());
 
-		// Renamed in the file explorer while no pane shows it.
 		r.vault.pdfPath = "Lecture (week 1).pdf";
 		await r.plugin.movePdfClaimOnRename({ path: r.vault.pdfPath }, "Lecture.pdf");
 		await r.store.flush();
@@ -136,10 +124,7 @@ describe("a closed PDF whose record a rename loaded, reopened after another devi
 		r.close(a.root);
 		await vi.waitFor(() => expect(r.pdfStore.generation(a.id), "precondition: the closed PDF's record is forgotten").toBeNull());
 
-		// A sync client's rename: the old path is deleted, the same bytes are created at a new one.
 		r.vault.pdfPath = "Lecture (week 1).pdf";
-		// The store and the release are the plugin's own; the vault listing,
-		// the family read and the grace are this rig's.
 		const wired = r.plugin.pdfDeleteContext();
 		r.pdfStore.markDeletedPath(
 			"Lecture.pdf",
@@ -174,7 +159,6 @@ describe("a record loaded for a closed PDF is let go on every path", () => {
 		r.close(a.root);
 		await vi.waitFor(() => expect(r.pdfStore.generation(a.id), "precondition: the closed PDF's record is forgotten").toBeNull());
 
-		// The sidecar's claim moved elsewhere (another device), but the first read still saw the old name.
 		const live = `.handwriting/${a.id}.json`;
 		const page = parsePage(r.adapter.files.get(live)!, a.id).data;
 		page.pdfPaths = ["Elsewhere.pdf"];
@@ -197,7 +181,6 @@ describe("a record loaded for a closed PDF is let go on every path", () => {
 		r.close(a.root);
 		await vi.waitFor(() => expect(r.pdfStore.generation(a.id), "precondition: the closed PDF's record is forgotten").toBeNull());
 
-		// The record's load is held, so a second deletion of the same path can land while it runs.
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => (release = resolve));
 		let loading = false;
@@ -221,7 +204,6 @@ describe("a record loaded for a closed PDF is let go on every path", () => {
 		};
 		r.pdfStore.markDeletedPath("Lecture.pdf", context, ["Lecture.pdf"]);
 		await vi.waitFor(() => expect(loading, "precondition: the retirement is loading the record").toBe(true));
-		// The same path is deleted again: the running retirement is no longer the current one.
 		r.pdfStore.markDeletedPath("Lecture.pdf", { ...context, graceMs: 60_000 }, ["Lecture.pdf"]);
 		release();
 
@@ -240,7 +222,6 @@ describe("a deleted PDF's retirement while a file with the same bytes opens", ()
 		r.close(a.root);
 		await vi.waitFor(() => expect(r.pdfStore.generation(a.id), "precondition: the closed PDF's record is forgotten").toBeNull());
 
-		// The sidecar removal is held, so a file with the same bytes can open during it.
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => (release = resolve));
 		let removing = false;
@@ -273,8 +254,6 @@ describe("a deleted PDF's retirement while a file with the same bytes opens", ()
 
 		expect(r.pdfStore.generation(b.id), "the retirement deleted the record the open copy is drawing on").not.toBeNull();
 		expect(r.pdfStore.strokes(b.id).map((s) => s.id), "the open copy's ink left the screen").toEqual(["desk1"]);
-		// The removal still took the sidecar off disk. The kept record is
-		// written back at once, with no new stroke to make it save.
 		await r.store.flush();
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		await r.store.flush();

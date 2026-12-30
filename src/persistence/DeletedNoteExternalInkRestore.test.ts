@@ -1,15 +1,3 @@
-/**
- * A DELETED NOTE THAT COMES BACK OPENS WITH THE INK THAT WAS LIVE WHEN IT WAS DELETED.
- *
- * The note is open here and an empty save is queued; meanwhile another device's
- * ink syncs in as the live file. Deleting the note then recycles that live file
- * only as a trash copy tagged `-external`, and the restore on reopen skips
- * every tagged copy: the note comes back blank here, with no message, while a
- * device on 1.4.22 opening the same disk restores the other device's six
- * strokes. The two devices then disagree about the same note.
- *
- * Assertions state the 1.4.22 outcome: green = the ink comes back, red = blank.
- */
 import { describe, expect, it } from "vitest";
 import { PageStore } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
@@ -40,7 +28,6 @@ function pageOf(...labels: string[]): PageData {
 function vault(): FakeAdapter {
 	const fake = new FakeAdapter();
 	fake.dirs.add(FOLDER);
-	// The restore enumerates the trash; the plain fake has no list().
 	(fake as unknown as { list: (folder: string) => Promise<{ files: string[]; folders: string[] }> }).list = async (folder) => ({
 		files: [...fake.files.keys()].filter((k) => k.startsWith(`${folder}/`) && !k.slice(folder.length + 1).includes("/")),
 		folders: [],
@@ -57,10 +44,8 @@ describe("a deleted note whose live ink came from another device", () => {
 		const here = store(fake);
 		await here.load(ID);
 
-		// Another device's six strokes sync in as the live file.
 		const theirs = serializePage(pageOf("t1", "t2", "t3", "t4", "t5", "t6"));
 		fake.externalWrite(LIVE, theirs);
-		// This device's empty save is queued when the note is deleted.
 		here.schedule(ID, pageOf());
 		await here.remove(ID);
 		await here.flush();
@@ -71,7 +56,6 @@ describe("a deleted note whose live ink came from another device", () => {
 			"precondition: the other device's ink is still on disk, in the trash"
 		).toBe(true);
 
-		// The note is restored from Obsidian's trash and opened again.
 		const reopened = await store(fake).load(ID);
 		expect(
 			reopened?.data.strokes.map((s) => s.id),
@@ -84,7 +68,6 @@ describe("a deleted note whose live ink came from another device", () => {
 const TRASH = `${FOLDER}/trash`;
 const ink = (...labels: string[]) => serializePage(pageOf(...labels));
 
-/** A vault with these trash files, written in this order, and no live file. */
 function trashOnly(files: Array<[string, string]>): FakeAdapter {
 	const fake = vault();
 	fake.dirs.add(TRASH);

@@ -1,4 +1,3 @@
-// Show file on a found row: the desktop opens the file window on the row's own file; a phone shows and copies its path.
 import { describe, expect, it } from "vitest";
 import { ListingAdapter, lookups, pageText, requireFind, rowFor, runFind, snapshot, type ShowFileHost } from "../../test/recover/findHarness";
 
@@ -31,7 +30,6 @@ function host(isDesktopApp: boolean): { host: ShowFileHost; calls: Calls } {
 	};
 }
 
-/** Two trash rows; Show file runs on the second, so the path must be that row's own. */
 async function showOnSecondRow(isDesktopApp: boolean): Promise<{ calls: Calls; disk: ListingAdapter; before: string[]; logAt: number }> {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);

@@ -5,15 +5,6 @@ import { transformSync } from "esbuild";
 import { describe, expect, it } from "vitest";
 import * as stub from "./obsidian-stub";
 
-// Every render file bundles src with esbuild and aliases `obsidian` to
-// test/obsidian-stub.ts (the three render stubs re-export it). esbuild fails
-// the whole bundle on a named import the alias target does not export, so a
-// src file that starts using a new obsidian value breaks every render file
-// that reaches it, while the unit suite stays green wherever a test mocks
-// the name. This cell asks esbuild which obsidian imports survive type
-// elision in each src file, the same names a bundle needs at runtime, and
-// checks each against the stub's exports.
-
 const root = fileURLToPath(new URL("..", import.meta.url));
 const srcDir = join(root, "src");
 
@@ -60,7 +51,6 @@ describe("test/obsidian-stub.ts covers every obsidian value src imports", () => 
 	}
 
 	it("reads enough of src for the check to mean something", () => {
-		// A broken walk or pattern would pass with nothing found.
 		expect(files.length).toBeGreaterThan(100);
 		expect(filesWithImports).toBeGreaterThan(20);
 		expect(needs.has("setIcon")).toBe(true);

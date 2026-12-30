@@ -1,9 +1,3 @@
-/**
- * The palm classifier and its decision table. The DOM wiring is three
- * addEventListener calls and is not what goes wrong; what goes wrong is the
- * judgment, so the judgment is what gets pinned.
- */
-
 import { describe, expect, it } from "vitest";
 import { PALM_RADIUS_SWALLOW_PX, isPalmTouch, palmRadiusTrustworthy, palmVerdict } from "./PalmShield";
 import { PalmShield } from "./PalmShield";
@@ -84,8 +78,6 @@ describe("the verdict on an event", () => {
 	});
 
 	it("a palm plus a finger is a hand: the whole event is vetoed", () => {
-		// Letting the finger half through hands the browser a one-finger
-		// gesture the person never made.
 		const v = palmVerdict([palm(1), finger(2)], new Set());
 		expect(v.veto).toBe(true);
 		expect(v.begin).toEqual([1]);
@@ -117,8 +109,6 @@ describe("where the shield is allowed to run", () => {
 	});
 
 	it("a palm that flattens mid-contact is swallowed at the move", () => {
-		// Landed gently under the threshold, then pressed flat: the verdict
-		// on the move must begin the swallow, not just honour old ones.
 		const grew = { identifier: 9, radiusX: 24, radiusY: 24 };
 		const v = palmVerdict([grew], new Set());
 		expect(v.veto).toBe(true);

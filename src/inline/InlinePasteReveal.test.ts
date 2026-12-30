@@ -36,11 +36,6 @@ type PasteRig = {
 	scroll: { left: number; top: number };
 };
 
-/**
- * A real pasteInkHere with just its host chrome replaced. The scroll setters
- * model the browser's clamp on a blank note: an attempted scroll is zero until
- * the extent spacer has synchronously made that axis reachable.
- */
 function pasteRig(path: string): PasteRig {
 	const noop = (): void => undefined;
 	let fileReady = false;
@@ -138,8 +133,6 @@ describe("pasting fixed-grid ink into a blank note", () => {
 		expect(rig.overlay.pasteInkHere()).toBe(2);
 
 		expect(inlineInk.strokes(path)).toHaveLength(2);
-		// The first real stroke is offscreen to the right. The union bbox's
-		// top-left (18,18) is already in view, but contains no pasted pixels.
 		expect(rig.scroll.left).toBeGreaterThan(0);
 		expect(rig.scroll.top).toBe(0);
 	});
@@ -158,8 +151,6 @@ describe("pasting fixed-grid ink into a blank note", () => {
 
 		expect(rig.overlay.pasteInkHere()).toBe(1);
 
-		// The bbox overlaps the 800x600 viewport, but both segments miss it.
-		// Reveal from the first real point at (1200,20).
 		expect(rig.scroll.left).toBeGreaterThan(0);
 		expect(rig.scroll.top).toBe(0);
 	});

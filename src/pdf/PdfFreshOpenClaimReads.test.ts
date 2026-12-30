@@ -1,9 +1,3 @@
-/**
- * Opening a PDF that has no ink looks for an older version's ink file that still claims its path (the carry of a PDF
- * changed while no pane showed it). That look reads the claims of every other PDF ink file. These cells pin its cost:
- * within a session, an ink file read once is not read again until it changes on disk, and the carry itself still
- * happens. Production identity, PDF store and PageStore run on synthetic storage.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "../persistence/PageStore";
@@ -44,7 +38,6 @@ function stroke(id: string): InkStroke {
 	};
 }
 
-/** A PDF whose first 64 KiB differ by `seed`, so each one is its own content family. */
 function pdf(seed: number): Uint8Array {
 	const bytes = new TextEncoder().encode("%PDF-1.4\n" + "x".repeat(70000) + "\n%%EOF\n");
 	bytes[100] = 65 + seed;
@@ -110,7 +103,6 @@ function session(v: ReturnType<typeof vault>) {
 
 const K = 6;
 
-/** K inked PDFs, each its own family, written and closed; then a fresh session, as after a restart. */
 async function inkedVault() {
 	const v = vault();
 	const first = session(v);

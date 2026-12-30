@@ -1,14 +1,3 @@
-/**
- * A note and its copy carry the same page id, and only the copy is duplicate-locked. Both are open; the copy in an editor
- * pane. While the copy is locked the original draws and saves. When the copy's lock clears and its file is read again,
- * the pane on the copy is told, as after any outside reload: it takes the font size stored with the note, finds its
- * attached groups again in its own text, and repaints. A clear that changed nothing tells no pane. The pane is told when
- * the read lands, even when the copy was locked again meanwhile, and a lasso selection or a drag in hand on the copy is
- * kept.
- *
- * Real InlineInkStore (the plugin's), real PageStore over FakeAdapter, the real delete handler on a plugin built without
- * its constructor; the pane is a bare overlay over a CodeMirror Text, registered as an open overlay is.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import { ChangeSet, Text } from "@codemirror/state";
@@ -57,7 +46,6 @@ function group(id: string, members: string[]): AttachmentRecord {
 	};
 }
 
-/** Two notes on one id, the shared file holding p0 (and g0 on it with `groups`). `hold` keeps file reads waiting. */
 function rig(opts: { groups?: boolean } = {}) {
 	const fake = new FakeAdapter();
 	const store = new PageStore({ vault: { adapter: fake } } as never);
@@ -141,10 +129,6 @@ function rig(opts: { groups?: boolean } = {}) {
 let releaseHeld = (): void => undefined;
 const opened: InkOverlayPlugin[] = [];
 
-/**
- * An editor pane on the copy: a bare overlay over DOC, registered as an open overlay is, at font reference `refFontPx`.
- * What it is asked to do is counted: repaints, finds of its groups in its text, and selection clears.
- */
 function copyPane(refFontPx = 16) {
 	const state = { doc: Text.of(DOC.split("\n")) };
 	const view = {
@@ -168,7 +152,6 @@ function copyPane(refFontPx = 16) {
 		state.doc = changes.apply(state.doc);
 		overlay.followDocChanged(C, { changes, startState, state: { doc: state.doc } } as unknown as ViewUpdate);
 	};
-	/** Calls since `mark()`: repaints asked, group finds run for the copy, selection clears. */
 	let at = { repaint: 0, resolve: 0, clear: 0 };
 	const counts = () => ({
 		repaint: scheduleRepaint.mock.calls.length - at.repaint,
@@ -295,11 +278,25 @@ describe("the pane on a copy is told when its lock clears and the file read agai
 
 	it("the copy at another font size than the one the original stored: the pane takes the stored size, and the copy's stroke stays where it was drawn", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await inlineInk.ensureLoaded(C);
+		await inlineInk.ensureLoaded(N);
+		expect(inlineInk.isDuplicateLocked(C)).toBe(false);
 		inlineInk.setFontRefPx(N, 16);
 		inlineInk.setFontRefPx(C, 20);
 		const p = copyPane(20);
 		inlineInk.commit(C, stroke("c1", 70));
+		expect(ids(inlineInk.strokes(C))).toContain("c1");
+		const rec = inlineInk.byPath.get(C)!;
+		const ink = structuredClone(rec.strokes), history = rec.historyIdentity, generation = rec.mutationGeneration;
+		const pending = structuredClone(r.store.latestUnlanded(X)), bytes = r.fake.files.get(FILE);
+		inlineInk.markDuplicateLocked(C, N);
+		expect(inlineInk.isDuplicateLocked(C)).toBe(true);
+		inlineInk.commit(C, stroke("refused", 90));
+		expect(rec.strokes).toEqual(ink);
+		expect(rec.historyIdentity).toBe(history);
+		expect(rec.mutationGeneration).toBe(generation);
+		expect(r.store.latestUnlanded(X)).toEqual(pending);
+		expect(r.fake.files.get(FILE)).toBe(bytes);
 		inlineInk.commit(N, stroke("e", 80));
 		await r.drain();
 		expect(parsePage(r.fake.files.get(FILE)!, X).data.fontRefPx, "precondition: the original stored its size").toBe(16);

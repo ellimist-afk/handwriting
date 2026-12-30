@@ -1,12 +1,3 @@
-/**
- * The append writer, judged on what makes a flattened PDF safe to hand to
- * somebody: the original survives byte for byte, the table we add points at
- * what it says, and the ink lands where the viewer showed it.
- *
- * Ink geometry is not re-tested. It is the same content stream `InkPdf`
- * already covers; what is new here is the surgery around it.
- */
-
 import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "./Stroke";
 import { appendInkToPdf, flattenedPdfPath, pageMatrix } from "./InkPdfAppend";
@@ -39,14 +30,12 @@ function appended(src: string, strokes: readonly InkStroke[]): Uint8Array {
 	return r.bytes;
 }
 
-/** The finished file, read back through the reader the way a viewer would. */
 function reread(out: Uint8Array) {
 	const doc = readPdf(out);
 	if (!doc.ok) throw new Error(`the result does not read back: ${doc.reason}`);
 	return doc.value;
 }
 
-/** One page with a content stream of its own, which most real pages have. */
 const withContent = (): string =>
 	document(1, () => "/Contents 4 0 R ", "", [streamObject("BT /F1 12 Tf (hello) Tj ET")]);
 
@@ -59,8 +48,6 @@ describe("the file around the ink", () => {
 	});
 
 	it("adds a table whose offsets land on the objects they name", () => {
-		// The same check the created-page writer gets, run against a file that
-		// now has two tables: reading it back exercises the /Prev chain too.
 		const doc = reread(appended(withContent(), [stroke(1)]));
 		for (const [num, off] of doc.offsets) {
 			expect(doc.text(off, off + 24)).toMatch(new RegExp(`^${num} 0 obj`));
@@ -82,15 +69,11 @@ describe("the file around the ink", () => {
 	});
 
 	it("numbers new objects above every object in the file", () => {
-		// A trailer that undercounts /Size is not rare enough to trust, and a
-		// new object landing on a live number replaces something the document
-		// still needs. Same digit count, so the fixture offsets still hold.
 		const src = document(1).replace("/Size 4 ", "/Size 2 ");
 		const doc = reread(appended(src, [stroke(1)]));
 		const contents = dictEntries(objectBody(doc, 3)!).get("/Contents")!;
 		const ink = Number(contents.match(/(\d+) 0 R/)![1]);
 		expect(ink).toBeGreaterThan(3);
-		// The catalog and the page tree are still themselves.
 		expect(objectBody(doc, 1)).toContain("/Type /Catalog");
 		expect(objectBody(doc, 2)).toContain("/Type /Pages");
 	});
@@ -108,10 +91,6 @@ describe("the file around the ink", () => {
 	});
 
 	it("repeats the /Info the document already carried", () => {
-		// PDF 32000-1 s7.5.6: an incremental update's trailer carries forward
-		// the previous trailer's keys. Without this, /Info - the title, author
-		// and dates - is lost from every flattened copy (audit-fixes-design.md
-		// s3 A2).
 		const src = document(1).replace("/Root 1 0 R ", "/Root 1 0 R /Info 9 0 R ");
 		const out = latin1(appended(src, [stroke(1)]));
 		expect(out.slice(src.length)).toContain("/Info 9 0 R");
@@ -140,9 +119,6 @@ describe("the file around the ink", () => {
 });
 
 describe("ink on a page the document no longer has", () => {
-	// Another app cut the PDF from 10 pages to 8 after the ink was drawn. The
-	// page 10 ink has nowhere to go, and nothing in the app can select it to
-	// clear it, so refusing the whole copy left the user stuck.
 	const eight = (): string => document(8);
 	const second = (page: number): InkStroke => ({ ...stroke(page), id: `s-${page}-second` });
 
@@ -152,7 +128,6 @@ describe("ink on a page the document no longer has", () => {
 		expect(r.ok).toBe(true);
 		if (!r.ok) return;
 		expect(r.leftOut).toBe(3);
-		// Absent, not moved: the copy is the very file the page 2 ink alone makes.
 		expect(latin1(r.bytes)).toBe(latin1(appended(eight(), [stroke(2)])));
 	});
 
@@ -176,8 +151,6 @@ describe("ink on a page the document no longer has", () => {
 	it("flattens every page that is still there", () => {
 		const strokes = [1, 2, 3, 4, 5, 6, 7, 8].map((p) => stroke(p));
 		const doc = reread(appended(eight(), strokes));
-		// The fixture's eight pages are objects 3 to 10, none with content of
-		// its own, so a content list on each is the ink arriving.
 		for (let num = 3; num <= 10; num++) {
 			expect(dictEntries(objectBody(doc, num)!).get("/Contents")).toMatch(/\d+ 0 R/);
 		}
@@ -201,7 +174,6 @@ describe("the page", () => {
 		const contents = dictEntries(objectBody(doc, 3)!).get("/Contents")!;
 		const refs = (contents.match(/\d+ 0 R/g) ?? []).map((r) => Number(r.split(" ")[0]));
 		expect(refs).toHaveLength(4);
-		// guard, the page's own stream, guard, ink.
 		expect(refs[1]).toBe(4);
 		expect(objectBody(doc, refs[0]!)).toContain("/Length 1");
 		const from = (n: number): string => doc.text(doc.offsets.get(n)!, doc.bytes.length);
@@ -211,8 +183,6 @@ describe("the page", () => {
 	});
 
 	it("opens a content list that arrived as a reference to an array", () => {
-		// Legal, and the trap is that it looks like a stream reference. Nested
-		// as one, the page ends up with a content element that is an array.
 		const src = document(1, () => "/Contents 4 0 R ", "", ["[5 0 R]", streamObject("q Q")]);
 		const doc = reread(appended(src, [stroke(1)]));
 		const contents = dictEntries(objectBody(doc, 3)!).get("/Contents")!;
@@ -263,7 +233,6 @@ describe("highlighter, which needs a transparency state", () => {
 	});
 
 	it.each<["darken" | "lighten"]>([["darken"], ["lighten"]])("leaves a shared resources object alone, %s, and gives each page its own copy", (mode) => {
-		// Light pages under darken, and every page under Lighten for dark pages: each takes its group the same way.
 		const src = document(2, () => "/Resources 5 0 R ", "", ["<< /Font << /F1 9 0 R >> >>"]);
 		const r = appendInkToPdf(bytes(src), [stroke(1, "highlighter"), stroke(2, "highlighter")], mode);
 		if (!r.ok) throw new Error(r.reason);
@@ -295,9 +264,6 @@ describe("a document whose table is a stream", () => {
 	});
 
 	it("puts the new table in its own rows, or the update cannot be found", () => {
-		// The cross-reference stream is an object like any other. Leaving
-		// itself out of the table it writes is the classic way to produce a
-		// file that opens everywhere except where it matters.
 		const doc = reread(appended(streamedDocument(1), [stroke(1)]));
 		const table = [...doc.offsets].find(([, off]) => off === doc.startxref);
 		expect(table).toBeDefined();
@@ -306,10 +272,8 @@ describe("a document whose table is a stream", () => {
 
 	it("rewrites a packed page as an object with an offset of its own", () => {
 		const doc = reread(appended(packedDocument(2), [stroke(2)]));
-		// Page 2 was inside the bundle; the update lifts it out.
 		expect(doc.offsets.has(4)).toBe(true);
 		expect(dictEntries(objectBody(doc, 4)!).get("/Contents")).toMatch(/^\[\d+ 0 R\]$/);
-		// The page nobody drew on is still where it was.
 		expect(doc.packed.has(3)).toBe(true);
 		expect(objectBody(doc, 3)).toContain("/MediaBox");
 	});
@@ -330,7 +294,6 @@ describe("where the copy goes", () => {
 	});
 
 	it("never returns the path it was given", () => {
-		// The original is the one file this must not write.
 		for (const path of ["a.pdf", "a.PDF", "a", "dir.pdf/b.pdf"]) {
 			expect(flattenedPdfPath(path)).not.toBe(path);
 		}
@@ -338,7 +301,6 @@ describe("where the copy goes", () => {
 });
 
 describe("where the ink lands", () => {
-	/** A displayed point, pushed through the stream the writer emits. */
 	function place(page: PdfPageInfo, x: number, y: number): [number, number] {
 		const { cm, flipHeight } = pageMatrix(page);
 		const [a, b] = [x, flipHeight - y];
@@ -360,16 +322,12 @@ describe("where the ink lands", () => {
 	});
 
 	it("turns the ink back on a page the viewer turned", () => {
-		// Displayed top-left, on each quarter turn, is a different corner of
-		// the page as stored - which is exactly the bug this prevents.
 		expect(place(page(90), 0, 0)).toEqual([0, 0]);
 		expect(place(page(180), 0, 0)).toEqual([612, 0]);
 		expect(place(page(270), 0, 0)).toEqual([612, 792]);
 	});
 
 	it("measures a quarter-turned page across its own width", () => {
-		// The displayed page is 792 wide and 612 tall; its far corner has to
-		// land on the far corner of the stored page.
 		expect(place(page(90), 792, 612)).toEqual([612, 792]);
 	});
 
@@ -385,7 +343,6 @@ describe("where the ink lands", () => {
 	});
 });
 
-/** The page's restated content list, read back from the finished file. */
 function restatedContents(src: string): string {
 	const doc = reread(appended(src, [stroke(1)]));
 	const pages = pdfPages(doc);
@@ -395,21 +352,15 @@ function restatedContents(src: string): string {
 	return page.get("/Contents")!;
 }
 
-/** The references a reader sees in a content list: none inside a comment. */
 function refsSeen(list: string): number[] {
 	return (list.replace(/%[^\r\n]*/g, "").match(/\d+\s+\d+\s+R/g) ?? []).map((r) => Number(r.split(/\s/)[0]));
 }
 
 describe("a content list that ends in a comment", () => {
-	// A comment runs to the end of its line. The writer restates the page's
-	// list with its own references added after the old ones; written on the
-	// comment's line they, and the closing `]`, would be part of it.
-
 	it("keeps every old reference and the three added when the page's own array ends in a comment", () => {
 		const list = restatedContents(
 			document(1, () => "/Contents [4 0 R % the page's text\n] ", "", [streamObject("BT /F1 12 Tf (hello) Tj ET")])
 		);
-		// The ink stream is object 5, the guards around the old content 6 and 7.
 		expect(refsSeen(list)).toEqual([6, 4, 7, 5]);
 		expect(list.endsWith("]")).toBe(true);
 	});
@@ -430,8 +381,6 @@ describe("a content list that ends in a comment", () => {
 		expect(restatedContents(document(1, () => "/Contents [4 0 R] ", "", [text]))).toBe("[6 0 R 4 0 R 7 0 R 5 0 R]");
 		expect(restatedContents(document(1, () => "/Contents [4 0 R\n] ", "", [text]))).toBe("[6 0 R 4 0 R 7 0 R 5 0 R]");
 		expect(restatedContents(document(1, () => "/Contents 4 0 R ", "", [text]))).toBe("[6 0 R 4 0 R 7 0 R 5 0 R]");
-		// A comment on an earlier line already ends at its own line end, a
-		// carriage return included.
 		const two = (eol: string): string =>
 			document(1, () => `/Contents [4 0 R % the page's text${eol}5 0 R] `, "", [text, text]);
 		expect(restatedContents(two("\n"))).toBe("[7 0 R 4 0 R % the page's text\n5 0 R 8 0 R 6 0 R]");

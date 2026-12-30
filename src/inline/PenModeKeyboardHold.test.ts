@@ -1,4 +1,3 @@
-/** Mobile app pen mode holds the keyboard from mount until Keyboard mode; desktop keeps its pen-down hold. */
 import { Platform } from "obsidian";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,7 +16,6 @@ type Overlay = { container: unknown; ensurePenTools(): void; unmount(): void; de
 const wasMobile = Platform.isMobileApp;
 const live = new Set<Overlay>();
 
-/** main.ts's command host as far as the keyboard sees it: the flip ends in refreshPenToolsAll (main.ts:253). */
 const host: PenCommandHost = {
 	tool: () => "pen",
 	tipMode: () => false,
@@ -53,7 +51,6 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-/** Rig element with working listeners, so the hold's own capture listener and blur listener run. */
 function listening<T extends object>(el: T): T & EventTarget & { blur(): void } {
 	const t = new EventTarget();
 	return Object.assign(el, {
@@ -64,7 +61,6 @@ function listening<T extends object>(el: T): T & EventTarget & { blur(): void } 
 	});
 }
 
-/** An editor with a real overlay on it: `penSeen` the pen latch, `file` false for a Canvas card, `prior` its own inputmode. */
 function editor(opts: { mobile: boolean; penSeen?: boolean; file?: boolean; prior?: string }) {
 	Platform.isMobileApp = opts.mobile;
 	if (opts.penSeen ?? true) restorePenHardwareEverSeen();
@@ -95,7 +91,6 @@ function editor(opts: { mobile: boolean; penSeen?: boolean; file?: boolean; prio
 		overlay,
 		mounted: () => overlay.container !== null,
 		inputmode: () => contentDOM.getAttribute("inputmode"),
-		/** A finger at radius 10 lands on the text: pointerdown, then touchstart, in the browser's order. */
 		finger: () => {
 			root.dispatchEvent(pointer("touch", 21, 20));
 			root.dispatchEvent(Object.assign(new Event("touchstart"), { touches: [{ radiusX: 10, radiusY: 10 }] }));
@@ -133,7 +128,6 @@ describe("A2 Keyboard mode gives the editor its own inputmode back at the flip",
 	it("A2 the strip's Keyboard button: the value before is back, and a finger tap does not set none", () => {
 		const e = editor({ mobile: true, prior: "text" });
 		expect(e.inputmode(), "premise: pen mode holds the keyboard").toBe("none");
-		// The strip runs the pen-input command, then asks for the keyboard (MobileToolsBuild.ts:202, :464).
 		expect(togglePenInput(host), "premise: the flip turned pen input off").toBe(false);
 		setKeyboardFocus(e.view, true);
 		expect(e.inputmode()).toBe("text");
@@ -158,7 +152,6 @@ describe("A3 pen mode on again puts none back at the flip", () => {
 		togglePenInput(host);
 		setKeyboardFocus(e.view, true);
 		expect(e.inputmode(), "premise: Keyboard mode gave it back").toBeNull();
-		// MobileToolsBuild.ts:236-238: the nib tap writes pen ink on directly (no afterFlip), then the strip's focus call.
 		setPenInk(true);
 		expect(e.inputmode(), "premise: pen ink on alone placed no hold").toBeNull();
 		setKeyboardFocus(e.view, false);
@@ -208,7 +201,6 @@ describe("A5 the first pen contact turns the hold on", () => {
 	it("A5 pen ink on, no pen seen yet: the pen path's latch and strip call put the hold on", () => {
 		const e = editor({ mobile: true, penSeen: false });
 		expect(e.inputmode(), "premise: no pen seen, no hold").toBeNull();
-		// InkOverlayPenPath.ts:333-335, the overlay's own calls at a pen's first contact.
 		markPenHardwareSeen();
 		e.overlay.ensurePenTools();
 		expect(e.inputmode()).toBe("none");
@@ -220,7 +212,6 @@ describe("A5 the first pen contact turns the hold on", () => {
 		setPenInk(false);
 		const e = editor({ mobile: true, penSeen: false });
 		expect(e.inputmode(), "premise: pen ink off, no hold").toBeNull();
-		// InlinePenRouterInput.ts:460, then InkOverlayPenPath.ts:333-335.
 		setPenInk(true);
 		markPenHardwareSeen();
 		e.overlay.ensurePenTools();
@@ -277,7 +268,6 @@ describe("A8 mobile app, an editor the overlay is not mounted on: no hold", () =
 	});
 });
 
-/** Counts inputmode writes on the editor from here on: set and remove both. */
 function inputmodeWrites(content: { setAttribute(k: string, v: string): void; removeAttribute(k: string): void }): () => number {
 	const set = vi.spyOn(content, "setAttribute");
 	const remove = vi.spyOn(content, "removeAttribute");
@@ -310,7 +300,6 @@ describe("A10 mobile app, pen mode on, the toolbar set off: no hold, and the too
 	it("A10 Toolbar on / off to off: a finger tap leaves inputmode unset; back on: none", () => {
 		const e = editor({ mobile: true });
 		expect(e.inputmode(), "premise: pen mode holds the keyboard").toBe("none");
-		// The Toolbar on / off command's two calls (RegisterCommands.ts:329-330).
 		setPenToolsMode("hide");
 		refreshPenToolsAll();
 		e.finger();

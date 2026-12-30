@@ -1,11 +1,3 @@
-/**
- * Deleting a note recycles the scratch files beside its sidecar instead of
- * deleting them (R1). A `.tmp` left by a save
- * that never replaced the live file, or a flush carrier whose save never
- * landed, can hold ink no other file has: from an earlier session, on a note
- * deleted without being opened in this one. The one carrier removed outright
- * is one this session wrote whose generation the queued page already holds.
- */
 import { describe, expect, it } from "vitest";
 import { PageStore } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
@@ -29,7 +21,6 @@ function pageOf(id: string, ...labels: string[]): PageData {
 	return p;
 }
 
-/** Stroke ids of every readable page in the trash. */
 function trashedIds(fake: FakeAdapter): string[][] {
 	return [...fake.files.entries()]
 		.filter(([path]) => path.startsWith(".handwriting/trash/"))
@@ -93,7 +84,6 @@ describe("deleting a note recycles its scratch files instead of deleting them", 
 	});
 });
 
-/** FakeAdapter with the folder listing a trash restore needs. */
 class ListingAdapter extends FakeAdapter {
 	async list(path: string): Promise<{ files: string[]; folders: string[] }> {
 		const prefix = path.endsWith("/") ? path : `${path}/`;
@@ -103,14 +93,6 @@ class ListingAdapter extends FakeAdapter {
 	}
 }
 
-/**
- * The scratch and conflict generations above are recycled under a tag
- * (`-external`, `-tmp`, `-flush`, and Delete all's `-wipe`). An interrupted
- * save, a flush carrier and a wiped page are never the page's last live
- * state, so reopening a note whose ink is in the trash never brings one of
- * them back on its own: they stay in the trash for the user. A copy from
- * another device is the exception, below.
- */
 describe("a tagged trash generation is never restored on its own", () => {
 	const TAGS = ["tmp", "flush", "wipe"] as const;
 	const ALL_TAGS = ["external", ...TAGS] as const;
@@ -186,12 +168,6 @@ describe("a tagged trash generation is never restored on its own", () => {
 	});
 });
 
-/**
- * A copy `remove` set aside because another device wrote it is that note's
- * last live ink when no plain generation can be restored. It comes back,
- * newest first, through the same checks; a plain one still wins when there
- * is one that restores.
- */
 describe("a -external generation restores only when no plain one does", () => {
 	function trashOnly(): ListingAdapter {
 		const fake = new ListingAdapter();

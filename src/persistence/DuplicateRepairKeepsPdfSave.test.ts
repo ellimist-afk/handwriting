@@ -1,24 +1,3 @@
-/**
- * A COPY'S DUPLICATE REPAIR ON A PDF'S ID KEEPS THE PDF'S QUEUED SAVE.
- *
- * A note's page-id line is free text: a copied property, a template or a hand edit can make it name a PDF's ink id
- * (`pdf-<hex>`), and "Make a copy" of that note gives two notes on the PDF's id. When the copy is seen, the duplicate
- * repair gives it a fresh id. With the owner note not open, the repair takes that as proof that the copy was the only
- * writer under the shared id and drops the id's queued save with no write. Under a PDF's id the PDF is a writer too:
- * the stroke drawn on the PDF in the 700 ms before is in that queued save. The PDF's record still holds the stroke, but
- * closing the PDF's pane forgets the record once nothing is queued, and a quit finds nothing queued to write. The
- * stroke is on no disk.
- *
- * The correct behaviour: the stroke is in the PDF's ink file after the pane closes and after a quit, and the PDF
- * reopens with it. The control cells have the owner note open: the repair re-queues the owner's own record (which
- * writes nothing on a PDF's page) and drops nothing.
- *
- * Real PageStore over FakeAdapter, real PdfInkStore wired as the plugin wires it (PluginSettings.ts: loads and saves
- * through the page store), real identity code (census, identity check, duplicate repair), the plugin's own PDF release
- * (releasePdfId) and quit hook (flushOnQuit). The rig is NoteIdMoveKeepsPdfInk.test.ts's, with the PDF's store added.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -30,15 +9,13 @@ import { FakeAdapter } from "./FakeAdapter";
 import { PageStore } from "./PageStore";
 import { PdfInkStore } from "../pdf/PdfInkStore";
 import type { InkStroke } from "../ink/Stroke";
+import { RECYCLE_GRACE_MS } from "../ink/RecycleOnDelete";
 
 const OWNER = "Owner.md";
 const COPY = "Owner 1.md";
-/** A PDF's ink id. */
 const P = "pdf-3fa9c0de";
 const PDF_PATH = "Doc.pdf";
-/** How long the app's close waits on unsaved ink (PluginLifecycle.ts QUIT_CAP_MS). */
 const QUIT_CAP_MS = 3000;
-/** The PDF's pane, as the plugin keys it. */
 const PANE = {} as HTMLElement;
 
 function stroke(id: string, x: number): InkStroke {
@@ -57,7 +34,6 @@ function stroke(id: string, x: number): InkStroke {
 	} as InkStroke;
 }
 
-/** The PDF's ink page: its strokes on page 1, and its claim on the document. */
 function pdfPage(strokeIds: string[], id = P): string {
 	const p = { ...emptyPage(id), surface: "pdf", coordSpace: "page-css@1", pdfPaths: [PDF_PATH] } as PageData;
 	p.strokes = strokeIds.map((s, i) => stroke(s, 30 + 20 * i));
@@ -94,15 +70,11 @@ function cacheOf(text: string) {
 const tfile = (path: string): TFile => Object.assign(new TFile(), { path, extension: "md", basename: path.slice(0, -3) });
 
 interface RigOptions {
-	/** The PDF's ink id (default P). */
 	pdfId?: string;
-	/** The id both notes' id lines name (default the PDF's id). */
 	noteId?: string;
-	/** The PDF's ink file is on disk with stroke p1 (default true). False: the PDF's first save is still to come. */
 	pdfFile?: boolean;
 }
 
-/** One app session: the owner note on the PDF's id at the census, the PDF's ink file with stroke p1. */
 function rig(options: RigOptions = {}) {
 	const pdfId = options.pdfId ?? P;
 	const noteId = options.noteId ?? pdfId;
@@ -177,27 +149,23 @@ async function pastEveryTimer(): Promise<void> {
 	for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(2000);
 }
 
-/** The stroke ids in an ink file on disk: by default the PDF's. */
 function onDisk(r: Rig, id: string = r.pdfId): string[] {
 	const text = r.fake.files.get(file(id));
 	return text === undefined ? [] : parsePage(text, id).data.strokes.map((s) => s.id);
 }
 
-/** A pane opens on the PDF: the plugin keys the pane to the PDF's id and the PDF store reads its ink. */
 async function openPdf(r: Rig): Promise<void> {
 	r.plugin.pdfIds.set(PANE, r.pdfId);
 	r.plugin.pdfFiles.set(PANE, PDF_PATH);
 	await r.pdf.ensureLoaded(r.pdfId);
 }
 
-/** The PDF's pane closes, as the plugin's window close lets a pane go: off the maps, then releasePdfId. */
 function closePdf(r: Rig): void {
 	r.plugin.pdfIds.delete(PANE);
 	r.plugin.pdfFiles.delete(PANE);
 	r.plugin.releasePdfId(r.pdfId);
 }
 
-/** "Make a copy" of the owner note: a new note with the same text, listed and indexed. */
 function makeCopy(r: Rig): void {
 	r.texts.set(COPY, r.texts.get(OWNER)!);
 	r.files.set(COPY, tfile(COPY));
@@ -205,7 +173,6 @@ function makeCopy(r: Rig): void {
 	r.cached.add(COPY);
 }
 
-/** The app quits: the plugin's quit hook, and every task it adds run as the window runs them, capped. */
 async function quit(r: Rig): Promise<void> {
 	const tasks: (() => Promise<void>)[] = [];
 	r.plugin.flushOnQuit({ add: (fn: () => Promise<void>) => void tasks.push(fn) });
@@ -278,26 +245,20 @@ describe("a copy of a note on a PDF's id is repaired while the PDF's last stroke
 	}
 });
 
-/** The same PDF's second instance in the vault: an id isPdfInkId takes (PdfIdentity.ts INSTANCE). */
 const P_INSTANCE = "pdf-3fa9c0de-2";
-/** The PDF's id in capitals, as an id line can name it. */
 const P_CAPS = "PDF-3FA9C0DE";
-/** A note's own id, in newPageId's shape. */
 const N = "6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
-/** A note's id with the PDF prefix that is not a PDF's (no hex after it): isPdfInkId says no. */
 const N_PDF_WORD = "pdf-notes";
 
-/** The identity check sees the copy, and the repair gives it its own id: that id. */
 async function repairCopy(r: Rig): Promise<string> {
 	r.plugin.checkPageIdentity(COPY);
-	await vi.advanceTimersByTimeAsync(50);
+	await vi.advanceTimersByTimeAsync((inlineInk.byPath.has(COPY) ? 0 : RECYCLE_GRACE_MS) + 50);
 	const copyId = frontmatterOf(r.texts.get(COPY)!)?.["handwriting-page-id"];
 	expect(typeof copyId === "string" && copyId !== r.noteId, "precondition: the repair gave the copy its own id").toBe(true);
 	expect(r.plugin.pageIds.owner(r.noteId), "precondition: the owner note still owns the shared id").toBe(OWNER);
 	return copyId!;
 }
 
-/** The PDF's pane closes after every save timer has run, and every timer after it runs too. */
 async function closeAfterTimers(r: Rig): Promise<void> {
 	await pastEveryTimer();
 	closePdf(r);
@@ -316,7 +277,6 @@ describe("the repair keeps a PDF's queued save in every shape, and drops a note 
 		expect(inlineInk.pageIdOf(COPY), "precondition: the copy's record is on the PDF's id").toBe(P);
 		expect(inlineInk.record(COPY).legacyLocked, "precondition: with no file to read, the copy's record is not locked").toBe(false);
 
-		// The copy does not draw: a note's stroke under the PDF's id would replace the PDF's queued save on its own.
 		r.pdf.commit(P, stroke("p1", 30));
 		expect(r.store.hasQueuedWrite(P), "precondition: the PDF's first stroke waits in its save").toBe(true);
 		expect(r.fake.files.has(file(P)), "precondition: the PDF's first save has not landed").toBe(false);

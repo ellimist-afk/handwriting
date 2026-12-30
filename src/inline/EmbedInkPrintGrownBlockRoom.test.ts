@@ -1,8 +1,3 @@
-/**
- * A block that holds a kept run's room, laid out taller at print, a block below: each stroke of the block's own text the
- * print moved is drawn once, where the print placed it. The rig is EmbedInkPrintGrownBlockOnce.test.ts's, its column
- * given room boxes as EmbedInkPrintLeadRoom.test.ts's.
- */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachEmbedInk, disarmPrintSwaps, initEmbedInkColumnWidth, initEmbedInkRefresh, teardownEmbedInk } from "./EmbedInk";
 import { recordLines } from "./EmbedInkMeasure";
@@ -177,7 +172,6 @@ afterEach(() => {
 	teardownEmbedInk();
 });
 
-/** One block: its source lines, and how many 24 px rows it lays out on at the screen call and at print. */
 interface Span {
 	start: number;
 	end: number;
@@ -185,7 +179,6 @@ interface Span {
 	printRows: number;
 }
 
-/** Blocks stacked as a browser stacks them, the 16 px paragraph margins between two blocks collapsed. */
 function column(note: readonly string[], spans: readonly Span[]): { root: FEl; blocks: FEl[] } {
 	const root = new FEl("div", doc);
 	root.attrs.set("class", "markdown-preview-view markdown-rendered");
@@ -197,7 +190,6 @@ function column(note: readonly string[], spans: readonly Span[]): { root: FEl; b
 		const v = p.style.getPropertyValue(`margin-${side}`);
 		return v === "" ? 16 : parseFloat(v) || 0;
 	};
-	// As EmbedInkPrintLeadRoom.test.ts's column, a block is its rows plus, once a room box follows its text, the text's bottom margin and the box.
 	const boxes = (b: FEl): FEl[] => b.children.filter((c) => c.classList.contains(ROOM));
 	const boxH = (b: FEl): number => boxes(b).reduce((s, c) => s + (parseFloat(c.getAttribute("height") ?? "") || 0), 0);
 	const height = (k: number): number => (doc.printMedia ? spans[k]!.printRows : spans[k]!.screenRows) * LINE + (boxes(blocks[k]!).length > 0 ? para(ps[k]!, "bottom") + boxH(blocks[k]!) : 0);
@@ -218,8 +210,6 @@ function column(note: readonly string[], spans: readonly Span[]): { root: FEl; b
 			const top = tops()[k]!, tall = height(k);
 			return { left: 0, top, width: 700, height: tall, bottom: top + tall } as ReturnType<FEl["getBoundingClientRect"]>;
 		};
-		// A block of several source lines holds a div, not a p: its rows are not read (rowsOf null), so its lines take an
-		// even share of its height, as a paragraph whose source lines join without hard breaks does (rowTopIn null).
 		const p = block.appendChild(new FEl(s.end > s.start ? "div" : "p", doc));
 		blocks.push(block);
 		ps.push(p);
@@ -231,7 +221,6 @@ function column(note: readonly string[], spans: readonly Span[]): { root: FEl; b
 	return { root, blocks };
 }
 
-/** A stroke anchored on 0-based line i of `lines`, whose top is `top` at the screen call, drawn 4 px under it, `tall` px down at `x`. */
 function onLine(lines: readonly string[], i: number, top: number, x: number, tall = 8): InkStroke {
 	const y = top + 4;
 	const above = aboveOf(newAboveRun(), i + 1, (k) => lineKey(lines[k - 1]!));
@@ -253,7 +242,6 @@ function onLine(lines: readonly string[], i: number, top: number, x: number, tal
 const viewBoxOf = (el: FEl): number[] => (el.getAttribute("viewBox") ?? "").split(" ").map(Number);
 const hasPath = (el: FEl): boolean => el.children.some((ch) => ch.tag === "path" || ch.children.some((g) => g.tag === "path"));
 
-/** The layer's ink, top to foot in its frame, px. */
 function layerSpan(root: FEl): [number, number] {
 	const layer = root.querySelector(":scope > svg.handwriting-embed-ink");
 	expect(layer, "premise: the layer is there").not.toBeNull();
@@ -261,7 +249,6 @@ function layerSpan(root: FEl): [number, number] {
 	return [y!, y! + h!];
 }
 
-/** Every strip or room box that draws a path, as [top, foot) of the layer's frame, with its block. */
 function drawnSpans(blocks: readonly FEl[]): Array<{ block: number; from: number; to: number }> {
 	const out: Array<{ block: number; from: number; to: number }> = [];
 	blocks.forEach((b, k) => {
@@ -276,7 +263,6 @@ function drawnSpans(blocks: readonly FEl[]): Array<{ block: number; from: number
 	return out.sort((a, b) => a.from - b.from);
 }
 
-/** How much of [from, to) no drawn span covers, px. */
 function uncovered(span: [number, number], drawn: ReadonlyArray<{ from: number; to: number }>): number {
 	let at = span[0], gap = 0;
 	for (const d of drawn) {
@@ -288,7 +274,6 @@ function uncovered(span: [number, number], drawn: ReadonlyArray<{ from: number; 
 	return Math.max(0, gap);
 }
 
-/** Each strip or room box path at x: its block, kind, viewBox rows, the rows it shows, and where it prints under its block's top. */
 function holders(blocks: readonly FEl[], spans: readonly Span[], x: number): Array<{ block: number; kind: string; vy: number; vh: number; from: number; to: number; printsAt: number }> {
 	const out: Array<{ block: number; kind: string; vy: number; vh: number; from: number; to: number; printsAt: number }> = [];
 	blocks.forEach((b, k) => {
@@ -307,7 +292,6 @@ function holders(blocks: readonly FEl[], spans: readonly Span[], x: number): Arr
 				const top = Math.min(...ys), foot = Math.max(...ys);
 				const from = Math.max(top, vy!), to = Math.min(foot, vy! + vh!);
 				if (!(to - from > 0.01)) continue;
-				// A strip is placed at its style top; a room box sits in flow under the block's text, whose bottom margin the fold set to 0.
 				const boxTop = kind === "strip" ? parseFloat(el.style.top ?? "") : spans[k]!.printRows * LINE;
 				out.push({ block: k, kind, vy: vy!, vh: vh!, from, to, printsAt: boxTop + (from - vy!) });
 			}
@@ -316,7 +300,6 @@ function holders(blocks: readonly FEl[], spans: readonly Span[], x: number): Arr
 	return out;
 }
 
-/** The screen call, then the print-media call, as Chromium makes them for one export. */
 function exportOf(note: readonly string[], spans: readonly Span[], strokes: InkStroke[]) {
 	ink = strokes;
 	const c = column(note, spans);
@@ -332,13 +315,11 @@ function exportOf(note: readonly string[], spans: readonly Span[], strokes: InkS
 	return { c, screen, print, drawn, rooms };
 }
 
-// Block 1 is a paragraph of three source lines (2-4): 3 rows at the screen call, 6 at print. Its last line's stroke is at x 120.
 const ALPHA: Span = { start: 0, end: 0, screenRows: 1, printRows: 1 };
 const GROWN: Span = { start: 2, end: 4, screenRows: 3, printRows: 6 };
 const SAME: Span = { start: 2, end: 4, screenRows: 3, printRows: 3 };
 
 describe("a block that holds a kept run's room, laid out taller at print, ink on its added rows, a block below", () => {
-	// Lines 5-7 a run of three blank lines, inked on line 6 (x 160), so block 1 holds the run's room. Gamma at line 8 (x 200).
 	const NOTE3 = ["alpha", "", "b one", "b two", "b three", "", "", "", "gamma"];
 	const GAMMA3: Span = { start: 8, end: 8, screenRows: 1, printRows: 1 };
 	const ink3 = (): InkStroke[] => [onLine(NOTE3, 0, 0, 40), onLine(NOTE3, 4, 40 + 2 * LINE, 120), onLine(NOTE3, 6, 6 * LINE, 160), onLine(NOTE3, 8, 8 * LINE, 200)];

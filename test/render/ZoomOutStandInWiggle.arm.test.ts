@@ -1,37 +1,3 @@
-/**
- * What the screen does frame by frame after a pan and a zoom out on Alan's own ink with Infinite Canvas on.
- *
- * Seen on Orion (1.4.23 package 1d091c72, "Untitled 1"): pan, then zoom out; part of the ink is cut by a box, about a second after
- * the fingers lift the box fills, and at that moment "the whole viewport wiggles, not the ink". The box was a zoom stand-in taken
- * while a bounce played over the commit: a small old picture at the layer's corner, its ink 500 to 575 device px from where the
- * sharp ink lands, held about a second.
- *
- * GATE CELLS: the two bounce arms at dpr 2 read the shifts on every frame. While the stand-in is held (the preview's partial picture,
- * blank beyond it) the picture inside its rect sits under 0.25 device px from the path draw with under 1 percent
- * of the rect's path ink blank; from the first frame with no stand-in held, the whole layer leaves no path ink blank and sits under
- * 0.25 device px. At 0.302417 the rect holds no path ink, so only the crisp frames are asserted. The still cells stay arms. Each cell logs one row per animation frame from the zoom commit until two seconds after the
- * sharp raster lands:
- *
- * - the stand-in (held, its rect on the layer), a build pending, a finished raster held;
- * - the inked box of the committed layer (alpha above 0) against the layer's size, device px, and whether it covers the view;
- * - the camera (x, y, zoom), the resting pan, the CSS scale, the layer canvas's screen rect and transform;
- * - one text line's screen rect and the scroller's scroll offsets (a viewport move shows here, an ink-only move does not);
- * - where the layer's ink stands against the whole store drawn by path at the same camera (best-fit shift up to 576 device px,
- *   and px the path draw inks that the layer leaves blank), read on
- *   every second frame and on every frame where the stand-in state changes.
- *
- * Also logged: every call of syncBand, updateExtent, syncCamera, repaintOverStandIn, handleResize and the
- * extent piece that finishes the raster, with the scroller state (scroll offsets and size, the extent spacer, a text line) before
- * and after when it changed; one stroke's start point (device px) in the path draw and where the layer shows it; and the scroll
- * probe's extent lines (diagnostics switched on for the run).
- *
- * Arms: dpr from HW_ARM_DPR (2 or 1.8257), from 100 percent, a pan right and down left unbaked, then a zoom out to 0.5 or 0.302;
- * nothing live, or a bounce playing over the commit and ending 300 ms later (the pan still settling).
- *
- * The gate cell asserts at dpr 2 only; under HW_ARM_DPR=1.8257 the same cell is an arm.
- *
- * Run: HW_ARM_DPR=2 npx vitest run --config vitest.render.mts test/render/ZoomOutStandInWiggle.arm.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -42,9 +8,6 @@ import REAL_OBSIDIAN_CSS from "./obsidianReadableWidth";
 
 const MINIMAL_CSS = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
 const FULL = readFileSync(fileURLToPath(new URL("./fixtures/alan-ink-75d1627a.json", import.meta.url)), "utf8");
-// The note's ink, cut to the strokes inside world [900, 3700] x [700, 3000]: at 0.5 its whole raster (about 6.4 M device px a layer) fits the
-// desktop cap and, beside the held stand-in, the pair cap, so the settle builds. The whole note (10,265 by 7,025 device
-// px at 0.5, 72 M) is over the cap, and has its own arm.
 const CUT = { x0: 900, y0: 700, x1: 3700, y1: 3000 };
 function cutInk(json: string): string {
 	const d = JSON.parse(json);
@@ -94,11 +57,8 @@ function shift(o: any, at?: { x: number; y: number }, half = 256) {
 	drawCommitted(x, cam, inlineInk.strokes("${PATH}"), o.cssWidth, o.cssHeight, true, "pen", false, { backing: b, dpr: o.dpr });
 	const A = o.committedCtx.getImageData(0, 0, w, h).data, B = x.getImageData(0, 0, w, h).data;
 	c.width = 0; c.height = 0;
-	// Ink the path draw has and the layer leaves blank, and the reverse, over the whole layer.
 	let direct = 0, layer = 0, lost = 0, extra = 0;
 	for (let i = 3; i < A.length; i += 4) { const a = A[i]! > 0, bb = B[i]! > 0; if (a) layer++; if (bb) direct++; if (bb && !a) lost++; if (a && !bb) extra++; }
-	// Best-fit shift of the layer against the path draw over a central window: a coarse search on 8 px cells over +-64 cells, then a
-	// fine search of +-6 px around it with a parabola through the minimum, each axis alone and then the other at the found offset.
 	const n = half * 2, cx = Math.max(0, Math.min(w - n, Math.floor((at ? at.x : w / 2) - half))), cy = Math.max(0, Math.min(h - n, Math.floor((at ? at.y : h / 2) - half)));
 	const ssd = (sx: number, sy: number) => { let e = 0; for (let yy = cy; yy < cy + n; yy += 2) for (let xx = cx; xx < cx + n; xx += 2) { const by = yy + sy, bx = xx + sx; const q = (by < 0 || bx < 0 || by >= h || bx >= w) ? 0 : B[(by * w + bx) * 4 + 3]!; const dd = A[(yy * w + xx) * 4 + 3]! - q; e += dd * dd; } return e; };
 	let bx = 0, by = 0, best = ssd(0, 0);
@@ -111,8 +71,6 @@ function shift(o: any, at?: { x: number; y: number }, half = 256) {
 	return { dx, dy, direct, layer, lost, extra, residual: best, winLayer, winPath };
 }
 function rectShift(o: any, r: { x: number; y: number; w: number; h: number } | null) {
-	// Inside the stand-in's own rect only (device px): the picture's placement, with the blank outside it left out. Counts over the
-	// whole rect; best fit over the rect inset by the search reach, integer search +-16 px, then a parabola through the minimum.
 	const cam = o.lastPaintCam, b = o.committedBacking, w = o.committedCanvas.width, h = o.committedCanvas.height;
 	if (!r || !cam || !b) return null;
 	const x0 = Math.max(0, Math.floor(r.x)), y0 = Math.max(0, Math.floor(r.y)), x1 = Math.min(w, Math.ceil(r.x + r.w)), y1 = Math.min(h, Math.ceil(r.y + r.h));
@@ -152,7 +110,6 @@ W.arm = {
 	instrument() {
 		const o: any = overlayForPath("${PATH}");
 		for (const n of ["syncBand", "updateExtent", "syncCamera", "repaintOverStandIn", "runExtentPiece", "handleResize"]) wrapLog(o, n);
-		// Whole paints of the committed layer: path points drawn on it during each (none for a copy), in the commit's own task, on a bounce.
 		const pc = o.paintCommittedWork, cv = o.committedCanvas;
 		o.paintCommittedWork = function (this: any, cam: any, work: any, strokes: any) {
 			const p0 = pathPts.n;
@@ -164,7 +121,6 @@ W.arm = {
 			const P: any = CanvasRenderingContext2D.prototype, f = P[n];
 			P[n] = function (this: any, ...a: any[]) { if (this.canvas === cv) pathPts.n++; return f.apply(this, a); };
 		}
-		// armExtentBuild's exit: which of its early returns the settle met, read from its own inputs.
 		const arm = o.armExtentBuild;
 		o.armExtentBuild = function (this: any, cam: any, strokes: any, floor: any) {
 			const path = this.filePath(), backing = this.committedBacking ?? 0, st = this.standIn;
@@ -276,7 +232,7 @@ async function run(zoom: number, live: boolean, every: boolean, fixture = CUT_FI
 			out.push({ phase: "picked", picked: A.pick() });
 			out.push({ phase: "commit", ok, ...A.sample(i++, key, every) });
 			if (live) setTimeout(() => (window as any).panBake.gate("bounce", false), 300);
-			while (performance.now() - t0 < 8000) {
+			while (performance.now() - t0 < 40_000) {
 				await new Promise(r => requestAnimationFrame(() => r(null)));
 				const r = A.sample(i++, key, every); key = r.key; r.ms = Math.round((r.t - t0) * 10) / 10; out.push(r);
 				if (sharpAt < 0 && !r.key.startsWith("S") && !r.key.includes("B") && i > 3) sharpAt = performance.now();
@@ -322,6 +278,13 @@ function summary(rows: any[]) {
 	};
 }
 
+const SHARP_BY = 15_000;
+function sharpInTime(name: string, s: { firstSharpMs: number | null; lastStandInMs: number | null }): void {
+	console.log(`SHARP ${name} | the sharp ink ${s.firstSharpMs} ms after the lift, the soft copy seen last at ${s.lastStandInMs}`);
+	expect(s.firstSharpMs, "a frame with the sharp ink came").not.toBeNull();
+	expect(s.firstSharpMs!, "ms from the lift to the sharp ink, by the page's clock").toBeLessThanOrEqual(SHARP_BY);
+}
+
 for (const zoom of [0.5, 0.302417]) {
 	for (const live of [false, true]) {
 		const gate = DSF === 2 && live;
@@ -336,19 +299,13 @@ for (const zoom of [0.5, 0.302417]) {
 				writeFileSync(`${OUT}/rows-${tag}.json`, JSON.stringify(rows));
 				writeFileSync(`${OUT}/summary-${tag}.json`, JSON.stringify(s, null, 1));
 			}
+			sharpInTime(name, s);
 			if (gate) {
 				const commit = rows.find(r => r.phase === "commit");
 				expect(commit?.ok, "premise: the zoom commit ran").toBe(true);
 				const frames = [commit, ...rows.filter(r => r.ms !== undefined)];
 				expect(frames.length, "premise: frames read after the commit").toBeGreaterThan(3);
-				// At the lift the preview's partial picture stays where it sits, blank beyond it, until the crisp
-				// raster fills in. While a stand-in is held and the path draw inks its rect, the picture inside the rect sits at the path
-				// draw; from the first frame with no stand-in held on, the whole layer does. At 0.302417 the rect holds no path ink, so
-				// that arm asserts the crisp frames only.
 				const near = (q: any) => !!q && typeof q.dx === "number" && typeof q.dy === "number" && Math.hypot(q.dx, q.dy) < 0.25;
-				// The commit row is read in the lift's own task, before any frame: the screen still shows the last preview frame, and the
-				// stand-in is held but not yet copied. It asserts the stand-in held only; the rect check starts
-				// at the first animation frame after the commit.
 				expect(commit.key.startsWith("S"), "the commit row: the stand-in held").toBe(true);
 				const firstCrisp = frames.findIndex(r => !r.key.startsWith("S"));
 				expect(firstCrisp, "premise: a frame with no stand-in held").toBeGreaterThanOrEqual(0);
@@ -365,23 +322,23 @@ for (const zoom of [0.5, 0.302417]) {
 	}
 }
 
-// The whole note, over the raster cap at 0.5: no build, so no stand-in; the lift's own task paints the layer by path
-// once, as commit 1 made it, bounce or not, and nothing paints by path on the bounce.
-it.skipIf(DSF !== 2)(`dpr ${DSF}, 100 to 0.5, pan unbaked, bounce over the commit, ends 300 ms later, the whole note over the raster cap: GATE, one paint by path in the lift, the layer at the path draw from the commit`, async () => {
+it.skipIf(DSF !== 2)(`dpr ${DSF}, 100 to 0.5, pan unbaked, bounce over the commit, ends 300 ms later, the whole note over the raster cap: GATE, one paint by path before the first painted frame, the layer at the path draw in every painted frame`, async () => {
 	const rows = await run(0.5, true, true, FULL);
 	const s = summary(rows);
 	console.log(`ARM over-cap
 ${JSON.stringify(s)}`);
 	if (OUT) { mkdirSync(OUT, { recursive: true }); writeFileSync(`${OUT}/rows-dpr${DSF}-z0.5-bounce-overcap.json`, JSON.stringify(rows)); writeFileSync(`${OUT}/summary-dpr${DSF}-z0.5-bounce-overcap.json`, JSON.stringify(s, null, 1)); }
+	sharpInTime("the whole note over the raster cap", s);
 	const commit = rows.find(r => r.phase === "commit");
 	expect(commit?.ok, "premise: the zoom commit ran").toBe(true);
 	expect((rows as any).armExits.some((e: any) => e.rasterFits === false), `premise: the raster over the cap (${JSON.stringify((rows as any).armExits)})`).toBe(true);
-	expect(commit.key.startsWith("S"), "the commit row: no stand-in held").toBe(false);
-	const frames = [commit, ...rows.filter(r => r.ms !== undefined)];
-	const bad = frames.filter(r => !r.shift || r.shift.lost !== 0 || !(Math.hypot(r.shift.dx, r.shift.dy) < 0.25))
-		.map(r => ({ ms: r.ms ?? "commit", key: r.key, shift: r.shift && { dx: r.shift.dx, dy: r.shift.dy, lost: r.shift.lost, direct: r.shift.direct } }));
-	expect(bad, "from the commit row on: lost 0 and the layer's ink under 0.25 device px from the path draw").toEqual([]);
-	const wp = (rows as any).wholePaints as Array<{ pts: number; inLift: boolean; bounce: boolean }>, byPath = wp.filter(p => p.pts > 0);
-	const seen = { byPath: byPath.length, inLift: byPath.filter(p => p.inLift).length, onBounce: byPath.filter(p => p.bounce && !p.inLift).length };
-	expect(seen, `whole paints by path (${JSON.stringify(wp)})`).toEqual({ byPath: 1, inLift: 1, onBounce: 0 });
+	const frames = rows.filter(r => r.ms !== undefined);
+	expect(frames.length, "premise: frames read after the commit").toBeGreaterThan(3);
+	expect(frames.filter(r => r.key.startsWith("S")).map(r => r.ms), "a stand-in held in a painted frame").toEqual([]);
+	const bad = frames.filter(r => !r.shift || r.shift.lost !== 0 || r.shift.extra !== 0 || r.shift.residual !== 0 || !(Math.hypot(r.shift.dx, r.shift.dy) < 0.25))
+		.map(r => ({ ms: r.ms, key: r.key, shift: r.shift && { dx: r.shift.dx, dy: r.shift.dy, lost: r.shift.lost, extra: r.shift.extra, residual: r.shift.residual, direct: r.shift.direct } }));
+	expect(bad, "every painted frame: no ink missing, none twice, and the layer's ink under 0.25 device px from the path draw").toEqual([]);
+	const wp = (rows as any).wholePaints as Array<{ ms: number; pts: number }>, byPath = wp.filter(p => p.pts > 0);
+	const seen = { byPath: byPath.length, beforeTheFirstFrame: byPath.filter(p => p.ms <= frames[0].ms).length };
+	expect(seen, `whole paints by path (${JSON.stringify(wp)})`).toEqual({ byPath: 1, beforeTheFirstFrame: 1 });
 }, 180_000);

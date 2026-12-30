@@ -1,4 +1,3 @@
-/** Measure: the other device's file lands before a reopened presentation's first load, and a closed presentation's waiting save then lands. Reports; asserts only the road. */
 import { describe, expect, it, vi } from "vitest";
 import { PageStore } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
@@ -44,7 +43,6 @@ describe("S3 measure: a cold open on the other device's file, then a closed pres
 		adapter.externalWrite(LIVE, serializePage(deckPage([stroke("x", 100, 100)])));
 		const a = await store.load(SID);
 		reach(a !== null && a.data.strokes.length === 1, "A read H0");
-		// The other device's file lands while A is closed with its stroke waiting; B opens and its first load reads it.
 		adapter.externalWrite(LIVE, serializePage(deckPage([stroke("x", 100, 100), stroke("remote", 200, 150)])));
 		const b = await store.load(SID);
 		reach(b !== null && b.data.strokes.map((s) => s.id).sort().join(",") === "remote,x", "B's first load read F1");
@@ -53,7 +51,6 @@ describe("S3 measure: a cold open on the other device's file, then a closed pres
 		const ink = (): string => [...adapter.files.entries()].filter(([p]) => p.startsWith(".handwriting/")).sort(([x], [y]) => x.localeCompare(y))
 			.map(([p, text]) => `${p.slice(".handwriting/".length)} {${ids(text)}}`).join("; ");
 		const afterSave = ink();
-		// Relaunch: a new store reads the disk. B held "remote" only in memory and never saved.
 		const relaunched = await new PageStore({ vault: { adapter } } as never).load(SID);
 		reach(relaunched !== null, "the relaunch read the live file");
 		const holding = [...adapter.files.entries()].filter(([p, text]) => p.startsWith(".handwriting/") && ids(text).split(",").includes("remote")).map(([p]) => p);

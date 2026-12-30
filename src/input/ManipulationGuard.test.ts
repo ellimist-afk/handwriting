@@ -11,8 +11,6 @@ describe("ManipulationGuard — standing guard for cold pen contacts", () => {
 
 	it("a cold pen contact after long idle meets an armed guard", () => {
 		const g = new ManipulationGuard();
-		// scrolling happened via wheel — wheel never touches the guard —
-		// and the pen strikes with zero hover:
 		const d = g.penSignal();
 		expect(d.touchAction).toBe("none");
 		expect(g.current).toBe("armed");
@@ -27,16 +25,12 @@ describe("ManipulationGuard — standing guard for cold pen contacts", () => {
 	});
 
 	it("THE COLD-SLAM FIX: palm grazes first, pen strikes mid-gesture — guard never dropped", () => {
-		// Cold approach: hand edge reaches the glass before the tip, no hover
-		// in the last 300 ms so the palm gate could not block it.
 		const g = new ManipulationGuard();
 		const palm = g.touchStart();
-		expect(palm.touchAction).toBe("none"); // v0.12.10 returned "" here — the hole
-		// Pen tip lands milliseconds later: still a committed touch-action: none.
+		expect(palm.touchAction).toBe("none");
 		const pen = g.penSignal();
 		expect(pen.touchAction).toBe("none");
 		expect(g.current).toBe("armed");
-		// The palm lifts after the stroke: still armed, no window, no timer.
 		const lift = g.touchEnd(false);
 		expect(lift.touchAction).toBe("none");
 		expect(lift.scheduleRearm).toBe(false);
@@ -55,8 +49,8 @@ describe("ManipulationGuard — standing guard for cold pen contacts", () => {
 	it("a real finger pan opens the window only when the last finger LIFTS", () => {
 		const g = new ManipulationGuard();
 		const start = g.touchStart();
-		expect(start.touchAction).toBe("none"); // guarded for the whole gesture
-		const d = g.touchEnd(true); // assist engaged: this was a scroll
+		expect(start.touchAction).toBe("none");
+		const d = g.touchEnd(true);
 		expect(d.touchAction).toBe("");
 		expect(d.scheduleRearm).toBe(true);
 		expect(g.current).toBe("touch-linger");
@@ -65,8 +59,8 @@ describe("ManipulationGuard — standing guard for cold pen contacts", () => {
 	it("subsequent finger gestures inside the window are native (no assist)", () => {
 		const g = new ManipulationGuard();
 		g.touchStart();
-		g.touchEnd(true); // window opens, re-arm scheduled
-		const d = g.touchStart(); // second gesture arrives before re-arm fires
+		g.touchEnd(true);
+		const d = g.touchStart();
 		expect(d.assistThisGesture).toBe(false);
 		expect(d.touchAction).toBe("");
 		expect(d.cancelRearm).toBe(true);
@@ -85,7 +79,7 @@ describe("ManipulationGuard — standing guard for cold pen contacts", () => {
 		g.touchStart();
 		const first = g.touchEnd(true);
 		expect(first.scheduleRearm).toBe(false);
-		expect(first.touchAction).toBe("none"); // still mid-gesture, still guarded
+		expect(first.touchAction).toBe("none");
 		const last = g.touchEnd(true);
 		expect(last.scheduleRearm).toBe(true);
 		expect(last.touchAction).toBe("");
@@ -103,7 +97,7 @@ describe("ManipulationGuard — standing guard for cold pen contacts", () => {
 
 	it("a stale re-arm fire is a no-op outside the linger state", () => {
 		const g = new ManipulationGuard();
-		g.touchStart(); // armed-assist: no timer should exist, but fire one anyway
+		g.touchStart();
 		const d = g.rearm();
 		expect(g.current).toBe("armed-assist");
 		expect(d.touchAction).toBe("none");
@@ -123,7 +117,7 @@ describe("ManipulationGuard — standing guard for cold pen contacts", () => {
 		const g = new ManipulationGuard();
 		g.touchStart();
 		g.touchEnd(true);
-		g.touchStart(); // native gesture in the window
+		g.touchStart();
 		const d = g.penSignal();
 		expect(d.touchAction).toBe("none");
 		expect(g.current).toBe("armed");
@@ -133,7 +127,7 @@ describe("ManipulationGuard — standing guard for cold pen contacts", () => {
 		const g = new ManipulationGuard();
 		g.touchStart();
 		g.touchEnd(true);
-		g.touchStart(); // native — assist never engages, so panned=false on lift
+		g.touchStart();
 		const d = g.touchEnd(false);
 		expect(d.touchAction).toBe("");
 		expect(d.scheduleRearm).toBe(true);
@@ -142,9 +136,9 @@ describe("ManipulationGuard — standing guard for cold pen contacts", () => {
 
 	it("hover-first flow stays armed end to end", () => {
 		const g = new ManipulationGuard();
-		g.penSignal(); // hover
-		g.penSignal(); // more hover
-		const down = g.penSignal(); // contact
+		g.penSignal();
+		g.penSignal();
+		const down = g.penSignal();
 		expect(down.touchAction).toBe("none");
 	});
 });
@@ -183,9 +177,6 @@ describe("paroleEarned — blocked contacts that move like a swipe (v0.13.3)", (
 	});
 
 	it("a contact that landed mid-stroke stays palm after the nib lifts (eraser scrub)", () => {
-		// Fast, small, fresh — everything parole looks for — but the stroke it
-		// landed under has just ended and the hand is sliding to the next
-		// scrub: that slide must not pan the note.
 		expect(
 			paroleEarned({
 				travelPx: 60,
@@ -198,8 +189,6 @@ describe("paroleEarned — blocked contacts that move like a swipe (v0.13.3)", (
 	});
 
 	it("a contact the pen landed ON TOP OF stays palm after the nib lifts", () => {
-		// Same flag, other order: the edge re-planted in the gap between
-		// scrubs, then the eraser came down over it. Palm for life.
 		expect(
 			paroleEarned({ travelPx: 100, sinceDownMs: 50, penStrokeActive: false, penContactOverlapped: true })
 		).toBe(false);
@@ -222,9 +211,6 @@ describe("paroleEarned — blocked contacts that move like a swipe (v0.13.3)", (
 });
 
 describe("a surface built without the native window (the PDF viewer)", () => {
-	// On a PDF only the assist is known to pan with one finger: a finger handed
-	// to the browser in the window moved nothing on the device, again and again,
-	// for as long as the next touch kept landing inside the second.
 	it("a finger pan's last lift leaves the guard armed: no linger, no re-arm", () => {
 		const g = new ManipulationGuard(false);
 		g.touchStart();
@@ -268,11 +254,9 @@ describe("a surface built without the native window (the PDF viewer)", () => {
 
 describe("pinchStart", () => {
 	it("takes the surface back when the native window is open", () => {
-		// The bug this fixes: after a real pan the window is open, and the
-		// browser claims a two-finger gesture and cancels both contacts.
 		const g = new ManipulationGuard();
 		g.touchStart();
-		g.touchEnd(true); // panned: window opens
+		g.touchEnd(true);
 		g.touchStart();
 		expect(g.pinchStart().touchAction).toBe("none");
 	});

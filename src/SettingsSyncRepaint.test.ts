@@ -1,17 +1,3 @@
-/**
- * A SYNCED CHANGE TO THE PRESSURE SETTING REDRAWS THE INK ALREADY ON SCREEN.
- *
- * Saved strokes are shaped at draw time from their stored samples, so the
- * pressure switch changes how ink already on the page looks. The settings tab
- * redraws every overlay, embed and reading view when it flips the switch.
- * When the same change arrives from another device (data.json syncs in and
- * onExternalSettingsChange applies it), nothing redraws: the next partial
- * repaint redraws only inside its own rectangle, so a stroke crossing that
- * rectangle's edge shows two widths with a seam until a full repaint.
- *
- * Drives the real onExternalSettingsChange off HandwritingPlugin.prototype
- * over a fake data.json, with the two redraw fan-outs spied.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("./inline/InkOverlay", async (importOriginal) => {
@@ -69,8 +55,6 @@ function plugin(disk: Record<string, unknown>): Record<string, unknown> {
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => { vi.useRealTimers(); vi.mocked(repaintAllInkOverlays).mockClear(); vi.mocked(embedInkRepaintAll).mockClear(); });
 
-// Since the 1.5.0 pressure lock the switch sets new strokes only: saved ink draws under
-// its own mark or this device's lock, so another device's flip changes nothing already on screen and redraws nothing.
 it("another device turning pressure off redraws nothing: the switch sets new strokes only", async () => {
 	const h = plugin({ pressureSensitivity: true, toolbarCorner: "top-right" });
 	await proto.loadSettings.call(h);
@@ -83,7 +67,6 @@ it("another device turning pressure off redraws nothing: the switch sets new str
 	expect(vi.mocked(embedInkRepaintAll).mock.calls.length, "a synced pressure flip redrew every embed").toBe(0);
 });
 
-/** Sync one key from `from` to `to`; return the two fan-outs' call counts. */
 async function sync(key: string, from: unknown, to: unknown): Promise<{ overlays: number; embeds: number; taken: unknown }> {
 	const h = plugin({ [key]: from, toolbarCorner: "top-right" });
 	await proto.loadSettings.call(h);

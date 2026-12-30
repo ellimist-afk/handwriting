@@ -1,11 +1,3 @@
-/**
- * Slides-only rejected-read byte preservation, adapted from the existing
- * HideFlushAndRejectedRead regression. Real main.startSlidesInk host wiring,
- * SlidesDeck input/adoption/persistence, PageStore and bindRecoveryNotices run.
- * FakeAdapter transport, note metadata and the reduced presentation DOM are
- * synthetic; this is not native browser/device acceptance. Other surfaces and
- * freeze scheduling are deliberately outside this regression's scope.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin, { bindRecoveryNotices } from "./main";
 import { PageStore } from "./persistence/PageStore";
@@ -50,8 +42,6 @@ function model(strokes: readonly InkStroke[]): Array<Record<string, unknown>> {
 	}));
 }
 
-// ---- storage ------------------------------------------------------------------------------
-
 const sidecarPath = (id: string): string => `.handwriting/${id}.json`;
 
 function onDisk(adapter: FakeAdapter, id: string): InkStroke[] | null {
@@ -62,12 +52,10 @@ function onDisk(adapter: FakeAdapter, id: string): InkStroke[] | null {
 	return parsed.data.strokes;
 }
 
-/** Every file under the ink folder, path -> exact bytes, sorted by path. */
 function inkFiles(adapter: FakeAdapter): Array<[string, string]> {
 	return [...adapter.files].filter(([p]) => p.startsWith(".handwriting/")).sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
-/** A fresh store over the same bytes, without the original session's objects or failures. */
 function coldCopy(adapter: FakeAdapter): { adapter: FakeAdapter; store: PageStore } {
 	const next = new FakeAdapter();
 	for (const [path, bytes] of adapter.files) next.files.set(path, bytes);
@@ -80,10 +68,6 @@ async function drainMicrotasks(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
 
-/**
- * The real vault adapter has `list` (the trash restore needs it), and a read can
- * fail. `failReads` counts down per path; the copy a reopen reads has neither.
- */
 class VaultAdapter extends FakeAdapter {
 	failReads = new Map<string, number>();
 	override async read(path: string): Promise<string> {
@@ -101,8 +85,6 @@ class VaultAdapter extends FakeAdapter {
 		return { files, folders: [] };
 	}
 }
-
-// ---- a minimal presentation DOM (trimmed from SlidesInkSurface.test.ts) ---------------------
 
 interface Rect {
 	left: number;
@@ -409,8 +391,6 @@ afterEach(async () => {
 });
 async function reopenSlides(cold: { store: PageStore }, note: string, pageId: string): Promise<InkStroke[]> {
 	const show = presentation(3);
-	// Counted, not thrown: the deck catches a throwing host and logs it, so a
-	// throw alone would let a reopen that writes pass silently.
 	let writes = 0;
 	const host: SlidesInkHost = {
 		activeFilePath: () => note,
@@ -449,19 +429,8 @@ async function reopenSlides(cold: { store: PageStore }, note: string, pageId: st
 
 type Regime = "absent" | "healthy" | "damaged" | "future" | "read-fails" | "rejected" | "load-rejects";
 const REFUSING: Regime[] = ["damaged", "future", "read-fails", "rejected", "load-rejects"];
-/** The regimes whose precondition is a load promise that REJECTED; asserted, not assumed. */
 const REJECTING: Regime[] = ["rejected", "load-rejects"];
 
-/**
- * Put `page` on disk the way `regime` needs it. Returns the ink-folder files a
- * refusing surface must leave exactly as they are after the load (the rejected
- * regime's load MOVES the trashed generation into place, so that is the state).
- *
- * `load-rejects` is the surface contract with no trigger of its own: the live
- * sidecar is present and `PageStore.load` rejects once for this id, touching
- * nothing. It keeps the surfaces' fail-closed rule guarded if the PageStore
- * trigger behind `rejected` is ever fixed and that regime stops rejecting.
- */
 function arrange(d: Device & { adapter: VaultAdapter }, regime: Regime, page: PageData): Array<[string, string]> {
 	const id = page.pageId;
 	const good = serializePage(page);
@@ -493,7 +462,6 @@ function arrange(d: Device & { adapter: VaultAdapter }, regime: Regime, page: Pa
 			d.adapter.externalWrite(sidecarPath(id), good);
 			return [[sidecarPath(id), good]];
 		case "damaged": {
-			// A save cut off mid-file: valid JSON never closes.
 			const cut = good.slice(0, Math.floor(good.length / 2));
 			d.adapter.externalWrite(sidecarPath(id), cut);
 			return [[sidecarPath(id), cut]];
@@ -508,10 +476,8 @@ function arrange(d: Device & { adapter: VaultAdapter }, regime: Regime, page: Pa
 			d.adapter.failReads.set(sidecarPath(id), 1);
 			return [[sidecarPath(id), good]];
 		case "rejected":
-			// The note came back from Obsidian's trash; its ink was recycled.
 			d.adapter.dirs.add(".handwriting/trash");
 			d.adapter.externalWrite(`.handwriting/trash/${id}-1757700000000.json`, good);
-			// main.ts's real recovery notices, with the note-name lookup throwing.
 			bindRecoveryNotices(d.store, () => {
 				throw new Error("note index not ready");
 			});
@@ -519,7 +485,6 @@ function arrange(d: Device & { adapter: VaultAdapter }, regime: Regime, page: Pa
 	}
 }
 
-/** Every timer, then the real unload flush. */
 async function closeAndFlush(d: Device): Promise<void> {
 	for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(2_000);
 	setSlidesInk(false);
@@ -528,6 +493,16 @@ async function closeAndFlush(d: Device): Promise<void> {
 	await done;
 }
 
+
+function expectKeptBeside(adapter: FakeAdapter, expected: Array<[string, string]>, local: readonly InkStroke[], why?: string): void {
+	const paths = new Set(expected.map(([path]) => path));
+	const files = inkFiles(adapter);
+	expect(files.filter(([path]) => paths.has(path)), why).toEqual(expected);
+	const kept = files.filter(([path]) => !paths.has(path));
+	expect(kept.map(([path]) => path), "the ink drawn here is in one page of its own").toEqual([expect.stringMatching(/\.slides\.json$/)]);
+	const id = kept[0]![0].slice(".handwriting/".length, -".json".length);
+	expect(model(onDisk(adapter, id)!)).toEqual(model(local));
+}
 
 async function openRegime(regime: Regime, holdRead = false) {
 	const d = device(), note = `${fresh("RejectedDeck")}.md`, pageId = fresh("deck-rejected"), id = slidesSidecarId(pageId);
@@ -540,8 +515,6 @@ async function openRegime(regime: Regime, holdRead = false) {
 		...emptyPage(id), surface: "slides", coordSpace: "slide-logical", deck: { width: 960, height: 700 },
 		slides: sectionHashes(DECK_SOURCE).map((hash, index) => ({ index, hash })), strokes: saved,
 	});
-	// Capture the implementation, not the spy wrapper that mockImplementation
-	// mutates; calling that wrapper after replacement would recurse forever.
 	const barrier = gate(), entered = gate(), load = vi.mocked(d.store.load).getMockImplementation()!;
 	if (holdRead) vi.mocked(d.store.load).mockImplementation(async key => {
 		entered.release();
@@ -561,8 +534,6 @@ describe("Slides rejected-read preservation through the production host", () => 
 		const local = deckModel(r.deck).find(s => !r.saved.some(old => old.id === s.id))!;
 		expect(local).toBeDefined();
 		await closeAndFlush(r.d);
-		// Persistence traverses slides in order; the new mark belongs beside the
-		// existing mark on slide 0, before the saved mark on slide 2.
 		const want = regime === "healthy" ? [r.saved[0], local, r.saved[1]] : [local];
 		expect(model(onDisk(r.d.adapter, r.id)!)).toEqual(model(want));
 		expect(model(await reopenSlides(coldCopy(r.d.adapter), r.note, r.pageId))).toEqual(model(want));
@@ -574,11 +545,11 @@ describe("Slides rejected-read preservation through the production host", () => 
 		expect(local, "input still commits in memory").toBeDefined();
 		if (REJECTING.includes(regime)) expect(r.d.loadOutcomes[0], "actual load promise rejected").toBe("rejected");
 		await closeAndFlush(r.d);
-		expect(inkFiles(r.d.adapter), "failed read cannot authorize overwriting existing bytes").toEqual(r.expected);
+		expectKeptBeside(r.d.adapter, r.expected, [local!], "failed read cannot authorize overwriting existing bytes");
 		const cold = coldCopy(r.d.adapter);
 		if (regime === "damaged") {
 			expect((await cold.store.load(r.id))?.damaged).toBe(true);
-			expect(inkFiles(cold.adapter)).toEqual(r.expected);
+			expectKeptBeside(cold.adapter, r.expected, [local!]);
 		} else expect(model(await reopenSlides(cold, r.note, r.pageId))).toEqual(model(r.saved));
 	});
 	it.each(REJECTING)("%s while a stroke is parked behind loading keeps the write lock", async regime => {
@@ -591,16 +562,15 @@ describe("Slides rejected-read preservation through the production host", () => 
 		expect(r.d.loadOutcomes[0]).toBe("rejected");
 		expect(deckModel(r.deck)).toEqual(local);
 		await closeAndFlush(r.d);
-		expect(inkFiles(r.d.adapter)).toEqual(r.expected);
+		expectKeptBeside(r.d.adapter, r.expected, local);
 		expect(model(await reopenSlides(coldCopy(r.d.adapter), r.note, r.pageId))).toEqual(model(r.saved));
 	});
 	it("a new healthy presentation can read and save after a rejected session closes", async () => {
 		const r = await openRegime("load-rejects");
 		r.show.draw(slideWord(300, 300));
+		const local = deckModel(r.deck).filter(s => !r.saved.some(old => old.id === s.id));
 		await closeAndFlush(r.d);
-		expect(inkFiles(r.d.adapter)).toEqual(r.expected);
-		// Closing does not claim to recover unsaved session ink. Reopen re-reads the
-		// intact original bytes; the new presentation owns a fresh writable state.
+		expectKeptBeside(r.d.adapter, r.expected, local);
 		const reopened = present(r.d, r.note);
 		await drainMicrotasks();
 		expect(model(deckModel(reopened.deck))).toEqual(model(r.saved));

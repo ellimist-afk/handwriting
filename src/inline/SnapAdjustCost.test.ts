@@ -1,17 +1,3 @@
-/**
- * What adjusting a snapped shape costs (resizing or turning it with the pen still down), and the bar it is held to.
- *
- * Every pen event after the shape shows goes to SnapPreview.move. A 240 Hz pen sends four events per 60 Hz frame, and a
- * screen shows one picture per frame, so the shape is shown at most once per animation frame, from the newest sample:
- * at most one read of the backing per shown frame (two layout reads, offsetWidth and offsetHeight) and none while the
- * camera and the pane are unchanged, a canvas resize only when the figure outgrows the canvas (else a clearRect), and no
- * more than 176 drawing calls per shown frame (one figure drawn, plus a clearRect). A lift between frames shows the newest sample before it commits, so the
- * shape committed is the newest sample and the last one shown.
- *
- * Counted over a run of adjust events, one sample each, 4.17 ms apart, frames every 16 ms: layout reads, preview shows,
- * canvas width and height writes, Path2D builds and drawing calls on the preview's context. Printed as one JSON line
- * (and appended to HW_SPEED_OUT when set; vitest hides console output on a pass).
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { appendFileSync } from "node:fs";
 import { InkOverlayPlugin, inlineInk, setShapeSnap } from "./InkOverlay";
@@ -29,7 +15,6 @@ const path = "snap-adjust-cost-note.md";
 const EVENTS = 40;
 const EVENT_MS = 1000 / 240;
 const FRAME_MS = 16;
-/** One figure drawn as before (175 calls on this line) plus the clearRect a canvas that fits takes. */
 const CTX_CALLS_PER_FRAME = 176;
 
 const counts = { layout: 0, widthWrites: 0, ctxCalls: 0, path2d: 0, frames: 0 };
@@ -91,7 +76,6 @@ function rig() {
 	return { v, raw, up, ops };
 }
 
-/** Hold until the shape shows, then clear the counters: what follows is the adjust alone. */
 function held(r: ReturnType<typeof rig>) {
 	const show = vi.spyOn(SnapPreviewCanvas.prototype, "show");
 	vi.advanceTimersByTime(350);
@@ -102,7 +86,6 @@ function held(r: ReturnType<typeof rig>) {
 	return show;
 }
 
-/** One pen event per 240 Hz tick, the clock moved on after each so the frames fall where a 60 Hz screen puts them. */
 function drive(r: ReturnType<typeof rig>, at: (i: number) => [number, number], each?: (i: number) => void) {
 	for (let i = 1; i <= EVENTS; i++) {
 		each?.(i);
@@ -125,7 +108,6 @@ function report(name: string, shows: number) {
 it("adjusting a snapped shape outward: at most one show per frame, no layout read while the camera holds, at most one canvas resize per show", () => {
 	const r = rig();
 	const show = held(r);
-	// The pen pulls the line's end outward and down: the figure grows every event.
 	drive(r, i => [140 + i * 3, 31 + i * 2]);
 	const shows = show.mock.calls.length;
 	report("SNAP-ADJUST", shows);
@@ -139,7 +121,6 @@ it("adjusting a snapped shape outward: at most one show per frame, no layout rea
 it("adjusting a snapped shape inward: the figure fits the canvas it has, so the canvas is cleared, never resized", () => {
 	const r = rig();
 	const show = held(r);
-	// Along the line toward its centre, so the turn stays inside the right-angle snap and only the size changes.
 	drive(r, i => [140 - i * 0.75, 31]);
 	report("SNAP-ADJUST-SHRINK", show.mock.calls.length);
 	expect(show.mock.calls.length, "premise: the shrinking figure was shown").toBeGreaterThan(1);
@@ -163,7 +144,6 @@ it("a lift between frames shows the newest sample and commits it: the shape comm
 		const show = held(r);
 		drive(r, i => [140 + i * 3, 31 + i * 2]);
 		const framed = show.mock.calls.length;
-		// Two more samples, the second the newest, and no frame between them and the lift.
 		r.raw(300, 120, 900); r.raw(320, 130, 904);
 		if (frameFirst) vi.advanceTimersByTime(FRAME_MS);
 		const before = show.mock.calls.length;
@@ -172,7 +152,6 @@ it("a lift between frames shows the newest sample and commits it: the shape comm
 		const last = show.mock.calls.at(-1)![2] as InkStroke;
 		const after = show.mock.calls.length;
 		show.mockRestore();
-		// Geometry and times: the pressure gain learns across strokes, so the second rig's pressures differ from the first's.
 		const shape = (s: InkStroke) => s.points.map(p => ({ x: p.x, y: p.y, t: p.t }));
 		return { framed, before, after, saved: shape(saved), last: shape(last), ops: r.ops.map(op => op.type) };
 	};

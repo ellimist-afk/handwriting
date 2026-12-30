@@ -12,7 +12,6 @@ function pt(x: number, y: number, extra: Partial<InkPoint> = {}): InkPoint {
 	return { x, y, pressure: 0.5, t: 0, ...extra };
 }
 
-/** A stroke whose painted half-width is `width / 2`; the box is generous so only the exact test decides. */
 function stroke(points: InkPoint[], width = 0): InkStroke {
 	return {
 		id: "s",

@@ -1,15 +1,3 @@
-/**
- * A note's ink file holds stroke p0 and one attached group, g0 (p0 on "benzene"). The file cannot be read when the note
- * opens (a busy disk or a sync client mid-write): the note is held, with no page loaded. The user draws s1 on it and
- * attaches s1 to the text with the lasso's Attach, as the app runs it. Then the file reads again (the note opened again)
- * and the note heals.
- *
- * After the heal the file's groups stand and the group made here joins them: g0 and the new group, in the file and in the
- * note, with p0 and s1 both kept.
- *
- * Real InlineInkStore (the plugin's), real PageStore over FakeAdapter; the Attach on a bare overlay over a CodeMirror
- * Text, through the selection's own Attach answer, the measure's read and write, and the step just after.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import { Text } from "@codemirror/state";
@@ -31,7 +19,6 @@ import type { InkStroke } from "../ink/Stroke";
 const P = "Note.md";
 const X = "note-id";
 const FILE = `.handwriting/${X}.json`;
-/** Line height of the bare pane's height map, px. */
 const LH = 30;
 
 const DOC = "One line.\nThe word benzene here.\nAnd toluene below, benzene again.\n";
@@ -49,11 +36,9 @@ function stroke(id: string, x: number, y: number): InkStroke {
 }
 
 const ids = (list: readonly { id: string }[]): string[] => list.map((s) => s.id);
-/** Each group as "id:member,member", sorted by id. */
 const groupNames = (list: readonly AttachmentData[]): string[] =>
 	list.map((a) => `${a.id}:${(a as AttachmentRecord).strokeIds.join(",")}`).sort();
 
-/** g0: p0 attached to the first "benzene" (line 2), its reference point on that line. */
 function g0(): AttachmentRecord {
 	const from = DOC.indexOf("benzene");
 	return {
@@ -62,10 +47,6 @@ function g0(): AttachmentRecord {
 	};
 }
 
-/**
- * One note on X, the file holding p0 and g0, or as `edit` leaves the file's JSON. `throwNext` makes the next read of the
- * file throw in the adapter; `removeFile` takes the file away.
- */
 function rig(edit?: (raw: { strokes: unknown[]; attachments?: unknown[] }) => void) {
 	const fake = new FakeAdapter();
 	let throwing = false;
@@ -131,7 +112,6 @@ function rig(edit?: (raw: { strokes: unknown[]; attachments?: unknown[] }) => vo
 	const removeFile = (): void => {
 		fake.files.delete(FILE);
 	};
-	/** Each group's id in the file, sorted (a newer build's group has no members this build reads). */
 	const groupIdsOnDisk = (): string[] => ids(page()?.attachments ?? []).sort();
 	const drain = async (): Promise<void> => {
 		for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(2000);
@@ -141,11 +121,6 @@ function rig(edit?: (raw: { strokes: unknown[]; attachments?: unknown[] }) => vo
 	return { onDisk, groupsOnDisk, groupIdsOnDisk, throwNext, removeFile, drain };
 }
 
-/**
- * An editor pane on P over DOC that runs the lasso's Attach as the app does: the selection's own Attach answer (the one
- * the palette command and the Attach button read), the selection's box, the measure's read and write in one frame, then
- * the step just after. Each character is 8 px wide, its letters 16 px high in a 30 px line.
- */
 function attachPane() {
 	const state = { doc: Text.of(DOC.split("\n")) };
 	const block = (n: number) => {
@@ -173,7 +148,6 @@ function attachPane() {
 	anchors.tracks(P, inlineInk.strokes(P));
 	const selection = new SelectionModel();
 	let box: { x: number; y: number; width: number; height: number } | null = null;
-	/** The steps the pane handed to the editor's history, in order. */
 	const steps: InkOp[] = [];
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
 	Object.assign(overlay, {
@@ -188,7 +162,6 @@ function attachPane() {
 		endLiveGestureForHistory() {}, scheduleRepaint() {}, repaintPath() {},
 	});
 	anchors.follow.setList(inlineInk.attachments(P));
-	/** The lasso's Attach on the strokes `chosen`: whether it is offered, and whether it ran to its step. */
 	const attach = async (chosen: string[]): Promise<{ offered: boolean; ran: boolean }> => {
 		selection.selectExactly(chosen);
 		const held = inlineInk.strokes(P).filter((s) => chosen.includes(s.id)).map((s) => s.bbox);
@@ -199,9 +172,8 @@ function attachPane() {
 		await vi.advanceTimersByTimeAsync(0);
 		return { offered, ran: true };
 	};
-	/** The editor's undo of the last step the pane handed to history, then its redo, as the history applies them. */
-	const undo = (): void => overlay.applyInkOp(invertInkOp(steps[steps.length - 1]!));
-	const redo = (): void => overlay.applyInkOp(steps[steps.length - 1]!);
+	const undo = (): void => { overlay.applyInkOp(invertInkOp(steps[steps.length - 1]!)); };
+	const redo = (): void => { overlay.applyInkOp(steps[steps.length - 1]!); };
 	return { attach, undo, redo };
 }
 
@@ -252,14 +224,7 @@ describe("a note whose ink file could not be read when it opened keeps the file'
 	});
 });
 
-/**
- * The same note held at open, s1 drawn and attached the app's way, and then: the Attach undone before the heal, the file
- * removed before the heal, a first heal whose read throws again, a file holding only a newer build's group, a file holding
- * nothing. Each time the file's groups stand beside what this note made, once, or the note starts fresh when the file is
- * gone; and the heal tells the panes only when what they show changed.
- */
 describe("a note held at open whose Attach is undone, whose file goes, or whose next read throws, at the heal", () => {
-	/** Held at open, s1 drawn and attached; nothing written. The new group's id and the pane. */
 	async function heldWithAttach(r: ReturnType<typeof rig>): Promise<{ made: string; pane: ReturnType<typeof attachPane> }> {
 		r.throwNext();
 		await inlineInk.ensureLoaded(P).catch(() => false);
@@ -369,13 +334,7 @@ describe("a note held at open whose Attach is undone, whose file goes, or whose 
 	});
 });
 
-/**
- * The same note held at open, s1 drawn and attached the app's way, and then healed by the sync poll instead of a reopen:
- * the poll finds the file readable again and adopts it. The file's groups stand beside the one made here, in the file and
- * the note, and the poll's answer says the note changed only when what it shows did.
- */
 describe("a note held at open, healed by the sync poll", () => {
-	/** Held at open, s1 drawn and attached; the host given the two adoption steps the poll calls. The new group's id. */
 	async function heldForPoll(r: ReturnType<typeof rig>): Promise<string> {
 		Object.assign((inlineInk as unknown as { host: Record<string, unknown> }).host, {
 			prepareExternalAdoption: async () => ({ kind: "unavailable", reason: "not used here" }),

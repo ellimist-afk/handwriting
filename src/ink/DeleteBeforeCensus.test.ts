@@ -1,16 +1,3 @@
-/**
- * A note can be deleted after the layout is ready and before Obsidian's
- * metadata "resolved" event, so before the startup census has run. When
- * another note still carries the deleted note's id, the delete handler hands
- * the id to that survivor. If it also writes the ownership ledger to the
- * saved owner memory at that point, the saved memory shrinks to that one
- * survivor: every other copied pair loses its remembered original, and the
- * census that follows locks both notes of the pair instead of repairing the
- * copy.
- *
- * These cells run the real delete handler, the real owner memory write and
- * the real census on a plugin built without its constructor.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -37,8 +24,6 @@ function setup(watchReady: boolean) {
 	for (const path of ids.keys()) {
 		files.set(path, Object.assign(new TFile(), { path, extension: "md", basename: path.slice(6, -3) }));
 	}
-	// Obsidian's delete event fires while the metadata cache still holds the
-	// deleted note's frontmatter; the vault listing no longer has the file.
 	const listed = new Set(ids.keys());
 	const cache = (path: string) => {
 		const id = ids.get(path);
@@ -106,7 +91,6 @@ it("deleting one note of a copied pair before the census keeps every saved owner
 		expect.soft(s, "the delete shrank the owner memory in the saved data").toEqual({ [A]: ORIGINAL, [B]: TWIN });
 	}
 
-	// The metadata index resolves: the census runs.
 	plugin.pageIdWatchReady = true;
 	plugin.buildPageIdIndex();
 	await vi.advanceTimersByTimeAsync(2500);

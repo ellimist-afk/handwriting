@@ -1,17 +1,3 @@
-/**
- * The foreground repaint, driven for real.
- *
- * The bug it answers is unreproducible here - it needs an iPad under memory
- * pressure, and nobody on this project has one - so what CAN be pinned is
- * the wiring: the three events are all listened for, a return that delivers
- * all three costs one repaint and not three, the hidden edge repaints
- * nothing, and teardown leaves nothing behind on the document or the window.
- *
- * Driven through the host seam rather than jsdom globals because that is
- * what the module is written against, and because the listener bookkeeping
- * is the thing under test: a fake that COUNTS its listeners can fail an
- * unregistered teardown, which a real EventTarget cannot.
- */
 import { beforeEach, describe, expect, it } from "vitest";
 import mainSrc from "../main.ts?raw";
 import onloadSrc from "../PluginOnload.ts?raw";
@@ -76,7 +62,6 @@ class FakeWin extends FakeTarget {
 		return this.timers.size;
 	}
 
-	/** Run everything queued, the way a macrotask turn would. */
 	flush(): void {
 		const due = [...this.timers.entries()];
 		this.timers.clear();
@@ -93,9 +78,6 @@ describe("armForegroundRepaint", () => {
 	beforeEach(() => {
 		doc = new FakeDoc();
 		win = new FakeWin();
-		// Every test in THIS block is exercising the mobile behaviour, so it
-		// opts into the gate explicitly rather than relying on a default -
-		// see the "gated on isMobileApp" block below for the desktop half.
 		host = { doc, win, isMobileApp: true };
 		repaints = 0;
 	});
@@ -116,7 +98,6 @@ describe("armForegroundRepaint", () => {
 		doc.fire("visibilitychange");
 		win.fire("pageshow");
 		win.fire("focus");
-		// Nothing yet: the repaint is the coalescing task, not the event.
 		expect(repaints).toBe(0);
 		expect(win.pending).toBe(1);
 		win.flush();
@@ -165,9 +146,6 @@ describe("armForegroundRepaint", () => {
 	});
 
 	it("never repaints after teardown even if the timer somehow runs", () => {
-		// Belt and braces: `clearTimeout` is the host's promise, not ours, and
-		// a plugin unloaded inside its own coalescing window must not paint
-		// into views it no longer owns.
 		const off = arm();
 		win.fire("pageshow");
 		const [fn] = [...win.timers.values()];
@@ -177,17 +155,6 @@ describe("armForegroundRepaint", () => {
 	});
 });
 
-/**
- * FOREGROUND REPAINT ON DESKTOP (auditor, 2026-09-05): the purge this file
- * exists for (design §14) is a WebKit-only canvas defect, observed on an
- * iPad, but `armForegroundRepaint` used to register its three listeners
- * unconditionally - so every desktop alt-tab back into Obsidian
- * re-rasterised every visible stroke on every open pane's canvases, for a
- * purge desktop Chromium never does. Gated on `host.isMobileApp` now, read
- * once at the call the same way `ButtonSpec.shownOn` reads a device fact
- * (MobileTools.ts) - not a live state this file needs a listener of its own
- * for.
- */
 describe("armForegroundRepaint: gated on isMobileApp", () => {
 	it("adds no listener at all when the platform reads as desktop", () => {
 		const doc = new FakeDoc();
@@ -195,7 +162,6 @@ describe("armForegroundRepaint: gated on isMobileApp", () => {
 		const teardown = armForegroundRepaint({ doc, win, isMobileApp: false }, () => {});
 		expect(doc.total).toBe(0);
 		expect(win.total).toBe(0);
-		// The teardown is still a callable no-op: `register` always calls it.
 		expect(() => teardown()).not.toThrow();
 	});
 
@@ -207,16 +173,7 @@ describe("armForegroundRepaint: gated on isMobileApp", () => {
 	});
 });
 
-/**
- * The behaviour above is worth nothing if main.ts never arms it, and
- * `src/main.ts` is imported by no test file (DeferredUnloadGuard.test.ts), so
- * a source scan is the only thing that can see the wiring. Counted on
- * `codeOnly` output, so a paragraph that merely DISCUSSES the call - like the
- * comment sitting above it - cannot make the count for a call that is not
- * there.
- */
 describe("main.ts arms the foreground repaint", () => {
-	// The onload phases live in PluginOnload.ts, read here with main.ts.
 	const mainCode = codeOnly([mainSrc, onloadSrc].join("\n"));
 
 	it("registers it exactly once, through `register` so unload takes it back", () => {
@@ -231,11 +188,6 @@ describe("main.ts arms the foreground repaint", () => {
 		);
 	});
 
-	// FOREGROUND REPAINT ON DESKTOP (auditor, 2026-09-05): the call used to
-	// hand in only `doc` and `win`, which is what let it register
-	// unconditionally on every platform. Read from `codeOnly` output for the
-	// same reason as the tests above it - a comment that merely discusses the
-	// gate cannot make this pass for a call that does not wire it.
 	it("gates registration on Platform.isMobileApp", () => {
 		expect(mainCode).toMatch(
 			/armForegroundRepaint\([\s\S]{0,200}?isMobileApp:\s*Platform\.isMobileApp/

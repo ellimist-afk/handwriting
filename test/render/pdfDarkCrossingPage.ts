@@ -1,20 +1,3 @@
-/**
- * A PDF page stand-in for highlight crossings on pages read as dark, under the
- * real PdfInkController: one page div holding an opaque page canvas (a fill,
- * an optional panel and a glyph block), the shipped stylesheet (injected by
- * the test), and the container and body classes the app marks its own dark
- * pages with. The controller's own sync, paint, wet pair and snip run on it.
- *
- * Beside pdfHighlightPage.ts, which fixes the page at white or rgb(30,30,30)
- * and has no container: here the page fill, a panel inside it, "Adapt to
- * theme", the body's theme, a page still drawing, and a zoom settle (a new
- * whole-page canvas at a new scale) are each set by the cell.
- *
- * `reference` paints the same strokes with the controller's own
- * `drawCommitted` onto a copy of the page canvas: the plain wash, one stroke
- * at a time at the highlighter's alpha, which is how a page read as dark is
- * painted before this fix. Its single coat is the look a dark page keeps.
- */
 import { PdfInkController } from "../../src/pdf/PdfInkController";
 import { setViewTurnSource } from "../../src/pdf/PdfInkBand";
 import { computeBBox, type InkStroke } from "../../src/ink/Stroke";
@@ -28,10 +11,11 @@ import type { PenSample } from "../../src/input/PointerRouter";
 import { frames, HIGHLIGHTER_HEX, installHostDom, sample, type Pt } from "./penMarks";
 
 installHostDom();
+Object.defineProperty(Document.prototype, "win", {
+	configurable: true, get(this: Document) { return this.defaultView; },
+});
 
-/** The page at scale 1, in css px and in points. */
 export const PAGE = { w: 600, h: 800 };
-/** The glyph: an opaque block of text colour on the page canvas. */
 export const GLYPH = { x: 200, y: 285, w: 60, h: 30 };
 
 export interface Panel {
@@ -43,18 +27,12 @@ export interface Panel {
 }
 
 export interface OpenOptions {
-	/** The page canvas's fill. */
 	fill: string;
-	/** The glyph's colour; light on a dark fill unless given. */
 	glyph?: string;
-	/** A block of another colour inside the page, as the device fixture's grey panel. */
 	panel?: Panel;
 	assumption?: PdfPageAssumption;
-	/** "Adapt to theme": `mod-themed` on the container. */
 	themed?: boolean;
-	/** `theme-dark` on the body. */
 	bodyDark?: boolean;
-	/** The page starts still drawing (pdf.js's `loadingIcon` on the page div). */
 	loading?: boolean;
 }
 
@@ -67,7 +45,6 @@ let strokes: InkStroke[] = [];
 let clock = 0;
 let ids = 0;
 let assumptionNow: PdfPageAssumption = "darken";
-/** The viewer's page turn, as its turn source answers it; 0 unless a cell turns the page. */
 let turnNow: 0 | 90 = 0;
 let syncs = 0;
 let reads = 0;
@@ -83,12 +60,10 @@ function saved(tool: "pen" | "highlighter", a: Pt, b: Pt, color: string, width: 
 	return { id: `s${++ids}`, tool, color, width, points, bbox: computeBBox(points, width), createdAt: 0, page: 1 };
 }
 
-/** The page's own pixels at a scale: the fill, the panel, the glyph. */
 function drawPage(g: CanvasRenderingContext2D, scale: number): void {
 	g.setTransform(scale, 0, 0, scale, 0, 0);
 	g.fillStyle = opts.fill;
 	if (turnNow === 90) {
-		// A turned page is the fill alone, its box swapped.
 		g.fillRect(0, 0, PAGE.h, PAGE.w);
 		g.setTransform(1, 0, 0, 1, 0, 0);
 		return;
@@ -103,7 +78,6 @@ function drawPage(g: CanvasRenderingContext2D, scale: number): void {
 	g.setTransform(1, 0, 0, 1, 0, 0);
 }
 
-/** A new whole-page canvas at `scale`, in place of the one the page has: what pdf.js does at every zoom settle. */
 function pageCanvas(scale: number): HTMLCanvasElement {
 	if (!pageEl) throw new Error("no page");
 	let wrap = pageEl.querySelector<HTMLElement>(".canvasWrapper");
@@ -152,7 +126,6 @@ async function open(o: OpenOptions): Promise<void> {
 		() => false,
 		() => assumptionNow
 	);
-	// The viewer's own page turn, as PdfClaims registers it for an open PDF.
 	setViewTurnSource(controller, () => turnNow);
 	const c = controller as unknown as { sync(): void };
 	const own = c.sync;
@@ -172,18 +145,11 @@ async function save(list: Array<{ tool: "pen" | "highlighter"; a: Pt; b: Pt; col
 	await frames(4);
 }
 
-/** One sync of the controller's own, with nothing else changed, and the frames for it to show. */
 async function syncOnce(): Promise<void> {
 	(controller as unknown as { sync(): void }).sync();
 	await frames(2);
 }
 
-/**
- * A sync the controller's root observer schedules, not one of the cell's own:
- * after a change the viewer makes (a zoom settle's new canvas, the page's
- * class when its draw ends). Frames until the sync count moves, at most `cap`,
- * then the frames for it to show. The syncs that landed, 0 if none did.
- */
 async function observerSync(cap = 60): Promise<number> {
 	const from = syncs;
 	for (let i = 0; i < cap && syncs === from; i++) await frames(1);
@@ -191,7 +157,6 @@ async function observerSync(cap = 60): Promise<number> {
 	return syncs - from;
 }
 
-/** The page finishes drawing; frames till a sync has landed and none is queued, at most `cap`: syncs landed, and whether it settled. */
 async function finishDrawSettled(cap = 60): Promise<{ landed: number; settled: boolean }> {
 	const c = controller as unknown as { trailingSync: unknown; syncQueued: boolean };
 	const from = syncs;
@@ -211,8 +176,6 @@ async function hold(tool: "pen" | "highlighter", a: Pt, b: Pt, color?: string): 
 	setInlineTool(tool);
 	if (color) setInkColorHex(tool, color);
 	else if (tool === "highlighter") setInkColorHex("highlighter", HIGHLIGHTER_HEX);
-	// The app's tool pick syncs each open PDF in the pick's own task (`syncForTool`), so a page with
-	// no saved highlight is read before the first highlighter stroke on it.
 	(controller as unknown as { syncForTool(): void }).syncForTool();
 	await frames(2);
 	const path = line(a, b, 20);
@@ -229,27 +192,22 @@ async function lift(): Promise<void> {
 	await frames(4);
 }
 
-/** The reader's declaration changed with no event behind it. */
 function setAssumption(a: PdfPageAssumption): void {
 	assumptionNow = a;
 }
 
-/** "Adapt to theme" on or off: the container's class, as the option's own click writes it. */
 function setThemed(on: boolean): void {
 	root?.toggleClass("mod-themed", on);
 }
 
-/** The body's theme, as a theme switch writes it. */
 function setBodyDark(on: boolean): void {
 	document.body.className = on ? "theme-dark" : "theme-light";
 }
 
-/** pdf.js finishes drawing the page: the page div loses `loadingIcon`. */
 function finishDraw(): void {
 	pageEl?.removeClass("loadingIcon");
 }
 
-/** A zoom settle: the page box and scale factor at `scale`, and a new whole-page canvas, drawn or still drawing. */
 function zoomTo(scale: number, loading: boolean): void {
 	if (!pageEl) throw new Error("no page");
 	scaleNow = scale;
@@ -260,7 +218,6 @@ function zoomTo(scale: number, loading: boolean): void {
 	pageCanvas(scale);
 }
 
-/** The viewer turns the page a quarter turn clockwise: its box swaps, a new page canvas, then a sync and its frames. */
 async function turn90(): Promise<void> {
 	if (!pageEl) throw new Error("no page");
 	turnNow = 90;
@@ -271,7 +228,6 @@ async function turn90(): Promise<void> {
 	await frames(2);
 }
 
-/** The page's own overlay elements, for the record each cell logs and asserts on. */
 function layers(): Array<{ tag: string; cls: string; opacity: string; blend: string; parent: string; backing: number }> {
 	return [...(pageEl?.querySelectorAll<HTMLElement>(".handwriting-pdf-ink") ?? [])].map((el) => ({
 		tag: el.tagName.toLowerCase(),
@@ -283,7 +239,6 @@ function layers(): Array<{ tag: string; cls: string; opacity: string; blend: str
 	}));
 }
 
-/** The live pair: where its wet canvas sits and what opacity it wears. */
 function pairState(): { parent: string; opacity: string } | null {
 	const c = controller as unknown as { pair: { wetCanvas: HTMLCanvasElement } | null };
 	const w = c.pair?.wetCanvas;
@@ -291,12 +246,6 @@ function pairState(): { parent: string; opacity: string } | null {
 	return { parent: w.parentElement === pageEl ? "page" : w.parentElement?.className ?? "", opacity: getComputedStyle(w).opacity };
 }
 
-/**
- * The same saved strokes painted the way a page read as dark was painted
- * before this fix: the controller's `drawCommitted` (each highlight at the
- * wash, one at a time, then the pen ink) onto a copy of the page canvas at
- * scale 1. The median of a (2r+1)^2 block at each point, as `sample` reads.
- */
 function reference(points: Record<string, Pt>, r = 2): Record<string, [number, number, number]> {
 	const c = document.createElement("canvas");
 	c.width = PAGE.w;
@@ -318,7 +267,6 @@ function reference(points: Record<string, Pt>, r = 2): Record<string, [number, n
 	return out;
 }
 
-/** The screenshot's RGB along a column, one pixel a row, for edge rows. */
 async function column(b64: string, x: number, y0: number, y1: number): Promise<number[][]> {
 	const img = new Image();
 	img.src = `data:image/png;base64,${b64}`;
@@ -333,7 +281,6 @@ async function column(b64: string, x: number, y0: number, y1: number): Promise<n
 	return out;
 }
 
-/** The reference's column, the same rows. */
 function referenceColumn(x: number, y0: number, y1: number): number[][] {
 	const c = document.createElement("canvas");
 	c.width = PAGE.w;
@@ -350,7 +297,6 @@ function referenceColumn(x: number, y0: number, y1: number): number[][] {
 	return out;
 }
 
-/** Counts since the last reset: the controller's syncs, and pixel reads of canvases that are not this fixture's own. */
 function counts(): { syncs: number; reads: number } {
 	return { syncs, reads };
 }
@@ -358,7 +304,6 @@ function resetCounts(): void {
 	syncs = 0;
 	reads = 0;
 }
-/** Count `getImageData` calls (the dark read's one read back) while on; the fixture's own reads run with it off. */
 function countReads(on: boolean): void {
 	readCounting = on;
 }
@@ -368,7 +313,6 @@ CanvasRenderingContext2D.prototype.getImageData = function (this: CanvasRenderin
 	return ownGetImageData.apply(this, args);
 } as typeof ownGetImageData;
 
-/** A browser at its canvas memory cap: no 2d context for a page's highlight canvas. */
 function capHighlightCanvas(on: boolean): void {
 	const proto = HTMLCanvasElement.prototype as unknown as { getContext: (...a: unknown[]) => unknown; __own?: (...a: unknown[]) => unknown };
 	if (on && !proto.__own) {
@@ -384,7 +328,6 @@ function capHighlightCanvas(on: boolean): void {
 	}
 }
 
-/** Select every saved stroke and snip; the PNG and where page point (0, 0) lands in it. */
 async function snip(): Promise<{ b64: string; x0: number; y0: number; scale: number }> {
 	const c = controller as unknown as {
 		selected: string[];
@@ -398,7 +341,6 @@ async function snip(): Promise<{ b64: string; x0: number; y0: number; scale: num
 	if (!b) throw new Error("nothing selected");
 	const result = await c.snipSelection();
 	if (!result.ok) throw new Error(`snip refused: ${result.reason}`);
-	// The same crop the snip took: the viewer's canvas is `scaleNow` backing px per point here.
 	const vp = snipViewport(b, 8, PAGE.w, PAGE.h, scaleNow, 8_000_000);
 	if (!vp) throw new Error("no snip viewport");
 	let s = "";

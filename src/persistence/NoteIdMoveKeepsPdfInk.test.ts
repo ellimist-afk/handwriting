@@ -1,27 +1,3 @@
-/**
- * A NOTE'S ID MOVE NEVER TAKES A PDF'S INK.
- *
- * A note's page-id line is free text: a copied property, a template or a hand edit can make it name a PDF's ink id
- * (`pdf-<hex>`). When that note then leaves the id (a merge into it, an id edit synced in or typed), its id move set
- * the PDF's ink file beside the id the note ends on: the PDF opened blank and its ink sat under a note's id. The other
- * way round, a note that ends on a PDF's id set its own ink file under or beside the PDF's.
- *
- * The correct behaviour: a PDF's ink id is never a note's own. The note still lets the id go, and no move runs: the
- * PDF's file stays under its id with its strokes, its id and its claim, and nothing of the note's goes under or beside
- * it. Every road into the store's keepAsideUnder is asked: the closed note's leave (a merge, both orders), the open
- * note's follow (off the PDF's id and onto it), the launch's finish of a move an older build kept, that finish's
- * fallback after a throw, and a save that lands under an id the launch moved.
- *
- * The same rule at a note's delete. The delete handler refuses to recycle a PDF's id and to unlock a note on one, but
- * it asked in lower case only: a note whose line names the PDF's id in capitals, deleted on a disk that does not tell
- * case apart, sent the PDF's ink file to the ink trash after the grace, and the PDF opened blank. The id is asked
- * case-blind now: the PDF's file stays under its id, none of it in the trash, and an ordinary note's ink still goes.
- *
- * Real PageStore over FakeAdapter, real identity code (census, identity check, the grace timer, the follow), the real
- * delete handler for the trash. The rig is MergeKeepsTargetInk.test.ts's, with a PDF's page added.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -39,7 +15,6 @@ const SOURCE = "Source.md";
 const PB = "page-of-target";
 const PA = "page-of-source";
 const E = "page-edited";
-/** A PDF's ink id, and the same id as a hand edit can type it. */
 const P = "pdf-3fa9c0de";
 const P_CAPS = "pdf-3FA9C0DE";
 const PDF_PATH = "Doc.pdf";
@@ -76,7 +51,6 @@ function slidesPage(id: string, strokeId: string): string {
 	return serializePage(p);
 }
 
-/** A PDF's ink page: its strokes on page 1, and its claim on the document. */
 function pdfPageData(id: string, strokeIds: string[]): PageData {
 	const p = { ...emptyPage(id), surface: "pdf", coordSpace: "page-css@1", pdfPaths: [PDF_PATH] } as PageData;
 	p.strokes = strokeIds.map((s, i) => stroke(s, 30 + 20 * i, 1));
@@ -112,7 +86,6 @@ function cacheOf(text: string) {
 	return frontmatter === undefined ? { sections } : { frontmatter, sections };
 }
 
-/** A disk that does not tell case apart in a name (Windows, macOS): a path finds the file whose name matches it case-blind. */
 class CaseBlindAdapter extends FakeAdapter {
 	private key(path: string): string {
 		const low = path.toLowerCase();
@@ -147,7 +120,6 @@ type Vault = {
 	cached: Set<string>;
 };
 
-/** The target names `targetId`, the source `sourceId`; `ink` is every ink file, by id. */
 function vaultWith(targetId: string, sourceId: string, ink: Record<string, string>, fake: FakeAdapter = new FakeAdapter()): Vault {
 	for (const [id, text] of Object.entries(ink)) fake.files.set(file(id), text);
 	const texts = new Map<string, string>([
@@ -159,11 +131,6 @@ function vaultWith(targetId: string, sourceId: string, ink: Record<string, strin
 	return { fake, texts, files, listed: new Set(texts.keys()), cached: new Set(texts.keys()) };
 }
 
-/**
- * One app session over `vault`; `settings` carries what the last session kept (a launch). Every call into
- * keepAsideUnder is recorded in `moves`, from every road: the identity code's and the store's own. `failFirstMove`:
- * the first such call throws. `onMove`: called with each such call before it runs.
- */
 function session(vault: Vault, settings: Record<string, unknown> = { pageOwners: {}, cameras: {} }, opts: { failFirstMove?: boolean; onMove?: (from: string, to: string, store: PageStore) => void } = {}) {
 	const { fake, texts, files, listed, cached } = vault;
 	const store = new PageStore({ vault: { adapter: fake } } as never);
@@ -241,13 +208,11 @@ async function settled(r: Rig): Promise<void> {
 	await r.store.flush();
 }
 
-/** Note composer's merge: the source's id over the target's, the source's text after the target's. */
 function merge(r: Rig, sourceId: string): void {
 	const body = r.texts.get(TARGET)!.split("\n---\n")[1];
 	r.texts.set(TARGET, `---\nhandwriting-page-id: ${sourceId}\n---\n${body}\nSource body\n`);
 }
 
-/** The source goes to the trash: out of the listing and the cache, then the plugin's delete handler and the ink store's. */
 async function trashSource(r: Rig): Promise<void> {
 	r.listed.delete(SOURCE);
 	r.cached.delete(SOURCE);
@@ -256,15 +221,12 @@ async function trashSource(r: Rig): Promise<void> {
 	await handled;
 }
 
-/** The id the target carries now. */
 const endId = (r: Rig): string => frontmatterOf(r.texts.get(TARGET)!)!["handwriting-page-id"]!;
 
-/** Merge, trash and identity checks in one of the two orders the app can hear them; the timers not run yet. */
 async function mergeIn(r: Rig, order: Order, sourceId: string): Promise<void> {
 	merge(r, sourceId);
 	if (order === "target-heard-first") {
 		r.plugin.checkPageIdentity(TARGET);
-		// The duplicate's repair runs: a fresh id and a copy of the source's ink, written into the target's id line.
 		await vi.advanceTimersByTimeAsync(50);
 		r.plugin.checkPageIdentity(TARGET);
 		await trashSource(r);
@@ -289,7 +251,6 @@ function idsIn(r: Rig, path: string, id: string): string[] | null {
 	return t === undefined ? null : parsePage(t, id).data.strokes.map((s) => s.id);
 }
 
-/** Every file in the vault whose page holds stroke `strokeId`, by name. */
 function holders(r: Rig, strokeId: string): string[] {
 	return [...r.fake.files.entries()]
 		.filter(([path, text]) => path.endsWith(".json") && parsePage(text, "any").data.strokes.some((s) => s.id === strokeId))
@@ -297,12 +258,10 @@ function holders(r: Rig, strokeId: string): string[] {
 		.sort();
 }
 
-/** Every file in the ink folder named for `id`: its live file, a copy beside it, its Slides file and theirs. */
 function namedFor(r: Rig, id: string): string[] {
 	return [...r.fake.files.keys()].filter((k) => k.toLowerCase().startsWith(`.handwriting/${id}`.toLowerCase())).sort();
 }
 
-/** The PDF's file as the cell set it: the same bytes, and, read back, its strokes, its own id and its claim. */
 function expectPdfWhole(r: Rig, before: string, strokes: string[] = ["p1"]): void {
 	const text = r.fake.files.get(file(P));
 	expect.soft(text, "the PDF's ink file is not under its own id as it was").toBe(before);
@@ -313,13 +272,11 @@ function expectPdfWhole(r: Rig, before: string, strokes: string[] = ["p1"]): voi
 	expect.soft(raw.pdfPaths, "the PDF's file lost its claim on the document").toEqual([PDF_PATH]);
 }
 
-/** keepAsideUnder calls naming the PDF's id on either side, or onto its Slides id, case-blind (off it, that file is a note's). */
 function pdfMoves(r: Rig): [string, string][] {
 	const [pdf, pdfSlides] = [P, slidesSidecarId(P)].map((id) => id.toLowerCase());
 	return r.moves.filter(([from, to]) => from.toLowerCase() === pdf || to.toLowerCase() === pdf || to.toLowerCase() === pdfSlides);
 }
 
-/** What an older build kept in the settings for the launch: a move of the target's files from `held` to `id`, left part done. */
 const keptFollow = (held: string, id: string): Record<string, unknown> => ({
 	pageOwners: {},
 	cameras: {},
@@ -329,7 +286,6 @@ const keptFollow = (held: string, id: string): Record<string, unknown> => ({
 const partDone = (r: Rig): Record<string, { held: string; id: string }> =>
 	(r.plugin.settings.partDoneFollows ?? {}) as Record<string, { held: string; id: string }>;
 
-/** The PDF's page, the source's inked page and its Slides page: the vault a merge into a PDF's id runs on. */
 const pdfAndSource = (): Record<string, string> => ({
 	[P]: pdfPage(P, ["p1"]),
 	[PA]: inlinePage(PA, "s1"),
@@ -486,7 +442,6 @@ describe("the launch finishes a move an older build kept part done (roads 1, 2 a
 		const v = vaultWith(E, PA, { [P]: pdfPage(P, ["p1"]) });
 		const r = session(v, keptFollow(P, E));
 		await settled(r);
-		// The PDF's pane saves the strokes it holds and one more, under its own id, as the PDF store saves.
 		await r.store.load(P);
 		await r.store.saveNow(P, pdfPageData(P, ["p1", "p2"]));
 		await settled(r);
@@ -500,10 +455,6 @@ describe("the launch finishes a move an older build kept part done (roads 1, 2 a
 type DeleteOrder = "cache-empty" | "app-start";
 const DELETE_ORDERS: DeleteOrder[] = ["cache-empty", "app-start"];
 
-/**
- * `path` is deleted as Obsidian deletes it: out of the listing, the cache's entry gone before the plugin's handler (a
- * plugin turned on while Obsidian runs) or after it (app start), then the inline store's handler.
- */
 async function deleteNote(r: Rig, path: string, order: DeleteOrder = "cache-empty"): Promise<void> {
 	r.listed.delete(path);
 	if (order === "cache-empty") r.cached.delete(path);
@@ -513,7 +464,6 @@ async function deleteNote(r: Rig, path: string, order: DeleteOrder = "cache-empt
 	await handled;
 }
 
-/** Every file in the ink trash. */
 const trashed = (r: Rig): string[] => [...r.fake.files.keys()].filter((k) => k.startsWith(".handwriting/trash/")).sort();
 
 describe("a note that names a PDF's id is deleted, and the grace runs out", () => {
@@ -572,12 +522,9 @@ describe("a note on a PDF's id, locked, its copy deleted after the cache dropped
 		[P, "in lower case"],
 	] as const) {
 		it(`a locked note on the PDF's id ${how}, its copy deleted: the note stays locked and the PDF's file stays`, async () => {
-			// The copy carries no id at the census, so the delete cannot name one: the handler asks the locked notes left.
 			const r = rig(id, "", { [P]: pdfPage(P, ["p1"]) }, new CaseBlindAdapter());
 			const before = r.fake.files.get(file(P))!;
 			expect(r.plugin.pageIds.owner(id), "precondition: the census made the note the id's owner").toBe(TARGET);
-			// The copy's id line as the cache indexed it, and the owner locked beside it (DeleteWithCacheGone.test.ts's
-			// "the note left is the registered owner and locked").
 			r.texts.set(SOURCE, note(id, "Source body"));
 			expect(r.plugin.recentPageIdFor(r.files.get(SOURCE)), "precondition: the copy carries the id").toBe(id);
 			inlineInk.markDuplicateLocked(TARGET, SOURCE);
@@ -591,18 +538,11 @@ describe("a note on a PDF's id, locked, its copy deleted after the cache dropped
 	}
 });
 
-/** The note's Slides file under the PDF's id, found case-blind: its name and its bytes. */
 function pdfDeckFile(files: Map<string, string>): { path: string; bytes: string | undefined } {
 	const path = [...files.keys()].find((k) => k.toLowerCase() === file(slidesSidecarId(P)).toLowerCase()) ?? file(slidesSidecarId(P));
 	return { path, bytes: files.get(path) };
 }
 
-/**
- * The note's deck page (stroke `strokeId`) followed the note onto `id`: in `id`'s Slides file when `id` had none
- * (`theirs` undefined), else in one copy beside that file (`<id's Slides name>.conflict-<mtime>.json`, which fix ink
- * de-sync lists) with that file as it was. The note's Slides file under the PDF's id (`kept`) stays under its name as
- * it was, the only file under that name, asked case-blind, and no third file holds the page.
- */
 function expectDeckPageFollowed(r: Rig, id: string, strokeId: string, kept: { path: string; bytes: string | undefined }, theirs?: string): void {
 	const held = holders(r, strokeId).filter((p) => p !== kept.path);
 	const live = file(slidesSidecarId(id));
@@ -617,17 +557,6 @@ function expectDeckPageFollowed(r: Rig, id: string, strokeId: string, kept: { pa
 	expect.soft(namedFor(r, slidesSidecarId(P)), "another file is under the PDF id's Slides name").toEqual([kept.path]);
 }
 
-/**
- * A NOTE'S OWN SLIDES PAGE UNDER A PDF'S ID FOLLOWS THE NOTE OFF IT.
- *
- * A note whose line names a PDF's id and draws in its presentation saves that deck page under the id's Slides name. No
- * PDF ever has a Slides file, so that file is always a note's own. When the note's id line then changes to another id
- * (a fix of a pasted id, a merge, a synced edit), the deck page goes with the note, as for any id: it becomes the new
- * id's Slides file, or a copy beside the one the new id already has, which fix ink de-sync lists. The note's Slides
- * file under the PDF's id stays under its name as it was, and no third file holds the page. The PDF's own file still
- * never moves. Open note (its record on the PDF's id: the follow's road) and closed note (no record: the leave's road),
- * each past every timer.
- */
 describe("a note on a PDF's id with its own Slides page, its id line edited off it", () => {
 	for (const open of [true, false]) {
 		for (const live of [false, true]) {
@@ -677,10 +606,6 @@ describe("a note on a PDF's id with its own Slides page, its id line edited off 
 	});
 });
 
-/**
- * Onto another PDF's id (another `pdf-<hex>`, or another instance of the same PDF, `<id>-2`), nothing of the note's
- * moves, its Slides page too: that name is a PDF's, and the note's deck page under the first PDF's id stays where it is.
- */
 describe("a note on a PDF's id with its own Slides page, its id line edited onto another PDF's id", () => {
 	for (const [other, how] of [
 		["pdf-77aa0b1c", "another PDF's id"],
@@ -715,11 +640,6 @@ describe("a note on a PDF's id with its own Slides page, its id line edited onto
 	}
 });
 
-/**
- * The PDF's pane saves under the PDF's id while the note's deck page moves off it. The move asks only about the file it
- * moves: a PDF save it does not take is no late save of the note's, and the move finishes. The PDF's save stays under
- * the PDF's id, with its strokes and its claim.
- */
 describe("a PDF's pane saves under its id while a note's deck page moves off it", () => {
 	for (const open of [true, false]) {
 		it(`${open ? "open" : "closed"} note: the note follows its new id, and the PDF's save stays under its id`, async () => {
@@ -753,10 +673,6 @@ describe("a PDF's pane saves under its id while a note's deck page moves off it"
 	}
 });
 
-/**
- * A quit in the middle of the note's Slides move off a PDF's id: the launch finishes it, as the timer rounds run it. The
- * PDF's own file is in no step, so a launch's move or its fallback after a throw never takes it.
- */
 describe("the launch finishes a note's Slides move off a PDF's id left part done", () => {
 	it("the note's deck page goes to the new id's Slides file, and the PDF's file stays", async () => {
 		const v = vaultWith(E, PA, { [P]: pdfPage(P, ["p1"]), [slidesSidecarId(P)]: slidesPage(P, "ps1") });
@@ -786,7 +702,6 @@ describe("the launch finishes a note's Slides move off a PDF's id left part done
 	});
 });
 
-/** Each kept-moves value the settings held when the plugin asked to save them (persistOwners), from now on. */
 function keptSnapshots(r: Rig): { held: string; id: string }[] {
 	const seen: { held: string; id: string }[] = [];
 	r.plugin.persistOwners = () => {
@@ -795,30 +710,18 @@ function keptSnapshots(r: Rig): { held: string; id: string }[] {
 	return seen;
 }
 
-/** No kept move names a PDF-shaped id (PdfIdentity's form), in any case: a build that reads it with no PDF test would move the PDF's file. */
 function expectNoPdfIdKept(entries: { held: string; id: string }[]): void {
 	const pdfShaped = entries.flatMap((e) => [e.held, e.id]).filter((id) => /^pdf-[0-9a-f]+(?:-\d+)?$/.test(id.toLowerCase()));
 	expect.soft(pdfShaped, "a kept move names a PDF's id, which an older build moves at launch").toEqual([]);
 }
 
-/** The note's deck page, as its open deck schedules it again under `id`'s Slides name. */
 const deckSave = (id: string): PageData => parsePage(slidesPage(id, "ps1"), slidesSidecarId(id)).data;
 
-/**
- * A MOVE OFF A PDF'S ID LEFT PART DONE IS KEPT UNDER THE TWO SLIDES IDS.
- *
- * The settings keep a part-done move for the next launch. An older build reads any two ids there as a whole move, with
- * no PDF test, so a kept move naming the PDF's id would take the PDF's file at its launch (a rollback, or a second
- * device on that build reading the synced settings). Off a PDF's id the kept move names the two Slides ids instead: an
- * older build finds no note for a Slides id and drops it, touching no file, and this build reads it back as the Slides
- * move. A raw pair an older build kept is kept from the launch on under the Slides ids too. Each road that keeps one.
- */
 describe("a move off a PDF's id left part done is kept under the two Slides ids", () => {
 	it("open note, its round asks to try again: the kept move names the Slides ids, and the next round finishes", async () => {
 		const v = vaultWith(P, PA, { [P]: pdfPage(P, ["p1"]), [slidesSidecarId(P)]: slidesPage(P, "ps1") });
 		const before = v.fake.files.get(file(P))!;
 		let once = true;
-		// The open deck saves under the old Slides id while its file moves: the round asks to try again.
 		const r = session(v, undefined, {
 			onMove: (from, _to, store) => {
 				if (once && from.toLowerCase() === slidesSidecarId(P)) {

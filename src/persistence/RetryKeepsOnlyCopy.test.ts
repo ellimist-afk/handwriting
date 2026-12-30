@@ -8,10 +8,8 @@ import { PageStore, WRITE_RETRY_MS } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
 import { PageData, emptyPage, serializePage } from "../model/PageData";
 
-// A save whose rename into place fails is retried; the retry must never write over the only whole copy of the page.
-
 const LIVE = ".handwriting/p1.json";
-const TMP = `${LIVE}.tmp`;
+const TMP = ".handwriting/p1+save-local.json.tmp";
 
 function pageWith(...strokeIds: string[]): PageData {
 	const p = emptyPage("p1");
@@ -31,11 +29,9 @@ function pageWith(...strokeIds: string[]): PageData {
 	return p;
 }
 
-/** The fake vault, plus a scratch write cut off half way (a kill, a crash or a full disk), and the bytes of every rename into the live name. */
 class CutAdapter extends FakeAdapter {
 	cutNextTmpWrite = false;
 	renamedIn: string[] = [];
-	/** `exists` answers false this many times for this path while it is there, as Obsidian's does on any error. */
 	existsFalse: { path: string; times: number } | null = null;
 	async exists(path: string): Promise<boolean> {
 		if (this.existsFalse?.path === path && this.existsFalse.times > 0 && this.files.has(path)) {
@@ -44,7 +40,6 @@ class CutAdapter extends FakeAdapter {
 		}
 		return super.exists(path);
 	}
-	/** `stat` of this path throws this error, this many times. */
 	statThrows: { path: string; times: number; err: unknown } | null = null;
 	async stat(path: string): Promise<{ type?: "folder"; mtime: number; size?: number } | null> {
 		if (this.statThrows?.path === path && this.statThrows.times > 0) {
@@ -53,7 +48,6 @@ class CutAdapter extends FakeAdapter {
 		}
 		return super.stat(path);
 	}
-	/** `read` of this path throws this error, this many times. */
 	readThrows: { path: string; times: number; err: unknown } | null = null;
 	async read(path: string): Promise<string> {
 		if (this.readThrows?.path === path && this.readThrows.times > 0) {
@@ -103,7 +97,6 @@ beforeEach(async () => {
 	await store.load("p1");
 });
 
-/** The save of a0 a1 writes its scratch file whole, removes the old copy, and its rename into place throws once. */
 async function failTheRename(times = 1): Promise<void> {
 	fake.failRenameWhen = (from, to) => from === TMP && to === LIVE;
 	fake.failRenameTimes = times;
@@ -185,7 +178,7 @@ describe("a retried save never writes over the only whole copy of a page", () =>
 	it("a new page's first save fails its rename, the retry's write throws: the pin stays provisional and a synced copy is used", async () => {
 		const P2 = ".handwriting/p2.json";
 		const s = new PageStore({ vault: { adapter: fake } } as never, ".handwriting", () => 5_000_000);
-		fake.failRenameWhen = (from, to) => from === `${P2}.tmp` && to === P2;
+		fake.failRenameWhen = (from, to) => from === ".handwriting/p2+save-local.json.tmp" && to === P2;
 		fake.failRenameTimes = 1;
 		await s.saveNow("p2", { ...pageWith("b0"), pageId: "p2" });
 		expect(fake.files.has(P2), "premise: the first save did not land").toBe(false);
@@ -280,7 +273,6 @@ describe("a retried save never writes over the only whole copy of a page", () =>
 	}
 });
 
-/** Every adapter call, in order: the method and its path arguments. */
 function logged(target: FakeAdapter, calls: string[]): FakeAdapter {
 	return new Proxy(target, {
 		get(t, k, r) {
@@ -294,21 +286,23 @@ function logged(target: FakeAdapter, calls: string[]): FakeAdapter {
 	});
 }
 
-// The adapter calls of a save that meets no failed rename, as c8b56e51 makes them.
 const PLAIN_LOADED: string[] = [
 	"exists .handwriting/p1.json",
 	"exists .handwriting",
 	"mkdir .handwriting",
+	"exists .handwriting/p1+save-local.json.tmp",
 	"exists .handwriting/p1.json.tmp",
-	"write .handwriting/p1.json.tmp",
+	"write .handwriting/p1+save-local.json.tmp",
 	"exists .handwriting/p1.json",
 	"stat .handwriting/p1.json",
 	"exists .handwriting/p1.conflict-1001.json",
 	"rename .handwriting/p1.json -> .handwriting/p1.conflict-1001.json",
 	"read .handwriting/p1.conflict-1001.json",
-	"remove .handwriting/p1.conflict-1001.json",
 	"exists .handwriting/p1.json",
-	"rename .handwriting/p1.json.tmp -> .handwriting/p1.json",
+	"rename .handwriting/p1+save-local.json.tmp -> .handwriting/p1.json",
+	"read .handwriting/p1.json",
+	"read .handwriting/p1.conflict-1001.json",
+	"remove .handwriting/p1.conflict-1001.json",
 	"stat .handwriting/p1.json",
 ];
 const PLAIN_NEW: string[] = [
@@ -316,30 +310,36 @@ const PLAIN_NEW: string[] = [
 	"exists handwriting/p2.json",
 	"exists .handwriting",
 	"mkdir .handwriting",
+	"exists .handwriting/p2+save-local.json.tmp",
 	"exists .handwriting/p2.json.tmp",
-	"write .handwriting/p2.json.tmp",
+	"write .handwriting/p2+save-local.json.tmp",
 	"exists .handwriting/p2.json",
 	"exists .handwriting/p2.json",
-	"rename .handwriting/p2.json.tmp -> .handwriting/p2.json",
+	"rename .handwriting/p2+save-local.json.tmp -> .handwriting/p2.json",
+	"read .handwriting/p2.json",
 	"stat .handwriting/p2.json",
 ];
 const WRITE_THROWS: string[] = [
 	"exists .handwriting/p1.json",
 	"exists .handwriting",
 	"mkdir .handwriting",
+	"exists .handwriting/p1+save-local.json.tmp",
 	"exists .handwriting/p1.json.tmp",
-	"write .handwriting/p1.json.tmp",
+	"write .handwriting/p1+save-local.json.tmp",
 	"exists .handwriting/p1.json",
 	"exists .handwriting",
-	"write .handwriting/p1.json.tmp",
+	"exists .handwriting/p1.json.tmp",
+	"write .handwriting/p1+save-local.json.tmp",
 	"exists .handwriting/p1.json",
 	"stat .handwriting/p1.json",
 	"exists .handwriting/p1.conflict-1001.json",
 	"rename .handwriting/p1.json -> .handwriting/p1.conflict-1001.json",
 	"read .handwriting/p1.conflict-1001.json",
-	"remove .handwriting/p1.conflict-1001.json",
 	"exists .handwriting/p1.json",
-	"rename .handwriting/p1.json.tmp -> .handwriting/p1.json",
+	"rename .handwriting/p1+save-local.json.tmp -> .handwriting/p1.json",
+	"read .handwriting/p1.json",
+	"read .handwriting/p1.conflict-1001.json",
+	"remove .handwriting/p1.conflict-1001.json",
 	"stat .handwriting/p1.json",
 ];
 

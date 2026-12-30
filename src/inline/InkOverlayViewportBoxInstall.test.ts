@@ -1,22 +1,3 @@
-/**
- * The viewport layout and box - taking the layout over from the editor and
- * handing it back, measuring the natural column, and writing the scroll, the
- * host transform, the canvas layers and the box - live in
- * InkOverlayViewportBox.ts and are installed on InkOverlayPlugin.prototype
- * when InkOverlay.ts loads. Two things a type check cannot see are held here,
- * as the install tests of the other split files hold them for theirs.
- *
- * LOAD ORDER. InkOverlay.ts imports the install function, and the box file
- * imports values back, so the two modules form a cycle. Every other test
- * imports InkOverlay.ts first. This file imports the box file first, so a
- * cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has, declared once in the box file and in
- * neither the class body nor the pan settle file. A name left out of the
- * install still type-checks, because the interface declares it; every pinch
- * frame would then throw instead of writing the box.
- */
 import { describe, expect, it } from "vitest";
 
 import { installInkOverlayViewportBox } from "./InkOverlayViewportBox";
@@ -39,9 +20,13 @@ const MOVED = [
 	"scrollbarLocalAt",
 	"placeCanvasLayers",
 	"applyViewportBox",
+	"columnAutoLeftAt",
+	"blockShiftAt",
+	"blockReachAt",
+	"pageShiftAt",
+	"measureBlockLeftEdge",
 ] as const;
 
-/** What the box file takes back from InkOverlay.ts: the pan fit slack, the scale epsilon, the paper properties, the ink store (the column hold reads the note's stored width from it), and the class as a type. */
 const BACK = ["PAN_FIT_SLACK_PX", "SCALE_EPSILON", "PAPER_PROPERTIES", "inlineInk", "InkOverlayPlugin"] as const;
 
 type Layout = NonNullable<InkOverlayPlugin["viewportLayout"]>;
@@ -61,10 +46,22 @@ describe("viewport layout and box methods on the overlay prototype", () => {
 		overlay.viewportLayout = { baseTransform: "none" } as Layout;
 		overlay.scrollResidual = { x: 0, y: 0, left: 0, top: 0 };
 		expect(overlay.hostTransform(2)).toBe("scale(2)");
-		// The editor's own transform stays in front, and the scroll residual is carried out at the new scale.
 		overlay.viewportLayout = { baseTransform: "translateX(4px)" } as Layout;
 		overlay.scrollResidual = { x: 3, y: -1, left: 0, top: 0 };
 		expect(overlay.hostTransform(2)).toBe("translateX(4px) translate(-6px, 2px) scale(2)");
+	});
+
+	it("a running zoom below 100 percent carries the hair's step in the host transform, and nothing else does", () => {
+		const overlay = bareOverlay(), at = (k: number) => overlay.hostTransform(k);
+		overlay.viewportLayout = { baseTransform: "none" } as Layout;
+		overlay.scrollResidual = { x: 0, y: 0, left: 0, top: 0 };
+		overlay.liveForm = true;
+		expect([at(0.1), at(0.5), at(1), at(1.4)]).toEqual(["translate(0.001px, 0px) scale(0.1)", "translate(0.001px, 0px) scale(0.5)", "scale(1)", "scale(1.4)"]);
+		overlay.scrollResidual = { x: 3, y: -1, left: 0, top: 0 };
+		expect(at(0.5)).toBe("translate(-1.5px, 0.5px) scale(0.5)");
+		overlay.scrollResidual = { x: 0, y: 0, left: 0, top: 0 };
+		overlay.liveForm = false;
+		expect([at(0.5), at(2)]).toEqual(["scale(0.5)", "scale(2)"]);
 	});
 
 	it("a styled scrollbar is unscaled off a zoom of one, and its local width is the bar times that unscale", () => {
@@ -76,13 +73,11 @@ describe("viewport layout and box methods on the overlay prototype", () => {
 		const plain = bareOverlay(false);
 		expect(plain.scrollbarUnscaleAt(2)).toBeNull();
 		expect(plain.scrollbarLocalAt(10, 2)).toBe(10);
-		// A zoom form scales the bar with the page whatever the scrollbar style.
 		plain.zoomFormAt = () => true;
 		expect(plain.scrollbarLocalAt(10, 2)).toBe(5);
 	});
 
 	it("handing the layout back at rest still clears the pan, the preview offset and the measures", () => {
-		// An unmount with no layout taken over returns early, so everything the release owes the page comes before that return.
 		const overlay = bareOverlay();
 		const calls: string[] = [];
 		for (const name of ["clearOwnPaperVars", "releaseMeasures", "clearViewportPan", "clearPreviewInkOffset", "clearDeferredRepaint"] as const) {

@@ -1,31 +1,3 @@
-/**
- * AUDIT PROBE Geometry-1 (1.4.21, tag 1a05f62c). Read-only audit; not part of the product suite.
- *
- * Claim: Infinite Canvas turned on for ONE note grants sideways scroll room on its first extent pass
- * (ScrollExpansionDemand.sample sets pendingX on the mode change, reserve() grants about two panes).
- * Turning it off again for that note (menu/command -> CanvasNoteOverride.saveForPath, or a frontmatter
- * edit -> metadataChanged) reaches applyCanvasMode (InkOverlay.ts:8951), which never owes a sideways
- * shrink; shrinkSideways (:11392-11398) returns the grant unchanged when shrinkDue is undefined. Only
- * the global setter (:936 oweShrinkXEverywhere) takes the room back.
- *
- * Correct behaviour (product rule): with Infinite Canvas off the note is stock Obsidian, and the
- * SurfaceExtent header (:16-18) says the sideways room goes when Infinite Canvas is turned off. An
- * ink-free note must end with no x grant and no `handwriting-hscroll` class. The cells assert that, so
- * they go red only if the room survives the per-note off. Preconditions (the on step really granted x
- * room, the override really resolves off) are asserted first; a control cell runs the same rig through
- * the GLOBAL setter and must shrink, so the rig's shrink machinery is shown to work.
- *
- * Rig: the real InkOverlayPlugin built off its prototype (the pattern of InkOverlay-3-1.test.ts), the
- * real applyCanvasMode(), updateExtent(), shrinkSideways(), ensureScrollableAxis(), measureReach(),
- * deferPinchRaster(), endWheelZoomRun(); the real module singleton `surfaceExtents`, the real
- * ScrollExpansionDemand (created by updateExtent itself), FrontierCache and ScrollAxisGuard; the real
- * CanvasNoteOverride driven through saveForPath and its own metadataCache "changed" handler; the real
- * setScrollExpansionEnabled for the control. The subscription is mount's own line :2590 verbatim.
- * Stubbed: pure layout readers with fixed values (columnLeft 100, documentTopUnpanned 0, panY 0),
- * capturePaperOrigin / syncGridPaperBox (paper painting) and scheduleRepaint (the repaint's last act is
- * `this.updateExtent()`, :10998, which the rig then calls for real). The scroller is a fake whose
- * scrollWidth follows the spacer the real code places, like a browser's would.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -45,9 +17,9 @@ import { WheelZoomRun } from "../inline/WheelZoom";
 
 type Fields = Record<string, unknown>;
 
-const P_MENU = "geo1-menu.md"; // per-note on, then off through saveForPath (menu item / command)
-const P_FM = "geo1-frontmatter.md"; // per-note on through saveForPath, off through a frontmatter edit
-const P_GLOBAL = "geo1-global.md"; // control: the global setter
+const P_MENU = "geo1-menu.md";
+const P_FM = "geo1-frontmatter.md";
+const P_GLOBAL = "geo1-global.md";
 
 const frontmatter = new Map<string, Record<string, unknown>>();
 const files = new Map<string, TFile>();
@@ -86,7 +58,6 @@ function makeScroller() {
 		scrollTop: 0,
 		clientWidth: 800,
 		clientHeight: 600,
-		// Like a browser: the absolutely positioned 1x1 spacer extends the scroll range.
 		get scrollWidth() { return Math.max(800, spacerLeft + 1); },
 		get scrollHeight() { return Math.max(1000, spacerTop + 1); },
 		getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }),
@@ -115,7 +86,6 @@ function makeOverlay(path: string) {
 		clearTimeout: () => undefined,
 		requestAnimationFrame: () => 1,
 		cancelAnimationFrame: () => undefined,
-		// Obsidian's .cm-scroller ships overflow-x hidden; the axis guard's class flips it to auto.
 		getComputedStyle: (el: unknown) => ({
 			position: "relative",
 			overflowX: el === scroller && classes.has("handwriting-hscroll-axis") ? "auto" : "hidden",
@@ -133,7 +103,6 @@ function makeOverlay(path: string) {
 			getBoundingClientRect: () => ({ left: 100, top: 0, right: 800, bottom: 1000, width: 700, height: 1000 }),
 		},
 	};
-	// Field initialisers updateExtent/applyCanvasMode read (InkOverlay.ts :1424-:2002), global off.
 	o.canvasMode = false;
 	o.router = { setCanvasMomentumDisabled: () => undefined };
 	o.container = {};
@@ -166,7 +135,6 @@ function makeOverlay(path: string) {
 	o.sidewaysView = null;
 	o.bandMarginReleasePending = false;
 	o.scrollExpansion = null;
-	// Layout readers and paper painting: fixed values / no-ops (none touches the grant).
 	o.columnLeft = () => 100;
 	o.documentTopUnpanned = () => 0;
 	o.panY = () => 0;
@@ -176,7 +144,6 @@ function makeOverlay(path: string) {
 	o.scheduleRepaint = (why: string) => { repaints.push(why); };
 
 	const filePath = () => (o.filePath as () => string | null).call(o);
-	// Mount's own lines :2588-2590.
 	o.canvasMode = canvasForNote(filePath(), false);
 	const off = onCanvasOverrideChanged((p) => { if (p === filePath()) (o.applyCanvasMode as () => void).call(o); });
 
@@ -187,7 +154,6 @@ function makeOverlay(path: string) {
 		repaints,
 		unsubscribe: off,
 		spacerLeft,
-		/** A repaint's last act (:10998), then a forced pass (a gesture settle) for good measure. */
 		repaint() {
 			(o.updateExtent as (force?: boolean) => void).call(o);
 			(o.updateExtent as (force?: boolean) => void).call(o, true);
@@ -210,33 +176,29 @@ afterAll(() => {
 
 describe("Geometry-1: per-note Infinite Canvas off keeps the sideways room it granted", () => {
 	it("menu/command path: on for this note, then off for this note -> no sideways room left", async () => {
-		expect(canvasForNote(P_MENU, false)).toBe(false); // global off, no override
+		expect(canvasForNote(P_MENU, false)).toBe(false);
 		const r = makeOverlay(P_MENU);
 		r.repaint();
 		expect(r.modeOn()).toBe(false);
-		expect(surfaceExtents.get(P_MENU).x).toBe(0); // stock note: no room before
+		expect(surfaceExtents.get(P_MENU).x).toBe(0);
 		expect(r.hscroll()).toBe(false);
 
-		// 'Infinite canvas' on for this note (main.ts:1948 applyCanvasChoice -> saveForPath).
 		expect(await override.saveForPath(P_MENU, true)).toBe(true);
 		expect(r.modeOn()).toBe(true);
 		expect(r.repaints).toContain("canvas-mode");
 		r.repaint();
-		// PRECONDITION: Infinite Canvas granted sideways room on its first pass.
 		const granted = surfaceExtents.get(P_MENU).x;
 		expect(granted).toBeGreaterThan(0);
 		expect(r.hscroll()).toBe(true);
 		expect(r.roomPastView()).toBeGreaterThan(r.scroller.clientWidth);
 		console.log(`[Geometry-1 menu] on: x grant ${granted}, spacer left ${r.spacerLeft()}, scrollWidth ${r.scroller.scrollWidth}, room past view ${r.roomPastView()}`);
 
-		// Off again for this note, same route.
 		expect(await override.saveForPath(P_MENU, false)).toBe(true);
 		expect(canvasForNote(P_MENU, false)).toBe(false);
 		expect(r.modeOn()).toBe(false);
 		r.repaint();
 		console.log(`[Geometry-1 menu] off: x grant ${surfaceExtents.get(P_MENU).x}, owed ${surfaceExtents.owesShrinkX(P_MENU)}, hscroll ${r.hscroll()}, room past view ${r.roomPastView()}`);
 
-		// CORRECT: an ink-free stock note holds no sideways room once Infinite Canvas is off.
 		expect.soft(surfaceExtents.get(P_MENU).x, "x grant survives per-note Infinite Canvas off").toBe(0);
 		expect.soft(r.hscroll(), "handwriting-hscroll still on after per-note off").toBe(false);
 		expect.soft(r.roomPastView(), "sideways scroll room past the view after per-note off").toBe(0);
@@ -249,10 +211,9 @@ describe("Geometry-1: per-note Infinite Canvas off keeps the sideways room it gr
 		expect(await override.saveForPath(P_FM, true)).toBe(true);
 		expect(r.modeOn()).toBe(true);
 		r.repaint();
-		expect(surfaceExtents.get(P_FM).x).toBeGreaterThan(0); // PRECONDITION
+		expect(surfaceExtents.get(P_FM).x).toBeGreaterThan(0);
 		expect(r.hscroll()).toBe(true);
 
-		// The user edits the frontmatter; Obsidian's metadataCache fires "changed".
 		frontmatter.get(P_FM)![NOTE_CANVAS_KEY] = false;
 		expect(changedHandler).not.toBeNull();
 		changedHandler!(files.get(P_FM)!, "---\nhandwriting-canvas: false\n---\n", { frontmatter: frontmatter.get(P_FM) } as CachedMetadata);
@@ -284,8 +245,6 @@ describe("Geometry-1: per-note Infinite Canvas off keeps the sideways room it gr
 		const r = makeOverlay(P_GLOBAL);
 		r.repaint();
 		setScrollExpansionEnabled(true);
-		// setScrollExpansionEnabled's loop (:945-948) runs this for every mounted overlay; the rig is not in
-		// the module's private `instances`, so it runs the loop body itself.
 		(r.o.applyCanvasMode as () => void).call(r.o);
 		expect(r.modeOn()).toBe(true);
 		r.repaint();

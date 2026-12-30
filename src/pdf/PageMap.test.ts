@@ -1,11 +1,3 @@
-/**
- * The page coordinate model, checked against numbers measured from the live
- * viewer rather than invented for the test: Obsidian 1.13.7 rendering a
- * letter-size fixture at scale 1.8692810457516338, page boxes 1143x1480 at
- * x=14 with a uniform 1494px stride. Those are the M0 readings, so a change
- * that breaks the real viewer breaks these too.
- */
-
 import { describe, expect, it } from "vitest";
 import {
 	PageBox,
@@ -14,8 +6,10 @@ import {
 	livePages,
 	noteSnipViewport,
 	pageAt,
+	pageRoom,
 	pageSizePt,
 	snipViewport,
+	stepInRoom,
 	strokePage,
 	toPagePoint,
 } from "./PageMap";
@@ -35,11 +29,6 @@ function fixture(count = 100): PageBox[] {
 
 describe("pageSizePt", () => {
 	it("recovers the page size in points from the measured box", () => {
-		// The fixture is letter: 612 x 792. The error is bounded by ONE pixel
-		// of `clientWidth` rounding, which is `1 / scale` points - about 0.53
-		// here, and exactly what the live report showed (611.47 x 791.75).
-		// Asserting the real bound rather than a loose tolerance means a
-		// genuine drift cannot hide inside slack.
 		const size = pageSizePt(fixture()[0]!, SCALE)!;
 		const bound = 1 / SCALE;
 		expect(Math.abs(size.w - 612)).toBeLessThan(bound);
@@ -54,8 +43,6 @@ describe("pageSizePt", () => {
 
 describe("round trip", () => {
 	it("returns a point to where it started", () => {
-		// The property that matters: a stroke saved and redrawn lands on
-		// itself. Anything that drifts here drifts on screen.
 		const box = fixture()[49]!;
 		for (const [cx, cy] of [
 			[14, box.topPx],
@@ -78,15 +65,6 @@ describe("round trip", () => {
 	});
 
 	it("is independent of zoom", () => {
-		// The same physical spot on the page, measured at two zooms, must
-		// produce the same stored coordinate. This is the entire reason the
-		// model divides by the scale factor, and the property that lets ink
-		// drawn at one zoom be redrawn at another.
-		//
-		// The zoomed box is DERIVED from the first by one factor rather than
-		// typed out: a hand-written second box quietly encodes a different
-		// aspect ratio, and then the test fails on its own arithmetic instead
-		// of on the model's.
 		const lo: PageBox = { pageNumber: 3, leftPx: 14, topPx: 2988, widthPx: 1143, heightPx: 1480 };
 		const k = 3.4916;
 		const hi: PageBox = {
@@ -103,9 +81,6 @@ describe("round trip", () => {
 	});
 
 	it("keeps honest coordinates for a point off the page", () => {
-		// Not clamped: a stroke that wanders off the edge should record where
-		// it actually went, and be clipped when drawn, rather than be bent
-		// into a shape nobody drew.
 		const box = fixture()[0]!;
 		const p = toPagePoint(box, SCALE, box.leftPx - 100, box.topPx - 50)!;
 		expect(p.x).toBeLessThan(0);
@@ -123,11 +98,9 @@ describe("pageAt", () => {
 	});
 
 	it("takes the nearest page from the gap between two", () => {
-		// The 14px gutter between pages is not nothing: a pen landing there
-		// means the page it is closest to, not no page at all.
-		const gap = 1480 + 5; // just past page 1's bottom edge
+		const gap = 1480 + 5;
 		expect(pageAt(boxes, 500, gap)!.pageNumber).toBe(1);
-		const nearNext = STRIDE - 3; // just above page 2's top
+		const nearNext = STRIDE - 3;
 		expect(pageAt(boxes, 500, nearNext)!.pageNumber).toBe(2);
 	});
 
@@ -150,18 +123,59 @@ describe("pageAt", () => {
 
 describe("strokePage", () => {
 	it("binds a stroke to where it started, not where it ends", () => {
-		// A descender crossing onto the next page stays part of the letter it
-		// belongs to. Re-deciding per sample would tear the stroke in half.
 		const boxes = fixture();
-		const start = strokePage(boxes, 500, 1400)!; // near the bottom of page 1
+		const start = strokePage(boxes, 500, 1400)!;
 		expect(start.pageNumber).toBe(1);
+	});
+});
+
+describe("pageRoom", () => {
+	const page = { w: 300, h: 400 };
+	const box = (x: number, y: number, width = 20, height = 10) => ({ x, y, width, height });
+
+	it("is the way from the ink to each edge of its page", () => {
+		expect(pageRoom([box(100, 50)], page)).toEqual({ minX: -100, maxX: 180, minY: -50, maxY: 340 });
+	});
+
+	it("is the least any one stroke has, so the ink moves together", () => {
+		expect(pageRoom([box(100, 50), box(10, 380), box(270, 200)], page)).toEqual({ minX: -10, maxX: 10, minY: -50, maxY: 10 });
+	});
+
+	it("lets ink past an edge come back in and never go further out", () => {
+		const room = pageRoom([box(290, -4)], page);
+		expect(room.maxX, "further out to the right").toBe(0);
+		expect(room.minX).toBe(-290);
+		expect(room.minY === 0, "further out at the top").toBe(true);
+		expect(room.maxY).toBe(394);
+	});
+
+	it("lets ink bigger than its page move only between its two edges, and always holds 0", () => {
+		expect(pageRoom([box(-5, 100, 310)], page)).toMatchObject({ minX: -5, maxX: 5 });
+		expect(pageRoom([box(20, 100, 310)], page)).toMatchObject({ minX: -30, maxX: 0 });
+	});
+
+	it("has no end for no ink", () => {
+		expect(pageRoom([], page)).toEqual({ minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity });
+	});
+});
+
+describe("stepInRoom", () => {
+	it("gives a step inside the room back as it is", () => {
+		expect(stepInRoom(3.3, 0.1, -10, 10)).toBe(0.1);
+		expect(stepInRoom(3.3, -0.7, -10, 10)).toBe(-0.7);
+		expect(stepInRoom(0, 1e9, -Infinity, Infinity)).toBe(1e9);
+	});
+
+	it("stops at the end of the room, takes no step past it, and comes back at once", () => {
+		expect(stepInRoom(8, 5, -10, 10)).toBe(2);
+		expect(stepInRoom(10, 5, -10, 10)).toBe(0);
+		expect(stepInRoom(10, -5, -10, 10)).toBe(-5);
+		expect(stepInRoom(-8, -5, -10, 10)).toBe(-2);
 	});
 });
 
 describe("livePages", () => {
 	it("mirrors the viewer's own window instead of guessing one", () => {
-		// M0: scrolled to page 50 of 100, the viewer kept canvases on pages
-		// 1 and 50-54 while retaining all 100 divs.
 		const live = new Set([1, 50, 51, 52, 53, 54]);
 		const got = livePages(fixture(), (n) => live.has(n)).map((b) => b.pageNumber);
 		expect(got).toEqual([1, 50, 51, 52, 53, 54]);
@@ -173,7 +187,6 @@ describe("livePages", () => {
 });
 
 describe("snipViewport", () => {
-	// Letter page in points, and a viewer rendering it at 2px per point.
 	const W = 612;
 	const H = 792;
 
@@ -190,9 +203,6 @@ describe("snipViewport", () => {
 	});
 
 	it("caps the scale so the output AREA fits, and keeps the crop", () => {
-		// 600 x 100 pt at 10 px/pt is 6000 x 1000 = 6,000,000 px. A cap of a
-		// quarter of that halves the scale (area goes with its square), so the
-		// crop is unchanged and the output is exactly the cap.
 		const vp = snipViewport({ x: 0, y: 0, width: 600, height: 100 }, 0, W, H, 10, 1_500_000);
 		expect(vp).not.toBeNull();
 		expect(vp!.scale).toBeCloseTo(5, 10);
@@ -200,8 +210,6 @@ describe("snipViewport", () => {
 	});
 
 	it("a page-shaped crop is held to the same budget as a strip", () => {
-		// The case a per-side cap gets wrong: a whole letter page at 6 px/pt
-		// is 3672 x 4752, under 4096 on neither side but 17 Mpx in area.
 		const vp = snipViewport({ x: 0, y: 0, width: W, height: H }, 0, W, H, 6, CAP)!;
 		const area = (vp.x1 - vp.x0) * vp.scale * ((vp.y1 - vp.y0) * vp.scale);
 		expect(area).toBeLessThanOrEqual(CAP + 1);
@@ -229,11 +237,8 @@ describe("snipViewport", () => {
 	});
 });
 
-// A note has no page, and its ink can sit left of or above the note's origin. The note snip's crop keeps that ink and
-// the pad round it, as it does on the far sides.
 describe("noteSnipViewport", () => {
 	const CAP = 4_000_000;
-	/** How the note snip framed its crop before it had its own: the page crop with the far edges out of reach. */
 	const asBefore = (b: { x: number; y: number; width: number; height: number }, pxPerPt: number) =>
 		snipViewport(b, 8, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, pxPerPt, CAP);
 
@@ -253,7 +258,6 @@ describe("noteSnipViewport", () => {
 			[{ x: 8, y: 8, width: 100, height: 50 }, 1],
 			[{ x: 120.5, y: 3000.25, width: 640, height: 220 }, 2],
 			[{ x: 33.3, y: 8.01, width: 17.7, height: 401.9 }, 1.25],
-			// Past the area cap: the capped scale is the same too.
 			[{ x: 10, y: 20, width: 3000, height: 2000 }, 2],
 		];
 		for (const [b, s] of boxes) expect(noteSnipViewport(b, 8, s, CAP), JSON.stringify(b) + " at " + s).toEqual(asBefore(b, s));

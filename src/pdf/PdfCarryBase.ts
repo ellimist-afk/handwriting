@@ -1,40 +1,47 @@
-/**
- * What a carry puts in the new ink file beside the strokes it adds.
- *
- * A PDF whose bytes changed gets a new ink file, and the ink drawn before the change is carried into it
- * (PdfClaims.carryInk). The placed strokes go by the ledger, as before. Everything else a plain save of the old
- * record writes goes too: a later build's unknown top-level keys, each carried stroke's unknown entry (a later
- * tool's value included), the strokes no page could place, and every known field that is not the file's own
- * (text boxes, attachments, images, and the rest), with the unknown entries of the objects they hold. Left out,
- * the first carry on a build that does not know a field deleted it, and a device older than the build that wrote
- * it could not tell.
- *
- * The new file's own value wins: a key it lacks, or a list it holds empty, takes the old record's; a list with
- * entries is left whole. A pageless stroke goes once, by its content against the strokes the new file holds
- * already, so a second carry from the same old file adds none again and two different strokes stay two.
- */
 import type { InkStroke } from "../ink/Stroke";
-import { emptyPage, type PageData } from "../model/PageData";
+import { emptyPage, type PageData, type PdfLinkData } from "../model/PageData";
 
-/** The fields each ink file holds for itself, and the two maps merged key by key. */
-const OWN = new Set<string>(["schemaVersion", "pageId", "surface", "coordSpace", "pdfPaths", "strokes", "unknownTop", "unknownByObject"]);
+const OWN = new Set<string>(["schemaVersion", "pageId", "surface", "coordSpace", "pdfPaths", "pdfLinks", "strokes", "unknownTop", "unknownByObject"]);
 
 const hasOwn = (o: object, key: string): boolean => Object.prototype.hasOwnProperty.call(o, key);
 
-/** A copy keyed by what the file controls: null prototype, so a key named `__proto__` stays a key. */
 function copyMap<T>(map: Record<string, T>): Record<string, T> {
 	const out = Object.create(null) as Record<string, T>;
 	for (const key of Object.keys(map)) out[key] = map[key]!;
 	return out;
 }
 
+export function mergePdfLinks(
+	held: PdfLinkData[], incoming: readonly PdfLinkData[] | undefined, placed: readonly InkStroke[],
+	removed?: ReadonlyMap<string, number>
+): PdfLinkData[] {
+	if (!incoming?.length) return held;
+	const pages = new Map(placed.map((stroke) => [stroke.id, stroke.page]));
+	const taken = new Set(held.flatMap((link) => link.strokeIds));
+	const ids = new Set(held.map((link) => link.id));
+	const additions: PdfLinkData[] = [];
+	for (const link of incoming) {
+		if (ids.has(link.id)) continue;
+		const strokeIds = link.strokeIds.filter((id) => (pages.has(id) ? pages.get(id) : removed?.get(id)) === link.page && !taken.has(id));
+		if (!strokeIds.length) continue;
+		ids.add(link.id);
+		for (const id of strokeIds) taken.add(id);
+		additions.push({ ...link, strokeIds });
+	}
+	return additions.length ? [...held, ...additions] : held;
+}
+
+export function canCarryPdfLinks(into: PageData | null, from: PageData): boolean {
+	const opaque = into && Object.hasOwn(into.unknownTop, "pdfLinks");
+	if (Object.hasOwn(from.unknownTop, "pdfLinks")) {
+		if (opaque && into) return JSON.stringify(into.unknownTop.pdfLinks) === JSON.stringify(from.unknownTop.pdfLinks);
+		return into?.pdfLinks === undefined;
+	}
+	return !opaque || !from.pdfLinks?.length;
+}
+
 const empty = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 
-/**
- * The new record's base once `from` (the old record's parsed file) is carried into it with `added` (the placed
- * strokes this carry adds). A fresh object; neither base is changed. Null when the old file gives nothing the new
- * base lacks: the record keeps its base, and the new file's bytes are what they were before this rule.
- */
 export function carriedBase(base: PageData | null, id: string, from: PageData, added: readonly InkStroke[]): PageData | null {
 	const into = base ?? emptyPage(id);
 	const out: PageData = {

@@ -1,22 +1,3 @@
-/**
- * Audit probe L-settings-1 (1.4.21, tag 1a05f62c). Read-only verifier.
- *
- * Claim: data.json is read once (loadSettings) and every save writes the whole
- * in-memory settings object (persistSettings -> saveData(this.settings)). The
- * plugin does not implement Plugin.onExternalSettingsChange, so when a synced
- * data.json arrives from another device, Obsidian does nothing for it (app.js
- * 1.13.7 `_onConfigFileChange`: `return this.onExternalSettingsChange ? ... : [2]`),
- * and the running device's next unrelated save puts the stale values back.
- *
- * Drives the REAL loadSettings, checkPageIdentity, persistOwners, flushSettings
- * and persistSettings off HandwritingPlugin.prototype (harness pattern from
- * src/SettingsUnknownKeys.test.ts). The host side is modelled the way Obsidian
- * 1.13.7 does it: on a config-file change it calls onExternalSettingsChange only
- * if the plugin defines it.
- *
- * Asserts the CORRECT behaviour: a key another device changed in data.json is
- * not reverted by this device's next unrelated save.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import HandwritingPlugin from "../main";
@@ -33,8 +14,6 @@ function ensureGlobals(): void {
 	g.document ??= {
 		body: { classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } },
 	};
-	// persistOwners / checkPageIdentity use window.setTimeout/clearTimeout.
-	// Delegate to the (faked) global timers so vi.advanceTimersByTime drives them.
 	g.window ??= {
 		setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
 		clearTimeout: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
@@ -43,9 +22,7 @@ function ensureGlobals(): void {
 
 interface Harness {
 	settings: Record<string, unknown>;
-	/** data.json as it sits on this device's disk right now. */
 	disk: Record<string, unknown>;
-	/** Every object handed to saveData, in order. */
 	writes: Record<string, unknown>[];
 	onExternalSettingsChange?: () => Promise<void> | void;
 }
@@ -92,7 +69,6 @@ function fakePlugin(initialDisk: Record<string, unknown>, pageIdFor: Map<string,
 	return plugin as unknown as Harness;
 }
 
-/** Obsidian 1.13.7 Plugin._onConfigFileChange, reduced to its gate. */
 async function hostSeesConfigFileChange(plugin: Harness): Promise<void> {
 	if (typeof plugin.onExternalSettingsChange === "function") {
 		await plugin.onExternalSettingsChange();
@@ -102,22 +78,17 @@ async function hostSeesConfigFileChange(plugin: Harness): Promise<void> {
 async function scenario(installFixForControl: boolean): Promise<Harness> {
 	ensureGlobals();
 	const pageIdFor = new Map<string, string>();
-	// Desktop's data.json at launch: pressure ON, toolbar top-right.
 	const plugin = fakePlugin(
 		{ pressureSensitivity: true, toolbarCorner: "top-right", lastSeenVersion: "1.4.21" },
 		pageIdFor
 	);
 	if (installFixForControl) {
-		// Control only: what a plugin that honours the host hook would do.
 		plugin.onExternalSettingsChange = () => proto.loadSettings.call(plugin);
 	}
 	await proto.loadSettings.call(plugin);
-	// Precondition: the desktop's memory holds the launch values.
 	expect(plugin.settings.pressureSensitivity, "precondition: loaded ON").toBe(true);
 	expect(plugin.settings.toolbarCorner, "precondition: loaded top-right").toBe("top-right");
 
-	// The iPad turns pressure OFF and moves the toolbar; its data.json syncs
-	// in and replaces this device's file.
 	plugin.disk = {
 		...plugin.disk,
 		pressureSensitivity: false,
@@ -126,14 +97,11 @@ async function scenario(installFixForControl: boolean): Promise<Harness> {
 	await hostSeesConfigFileChange(plugin);
 	expect(plugin.disk.pressureSensitivity, "precondition: disk now says OFF").toBe(false);
 
-	// The iPad then inks a new note; it syncs in with a new page id and the
-	// metadataCache "changed" handler runs checkPageIdentity for it.
 	pageIdFor.set("Synced from iPad.md", "ipadpage01");
 	proto.checkPageIdentity.call(plugin, "Synced from iPad.md");
 	expect(plugin.writes.length, "precondition: nothing written before the 2 s flush").toBe(0);
 	await vi.advanceTimersByTimeAsync(2100);
 
-	// Precondition: the trigger path actually wrote data.json, with the new owner.
 	expect(plugin.writes.length, "precondition: persistOwners flushed once").toBe(1);
 	expect(
 		(plugin.writes[0]!.pageOwners as Record<string, string> | undefined) ?? {},

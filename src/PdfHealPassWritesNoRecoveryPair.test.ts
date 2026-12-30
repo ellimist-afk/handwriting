@@ -1,11 +1,3 @@
-/**
- * The live-reload poll heals a PDF that was opened while its ink file was mid-sync: once the file reads again, the
- * locked record is read again and ink drawn under the lock is queued to save. Went on to the adoption in that same
- * pass, it found the record holding a stroke the file lacks and wrote a recovery pair beside the ink file - two
- * files that sync, and a false entry in "fix ink de-sync" on every device. These cells run the production poll and
- * the production PDF host over a real page store: the pass that reached a locked record prepares no adoption, and
- * the passes while its save is on the way prepare none either; a real fork on an unlocked PDF still gets its pair.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformSync } from "esbuild";
 import pluginSettingsSource from "./settings/PluginSettings.ts?raw";
@@ -20,8 +12,6 @@ const PDF_ID = "pdf-a1b2c3d4";
 const PATH = `.handwriting/${PDF_ID}.json`;
 const TRUNCATED = '{"surface":"pdf","strokes":[';
 
-// The production host registration, executed from settings/PluginSettings.ts source (as the damage-lock audit
-// suite and PdfAdoptionRouteEndToEnd.test.ts do).
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = source.indexOf("\t\tthis.pdfStore.attachHost({");
 const hostEnd = source.indexOf("\n\t\t});\n", hostStart);
@@ -81,7 +71,6 @@ function rig(first: string) {
 	const prepare = vi.spyOn(disk, "prepareExternalAdoption");
 	return {
 		adapter, disk, ink, controller, host, adopt, prepare,
-		/** One poll pass; true when it checked the ink files (not spaced out by the idle backoff). */
 		async tick(): Promise<boolean> {
 			const checks = host.pollStats.checks;
 			fire();
@@ -94,7 +83,6 @@ function rig(first: string) {
 	};
 }
 
-/** Open the PDF mid-sync (locked), draw under the lock, then the sync client finishes writing `file`. */
 async function lockedThenSynced(file: string[]) {
 	const r = rig(TRUNCATED);
 	await r.ink.ensureLoaded(PDF_ID);
@@ -121,7 +109,6 @@ describe("the poll pass that heals a locked PDF", () => {
 
 		expect(r.ink.inkReady(PDF_ID), "precondition: the pass read the file again and lifted the lock").toBe(true);
 		expect(r.disk.hasQueuedWrite(PDF_ID), "precondition: the ink drawn under the lock is queued to save").toBe(true);
-		// Soft, so one run shows each layer: the pair on disk, the preparation, the call.
 		expect.soft(r.pairs(), "the pass that healed the PDF wrote a recovery pair").toEqual([]);
 		expect.soft(r.prepare, "the pass that healed the PDF prepared an adoption").not.toHaveBeenCalled();
 		expect.soft(r.adopt, "the pass that healed the PDF went on to an adoption").not.toHaveBeenCalled();

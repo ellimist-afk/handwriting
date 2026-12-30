@@ -1,22 +1,9 @@
-/**
- * A pop-out window's own hide ends the strokes in that window, and closing it leaves nothing listening there.
- *
- * The plugin listened for a hide on the main window only, so a pop-out minimized or covered mid-stroke left its stroke
- * open with nothing written, and a deck presenting there kept its gesture. Each window that opens now gets the same
- * hide the main window has, scoped to it: its note and PDF strokes and its deck's gesture end, committed, before the
- * writes are dispatched; the main window's strokes are left drawing. The window's close takes the listener off again.
- *
- * WHAT RUNS FOR REAL: the plugin's onload and its window-open and window-close handlers (the onload harness of
- * PageGuidesSetting.test.ts, with registerDomEvent adding for real), the pen routers, the Slides controller and its
- * deck. The pop-outs are counted fakes: test/popoutWindow.ts for notes, the freeze tests' FakeDoc for a deck.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeEl, installFakeWindow, penEvent, recorder } from "../test/routerHarness";
 import { makePopoutWindow, type PopoutWindow } from "../test/popoutWindow";
 
 installFakeWindow();
 
-/** A body class list that behaves like the real one, for the calls the plugin makes. */
 class ClassSet {
 	readonly names = new Set<string>();
 	add(...n: string[]): void {
@@ -78,9 +65,7 @@ const emptyEventRef = {};
 type Plugin = Record<string, any> & { onload(): Promise<void>; onunload(): void };
 interface Rig {
 	plugin: Plugin;
-	/** The workspace's window-open, as Obsidian triggers it for a pop-out. */
 	openWindow(win: unknown): void;
-	/** The workspace's window-close. */
 	closeWindow(win: unknown): void;
 	unload(): void;
 }
@@ -148,7 +133,6 @@ async function loadPlugin(): Promise<Rig> {
 		addStatusBarItem: () =>
 			new Proxy({}, { get: (_t, k) => (k === "style" || k === "classList" || k === "dataset" ? new Proxy({}, { get: () => noop }) : noop) }),
 		registerEvent: (ref: unknown) => ref,
-		// As Obsidian's: added now, taken off at unload.
 		registerDomEvent: (el: Target | null | undefined, type: string, fn: unknown, opts?: unknown) => {
 			el?.addEventListener?.(type, fn, opts);
 			unloaders.push(() => el?.removeEventListener?.(type, fn, opts));
@@ -179,9 +163,6 @@ async function loadPlugin(): Promise<Rig> {
 	return rig;
 }
 
-// ---- notes in two windows ------------------------------------------------------------------------------------------
-
-/** A counted pop-out with the body the plugin stamps its paper class on. */
 function popout(): PopoutWindow {
 	const B = makePopoutWindow();
 	Object.assign(B.document.body, { classList: new ClassSet(), querySelector: () => null, querySelectorAll: () => [] });
@@ -201,7 +182,6 @@ afterEach(() => {
 	for (const r of built.splice(0)) r.dispose();
 });
 
-/** A note's router; with no document it reads as the main window. */
 function noteIn(doc?: unknown): Note {
 	const el = (doc === undefined ? fakeEl() : Object.assign(fakeEl(), { ownerDocument: doc })) as Scroller;
 	const rec = recorder();
@@ -222,13 +202,11 @@ function activePenId(n: Note): number | null {
 	return (n.router as unknown as { activePenId: number | null }).activePenId;
 }
 
-/** Every hide listener on the pop-out: its document's visibilitychange, and the window's visibilitychange and pagehide. */
 function hideListeners(B: PopoutWindow): number {
 	return B.documentListeners("visibilitychange") + B.listeners("visibilitychange") + B.listeners("pagehide");
 }
 
 describe("a pop-out's own hide", () => {
-	// One pen, so one live stroke at a time: a pen down in one pane ends a stroke still open in another.
 	it("ends the stroke in the pop-out", async () => {
 		const rig = await loadPlugin();
 		const B = popout();
@@ -310,9 +288,6 @@ describe("a pop-out's own hide", () => {
 	});
 });
 
-// ---- a deck presenting in the pop-out ------------------------------------------------------------------------------
-
-/** A pop-out document holding a presentation, the fake the freeze tests present on, with its own visibility. */
 function deckPopout(): { doc: FakeDoc; win: Record<string, unknown>; hide(): void } {
 	const doc = new FakeDoc();
 	const container = new FakeEl("div", doc);

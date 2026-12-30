@@ -1,4 +1,3 @@
-// Replace onto a closed, empty PDF that is opened, drawn on and closed while Replace makes its copy, the list on screen.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "../persistence/PageStore";
@@ -27,7 +26,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The plugin over a real page store and PDF store, with panes opened and closed the way the plugin does it. */
 function session() {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);
@@ -73,7 +71,6 @@ function session() {
 		await pdfStore.settle();
 		return root;
 	}
-	/** Close a pane the way syncPdfControllers does: drop its maps, then release its id. */
 	function close(root: HTMLElement): void {
 		leaves.splice(leaves.findIndex((l) => l.view.containerEl === root), 1);
 		const was = plugin.pdfIds.get(root);
@@ -85,7 +82,6 @@ function session() {
 	return { disk, store, pdfStore, plugin, open, close };
 }
 
-/** Every file on the disk whose page holds a stroke with this id. */
 function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 	const out: string[] = [];
 	for (const [path, text] of d.files) {
@@ -93,7 +89,6 @@ function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 			const raw = JSON.parse(text) as { strokes?: { id?: unknown }[] };
 			if (raw?.strokes?.some((s) => s.id === strokeId)) out.push(path);
 		} catch {
-			// Not a page file.
 		}
 	}
 	return out.sort();
@@ -121,7 +116,6 @@ describe("Replace onto a closed PDF opened, drawn on and closed inside Replace's
 		vi.spyOn(s.store, "preserve").mockImplementation(async (pid: string) => {
 			const kept = await preserve(pid);
 			if (copies++ === 0) {
-				// Once the copy is taken: the PDF opens, a stroke, then the pane closes and its record is let go once the stroke is saved.
 				const root = await s.open();
 				expect(s.plugin.pdfIds.get(root), "precondition: the pane files ink under the list's id for this PDF").toBe(id);
 				s.pdfStore.commit(id, stroke("drawn", 40));

@@ -1,8 +1,3 @@
-/**
- * The notice an export, print or snip gives when "Ink color in exports" is on Keep original colors and a pen stroke
- * has contrast under 1.5 to 1 against the page the run paints. The PDF export and the snip run through the real
- * registered command and the real snipSelection; the print runs three real embed roots through the print swap.
- */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,7 +39,6 @@ const pen = (color: string) => [line("p", color, "pen", [10, 20], [160, 60])];
 
 type Command = { id: string; checkCallback(checking: boolean): boolean };
 
-/** A plugin without its constructor, its commands registered, the vault stubbed. */
 function commandsWith(settings: Record<string, unknown>, strokes: readonly InkStroke[]) {
 	const plugin = Object.create(HandwritingPlugin.prototype) as Record<string, unknown>;
 	const commands = new Map<string, Command>();
@@ -61,17 +55,14 @@ function commandsWith(settings: Record<string, unknown>, strokes: readonly InkSt
 	return commands;
 }
 
-/** Run one export command and let its write settle. */
 async function run(id: string, settings: Record<string, unknown>, strokes: readonly InkStroke[]): Promise<void> {
 	const command = commandsWith(settings, strokes).get(id);
 	expect(command, `premise: ${id} is registered`).toBeDefined();
 	expect(command!.checkCallback(false)).toBe(true);
-	// Every step of the stubbed write is a resolved promise, so draining the microtask queue settles it.
 	for (let turn = 0; turn < 50; turn++) await Promise.resolve();
 	expect(notices.some((n) => n.startsWith("Handwriting: exported")), "premise: the export was written").toBe(true);
 }
 
-/** The real snipSelection on a note, the selection at 8,8 160x60, the canvas stubbed. */
 async function snip(settings: Record<string, unknown>, strokes: InkStroke[]): Promise<void> {
 	commandsWith(settings, strokes);
 	const ctx = new Proxy({} as Record<string, unknown>, { get: (t, k) => (k in t ? t[k as string] : () => undefined), set: (t, k, v) => ((t[k as string] = v), true) });
@@ -292,7 +283,6 @@ describe("a print", () => {
 	});
 });
 
-/** Whether `el` matches a comma list of `tag.class` selectors. */
 function matchesSel(el: FEl, sel: string): boolean {
 	return sel.split(",").some((one) => {
 		const m = /^([a-z]*)((?:\.[a-zA-Z0-9_-]+)*)$/.exec(one.trim());
@@ -302,7 +292,6 @@ function matchesSel(el: FEl, sel: string): boolean {
 	});
 }
 
-/** An element the phone export can walk: tagName, closest, contains, matches, querySelectorAll. */
 class MEl extends FEl {
 	readonly nodeType = 1;
 	constructor(tag: string, ownerDocument: FDoc) {
@@ -344,7 +333,6 @@ class MEl extends FEl {
 type Records = Array<{ addedNodes: FEl[]; removedNodes: FEl[] }>;
 type Watcher = { fn: (records: Records) => void; target?: FEl; opts?: { attributes?: boolean; childList?: boolean } };
 
-/** A phone or tablet window: its body, and a MutationObserver the test fires by hand. */
 class MDoc extends FDoc {
 	readonly watchers: Watcher[] = [];
 	readonly body = new MEl("body", this);
@@ -377,22 +365,18 @@ class MDoc extends FDoc {
 		expect(w, "premise: the export div is watched").toBeDefined();
 		return w!;
 	}
-	/** Obsidian adds an export div to the body (`armMobileExport` watches it), or drops one. */
 	bodyChange(added: FEl[], removed: FEl[] = []): void {
 		this.watcher(this.body, false).fn([{ addedNodes: added, removedNodes: removed }]);
 	}
-	/** Obsidian writes the export div's zoom once print() has resolved: the zoom build. */
 	zoom(div: FEl): void {
 		div.style.zoom = "0.5";
 		this.watcher(div, true).fn([]);
 	}
-	/** A node enters the export div after the zoom (a late attach). */
 	late(div: FEl, node: FEl): void {
 		this.watcher(div, false).fn([{ addedNodes: [node], removedNodes: [] }]);
 	}
 }
 
-/** A root with near-white pen ink in `div` (body > div.print > view > root), as an embed's attach adds it. */
 function phoneRoot(div: MEl, path: string): { view: MEl; root: MEl } {
 	const view = div.createEl("div");
 	const root = view.createEl("div");
@@ -461,7 +445,6 @@ describe("a phone or tablet export", () => {
 	});
 });
 
-/** Each .ts file under src that is not a test, as forward-slash paths. */
 function sources(dir: string, out: string[] = []): string[] {
 	for (const e of readdirSync(dir, { withFileTypes: true })) {
 		const path = join(dir, e.name);

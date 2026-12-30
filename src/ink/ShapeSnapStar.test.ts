@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { DWELL_MS, snapKindOf, snapStroke, type SnappedKind } from "./ShapeSnap";
 import { InkPoint, InkStroke, computeBBox } from "./Stroke";
 
-/** A seeded hand: the same wobble every run, so the cells never flake. */
 function hand(seed: number): (amp: number) => number {
 	let s = seed | 0;
 	return (amp) => {
@@ -18,7 +17,6 @@ interface Q {
 	y: number;
 }
 
-/** The pen along a path of corners, a sample every 5 world units, each sample off by up to `amp`. */
 function drawn(path: readonly Q[], amp: number, seed: number): InkPoint[] {
 	const jit = hand(seed);
 	const out: InkPoint[] = [];
@@ -35,7 +33,6 @@ function drawn(path: readonly Q[], amp: number, seed: number): InkPoint[] {
 	return out;
 }
 
-/** Append a stationary hold at the final point, so the snap is requested. */
 function withDwell(points: InkPoint[]): InkPoint[] {
 	const last = points[points.length - 1]!;
 	const out = [...points];
@@ -47,18 +44,15 @@ function strokeOf(points: InkPoint[]): InkStroke {
 	return { id: "raw", tool: "pen", color: "#4b7bec", width: 2.2, points, bbox: computeBBox(points, 4.4), createdAt: 1 } as InkStroke;
 }
 
-/** What a held stroke snaps to: its kind, or null when it stays as drawn. */
 function snapsTo(points: InkPoint[]): SnappedKind | null {
 	const s = snapStroke(strokeOf(withDwell(points)));
 	return s ? (snapKindOf(s) ?? null) : null;
 }
 
 const at = (r: number, a: number): Q => ({ x: 300 + r * Math.cos(a), y: 300 + r * Math.sin(a) });
-/** A star's outline of `points` points round (300, 300), its inner corners at `inner` of its radius, closed. */
 function starOutline(r: number, turn: number, inner = 0.382, points = 5): Q[] {
 	return Array.from({ length: 2 * points + 1 }, (_, i) => at(i % 2 ? r * inner : r, turn + (i * Math.PI) / points));
 }
-/** A pentagram: point to every second point, five lines, closed. */
 function pentagram(r: number, turn: number): Q[] {
 	return [0, 2, 4, 1, 3, 0].map((i) => at(r, turn + (i * 2 * Math.PI) / 5));
 }
@@ -73,7 +67,6 @@ describe("a held five-point star snaps to a clean one", () => {
 				const s = snapStroke(strokeOf(withDwell(drawn(starOutline(r, turn), 1, r + turn * 10))));
 				expect(s).not.toBe(null);
 				expect(snapKindOf(s!)).toBe("star");
-				// Ten corners, in and out: the points on the drawn radius, the inner corners at 0.38 of it.
 				const ring = s!.points.slice(0, -2);
 				const cx = ring.reduce((a, p) => a + p.x, 0) / ring.length;
 				const cy = ring.reduce((a, p) => a + p.y, 0) / ring.length;

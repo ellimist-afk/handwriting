@@ -1,17 +1,3 @@
-/**
- * A note whose ink file read is rejected is held, not overwritten.
- *
- * A read that THROWS inside PageStore is already answered as "not read yet"
- * and the note is locked quietly. The host's own load can also reject (any
- * error that is not that answer). The store swallowed that rejection when it
- * tracked the load, left the note with no base page and no lock, and the next
- * stroke saved the session's strokes alone over a file that may hold all the
- * earlier ink.
- *
- * The rule: a rejected load takes the same quiet lock as a read that threw.
- * Nothing is written, and when the file reads again the saved ink comes back
- * ahead of what was drawn meanwhile.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inlineInk } from "./InkOverlay";
 import type { InlineInkHost } from "./InlineInkStore";
@@ -53,7 +39,6 @@ function inlinePage(id: string, strokes: InkStroke[]): PageData {
 	return p;
 }
 
-/** A note whose host load rejects until `heal` is called. */
 function rig() {
 	const path = `rejected-load-${++serial}.md`;
 	paths.add(path);

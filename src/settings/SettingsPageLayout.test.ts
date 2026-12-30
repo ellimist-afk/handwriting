@@ -1,4 +1,3 @@
-/** The settings page: ten big labels and no Advanced page, both painters, every row byte-equal to SettingsPageLayout.base.json. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
@@ -8,7 +7,6 @@ type Fragment = { texts: string[]; links: Link[] };
 
 const rec = vi.hoisted(() => ({ drawn: [] as { kind: "heading" | "row"; text: string; links: { text: string; href: string }[]; cls: string[] }[] }));
 
-// The stub's Setting does no work, so the 1.12 painter gets one that records each heading and row it draws.
 vi.mock("obsidian", async () => {
 	const actual = (await vi.importActual("obsidian")) as Record<string, unknown>;
 	class RecordingSetting {
@@ -67,34 +65,35 @@ type Row = {
 const COFFEE: Link = { text: "buy me a coffee :)", href: "https://ko-fi.com/ellimistafk" };
 const SUPPORT_TEXT = "Handwriting is free. i still work on it almost every night. if you want, ";
 const LABEL = "handwriting-settings-label";
-const LABELS = ["Toolbar", "Colors", "Page", "Files", "Storage", "Modes", "Ink", "Pen", "Commands", "Developer"];
+const LABELS = ["Toolbar", "Zoom", "Colors", "Page", "Files", "Storage", "Modes", "Ink", "Pen", "Commands", "Developer"];
 
-/** The rows that are on the page only while their feature ships. */
 const HELD: [row: string, ships: boolean][] = [
 	["Auto-save ink as SVG (handwriting only)", AUTO_SVG_COPY_SHIPS],
-	["Automatic ink attaching mode", AUTO_ATTACH_SHIPS],
+	["Automatic ink attach mode", AUTO_ATTACH_SHIPS],
 	["Scribble to erase", SCRIBBLE_ERASE_SHIPS],
 ];
 const ships = (row: string): boolean => HELD.find(([name]) => name === row)?.[1] ?? true;
 
-/** The first screen top to bottom: each big label's one box and its rows. */
 const BOXES: [label: string, rows: string[]][] = [
-	["Toolbar", ["Toolbar visibility", "Zoom bar visibility", "Toolbar placement", "Toolbar buttons"]],
-	["Colors", ["Pen colors", "Highlighter colors", "Ink color in notes and PDFs", "Ink color in flattened PDFs"]],
+	["Toolbar", ["Toolbar appearance", "Toolbar placement", "Toolbar buttons"]],
+	["Zoom", ["Zoom on regular notes", "Zoom bar appearance on regular notes", "Zoom bar appearance on Infinite canvas notes"]],
+	["Colors", ["Pen colors", "Highlighter colors", "Ink color in notes and PDFs"]],
 	["Page", ["Infinite canvas", "Paper background", "Page guides", "Hide status bar"]],
-	["Files", ["Ink color in exports", "Color of page background in exports"]],
+	["Files", ["Ink color in flattened PDFs", "Ink color in exports", "Color of page background in exports"]],
 	["Storage", ["Compatibility with Obsidian Sync, iCloud and Dropbox"]],
-	["Modes", ["Auto-save ink as SVG (handwriting only)", "Automatic ink attaching mode", "Pen only mode (touch off)"].filter(ships)],
+	["Modes", ["Auto-save ink as SVG (handwriting only)", "Automatic ink attach mode", "Pen only mode (touch off)"].filter(ships)],
 	["Ink", ["Shape snap", "Ink prediction", "Ink smoothing", "Pen reticle"]],
 	["Pen", ["Pen side button", "Scribble to erase", "Pressure sensitivity", "Recalibrate pen pressure", "Boox mode"].filter(ships)],
 	["Commands", ["Extra commands for hotkeys", "The commands it adds"]],
 	["Developer", ["Developer diagnostics"]],
 ];
 
-/** What the 1.12 painter draws, top to bottom: big labels and rows, the support row last. */
+const UPDATE_ROW = "Update dot";
+
 const PAINTED: [kind: "label" | "heading" | "row", text: string][] = [
 	["row", "Version 1.5.4"],
 	...BOXES.flatMap(([label, rows]): [kind: "label" | "row", text: string][] => [["label", label], ...rows.map((r): ["row", string] => ["row", r])]),
+	["row", UPDATE_ROW],
 	["row", SUPPORT_TEXT],
 ];
 
@@ -123,7 +122,6 @@ const groups = (defs: Row[]): Row[] => defs.filter((d) => d.type === "group");
 const kindOf = (cls: string | readonly string[] | undefined): "label" | "heading" =>
 	(typeof cls === "string" ? cls.split(" ") : cls ?? []).some((c) => c === LABEL) ? "label" : "heading";
 
-/** One row's name, words, control, stored key and drawing code, as one line. */
 function rowFacts(row: Row): string {
 	const c = row.control;
 	return JSON.stringify({
@@ -136,12 +134,10 @@ function rowFacts(row: Row): string {
 	});
 }
 
-/** A row's drawing code without its line indents: the printed indent follows the row's depth, not its code. */
 const untab = (code: string): string => code.replace(/\n\t+/g, "\n");
 
 const isSupport = (r: Row): boolean => r.render !== undefined && String(r.render).includes("renderSupport");
 
-/** The 1.12 painter over the whole page, every row's own drawing swapped for nothing but the support row's. */
 function painted(): Drawn[] {
 	const t = tab();
 	const keep = (rows: Row[]): Row[] =>
@@ -154,12 +150,10 @@ function painted(): Drawn[] {
 	return [...rec.drawn];
 }
 
-/** A container the 1.12 painter can draw into and open boxes in; the recording Setting ignores it. */
 function host(): unknown {
 	return { empty: () => {}, createDiv: () => host() };
 }
 
-/** The one drawn row that carries a link. */
 function supportRow(): Drawn {
 	const linked = painted().filter((d) => d.links.length > 0);
 	expect(linked, "one row draws a link").toHaveLength(1);
@@ -167,9 +161,9 @@ function supportRow(): Drawn {
 }
 
 describe("the settings page layout", () => {
-	it("has ten big labels, one box each, in the page's order: Toolbar, Colors, Page, Files, Storage, Modes, Ink, Pen, Commands, Developer", () => {
+	it("has eleven big labels, one box each, in the page's order: Toolbar, Zoom, Colors, Page, Files, Storage, Modes, Ink, Pen, Commands, Developer", () => {
 		const defs = tab().getSettingDefinitions();
-		expect(defs.map((d) => d.type ?? "row")).toEqual(["row", ...LABELS.map(() => "group"), "row"]);
+		expect(defs.map((d) => d.type ?? "row")).toEqual(["row", ...LABELS.map(() => "group"), "row", "row"]);
 		const boxes = groups(defs);
 		expect(boxes.map((g) => kindOf(g.cls))).toEqual(LABELS.map(() => "label"));
 		expect(boxes.map((g) => g.heading ?? g.items?.[0]?.name)).toEqual(LABELS);
@@ -213,7 +207,6 @@ describe("the settings page layout", () => {
 			expect(g.render, g.heading).toBeUndefined();
 		}
 		for (const g of boxes) for (const item of g.items ?? []) expect(item.type, `${g.heading} holds rows only`).toBeUndefined();
-		// What 1.13 indexes for its search: every row's name, words and aliases.
 		const indexed = flatten(defs).flatMap((r) => [r.name, ...(r.aliases ?? [])]);
 		for (const word of LABELS) expect(indexed, word).not.toContain(word);
 	});
@@ -225,7 +218,7 @@ describe("the settings page layout", () => {
 			["bottom", "Toolbar placement"], ["left", "Toolbar placement"], ["center", "Toolbar placement"],
 			["storage", "Compatibility with Obsidian Sync, iCloud and Dropbox"], ["latency", "Ink prediction"], ["cursor", "Pen reticle"],
 			["command palette", "Extra commands for hotkeys"], ["calibration", "Recalibrate pen pressure"],
-			...(AUTO_ATTACH_SHIPS ? [["auto attach", "Automatic ink attaching mode"] as [string, string]] : []),
+			...(AUTO_ATTACH_SHIPS ? [["auto attach", "Automatic ink attach mode"] as [string, string]] : []),
 		];
 		for (const [word, name] of finds) {
 			const row = rows.filter((r) => r.name === name);
@@ -242,9 +235,11 @@ describe("the settings page layout", () => {
 		expect(row[0]!.control!.type).toBe("toggle");
 	});
 
-	it("finds each of the five renamed rows by its old name in the settings search, same key", () => {
+	it("finds each of the renamed rows by each old name in the settings search, same key", () => {
 		const renamed: [now: string, was: string, key: string][] = [
-			["Zoom bar visibility", "Zoom bar", "noteZoomControls"],
+			["Toolbar appearance", "Toolbar visibility", "penTools"],
+			["Zoom bar appearance on Infinite canvas notes", "Zoom bar", "noteZoomControls"],
+			["Zoom bar appearance on Infinite canvas notes", "Zoom bar visibility", "noteZoomControls"],
 			["Ink color in notes and PDFs", "Ink color on screen", "inkReadableOnScreen"],
 			["Ink color in flattened PDFs", "Ink color when flattening PDFs", "inkPdfColorMode"],
 			["Ink color in exports", "Ink color when exporting", "inkReadableInExports"],
@@ -264,7 +259,6 @@ describe("the settings page layout", () => {
 		for (const name of ["Pen only mode (touch off)", "Pen side button", "Recalibrate pen pressure"]) {
 			expect(String(rows.find((r) => r.name === name)?.desc), name).toContain("This device only.");
 		}
-		// Pen side button has a second set of words on Android; both are in the source.
 		const src = readFileSync("src/settings/HandwritingSettingTab.ts", "utf8");
 		expect(src).not.toContain("Remembered on this device.");
 		expect(src.match(/hovers\. This device only\./g), "the Android Pen side button words").toHaveLength(1);
@@ -305,7 +299,6 @@ describe("the settings page layout", () => {
 	});
 
 	it("keeps the Pressure sensitivity switch in the group headed Pen, where the wide-ink notice sends people", () => {
-		// The notice says "Settings, pen, pressure sensitivity, off." A move out of Pen would break it unseen.
 		expect(readFileSync("src/PluginLifecycle.ts", "utf8")).toContain('tl("Handwriting: ink too wide? Settings, pen, pressure sensitivity, off.")');
 		const found: [heading: string | undefined, row: Row][] = [];
 		const walk = (rows: Row[], heading: string | undefined): void => {
@@ -328,25 +321,26 @@ describe("the settings page layout", () => {
 		expect(row.text + row.links[0]!.text).toBe("Handwriting is free. i still work on it almost every night. if you want, buy me a coffee :)");
 	});
 
-	it("draws the support row last on the first screen, right after Developer", () => {
+	it("draws the support row last on the first screen, after Developer and the update dot's row", () => {
 		const defs = tab().getSettingDefinitions();
 		expect(isSupport(defs.at(-1)!), "the support row ends the first screen").toBe(true);
-		expect(defs.at(-2)!.heading, "right after Developer").toBe("Developer");
+		expect(defs.at(-2)!.name).toBe(UPDATE_ROW);
+		expect(defs.at(-3)!.heading, "right after Developer").toBe("Developer");
 		expect(flatten(defs).filter(isSupport), "one support row").toHaveLength(1);
 		expect(painted().at(-1)!.links.length, "the last drawn row carries the link").toBe(1);
 	});
 
 	it("keeps every other row byte-equal to the base list", () => {
-		// The two picture rows are pinned against this list in SettingsPictureRows.test.ts.
 		const pictures = ["Paper background", "Toolbar placement"];
+		const added = [UPDATE_ROW];
 		const rows = JSON.parse(readFileSync("src/settings/SettingsPageLayout.base.json", "utf8")) as { name: string; render: string | null }[];
 		const base = rows
 			.filter((r) => !pictures.includes(r.name) && ships(r.name))
 			.map((r) => JSON.stringify({ ...r, render: r.render === null ? null : untab(r.render) }));
 		const now = flatten(tab().getSettingDefinitions())
-			.filter((r) => !isSupport(r) && !pictures.includes(r.name ?? ""))
+			.filter((r) => !isSupport(r) && ![...pictures, ...added].includes(r.name ?? ""))
 			.map(rowFacts);
-		expect(rows.length).toBe(30);
+		expect(rows.length).toBe(32);
 		expect([...now].sort()).toEqual([...base].sort());
 	});
 });

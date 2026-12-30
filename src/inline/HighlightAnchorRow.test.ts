@@ -1,4 +1,3 @@
-/** A highlight across one row takes that row's line as its anchor, and Reading view and Export to PDF draw it on its words. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
@@ -28,11 +27,9 @@ const GAP4 = ["Paragraph A words here.", "", "", "", "", "Paragraph B words here
 interface Editor {
 	doc: Text;
 	layout: LineLayout;
-	/** World top of 1-based line n. */
 	top(n: number): number;
 }
 
-/** A note in the editor: frontmatter hidden, each body line LINE world units (rows[n] rows for line n), `shift` px lower. */
 function editorOf(lines: readonly string[], px = 1, rows: Record<number, number> = {}, shift = 0): Editor {
 	const doc = Text.of([...lines]);
 	const from = bodyFromOf(doc);
@@ -43,7 +40,6 @@ function editorOf(lines: readonly string[], px = 1, rows: Record<number, number>
 	return { doc, layout, top: (n) => tops[n - 1]! };
 }
 
-/** The note as Reading view and the PDF lay it out: one block per text line (rows[n] rows tall), MARGIN between, blank lines folded. */
 function paperOf(lines: readonly string[], rows: Record<number, number> = {}): { spans: LineSpans; blockTop: Map<number, number> } {
 	const from = bodyFromOf(Text.of([...lines])) - 1;
 	const blocks: BlockLines[] = [];
@@ -60,18 +56,14 @@ function paperOf(lines: readonly string[], rows: Record<number, number> = {}): {
 }
 
 let serial = 0;
-/** A stroke along world height `y` from x0 to x1, its box padded by twice its width as the builder pads it. */
 function strokeAlong(tool: "pen" | "highlighter", y: number, width: number, x0 = 40, x1 = 400, id = `s${serial++}`): InkStroke {
 	const points: InkPoint[] = Array.from({ length: 11 }, (_, i) => ({ x: x0 + ((x1 - x0) * i) / 10, y: y + (i % 2) * 0.5, pressure: 0.5, t: i * 8 }));
 	return { id, tool, color: tool === "pen" ? "#111111" : "#ffd60a", width, points, bbox: computeBBox(points, width * 2), createdAt: 1 };
 }
 
-/** A highlighter stroke across the middle of line n's first row, at size `mult`. */
 const highlightOn = (E: Editor, n: number, mult = 1, id?: string) => strokeAlong("highlighter", E.top(n) + LINE / 2, HL * mult, 40, 400, id);
-/** A pen stroke across the middle of line n's first row, at size `mult`. */
 const penOn = (E: Editor, n: number, mult = 1, id?: string) => strokeAlong("pen", E.top(n) + LINE / 2, PEN * mult, 40, 400, id);
 
-/** A surface on the note over `layout`, its lines drawn and measured from 1 to `measured` (0: none). */
 function surfaceOf(state: { layout: LineLayout }, measured = 0, sig = SIG): LineAnchors {
 	const a = new LineAnchors(() => state.layout, () => true);
 	a.setSignature(sig);
@@ -84,7 +76,6 @@ function surfaceOf(state: { layout: LineLayout }, measured = 0, sig = SIG): Line
 }
 
 const middle = (s: InkStroke) => s.bbox.y + s.bbox.height / 2;
-/** Where Reading view and the PDF draw the stroke's middle, against the block of line n: [the middle, block top, block bottom]. */
 function onPaper(s: InkStroke, lines: readonly string[], n: number, rows: Record<number, number> = {}): { mid: number; top: number; bottom: number } {
 	const { spans, blockTop } = paperOf(lines, rows);
 	const [shown] = shownStrokes([s], spans, 1, SIG);
@@ -93,7 +84,6 @@ function onPaper(s: InkStroke, lines: readonly string[], n: number, rows: Record
 }
 const inBlock = (p: { mid: number; top: number; bottom: number }) => p.mid >= p.top && p.mid < p.bottom;
 
-/** The base rule a pen keeps: the line under its box top, that line's top, the box top as y. */
 function penRule(s: InkStroke, layout: LineLayout, dy = 0): Pick<LineAnchor, "line" | "top" | "y" | "key"> {
 	const px = layout.pxPerWorld;
 	const line = lineUnder((s.bbox.y + dy) * px, layout.lines, (n) => layout.lineTop(n), layout.bodyFrom);
@@ -101,9 +91,7 @@ function penRule(s: InkStroke, layout: LineLayout, dy = 0): Pick<LineAnchor, "li
 }
 const fields = (a: LineAnchor | undefined) => (a ? { line: a.line, top: a.top, y: a.y, key: a.key } : null);
 
-/** Run 2's strokes as the store loads them from the file. */
 const saved = (): InkStroke[] => parsePage(INK, PAGE_ID).data.strokes;
-/** Run 2's strokes without their saved anchors: as at pen-up. */
 const fresh = (): InkStroke[] => saved().map((s) => ({ ...s, lineAnchor: undefined }));
 const RUN2 = splitLines(NOTE);
 const shownOf = (a: LineAnchors, src: InkStroke[]) => a.strokesFor(PATH, src).map((s) => JSON.stringify({ id: s.id, bbox: s.bbox, points: s.points }));
@@ -260,7 +248,7 @@ describe("a highlight at sizes 0.5 to 2 takes its row's line, and prints on its 
 });
 
 describe("every re-take keeps a highlight on its row", () => {
-	it("a line typed above, no line measured: re-taken where it is shown, on the line under its middle, not its box top's", () => {
+	it("a line typed above, no line measured: it keeps its own words, and stands where it was", () => {
 		const E = editorOf(GAP4), state = { layout: E.layout };
 		const hl = highlightOn(E, 6, 2), src = [hl], a = surfaceOf(state);
 		a.anchorNew(PATH, hl);
@@ -269,8 +257,7 @@ describe("every re-take keeps a highlight on its row", () => {
 		state.layout = editorOf(after.toJSON()).layout;
 		a.docChanged(PATH, src, E.doc, changes, after);
 		expect(a.dyOf(hl), "typing moves no ink").toBe(0);
-		expect(hl.lineAnchor?.line).toBe(6);
-		expect(hl.lineAnchor?.y).toBe(hl.bbox.y);
+		expect(hl.lineAnchor).toMatchObject({ line: 7, top: E.top(6) + LINE, y: hl.bbox.y, key: lineKey("Paragraph B words here.") });
 	});
 
 	it("an edit across the blank lines and the highlighted row, lines measured", () => {
@@ -367,7 +354,6 @@ describe("every re-take keeps a highlight on its row", () => {
 		};
 		a.follow.setList([rec]);
 		a.follow.measure(view(Infinity));
-		// Line 6, between the saved line and the row, wraps to a second row; the measure reads it and the group moves one row.
 		state.layout = editorOf(lines, 1, { 6: 2 }).layout;
 		a.drawn(1, lines.length);
 		a.drawn(1, lines.length, true, true);
@@ -397,7 +383,7 @@ describe("pens keep the base rule", () => {
 		expect(fields(s.lineAnchor)).toEqual(penRule(s, E.layout));
 	});
 
-	it.each(PENS)("GUARD: %s re-taken after a line typed above and after a lasso drop: still the line under its box top", (_, make) => {
+	it.each(PENS)("GUARD: %s re-taken after a lasso drop: still the line under its box top; after a line typed above, that same line, one down", (_, make) => {
 		const E = editorOf(LEAD2), state = { layout: E.layout };
 		const s = make(E), src = [s], a = surfaceOf(state);
 		a.anchorNew(PATH, s);
@@ -408,7 +394,8 @@ describe("pens keep the base rule", () => {
 		state.layout = editorOf(after.toJSON()).layout;
 		a.docChanged(PATH, src, E.doc, changes, after);
 		a.dyOf(s);
-		expect(fields(s.lineAnchor), "line typed above").toEqual(penRule(s, state.layout));
+		const was = penRule(s, E.layout);
+		expect(fields(s.lineAnchor), "line typed above").toEqual({ ...was, line: was.line + 1, top: was.top + LINE });
 	});
 
 	it("GUARD: a pen stroke saved on a blank line above its row keeps that anchor through the measured pass", () => {
@@ -451,7 +438,6 @@ describe("erased pieces", () => {
 });
 
 describe("a highlight saved by 1.5.1 with its anchor above its row", () => {
-	/** A size-2 highlight on paragraph B under four blank lines, anchored as 1.5.1 anchored it: the line under its box top. */
 	function oldHighlight(E: Editor, withAbove: boolean): InkStroke {
 		const hl = highlightOn(E, 6, 2);
 		const r = penRule(hl, E.layout);
@@ -485,7 +471,7 @@ describe("a highlight saved by 1.5.1 with its anchor above its row", () => {
 		expect(JSON.stringify(hl.lineAnchor)).toBe(json);
 	});
 
-	it("sharing its saved line with a pen mark, a line typed above, no line measured: each re-taken on the line under where it is shown", () => {
+	it("sharing its saved line with a pen mark, a line typed above, no line measured: each keeps its line, and the pass takes the highlight to its row", () => {
 		const E = editorOf(GAP4), state = { layout: E.layout };
 		const hl = oldHighlight(E, false), pen = penOn(E, 3), src = [pen, hl], a = surfaceOf(state);
 		a.anchorNew(PATH, pen);
@@ -496,8 +482,13 @@ describe("a highlight saved by 1.5.1 with its anchor above its row", () => {
 		state.layout = editorOf(after.toJSON()).layout;
 		a.docChanged(PATH, src, E.doc, changes, after);
 		expect([a.dyOf(pen), a.dyOf(hl)], "typing moves no ink").toEqual([0, 0]);
-		expect(hl.lineAnchor?.line).toBe(6);
-		expect(hl.lineAnchor?.y).toBe(hl.bbox.y);
-		expect(fields(pen.lineAnchor)).toEqual(penRule(pen, state.layout));
+		const line4 = { line: 4, top: E.top(4), key: lineKey("") };
+		expect([fields(pen.lineAnchor), fields(hl.lineAnchor)]).toEqual([{ ...line4, y: pen.bbox.y }, { ...line4, y: hl.bbox.y }]);
+		a.drawn(1, after.lines);
+		a.drawn(1, after.lines, true, true);
+		a.layoutChanged(PATH, src, "measure");
+		a.anchorMeasured(PATH, src);
+		expect([a.dyOf(pen), a.dyOf(hl)], "nor does the pass").toEqual([0, 0]);
+		expect([pen.lineAnchor?.line, hl.lineAnchor?.line], "the line under each one's place, the highlight's under its middle").toEqual([4, 6]);
 	});
 });

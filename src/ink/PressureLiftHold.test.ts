@@ -18,38 +18,8 @@ import { flattenStrokeShaped, IncrementalShaper, PEN_SHAPE, shapedHalfWidths, ty
 import { setPressureSensitivity, type PenStyle } from "./PenStyle";
 import type { InkPoint, InkStroke } from "./Stroke";
 
-/**
- * THE PEN'S LIFT SAMPLE (Z17).
- *
- * The pen reports one last sample before lift at a quarter of the pressure
- * of the one before it: ratio 0.248-0.251 on 10 of 12 of Alan's stored
- * strokes and on every lift stroke in his 1.4.20 captures. Drawn as it stands,
- * it pulls the stroke's last half-width to about 70% of the line leading into
- * it. Under the pre-1.4.20 exp7 tip taper, whose floor was the last half-width
- * over the stroke's widest, that one sample then shaved the whole end zone:
- * 21-54 px^2 per stroke. That is "the taper deletes ink".
- *
- * The rule: a final sample at or below 0.35x the one before it is drawn at
- * the one before's pressure. It keeps its position, so the ink still reaches
- * the pen-up point. Committed geometry only; the wet layer cannot know which
- * sample is last.
- *
- * Since 1.4.20 pressure ink has no geometric tip taper (PressureTipTaper.test.ts),
- * so the product acceptance here is on the law in force: the hold fires on every
- * lift stroke, and the end is drawn at the held width, pinned per stroke on
- * Alan's captures. The taper-era numbers stay as CALIBRATION cells, read through
- * the `exp7TipTaper` plant that restores the pre-1.4.20 taper; on a tree without
- * that field the plant is simply the law in force.
- *
- * The hold's own plant is the threshold at 0 (`liftHoldRatio: 0`).
- */
-
 const NO_HOLD = { ...PEN_SHAPE, liftHoldRatio: 0 } as ShapeParams;
 const TIP_TAPER = { ...PEN_SHAPE, exp7TipTaper: true } as ShapeParams;
-// The two "as reported" references predate the edge slope cap (RIBBON_EDGE_SLOPE) and lift it: with the
-// hold off, the cap would bound the quarter-pressure drop at the lift, and the end drawn as reported, which
-// these cells measure against (and SHIPPED_END pins from 714cacb4), would no longer be drawn. The held
-// ribbon has no drop at its end for the cap to bound, so the law in force is compared as it is.
 const TIP_TAPER_NO_HOLD = { ...TIP_TAPER, liftHoldRatio: 0, edgeSlope: Number.POSITIVE_INFINITY } as ShapeParams;
 const AS_REPORTED = { ...NO_HOLD, edgeSlope: Number.POSITIVE_INFINITY } as ShapeParams;
 
@@ -60,16 +30,11 @@ const STROKES: ReadonlyArray<readonly [string, (lift?: number) => InkPoint[]]> =
 	["push stroke", (lift = 0.249) => pushStroke(11, lift)],
 ];
 
-/**
- * The unheld stroke's end under the pre-1.4.20 tip taper, measured on 714cacb4
- * (the shipped width law), so the calibration plant is known to BE that stroke.
- */
 const SHIPPED_END: Record<string, { removed: number; endWidth: number }> = {
 	"quick lift stroke": { removed: 27.62, endWidth: 5.87 },
 	"push stroke": { removed: 52.48, endWidth: 9.61 },
 };
 
-/** The committed end width over the same stroke's with the lift sample drawn as reported: the last point's half-widths. */
 function endRatio(pts: readonly InkPoint[], style: PenStyle, params: ShapeParams = PEN_SHAPE, unheld: ShapeParams = AS_REPORTED): number {
 	const held = flattenStrokeShaped(pts, style, 2, params);
 	const raw = flattenStrokeShaped(pts, style, 2, unheld);
@@ -126,13 +91,6 @@ describe("the pen's quarter-pressure lift sample is drawn at the previous pressu
 		expect(flattenStrokeShaped(stays, style, 2)).toEqual(flattenStrokeShaped(stays, style, 2, NO_HOLD));
 	});
 
-	/**
-	 * Threshold 0 means never. A last sample at pressure 0 is at
-	 * or below 0x anything, so a bare "<=" held it even with the rule off. The
-	 * release filter drops such a sample after confident contact, but not
-	 * before it. Read against the same stroke ending at 1e-12, which no reading
-	 * of the rule holds: the two must draw alike.
-	 */
 	it("with the threshold at 0 never holds, even a last sample at pressure 0", () => {
 		const style = exp7Style();
 		const zero = quickLiftStroke(7, 0);
@@ -173,16 +131,6 @@ describe("the pen's quarter-pressure lift sample is drawn at the previous pressu
 	});
 });
 
-/**
- * Alan's own strokes (HW_PT_CAPTURES; never committed, skipped by the gate):
- * his four traces through the real router, builder and release filter
- * (87828c65 and 58569933 on 1.4.19; 07a85f68 and c4ff793d on
- * pressure-feel-1420-dev) and the Demo note's stored strokes. The hold must
- * fire on EVERY stroke whose final ratio is at or below 0.35 - counted, not
- * assumed - and draw the end at the held width: the held / as-reported end
- * width ratio on the law in force, measured on the tip-off law (tipFloor 1 on
- * d9d091de, which that law equals) and pinned to 4 decimals, +-0.01.
- */
 const HOLD_END_RATIO: Record<string, Record<number, number>> = {
 	"87828c65": { 0: 1.4659 },
 	"58569933": { 0: 1.455, 1: 1.4095, 2: 1.4303, 3: 1.4453, 4: 1.4301, 6: 1.444, 7: 1.4413 },
@@ -253,11 +201,6 @@ describe.skipIf(!CAPTURES)("the hold on Alan's captures", () => {
 		expect(fired).toBe(expectedFiring);
 	});
 
-	/**
-	 * Held removal per Demo stroke under the pre-1.4.20 tip taper, kept as
-	 * calibration. The earlier absolute bar of 1.3 px^2 is dropped on the law in
-	 * force, where the tip taper removes nothing.
-	 */
 	const DEMO_HELD_REMOVED: Record<number, number> = {
 		0: 0.015, 1: 0, 2: 0.4357, 4: 0, 5: 0.3689, 6: 0.0161, 7: 0, 8: 0, 10: 1.2996, 11: 0.0907,
 	};

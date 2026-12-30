@@ -16,7 +16,6 @@ function s(x: number, y: number, t: number): PenSample {
 	return { x, y, pressure: 0.4, timestamp: t, tiltX: 0, tiltY: 0 };
 }
 
-/** Straight run to the right at 0.5 px/ms, 4ms apart. */
 function straight(n = 6): PenSample[] {
 	return Array.from({ length: n }, (_, i) => s(i * 2, 0, i * 4));
 }
@@ -51,7 +50,6 @@ describe("extrapolate", () => {
 		expect(out.length).toBeGreaterThan(0);
 		const tip = out[out.length - 1]!;
 		expect(tip.timestamp).toBeLessThanOrEqual(straight().at(-1)!.timestamp + 16);
-		// 0.5 px/ms for 16ms from x=10 → x≈18
 		expect(tip.x).toBeCloseTo(18, 1);
 		expect(tip.y).toBeCloseTo(0, 5);
 	});
@@ -81,7 +79,6 @@ describe("buildTail caps", () => {
 	});
 
 	it("never exceeds the distance cap, even at absurd speed", () => {
-		// 20 px/ms — far beyond any human hand.
 		const fast = Array.from({ length: 6 }, (_, i) => s(i * 80, 0, i * 4));
 		const r = buildTail(fast, [], "extrap");
 		expect(r.tipDistPx).toBeLessThanOrEqual(DEFAULT_CAPS.maxDistPx + 1e-6);
@@ -112,15 +109,11 @@ describe("buildTail caps", () => {
 	it("truncates chromium predictions beyond the horizon", () => {
 		const real = straight();
 		const last = real.at(-1)!;
-		// Relative to the cap, not to whatever the cap happened to be when this
-		// was written. The horizon is retuned whenever the latency it
-		// compensates for changes, and a fixture in absolute milliseconds turns
-		// that into a failing test instead of a passing one.
 		const h = DEFAULT_CAPS.maxHorizonMs;
 		const predicted = [
 			s(last.x + 1, 0, last.timestamp + h / 3),
 			s(last.x + 2, 0, last.timestamp + (h * 2) / 3),
-			s(last.x + 3, 0, last.timestamp + h * 10), // way out - must be dropped
+			s(last.x + 3, 0, last.timestamp + h * 10),
 		];
 		const r = buildTail(real, predicted, "chromium");
 		expect(r.points.length).toBe(2);
@@ -148,11 +141,6 @@ describe("correctionError", () => {
 });
 
 describe("recentTurnDegrees (the turn guard's input)", () => {
-	/**
-	 * A straight stroke at pen rates: samples half a pixel apart, with a third
-	 * of a pixel of digitizer noise across the line. The hand is going
-	 * straight; consecutive samples are not.
-	 */
 	function jitteryStraight(): PenSample[] {
 		const wobble = [0, 0.3, -0.3, 0.2, -0.25, 0.3, -0.2, 0.25, -0.3, 0.2, -0.25, 0.3];
 		return wobble.map((dy, i) => s(i * 0.5, dy, i * 4));
@@ -160,15 +148,12 @@ describe("recentTurnDegrees (the turn guard's input)", () => {
 
 	it("reads a jittery straight line as straight", () => {
 		const real = jitteryStraight();
-		// The old measurement - the last three samples - is dominated by the
-		// noise, which is what made the guard flap and the tail strobe.
 		const naive = turnDegrees(real.at(-3)!, real.at(-2)!, real.at(-1)!);
 		expect(naive).toBeGreaterThan(DEFAULT_CAPS.maxTurnDeg);
 		expect(recentTurnDegrees(real)).toBeLessThan(DEFAULT_CAPS.maxTurnDeg);
 	});
 
 	it("still sees a real corner", () => {
-		// right, then down - the corner sits inside the window
 		const real = [
 			s(0, 0, 0),
 			s(2, 0, 4),
@@ -195,26 +180,17 @@ describe("adaptiveCaps", () => {
 	});
 
 	it("reproduces the desktop tuning on the machine it was tuned on", () => {
-		// age@present measured ~7ms on the surface DEFAULT_CAPS came from.
-		// The formula has to land exactly on the hand-tuned answer there, or
-		// it is not a generalization of it.
 		const caps = adaptiveCaps(7);
 		expect(caps.maxHorizonMs).toBe(DEFAULT_CAPS.maxHorizonMs);
 		expect(caps.maxDistPx).toBe(DEFAULT_CAPS.maxDistPx);
 	});
 
 	it("never reaches shorter than the shipped default", () => {
-		// A machine faster than the one this was tuned on gets the floor,
-		// not a horizon so short that prediction stops doing anything.
 		expect(adaptiveCaps(0).maxHorizonMs).toBe(DEFAULT_CAPS.maxHorizonMs);
 		expect(adaptiveCaps(1).maxHorizonMs).toBe(DEFAULT_CAPS.maxHorizonMs);
 	});
 
 	it("reaches its own desktop ceiling on a slow path - never EINK_CAPS's", () => {
-		// adaptiveCaps is the non-e-ink path exclusively: every caller gates
-		// predictionEinkOn() first and uses EINK_CAPS directly when it's on
-		// (InkOverlay.ts:2191, PdfInkController.ts:1594), so this function
-		// must never reach the e-ink numbers, on any lag, however long.
 		const DESKTOP_CEILING_MS = 20;
 		const caps = adaptiveCaps(58);
 		expect(caps.maxHorizonMs).toBe(DESKTOP_CEILING_MS);
@@ -236,8 +212,6 @@ describe("adaptiveCaps", () => {
 	});
 
 	it("lengthens the reach in between, monotonically", () => {
-		// lag 10 -> horizon 15ms sits strictly between the 12ms floor and the
-		// new 20ms desktop ceiling.
 		const mid = adaptiveCaps(10);
 		expect(mid.maxHorizonMs).toBeGreaterThan(DEFAULT_CAPS.maxHorizonMs);
 		expect(mid.maxHorizonMs).toBeLessThan(20);

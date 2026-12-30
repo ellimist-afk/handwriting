@@ -1,21 +1,8 @@
-/**
- * A NOTE DELETED WHILE ANOTHER NOTE IS DUPLICATE-LOCKED ON ITS ID. Obsidian loads plugins before its cache hooks the
- * vault, so at app start the plugin hears a delete first and the cache still names the deleted note's id. A plugin
- * turned on or updated while Obsidian runs hears it second: the cache answers nothing for the deleted path.
- *
- * Whichever ran first, a note that is then the ONLY note carrying an id it was duplicate-locked on is unlocked in that
- * session: its strokes drawn while locked reach the ink file, and the lift is told once. Two or more notes still
- * carrying the id all stay locked, none gets the id, and it stays known as ambiguous. Nothing is recycled on a guess:
- * a deleted note whose id is not proven keeps its ink file.
- *
- * Real InlineInkStore (the plugin's), real PageStore over FakeAdapter, the real delete handler on a plugin built without
- * its constructor. The delete runs as Obsidian runs it: with the cache's entry gone before the plugin's handler, or
- * (app start) after it; then the inline store's handler.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
+import { copySaveHold } from "../persistence/PageIdentity";
 import type { InlineInkHost } from "../inline/InlineInkStore";
 import { PageIdIndex } from "../model/PageIdIndex";
 import { emptyPage, parsePage, serializePage } from "../model/PageData";
@@ -51,10 +38,6 @@ function stroke(id: string, x = 10): InkStroke {
 
 const ids = (list: readonly { id: string }[]): string[] => list.map((s) => s.id);
 
-/**
- * Notes on one id, the shared file holding p0. The vault lists a note until it is deleted; the cache answers for a
- * note until its own delete listener runs, with the id line the note carries now.
- */
 function rig(paths: string[]) {
 	const fake = new FakeAdapter();
 	const store = new PageStore({ vault: { adapter: fake } } as never);
@@ -115,7 +98,6 @@ function rig(paths: string[]) {
 		const t = fake.files.get(FILE);
 		return t === undefined ? null : ids(parsePage(t, X).data.strokes);
 	};
-	/** `path` is deleted: the plugin's handler, then the inline store's; the cache's entry goes before or after. */
 	const del = async (path: string, order: Order = "cache-empty"): Promise<void> => {
 		listed.delete(path);
 		if (order === "cache-empty") cached.delete(path);
@@ -129,25 +111,18 @@ function rig(paths: string[]) {
 		await store.flush();
 		for (let i = 0; i < 2; i++) await vi.advanceTimersByTimeAsync(2000);
 	};
-	/** A sync's create half: the note is back at `path`, with its id line, as a new file. */
 	const create = (path: string): void => {
 		files.set(path, Object.assign(new TFile(), { path, extension: "md", basename: path.slice(0, -3) }));
 		listed.add(path);
 		cached.add(path);
 		idOf.set(path, X);
 	};
-	/** The note's id line now names `id` (an edit the cache has indexed). */
 	const setId = (path: string, id: string): void => void idOf.set(path, id);
-	/** The note's id line is gone (an edit the cache has indexed). */
 	const clearId = (path: string): void => void idOf.delete(path);
 	const told = (): number => notices.filter((n) => n === RESOLVED).length;
 	return { plugin, fake, store, notices, saves, onDisk, del, create, setId, clearId, told, drain };
 }
 
-/**
- * The start-up census found these notes on one id with no remembered owner: every one locked, none owns it. `open` are
- * the notes whose ink is loaded; the others keep the record the census made.
- */
 async function ambiguous(r: ReturnType<typeof rig>, paths: string[], open: string[] = paths): Promise<void> {
 	r.plugin.ambiguousIds.set(X, [...paths]);
 	for (const p of paths) inlineInk.markDuplicateLocked(p, paths.find((q) => q !== p)!);
@@ -156,13 +131,43 @@ async function ambiguous(r: ReturnType<typeof rig>, paths: string[], open: strin
 	expect(r.plugin.pageIds.owner(X), "precondition: no note owns the id").toBeUndefined();
 }
 
-/** A stroke drawn on a locked note: shown, not saved. */
 async function drawLocked(r: ReturnType<typeof rig>, path: string, id: string): Promise<void> {
 	const before = r.saves.length;
 	inlineInk.commit(path, stroke(id, 70));
 	await r.drain();
 	expect(r.saves.length - before, "precondition: the lock refused the save").toBe(0);
 	expect(r.onDisk(), "precondition: the stroke is not in the file").toEqual(["p0"]);
+}
+
+async function acceptBeforeLock(r: ReturnType<typeof rig>, path: string, id: string) {
+	const host = inlineInk.host!;
+	expect(r.plugin.pageIdWatchReady).toBe(false);
+	expect(inlineInk.isDuplicateLocked(path)).toBe(false);
+	const before = r.fake.files.get(FILE);
+	await inlineInk.ensureLoaded(path);
+	host.copySaveHold = (at, page, waiting) => copySaveHold(r.plugin, at, page, waiting);
+	try {
+		inlineInk.commit(path, stroke(id, 70));
+		expect(ids(inlineInk.strokes(path))).toEqual(["p0", id]);
+		expect(r.saves).toEqual([]);
+		expect(r.fake.files.get(FILE)).toBe(before);
+	} finally {
+		delete host.copySaveHold;
+	}
+}
+
+async function refuseAfterLock(r: ReturnType<typeof rig>, path: string) {
+	const rec = inlineInk.byPath.get(path)!;
+	const before = structuredClone(rec.strokes);
+	const history = rec.historyIdentity, generation = rec.mutationGeneration;
+	const bytes = r.fake.files.get(FILE);
+	expect(inlineInk.isDuplicateLocked(path)).toBe(true);
+	await drawLocked(r, path, "refused");
+	expect(rec.strokes).toEqual(before);
+	expect(rec.historyIdentity).toBe(history);
+	expect(rec.mutationGeneration).toBe(generation);
+	expect(r.fake.files.get(FILE)).toBe(bytes);
+	expect(r.store.hasAnyQueuedWrite()).toBe(false);
 }
 
 beforeEach(() => {
@@ -181,8 +186,9 @@ afterEach(() => {
 describe.each(ORDERS)("a note deleted while another is duplicate-locked on its id, %s", (order) => {
 	it("an ambiguous pair with no owner: the note left alone on the id is unlocked and its locked-time stroke is saved", async () => {
 		const r = rig([N, C]);
+		await acceptBeforeLock(r, C, "c1");
 		await ambiguous(r, [N, C]);
-		await drawLocked(r, C, "c1");
+		await refuseAfterLock(r, C);
 
 		await r.del(N, order);
 		await r.drain();
@@ -192,7 +198,6 @@ describe.each(ORDERS)("a note deleted while another is duplicate-locked on its i
 		expect(r.told(), "the lift is told once").toBe(1);
 		expect(r.plugin.ambiguousIds.has(X), "the pair is no longer ambiguous").toBe(false);
 		expect(r.plugin.pageIds.owner(X), "the note left owns the id").toBe(C);
-		// Past the recycle grace: the id lives on in the note left, so its ink file stays.
 		await vi.advanceTimersByTimeAsync(15_000);
 		await r.drain();
 		expect(r.onDisk(), "the ink file was recycled").toEqual(["p0", "c1"]);
@@ -200,8 +205,9 @@ describe.each(ORDERS)("a note deleted while another is duplicate-locked on its i
 
 	it("three notes on the id with no owner: one deleted leaves both others locked; a second deleted unlocks the last", async () => {
 		const r = rig([N, C, D]);
+		await acceptBeforeLock(r, D, "d1");
 		await ambiguous(r, [N, C, D]);
-		await drawLocked(r, D, "d1");
+		await refuseAfterLock(r, D);
 
 		await r.del(N, order);
 		await r.drain();
@@ -269,11 +275,12 @@ describe("a note deleted after the metadata cache dropped it", () => {
 
 	it("the note left is the registered owner and locked, the copy is deleted: it is unlocked and its stroke is saved", async () => {
 		const r = rig([N, C]);
+		await acceptBeforeLock(r, C, "c1");
 		r.plugin.pageIds.claimOwnership(X, C);
 		inlineInk.markDuplicateLocked(C, N);
 		await inlineInk.ensureLoaded(C);
 		expect(inlineInk.isDuplicateLocked(C), "precondition: the owner is locked").toBe(true);
-		await drawLocked(r, C, "c1");
+		await refuseAfterLock(r, C);
 		const persist = vi.spyOn(r.plugin, "persistOwners");
 
 		await r.del(N);
@@ -282,7 +289,6 @@ describe("a note deleted after the metadata cache dropped it", () => {
 		expect(inlineInk.isDuplicateLocked(C), "the owner left alone on the id is still locked").toBe(false);
 		expect(r.onDisk(), "the stroke drawn while locked is not in the ink file").toEqual(["p0", "c1"]);
 		expect(r.told(), "the lift is told once").toBe(1);
-		// Before the census the ledger holds only this session's claims; saving it then drops every remembered one.
 		expect(persist, "the ledger was saved before the census").not.toHaveBeenCalled();
 		await vi.advanceTimersByTimeAsync(15_000);
 		await r.drain();
@@ -291,11 +297,11 @@ describe("a note deleted after the metadata cache dropped it", () => {
 
 	it("an ambiguous pair whose first metadata change made the note left its owner: the copy deleted unlocks it", async () => {
 		const r = rig([N, C]);
+		await acceptBeforeLock(r, C, "c1");
 		await ambiguous(r, [N, C]);
-		// What the first metadata change of the note does: the ledger had no owner, so the note registers.
 		expect(r.plugin.pageIds.register(C, X).kind, "precondition: the note left registered as owner").toBe("registered");
 		expect(r.plugin.ambiguousIds.has(X), "precondition: the id is still ambiguous").toBe(true);
-		await drawLocked(r, C, "c1");
+		await refuseAfterLock(r, C);
 
 		await r.del(N);
 		await r.drain();
@@ -318,7 +324,6 @@ describe("a note deleted after the metadata cache dropped it", () => {
 		expect(r.plugin.pageIds.owner(X), "the old id was claimed").toBeUndefined();
 		expect(r.onDisk(), "a stroke went into the old id's ink file").toEqual(["p0"]);
 		expect(r.told(), "a lift was told").toBe(0);
-		// No note left carries the old id: an entry kept for it would stop a later note from following that id.
 		expect(r.plugin.ambiguousIds.has(X), "the id no note carries is still held as ambiguous").toBe(false);
 	});
 
@@ -331,7 +336,6 @@ describe("a note deleted after the metadata cache dropped it", () => {
 		const second = r.del(C);
 		await Promise.all([first, second]);
 		for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(2000);
-		// Read before the grace runs out: past it, both notes are gone and the ink file is recycled as any deleted note's.
 		expect(r.onDisk(), "a deleted note's stroke was written").toEqual(["p0"]);
 	});
 
@@ -351,8 +355,9 @@ describe("a note deleted after the metadata cache dropped it", () => {
 
 	it("an ambiguous pair, the copy deleted and created again inside the grace: no stroke is lost, nothing recycled", async () => {
 		const r = rig([N, C]);
+		await acceptBeforeLock(r, C, "c1");
 		await ambiguous(r, [N, C]);
-		await drawLocked(r, C, "c1");
+		await refuseAfterLock(r, C);
 
 		await r.del(N);
 		await vi.advanceTimersByTimeAsync(3000);
@@ -365,7 +370,6 @@ describe("a note deleted after the metadata cache dropped it", () => {
 });
 
 describe("a recycle past the grace", () => {
-	/** The deleted owner N, with a remembered owner entry and a camera in the settings. */
 	async function owned(r: ReturnType<typeof rig>): Promise<void> {
 		r.plugin.pageIds.claimOwnership(X, N);
 		r.plugin.settings.pageOwners[X] = N;
@@ -388,7 +392,6 @@ describe("a recycle past the grace", () => {
 		await r.del(N);
 		await vi.advanceTimersByTimeAsync(15_000);
 		expect(r.store.remove, "precondition: the recycle is moving the ink file").toHaveBeenCalledTimes(1);
-		// A slow sync puts the note back now; its first metadata change registers it and saves the ledger.
 		r.create(N);
 		expect(r.plugin.pageIds.register(N, X).kind, "precondition: the note came back registered").toBe("registered");
 		r.plugin.persistOwners();
@@ -414,12 +417,6 @@ describe("a recycle past the grace", () => {
 	});
 });
 
-/**
- * A third note on the id that the start-up census did not list. A note made after the census with the id line (a copy of
- * one of the pair) registers as the id's owner on its first metadata change (the id has no owner yet) and is not locked.
- * While two or more notes still carry the id, the lock stands, in both listener orders. Every line is soft so that what an
- * unlock costs is read even when the lock line is already red.
- */
 describe.each(ORDERS)("a third note on the id, made after the census, %s", (order) => {
 	it("one of the pair deleted leaves the other locked beside the later note", async () => {
 		const r = rig([N, C, D]);
@@ -435,7 +432,6 @@ describe.each(ORDERS)("a third note on the id, made after the census, %s", (orde
 		expect.soft(inlineInk.isDuplicateLocked(C), "a note still sharing its id with a live note was unlocked").toBe(true);
 		expect.soft(r.plugin.pageIds.owner(X), "the id was given to a note while another still carries it").not.toBe(C);
 
-		// What an unlock costs: the later note draws and saves; ink an unlocked note shows must be in the file.
 		inlineInk.commit(D, stroke("d1", 120));
 		await r.drain();
 		const file = r.onDisk() ?? [];
@@ -447,16 +443,9 @@ describe.each(ORDERS)("a third note on the id, made after the census, %s", (orde
 	});
 });
 
-/**
- * The lock notice's own remedies on a census pair: the id line deleted from one note (past the grace), or its id value
- * edited. The notes left on the id are counted in the vault, not on the census's list: a note copied after the census
- * carries the id too. One left owns it and its lock lifts; two or more, every lock stands and none is given the id; none,
- * the entry goes. Every want is soft so that what an unlock costs is read even when the lock line is already red.
- */
 type Door = "id line deleted" | "id edited";
 const DOORS: Door[] = ["id line deleted", "id edited"];
 
-/** `path`'s id line goes or is edited to `edited`, as the cache indexes it; its metadata change is heard; the grace runs out. */
 async function openDoor(r: ReturnType<typeof rig>, path: string, door: Door, edited = Y): Promise<void> {
 	if (door === "id line deleted") r.clearId(path);
 	else r.setId(path, edited);
@@ -479,7 +468,6 @@ describe.each(DOORS)("a census pair's note leaves the id (%s)", (door) => {
 		expect.soft(r.plugin.pageIds.owner(X), "the id was given to a note while another still carries it").not.toBe(N);
 		expect.soft(r.plugin.ambiguousIds.has(X), "the id is no longer known as ambiguous").toBe(true);
 
-		// What an unlock costs: the later note draws and saves; ink an unlocked note shows must be in the file.
 		inlineInk.commit(D, stroke("d1", 120));
 		await r.drain();
 		const file = r.onDisk() ?? [];
@@ -492,8 +480,9 @@ describe.each(DOORS)("a census pair's note leaves the id (%s)", (door) => {
 
 	it("no third note: the other note is the only one left, owns the id and is unlocked", async () => {
 		const r = rig([N, C]);
+		await acceptBeforeLock(r, N, "n1");
 		await ambiguous(r, [N, C]);
-		await drawLocked(r, N, "n1");
+		await refuseAfterLock(r, N);
 
 		await openDoor(r, C, door);
 
@@ -510,7 +499,6 @@ describe.each(DOORS)("a census pair's note leaves the id (%s)", (door) => {
 		await inlineInk.ensureLoaded(D);
 
 		await openDoor(r, C, door);
-		// Another value than the first note's: two notes edited to one id would be a new pair.
 		await openDoor(r, N, door, "edited-id-2");
 
 		expect(r.plugin.pageIds.owner(X), "the later note lost the id").toBe(D);
@@ -519,17 +507,10 @@ describe.each(DOORS)("a census pair's note leaves the id (%s)", (door) => {
 	});
 });
 
-/**
- * The id's owner deleted while two copies of it are locked (each copy's clone failed): the ledger frees the id and two
- * notes still carry it, so every lock stands and none is given the id. The lock notice's first remedy on one copy (its id
- * line deleted, past the grace) or its id value edited then leaves the other copy the only note on the id: it owns the id,
- * is unlocked, is told once, and the stroke drawn on it while locked is in the ink file. In both listener orders of the
- * delete. No other note is deleted on the way: any delete of a note with no id lifts a lock left alone on its own.
- */
 describe.each(ORDERS)("the owner deleted with two locked copies left, %s", (order) => {
 	it.each(DOORS)("one copy leaves the id (%s): the other is the only note on it, owns it, is unlocked, told once, its stroke saved", async (door) => {
 		const r = rig([N, C, D]);
-		// Past the census: the id-line doors run only then.
+		await acceptBeforeLock(r, C, "c1");
 		r.plugin.pageIdWatchReady = true;
 		r.plugin.pageIds.claimOwnership(X, N);
 		inlineInk.markDuplicateLocked(C, N);
@@ -538,7 +519,7 @@ describe.each(ORDERS)("the owner deleted with two locked copies left, %s", (orde
 		for (const p of [C, D]) expect(inlineInk.isDuplicateLocked(p), `precondition: ${p} is locked`).toBe(true);
 		expect(r.plugin.pageIds.owner(X), "precondition: the original owns the id").toBe(N);
 		expect(r.plugin.ambiguousIds.has(X), "precondition: an owned id is not listed").toBe(false);
-		await drawLocked(r, C, "c1");
+		await refuseAfterLock(r, C);
 
 		await r.del(N, order);
 		await r.drain();
@@ -559,7 +540,6 @@ describe.each(ORDERS)("the owner deleted with two locked copies left, %s", (orde
 	});
 });
 
-/** Every stroke id in a live ink file (trash left out). */
 const inkFileIds = (r: ReturnType<typeof rig>): string[] => {
 	const out: string[] = [];
 	for (const [k, t] of r.fake.files) {
@@ -569,13 +549,11 @@ const inkFileIds = (r: ReturnType<typeof rig>): string[] => {
 	return out;
 };
 
-/** The stroke ids in the new id's ink file, or none. */
 const editedFileIds = (r: ReturnType<typeof rig>): string[] => {
 	const t = r.fake.files.get(`.handwriting/${Y}.json`);
 	return t === undefined ? [] : ids(parsePage(t, Y).data.strokes);
 };
 
-/** N owns the id; C is locked as its copy, its ink loaded; `ownerLoaded`: N's too. `draw`: a stroke c1 drawn on C, refused. */
 async function ownerAndLockedCopy(r: ReturnType<typeof rig>, ownerLoaded: boolean, draw = true): Promise<void> {
 	r.plugin.pageIds.claimOwnership(X, N);
 	inlineInk.markDuplicateLocked(C, N);
@@ -588,10 +566,6 @@ async function ownerAndLockedCopy(r: ReturnType<typeof rig>, ownerLoaded: boolea
 	if (draw) await drawLocked(r, C, "c1");
 }
 
-/**
- * Watches the owner's file move (each old-id file set under the new id): at the start and the end of each step, a copy
- * unlocked or the id not the owner's is noted. Returns the notes, and how many steps ran.
- */
 function watchMove(r: ReturnType<typeof rig>, copies: string[]): () => { steps: number; seen: string[] } {
 	const seen: string[] = [];
 	let steps = 0;
@@ -611,21 +585,17 @@ function watchMove(r: ReturnType<typeof rig>, copies: string[]): () => { steps: 
 	return () => ({ steps, seen });
 }
 
-/** The owner's files moved, and no copy was unlocked or given the id while they moved. */
 function movedFirst(moves: () => { steps: number; seen: string[] }): void {
 	expect.soft(moves().steps, "the owner's files did not move").toBeGreaterThan(0);
 	expect.soft(moves().seen, "a copy was unlocked or given the id while the owner's files moved").toEqual([]);
 }
 
-/**
- * The id's owner leaves it by editing its id value, with one locked copy left on it. The notes left on the old id are
- * counted in the vault, whether the owner's ink is loaded or not: the one left owns the id, is unlocked, and the stroke
- * drawn on it while locked reaches a live ink file. Deleting the owner's id line instead gives the same answer.
- */
 describe("the owner leaves the id beside one locked copy", () => {
 	it("the owner's id value edited, its ink loaded: the copy left alone on the id is unlocked, owns it, and its stroke is saved", async () => {
 		const r = rig([N, C]);
-		await ownerAndLockedCopy(r, true);
+		await acceptBeforeLock(r, C, "c1");
+		await ownerAndLockedCopy(r, true, false);
+		await refuseAfterLock(r, C);
 		const moves = watchMove(r, [C]);
 
 		r.setId(N, Y);
@@ -643,7 +613,9 @@ describe("the owner leaves the id beside one locked copy", () => {
 
 	it("the owner's id value edited, its ink not loaded: the copy left alone on the id is unlocked, owns it, and its stroke is saved", async () => {
 		const r = rig([N, C]);
-		await ownerAndLockedCopy(r, false);
+		await acceptBeforeLock(r, C, "c1");
+		await ownerAndLockedCopy(r, false, false);
+		await refuseAfterLock(r, C);
 
 		r.setId(N, Y);
 		r.plugin.checkPageIdentity(N);
@@ -659,7 +631,9 @@ describe("the owner leaves the id beside one locked copy", () => {
 
 	it("the owner's id line deleted: the copy left alone on the id is unlocked, owns it, and its stroke is saved", async () => {
 		const r = rig([N, C]);
-		await ownerAndLockedCopy(r, true);
+		await acceptBeforeLock(r, C, "c1");
+		await ownerAndLockedCopy(r, true, false);
+		await refuseAfterLock(r, C);
 
 		r.clearId(N);
 		r.plugin.checkPageIdentity(N);
@@ -672,13 +646,6 @@ describe("the owner leaves the id beside one locked copy", () => {
 	});
 });
 
-/**
- * The owner leaves the id by editing its id value beside one locked copy that drew nothing while locked. The owner's files
- * are copied to its new id and the old id's file stays under its name as it was, so the copy's read of the old id after
- * the lift finds it: the copy shows that page, and nothing is saved under the old id. A read that finds no file writes
- * nothing (a missing file may be a sync's, mid-replace), a read that threw writes nothing, and a copy that shows no
- * stroke writes nothing.
- */
 describe("the owner leaves the id beside one locked copy that drew nothing", () => {
 	const savesOf = (r: ReturnType<typeof rig>, id: string): number => r.saves.filter((s) => s === id).length;
 	const leaves = async (r: ReturnType<typeof rig>): Promise<void> => {
@@ -705,7 +672,6 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 		expect.soft(r.onDisk(), "the old id's file does not hold the stroke the copy shows: reopened, the copy is blank").toEqual(["p0"]);
 		expect.soft(r.fake.files.get(FILE), "the old id's file is not under its name as it was").toBe(before);
 		expect.soft(savesOf(r, X), "the copy saved under the old id with nothing changed").toBe(0);
-		// Nothing is written under the id until the copy changes its ink.
 		await r.drain();
 		expect.soft(savesOf(r, X), "the copy saved under the old id a grace later with nothing changed").toBe(0);
 	});
@@ -714,8 +680,6 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 		const r = rig([N, C]);
 		await ownerAndLockedCopy(r, true, false);
 		const before = r.fake.files.get(FILE);
-		// The first round copies the inline file, then finds the Slides file held: it tries again a grace later, the old
-		// id's inline file still under its name.
 		const real = r.store.keepAsideUnder.bind(r.store);
 		const rounds: string[] = [];
 		vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named, copy) => {
@@ -740,7 +704,6 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 	it("the old id's file gone before the owner's id value is edited: the move takes nothing, and nothing is written under the old id", async () => {
 		const r = rig([N, C]);
 		await ownerAndLockedCopy(r, true, false);
-		// A sync replacing the file, mid-replace: the copy still shows what it loaded.
 		r.fake.files.delete(FILE);
 
 		await leaves(r);
@@ -830,8 +793,6 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 		expect.soft(r.fake.files.get(FILE), "the old id's file is not under its name as it was").toBe(before);
 		expect.soft(savesOf(r, X), "the copy saved under the old id with nothing changed").toBe(0);
 
-		// A third note heard on the id locks the copy again; the file goes by another hand (a sync mid-replace); the third
-		// note leaves the id and the lock clears. No step of this session took the file.
 		inlineInk.markDuplicateLocked(C, D);
 		r.fake.files.delete(FILE);
 		inlineInk.clearDuplicateLock(C);
@@ -856,7 +817,6 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 
 		await leaves(r);
 		expect(reads, "precondition: the copy's read of the old id did not start").toBe(1);
-		// A third note heard on the id locks the copy again, then leaves it: this clear waits for the read under way.
 		inlineInk.markDuplicateLocked(C, D);
 		inlineInk.clearDuplicateLock(C);
 		release();
@@ -871,16 +831,10 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 	});
 });
 
-/**
- * The owner edits its id value while two copies of it are locked: two notes are left on the old id, so both locks stand,
- * no note is given the id, and the id is listed. The lock notice's first remedy on one copy (its id line deleted, past the
- * grace) then leaves the other the only note on the id: it owns it, is unlocked, is told once, and its stroke is saved.
- * No note is deleted on the way.
- */
 describe.each([true, false])("the owner edits its id value with two locked copies left, its ink loaded: %s", (loaded) => {
 	it("both stay locked and the id is listed; one copy's id line deleted: the other owns the id, is unlocked, told once, its stroke saved", async () => {
 		const r = rig([N, C, D]);
-		// Past the census: an id is listed only then.
+		await acceptBeforeLock(r, C, "c1");
 		r.plugin.pageIdWatchReady = true;
 		r.plugin.pageIds.claimOwnership(X, N);
 		inlineInk.markDuplicateLocked(C, N);
@@ -890,7 +844,7 @@ describe.each([true, false])("the owner edits its id value with two locked copie
 		for (const p of [C, D]) expect(inlineInk.isDuplicateLocked(p), `precondition: ${p} is locked`).toBe(true);
 		expect(r.plugin.pageIds.owner(X), "precondition: the original owns the id").toBe(N);
 		expect(r.plugin.ambiguousIds.has(X), "precondition: an owned id is not listed").toBe(false);
-		await drawLocked(r, C, "c1");
+		await refuseAfterLock(r, C);
 		const moves = watchMove(r, [C, D]);
 
 		r.setId(N, Y);
@@ -917,14 +871,7 @@ describe.each([true, false])("the owner edits its id value with two locked copie
 	});
 });
 
-/**
- * The copy's change is heard while the owner's id edit is still settling: inside the grace (the copy's body edited), or
- * before the owner's own change is heard. The copy is unlocked only after the owner's files have moved to its new id, so
- * none of the copy's strokes goes with the owner: the owner keeps its ink under the new id, and the copy owns the old id
- * with its stroke saved.
- */
 describe.each([true, false])("the copy's change heard before the owner's edit settles, the owner's ink loaded: %s", (loaded) => {
-	/** Inside the owner's grace, saves given time to land: nothing has passed to the copy yet. */
 	const settling = async (r: ReturnType<typeof rig>): Promise<void> => {
 		await vi.advanceTimersByTimeAsync(2500);
 		await r.store.flush();
@@ -948,13 +895,14 @@ describe.each([true, false])("the copy's change heard before the owner's edit se
 
 	it("the copy's body edited inside the grace: the copy is unlocked after the owner's files moved", async () => {
 		const r = rig([N, C]);
-		await ownerAndLockedCopy(r, loaded);
+		await acceptBeforeLock(r, C, "c1");
+		await ownerAndLockedCopy(r, loaded, false);
+		await refuseAfterLock(r, C);
 		const moves = watchMove(r, [C]);
 
 		r.setId(N, Y);
 		r.plugin.checkPageIdentity(N);
 		await vi.advanceTimersByTimeAsync(1000);
-		// The copy's body edited: its metadata changes, its id line still names the old id.
 		r.plugin.checkPageIdentity(C);
 		await settling(r);
 		await r.drain();
@@ -965,7 +913,9 @@ describe.each([true, false])("the copy's change heard before the owner's edit se
 
 	it("the copy's change heard first, then the owner's: the copy is unlocked after the owner's files moved", async () => {
 		const r = rig([N, C]);
-		await ownerAndLockedCopy(r, loaded);
+		await acceptBeforeLock(r, C, "c1");
+		await ownerAndLockedCopy(r, loaded, false);
+		await refuseAfterLock(r, C);
 		const moves = watchMove(r, [C]);
 
 		r.setId(N, Y);
@@ -979,14 +929,10 @@ describe.each([true, false])("the copy's change heard before the owner's edit se
 	});
 });
 
-/**
- * The owner is itself locked (it registered on the id while locked, and the id is not listed) and edits its id value
- * beside one locked copy. It is still the id's owner: the copy left alone on the old id is counted, owns it, is unlocked,
- * told once, and its stroke is saved.
- */
 describe.each([true, false])("a locked owner edits its id value beside one locked copy, its ink loaded: %s", (loaded) => {
 	it("the copy left alone on the id is unlocked, owns it, and its stroke is saved", async () => {
 		const r = rig([N, C]);
+		await acceptBeforeLock(r, C, "c1");
 		r.plugin.pageIds.claimOwnership(X, N);
 		inlineInk.markDuplicateLocked(N, C);
 		inlineInk.markDuplicateLocked(C, N);
@@ -995,7 +941,7 @@ describe.each([true, false])("a locked owner edits its id value beside one locke
 		expect(r.plugin.pageIds.owner(X), "precondition: N owns the id").toBe(N);
 		expect(r.plugin.ambiguousIds.has(X), "precondition: the id is not listed").toBe(false);
 		for (const p of [N, C]) expect(inlineInk.isDuplicateLocked(p), `precondition: ${p} is locked`).toBe(true);
-		await drawLocked(r, C, "c1");
+		await refuseAfterLock(r, C);
 
 		r.setId(N, Y);
 		r.plugin.checkPageIdentity(N);
@@ -1009,13 +955,6 @@ describe.each([true, false])("a locked owner edits its id value beside one locke
 	});
 });
 
-/**
- * The copy that drew nothing, left on the old id, writes nothing there at any lift: the owner's files are copied, not
- * taken, so no step of this session leaves the old id without its file. A lift whose read finds no file writes nothing,
- * and a read that finds a file takes it: a follow whose inline step found no file (only the Slides file went); a file
- * under the old id replaced from outside before the copy's read; a later lift whose read is under way when the copy is
- * locked and cleared again, with the file removed outside.
- */
 describe("the copy that drew nothing, left on the old id: it writes nothing there at any lift", () => {
 	const savesOf = (r: ReturnType<typeof rig>, id: string): number => r.saves.filter((s) => s === id).length;
 	const leaves = async (r: ReturnType<typeof rig>): Promise<void> => {

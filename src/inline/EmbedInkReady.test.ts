@@ -1,19 +1,3 @@
-/**
- * The three routes to a rendered root, and the wait that covers the third.
- *
- * Samuel (1.4.11, an environment nobody here can see) embeds an inked note
- * and gets no ink; the eight-case matrix on this machine passes 8/8. So the
- * fix cannot be justified by a green run - only by the routes it covers - and
- * these are the tests for the routes and the policy, which are pure, plus the
- * teardown of the two things the wait leaves running, which is the part that
- * would otherwise leak into a reload.
- *
- * No jsdom in this suite (see EmbedInk.test.ts), so the fakes are the smallest
- * objects the code actually touches: `closest` for the root walk, a virtual
- * clock and timer queue for the poll, and recorded MutationObserver and
- * ResizeObserver instances so a test can fire them and then assert they were
- * disconnected.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	EMBED_INK_WAIT_MS,
@@ -41,9 +25,6 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-// ---------------------------------------------------------------- pure order
-
-/** The one DOM method the root walk calls, over a fake parent chain. */
 function fakeNode(cls: string | null, parent: { closest(sel: string): unknown } | null = null) {
 	const node = {
 		closest(sel: string): unknown {
@@ -84,8 +65,6 @@ describe("embedInkResolveRoot: which of the three routes found the root", () => 
 	});
 });
 
-// --------------------------------------------------------------- retry policy
-
 describe("the retry policy is bounded by TIME, not by frames", () => {
 	it("waits a full ten seconds of wall clock", () => {
 		expect(EMBED_INK_WAIT_MS).toBe(10_000);
@@ -96,11 +75,6 @@ describe("the retry policy is bounded by TIME, not by frames", () => {
 	});
 
 	it("thirty ticks no longer exhaust the budget", () => {
-		// The bound this replaces was 30 FRAMES - about half a second on a
-		// machine running at 60Hz, and rather less than that on one that is
-		// backgrounded, throttled, or simply slow, which is exactly the
-		// machine whose section is late. Thirty of these ticks are still
-		// early in the wait.
 		let elapsed = 0;
 		for (let i = 0; i < 30; i++) elapsed += embedInkRetryDelay(elapsed);
 		expect(elapsed).toBeLessThan(EMBED_INK_WAIT_MS);
@@ -129,14 +103,12 @@ describe("the retry policy is bounded by TIME, not by frames", () => {
 		while (embedInkKeepWaiting(elapsed)) {
 			elapsed += embedInkRetryDelay(elapsed);
 			wakeUps++;
-			expect(wakeUps).toBeLessThan(500); // a stalled schedule would spin here
+			expect(wakeUps).toBeLessThan(500);
 		}
 		expect(wakeUps).toBeLessThan(100);
 		expect(elapsed).toBeGreaterThanOrEqual(EMBED_INK_WAIT_MS);
 	});
 });
-
-// ------------------------------------------------------------- the diagnostic
 
 describe("embedInkDiagLine", () => {
 	it("is one line naming the route, the wait and the note", () => {
@@ -161,8 +133,6 @@ describe("embedInkDiagLine", () => {
 	});
 });
 
-// ------------------------------------------------------------------ the wait
-
 interface FakeObserver {
 	target: unknown;
 	options: unknown;
@@ -170,7 +140,6 @@ interface FakeObserver {
 	fire(): void;
 }
 
-/** A virtual clock, timer queue and observer factory, all recorded. */
 function fakeEnv() {
 	let clock = 1_000_000;
 	vi.spyOn(Date, "now").mockImplementation(() => clock);
@@ -207,7 +176,6 @@ function fakeEnv() {
 		devicePixelRatio: 1,
 	};
 
-	/** Advance the clock, firing whatever comes due, one timer at a time. */
 	function advance(ms: number): void {
 		const until = clock + ms;
 		for (;;) {
@@ -223,7 +191,6 @@ function fakeEnv() {
 	return { view, mutation, advance, pendingTimers: () => timers.length };
 }
 
-/** The smallest root `attachEmbedInk` + `paint` touch with zero strokes. */
 function fakeRoot(view: unknown) {
 	const attrs = new Map<string, string>();
 	return {
@@ -238,7 +205,6 @@ function fakeRoot(view: unknown) {
 	};
 }
 
-/** A section element whose parent chain the test can rewire mid-wait. */
 function fakeSection(view: unknown, body: unknown) {
 	let parent: { closest(sel: string): unknown } | null = null;
 	return {
@@ -253,7 +219,6 @@ function fakeSection(view: unknown, body: unknown) {
 	};
 }
 
-/** The parent chain a section gains when the renderer finally inserts it. */
 function parentWith(root: unknown) {
 	return { closest: (sel: string) => (sel === ".markdown-embed-content" ? root : null) };
 }
@@ -319,7 +284,7 @@ describe("attachEmbedInkOnceReady: route 3, no container and a section not yet i
 		const section = fakeSection(env.view, {});
 
 		attachEmbedInkOnceReady(asEl(section), null, "note.md", noStrokes);
-		env.advance(120); // the renderer takes its time
+		env.advance(120);
 		expect(lines).toEqual([]);
 
 		section.connectTo(parentWith(root));
@@ -331,13 +296,6 @@ describe("attachEmbedInkOnceReady: route 3, no container and a section not yet i
 		expect(embedInkPendingWaitCount()).toBe(0);
 	});
 
-	/**
-	 * The observer is `body` + `subtree`, so it runs on every mutation
-	 * Obsidian makes anywhere. A reading-view note with N unresolved embeds
-	 * used to install N of them, each re-resolving its own section on every
-	 * one of those mutations for up to ten seconds. One per document now,
-	 * shared by the waits and disconnected as the last of them goes.
-	 */
 	it("waits on the same document share ONE observer, disconnected by the last cancel", () => {
 		const env = fakeEnv();
 		const body = { tag: "body" };
@@ -375,8 +333,6 @@ describe("attachEmbedInkOnceReady: route 3, no container and a section not yet i
 		attachEmbedInkOnceReady(asEl(first), null, "one.md", noStrokes);
 		attachEmbedInkOnceReady(asEl(second), null, "two.md", noStrokes);
 
-		// The renderer inserts one section; the shared callback must settle
-		// that one and leave the other waiting.
 		env.advance(120);
 		first.connectTo(parentWith(rootOne));
 		env.mutation[0]?.fire();
@@ -397,8 +353,6 @@ describe("attachEmbedInkOnceReady: route 3, no container and a section not yet i
 	});
 
 	it("the poll catches it where there is no MutationObserver at all", () => {
-		// A renderer that batches its DOM insertion somewhere `body` never
-		// sees, or a host with no MutationObserver: the braces, not the belt.
 		const env = fakeEnv();
 		const viewWithoutMO = { ...env.view, MutationObserver: undefined };
 		const lines = recordDiagnostics();
@@ -419,12 +373,6 @@ describe("attachEmbedInkOnceReady: route 3, no container and a section not yet i
 	});
 
 	it("the poll timer lands on the section's own window, not the global - the popout case", () => {
-		// A popout has its own window object, and a timer scheduled on the
-		// main one for an element in a popout goes on firing after that
-		// popout has closed (setTimer's own doc comment). Proof that the poll
-		// honours the view it was given rather than the ambient global: the
-		// fake view's queue gets the timer, and the real global setTimeout is
-		// never touched.
 		const globalTimeout = vi.spyOn(globalThis, "setTimeout");
 		const env = fakeEnv();
 		const viewWithoutMO = { ...env.view, MutationObserver: undefined };
@@ -486,8 +434,6 @@ describe("a wait never outlives what started it", () => {
 		expect(env.mutation[0]?.disconnected).toBe(true);
 		expect(embedInkPendingWaitCount()).toBe(0);
 
-		// And nothing it left behind can still fire: the section landing now
-		// must not paint into a view whose child has gone.
 		section.connectTo(parentWith(root));
 		env.mutation[0]?.fire();
 		env.advance(EMBED_INK_WAIT_MS);
@@ -504,10 +450,6 @@ describe("a wait never outlives what started it", () => {
 	});
 
 	it("plugin unload cancels a wait the render child never unloaded", () => {
-		// A MarkdownRenderChild belongs to the markdown view's component tree,
-		// not to the plugin, so disabling the plugin does NOT unload it. A
-		// pending timer would then go on calling into a module the next enable
-		// has already replaced.
 		const env = fakeEnv();
 		const lines = recordDiagnostics();
 		const root = fakeRoot(env.view);
@@ -540,8 +482,6 @@ describe("a wait never outlives what started it", () => {
 	});
 });
 
-// ------------------------------------------------- the zero-size re-measure
-
 describe("embedInkIsCollapsed", () => {
 	it("a box with no width or no height has not been laid out", () => {
 		expect(embedInkIsCollapsed({ width: 0, height: 0 })).toBe(true);
@@ -550,8 +490,6 @@ describe("embedInkIsCollapsed", () => {
 	});
 
 	it("any real box is fine, however short", () => {
-		// The 1.4.11 clip case: 24px of box against 368px of ink. That is a
-		// clip, which min-height fixes; it is not a collapse.
 		expect(embedInkIsCollapsed({ width: 285, height: 24 })).toBe(false);
 		expect(embedInkIsCollapsed(null)).toBe(false);
 	});
@@ -568,7 +506,6 @@ function strokeWithBBox(x: number, y: number, width: number, height: number): In
 	} as unknown as InkStroke;
 }
 
-/** An embed root that can be laid out on demand, with a ResizeObserver. */
 function fakeSizedRoot() {
 	const attrs = new Map<string, string>();
 	const canvases: Array<Record<string, unknown>> = [];
@@ -633,7 +570,6 @@ function fakeSizedRoot() {
 	return root;
 }
 
-/** Attach with a live stroke provider, the way the plugin wires it at load. */
 function attachWithInk(root: unknown, strokes: readonly InkStroke[]): void {
 	initEmbedInkRefresh(() => strokes);
 	attachEmbedInk(root as unknown as HTMLElement, "note.md", strokes);
@@ -644,21 +580,18 @@ describe("a painted root with no size is re-measured, not abandoned at 0x0", () 
 		const root = fakeSizedRoot();
 		attachWithInk(root, [strokeWithBBox(0, 0, 285, 368)]);
 
-		// Drawn, but into a box measuring nothing: watched rather than left.
 		expect(root.canvases).toHaveLength(1);
 		expect(embedInkSizeWatchCount()).toBe(1);
 		expect(root.resize[0]?.target).toBe(root);
 
-		// A tick while it is still collapsed changes nothing.
 		root.resize[0]?.fire();
 		expect(root.canvases).toHaveLength(1);
 		expect(embedInkSizeWatchCount()).toBe(1);
 
-		// The theme, the callout or the pane finally lays it out.
 		root.layOut(285, 24);
 		root.resize[0]?.fire();
 
-		expect(root.canvases).toHaveLength(2); // re-measured and painted again
+		expect(root.canvases).toHaveLength(2);
 		expect(root.style.minHeight).toBe("368px");
 		expect(embedInkSizeWatchCount()).toBe(0);
 		expect(root.resize[0]?.disconnected).toBe(true);
@@ -675,22 +608,14 @@ describe("a painted root with no size is re-measured, not abandoned at 0x0", () 
 	});
 
 	it("a collapsed root that left the DOM is swept by the next paint", () => {
-		// The watches used to be swept only from `attachEmbedInk` and
-		// `embedInkChanged`, so a root that collapsed and then left the tree
-		// held its ResizeObserver until the next embed render or the next
-		// persisted gesture anywhere - never, in a session that only reads.
 		const gone = fakeSizedRoot();
 		const kept = fakeSizedRoot();
 		attachWithInk(gone, [strokeWithBBox(0, 0, 285, 368)]);
 		attachWithInk(kept, [strokeWithBBox(0, 0, 285, 368)]);
 		expect(embedInkSizeWatchCount()).toBe(2);
 
-		// The embed collapses, or its pane closes: the root leaves the tree
-		// with no notification of any kind, its own observer included.
 		gone.isConnected = false;
 
-		// A paint that goes through neither of the old sweep sites: the OTHER
-		// root's resize callback, repainting itself.
 		kept.layOut(285, 24);
 		kept.resize[0]?.fire();
 
@@ -699,7 +624,6 @@ describe("a painted root with no size is re-measured, not abandoned at 0x0", () 
 	});
 
 	it("a collapsed root that left the DOM is swept by a change notification of another note, with no paint", () => {
-		// The notification sweep is the one that runs when no paint does: a note's ink was saved, and no root shows it.
 		const gone = fakeSizedRoot();
 		attachWithInk(gone, [strokeWithBBox(0, 0, 285, 368)]);
 		expect(embedInkSizeWatchCount()).toBe(1);
@@ -712,7 +636,6 @@ describe("a painted root with no size is re-measured, not abandoned at 0x0", () 
 	});
 
 	it("a root that has already left the DOM is never armed with a watch", () => {
-		// It measures 0x0 like a collapsed root, and it will never gain a size.
 		const root = fakeSizedRoot();
 		root.isConnected = false;
 
@@ -732,7 +655,6 @@ describe("a painted root with no size is re-measured, not abandoned at 0x0", () 
 		expect(embedInkSizeWatchCount()).toBe(0);
 		expect(root.resize[0]?.disconnected).toBe(true);
 
-		// And a late tick from it cannot repaint through a dead module.
 		root.layOut(285, 24);
 		root.resize[0]?.fire();
 		expect(root.canvases).toHaveLength(1);
@@ -752,7 +674,7 @@ describe("attachEmbedInkOnceReady: a rename while the embed waits for its sectio
 
 		attachEmbedInkOnceReady(asEl(section), null, "old.md", noStrokes);
 		env.advance(120);
-		embedInkRenamed("old.md", "new.md"); // the vault renamed the note while the embed waited
+		embedInkRenamed("old.md", "new.md");
 		section.connectTo(parentWith(root));
 		env.mutation[0]?.fire();
 		expect(embedInkPendingWaitCount(), "premise: the wait ended with an attach").toBe(0);

@@ -1,8 +1,6 @@
-// Never lose ink: every src call that deletes, trashes, renames over or writes over a file sits on a named list.
 import { describe, expect, it } from "vitest";
 import { codeOnly } from "../CodeOnly";
 
-// Production sources by path under src; tests and test helpers left out.
 const SOURCES = Object.fromEntries(
 	Object.entries(
 		import.meta.glob("/src/**/*.ts", { query: "?raw", eager: true, import: "default" })
@@ -11,12 +9,32 @@ const SOURCES = Object.fromEntries(
 		.map(([file, text]) => [file.slice("/src/".length), text])
 );
 
-// File, enclosing named functions outermost first, receiver.verb, count. Reasons: NOTES/src/persistence/NeverLoseInk.pin.test.ts.md.
 const SITES: [string, string, string, number][] = [
+	["PluginLifecycle.ts", "startBoardInk", "store.remove", 1],
+	["board/BoardStore.ts", "merge", "this.retireInk", 1],
+	["board/BoardStore.ts", "retire", "this.retireInk", 1],
+	["board/BoardStore.ts", "retireInk", "host.remove", 1],
+	["PluginLifecycle.ts", "keepBlockPairNow", "adapter.write", 2],
+	["PluginLifecycle.ts", "keepBlockPairNow > check", "store.writeVerified", 2],
+	["PluginLifecycle.ts", "keepPageNow", "adapter.write", 1],
+	["PluginLifecycle.ts", "keepPageNow", "store.writeVerified", 1],
+	["blocks/BlockKeepWiring.ts", "blockKeepHost", "store.remove", 1],
+	["blocks/BlockKeepWiring.ts", "blockKeepHost > trashSvg", "fileManager.trashFile", 1],
+	["blocks/BlockEmbedExtension.ts", "toDOM > pressBin", "places.remove", 1],
+	["blocks/BlockSvgWiring.ts", "blockPlacesHost > remove", "keeper.remove", 1],
+	["blocks/BlockSvgWiring.ts", "picturesFollowNote", "fileManager.renameFile", 1],
+	["blocks/BlockSvgWiring.ts", "blockSvgHost > modify", "writeOverSvg", 1],
+	["blocks/BlockSvgWriter.ts", "write", "host.modify", 1],
+	["blocks/BlockSvgWriter.ts", "writeOnce", "this.write", 1],
 	["export/AutoSvgCopy.ts", "copyOnce", "this.write", 1],
 	["export/AutoSvgCopy.ts", "write", "host.modify", 2],
-	["export/AutoSvgCopyHost.ts", "svgCopyHost > modify", "adapter.write", 1],
-	["export/AutoSvgCopyHost.ts", "svgCopyHost > modify", "vault.modify", 1],
+	["export/AutoSvgCopyHost.ts", "svgCopyHost > modify", "writeOverSvg", 1],
+	["export/AutoSvgCopyHost.ts", "writeOverSvg", "adapter.write", 1],
+	["export/AutoSvgCopyHost.ts", "writeOverSvg", "vault.modify", 1],
+	["images/NoteImageFiles.ts", "createImage", "files.appendBinary", 2],
+	["images/NoteImageFiles.ts", "createImage", "files.remove", 1],
+	["images/NoteImageFiles.ts", "createImage", "files.rename", 2],
+	["images/NoteImageFiles.ts", "createImage", "files.write", 2],
 	["ink/RecycleOnDelete.ts", "recycleIfStillGone", "store.remove", 1],
 	["pdf/PdfClaims.ts", "openRangedFile", "promises.open", 1],
 	["pdf/PdfClaims.ts", "pairedInkLeaves", "store.remove", 1],
@@ -25,19 +43,24 @@ const SITES: [string, string, string, number][] = [
 	["pdf/PdfTakeBack.ts", "takeBack", "disk.write", 1],
 	["persistence/ForkResolution.ts", "forkHostFor", "adapter.rename", 1],
 	["persistence/ForkResolution.ts", "markResolved", "host.rename", 2],
-	["persistence/InkFolder.ts", "migrateInkFolder", "adapter.rename", 3],
+	["persistence/InkFolder.ts", "migrateInkFolder", "adapter.rename", 1],
+	["persistence/InkFolder.ts", "migrateInkFolder > moveOne", "adapter.rename", 2],
+	["persistence/InkFolder.ts", "migrateInkFolder > send", "adapter.rename", 3],
 	["persistence/PageIdentity.ts", "claimNotePageId", "vault.process", 1],
 	["persistence/PageIdentity.ts", "resolveDuplicate", "store.remove", 2],
 	["persistence/PageIdentity.ts", "resolveDuplicate", "vault.process", 1],
 	["persistence/PageStoreAdopt.ts", "preserve > run", "adapter.write", 2],
-	["persistence/PageStoreLoad.ts", "loadFromDisk", "adapter.rename", 1],
-	["persistence/PageStoreLoad.ts", "promoteTmpOverDamaged > run", "adapter.rename", 2],
+	["persistence/PageStoreLoad.ts", "promoteTmpOverDamaged > run", "adapter.rename", 1],
 	["persistence/PageStoreLoad.ts", "recoverFlushCarrier > run", "adapter.remove", 4],
 	["persistence/PageStoreLoad.ts", "recoverFlushCarrier > run", "adapter.rename", 4],
 	["persistence/PageStoreLoad.ts", "recoverFlushCarrier > run", "adapter.write", 2],
 	["persistence/PageStoreLoad.ts", "restoreFirstOf", "adapter.rename", 1],
-	["persistence/PageStoreRemove.ts", "clone > run", "adapter.rename", 1],
-	["persistence/PageStoreRemove.ts", "clone > run", "adapter.write", 1],
+	["persistence/PageStoreLoad.ts", "settleLeftoverSaves > run", "adapter.remove", 2],
+	["persistence/PageStoreLoad.ts", "settleLeftoverSaves > run", "adapter.rename", 2],
+	["persistence/PageStoreLoad.ts", "putIn", "adapter.rename", 4],
+	["persistence/PageStoreLoad.ts", "oweSave", "adapter.write", 1],
+	["persistence/PageStoreRemove.ts", "clone > run > write", "adapter.rename", 1],
+	["persistence/PageStoreRemove.ts", "clone > run > write", "adapter.write", 1],
 	["persistence/PageStoreRemove.ts", "recycleFailedWrite > run", "adapter.write", 1],
 	["persistence/PageStoreRemove.ts", "remove > run", "adapter.rename", 1],
 	["persistence/PageStoreRemove.ts", "remove > run", "adapter.write", 1],
@@ -55,16 +78,22 @@ const SITES: [string, string, string, number][] = [
 	["persistence/PageStoreSchedule.ts", "replaceLive", "adapter.rename", 3],
 	["persistence/PageStoreSchedule.ts", "writeTmpNow", "adapter.write", 1],
 	["persistence/PageStoreWrite.ts", "absorbProvisional", "adapter.rename", 1],
+	["persistence/PageStoreWrite.ts", "cleanOnce", "adapter.remove", 1],
+	["persistence/PageStoreWrite.ts", "cleanOnce", "adapter.rename", 2],
 	["persistence/PageStoreWrite.ts", "flushToDisk", "promises.open", 1],
 	["persistence/PageStoreWrite.ts", "keepWholeTmpAside", "adapter.rename", 1],
-	["persistence/PageStoreWrite.ts", "writeNowInFlight", "adapter.remove", 3],
+	["persistence/PageStoreWrite.ts", "writeLandedOver", "adapter.write", 1],
+	["persistence/PageStoreWrite.ts", "writeNowInFlight", "adapter.remove", 2],
 	["persistence/PageStoreWrite.ts", "writeNowInFlight", "adapter.rename", 5],
 	["persistence/PageStoreWrite.ts", "writeNowInFlight", "adapter.write", 1],
 	["persistence/PageStoreWrite.ts", "writeVerified", "adapter.write", 1],
+	["recover/RecoverInk.ts", "recoverHostFor > write", "vault.process", 1],
+	["recover/RecoverInk.ts", "recoverRow", "slides.write", 1],
 	["recover/ReplaceInk.ts", "markPutBack", "adapter.rename", 1],
 	["persistence/PageStoreAdopt.ts", "writeAdoptionPair", "this.writeVerified", 2],
 	["persistence/PageStoreLoad.ts", "loadFromDisk", "this.promoteTmpOverDamaged", 1],
 	["persistence/PageStoreLoad.ts", "loadFromDisk", "this.recoverFlushCarrier", 3],
+	["persistence/PageStoreLoad.ts", "promoteTmpOverDamaged", "this.recoverFlushCarrier", 1],
 	["persistence/PageStoreLoad.ts", "restoreFromTrash", "this.restoreFirstOf", 1],
 	["persistence/PageStoreRemove.ts", "recycleFailedWrite > run", "this.recycleFailedWrite", 1],
 	["persistence/PageStoreSchedule.ts", "keepAsideUnder", "this.keepAsideUnderNow", 1],
@@ -73,11 +102,16 @@ const SITES: [string, string, string, number][] = [
 	["persistence/PageStoreWrite.ts", "writeNowInFlight", "this.recycleFailedWrite", 1],
 	["settings/PluginSettings.ts", "changeInkFolder", "migrateInkFolder", 1],
 	["settings/PluginSettings.ts", "loadSettings", "migrateInkFolder", 1],
+	["slides/SlidesRecovery.ts", "open", "factory.open", 1],
 ];
 
-// Calls with a file verb that touch no file, by file and receiver.verb, with a count; checked both ways like the sites.
 const NOT_FILES: [string, string, number][] = [
+	["PluginLifecycle.ts", "out.delete", 1],
 	["PluginOnload.ts", "escapeWindows.open", 1],
+	["board/BoardController.ts", "store.open", 1],
+	["blocks/BlockPlace.ts", "end.open", 1],
+	["blocks/BlockPlaceRead.ts", "(expr).delete", 1],
+	["images/NoteImageCopy.ts", "clipboard.write", 1],
 	["ink/InkPresets.ts", "actions.remove", 1],
 	["ink/StrokeIndex.ts", "this.remove", 1],
 	["ink/StrokeMetrics.ts", "this.open", 7],
@@ -87,39 +121,38 @@ const NOT_FILES: [string, string, number][] = [
 	["inline/InkOverlayErase.ts", "idx.remove", 2],
 	["inline/InkOverlayOps.ts", "idx.remove", 1],
 	["inline/LineAnchor.ts", "c.copy", 1],
-	["inline/LineAnchor.ts", "this.append", 3],
+	["inline/LineAnchor.ts", "this.append", 4],
 	["pdf/PdfClaims.ts", "owedChange.delete", 1],
 	["pdf/PdfSeenPaths.ts", "this.write", 4],
 	["pdf/PdfTextBar.ts", "host.copy", 1],
 	["persistence/PageIdentity.ts", "tracked.delete", 4],
+	["persistence/PageStorePaths.ts", "all.delete", 1],
 	["recover/FindInk.ts", "host.copy", 1],
 	["slides/SlidesPersistence.ts", "took.delete", 2],
+	["update/UpdateNotice.ts", "settings.open", 1],
 ];
 
-// The named delete calls that must stay found, by file and function.
 const NAMED_DELETES: [string, string, string, number][] = [
+	["images/NoteImageFiles.ts", "createImage", "files.remove", 1],
 	["pdf/PdfInkStore.ts", "retireDeletedPathLoading", "store.remove", 1],
 	["persistence/PageStoreLoad.ts", "recoverFlushCarrier > run", "adapter.remove", 4],
+	["persistence/PageStoreLoad.ts", "settleLeftoverSaves > run", "adapter.remove", 2],
 	["persistence/PageStoreRemove.ts", "remove > run > dropJudged", "adapter.remove", 1],
 	["persistence/PageStoreSchedule.ts", "keepAsideUnderNow", "adapter.remove", 1],
 	["persistence/PageStoreSchedule.ts", "replaceLive", "adapter.remove", 2],
-	["persistence/PageStoreWrite.ts", "writeNowInFlight", "adapter.remove", 3],
+	["persistence/PageStoreWrite.ts", "cleanOnce", "adapter.remove", 1],
+	["persistence/PageStoreWrite.ts", "writeNowInFlight", "adapter.remove", 2],
 ];
 
-// Verbs that delete, trash, rename over or write over a file through Obsidian's adapter, vault or file manager, or Node's fs.
 const VERBS =
 	/^(remove|rename|write|writeBinary|append|appendBinary|process|copy|rmdir|trashLocal|trashSystem|delete|trash|modify|modifyBinary|trashFile|renameFile|unlink|unlinkSync|rm|rmSync|rmdirSync|renameSync|writeFile|writeFileSync|appendFile|appendFileSync|copyFile|copyFileSync|cp|cpSync|truncate|truncateSync|open|openSync|writeSync)$/;
 
-// Store helpers that move or write a file at a path or id their caller hands them: a new caller is a new site.
-const HELPERS = /^(writeVerified|recoverFlushCarrier|promoteTmpOverDamaged|restoreFirstOf|keepAsideUnderNow|recycleFailedWrite)$/;
+const HELPERS = /^(writeVerified|recoverFlushCarrier|promoteTmpOverDamaged|restoreFirstOf|keepAsideUnderNow|recycleFailedWrite|retireInk)$/;
 
-// Helpers called bare, as above.
-const BARE = /(?<![\w$.])(migrateInkFolder|replaceLive|copiedBeside)\s*\(/g;
+const BARE = /(?<![\w$.])(migrateInkFolder|replaceLive|copiedBeside|writeOverSvg)\s*\(/g;
 
-// Receivers that hold files: no rule below lets them off.
 const FILE_HOLDERS = /^(adapter|vault|fileManager|host|fs|fsp|promises|this)$|store$/i;
 
-// A name declared as a Map or Set (or a weak one), by `new` or by type.
 const MAP_SET = [
 	/([A-Za-z_$][\w$]*)\s*(?:\?\?|\|\|)?=\s*\(?\s*new\s+(?:Weak)?(?:Map|Set)\b/g,
 	/([A-Za-z_$][\w$]*)\s*[?!]?:\s*(?:Readonly)?(?:Weak)?(?:Map|Set)\s*</g,
@@ -140,7 +173,6 @@ const width = (line: string): number => {
 	return n;
 };
 
-// The rest of the line after the paren group that opens at `start`.
 const afterParens = (text: string, start: number): string => {
 	let depth = 0;
 	for (let i = start; i < text.length; i++) {
@@ -154,7 +186,6 @@ const afterParens = (text: string, start: number): string => {
 	return "";
 };
 
-// Where the paren group that closes at `end` opens, or -1.
 const openParen = (text: string, end: number): number => {
 	let depth = 0;
 	for (let i = end; i >= 0; i--) {
@@ -165,7 +196,6 @@ const openParen = (text: string, end: number): number => {
 	return -1;
 };
 
-// The name a line declares as a function, or null.
 const declName = (text: string, lineStart: number, line: string): string | null => {
 	let m = /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/.exec(line);
 	if (m) return m[1] ?? null;
@@ -188,7 +218,6 @@ const declName = (text: string, lineStart: number, line: string): string | null 
 	return null;
 };
 
-// Named functions around line `at`, outermost first, by indentation.
 const enclosing = (text: string, lines: string[], starts: number[], at: number): string => {
 	let low = width(lines[at] ?? "");
 	const chain: string[] = [];
@@ -203,7 +232,6 @@ const enclosing = (text: string, lines: string[], starts: number[], at: number):
 		}
 		const name = declName(text, starts[i] ?? 0, line);
 		const opens = line.split("{").length - 1;
-		// A function whose body opens and closes on its own line holds nothing below it.
 		if (name && opens > 0 && opens === line.split("}").length - 1) continue;
 		if (name) chain.unshift(name);
 		low = w;
@@ -211,25 +239,21 @@ const enclosing = (text: string, lines: string[], starts: number[], at: number):
 	return chain.join(" > ") || "(module)";
 };
 
-// Does the file bind `name` to a chain whose last part holds files (`seen = this.app.vault`)?
 const boundToHolder = (text: string, name: string): boolean =>
 	[...text.matchAll(new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}\\s*(?:[?!]?:[^=;\\n]*)?=(?![=>])\\s*([A-Za-z_$][\\w$]*(?:\\s*[?!]?\\.\\s*[A-Za-z_$][\\w$]*)*)`, "g"))].some(
 		(m) => FILE_HOLDERS.test((m[1] ?? "").split(".").pop()?.replace(/[\s?!]/g, "") ?? "")
 	);
 
-// A file verb that touches no file: a call with no arguments, a class list's remove, a Map or Set's delete.
 const letOff = (text: string, start: number, end: number, recv: string, verb: string, names: Set<string>): boolean => {
 	if (FILE_HOLDERS.test(recv)) return false;
 	if (/^\s*(?:\?\.)?\s*\(\s*\)/.test(text.slice(end, end + 40))) return true;
 	if (recv === "classList" && verb === "remove") return true;
 	if (verb !== "delete") return false;
 	if (names.has(recv)) return !boundToHolder(text, recv);
-	// `<a Map>.get(key)?.delete(...)`: a Map of Maps or Sets.
 	const open = recv === "(expr)" ? openParen(text, start) : -1;
 	return open >= 0 && names.has(/([A-Za-z_$][\w$]*)\s*\??\.\s*get\s*$/.exec(text.slice(Math.max(0, open - 80), open))?.[1] ?? "");
 };
 
-// Every file-op site in one source, as "file|function|receiver.verb"; `names` are the Map and Set names src declares.
 function findSites(file: string, source: string, names?: Set<string>): string[] {
 	const text = codeOnly(source);
 	const known = names ?? mapSetNames(text);
@@ -306,7 +330,7 @@ describe("never lose ink: the file-op sites in src", () => {
 
 	it("the named delete calls are all found", () => {
 		for (const [key, n] of listed(NAMED_DELETES)) expect(FOUND.get(key), key).toBe(n);
-		expect(NAMED_DELETES.reduce((a, [, , , n]) => a + n, 0)).toBe(12);
+		expect(NAMED_DELETES.reduce((a, [, , , n]) => a + n, 0)).toBe(15);
 	});
 });
 

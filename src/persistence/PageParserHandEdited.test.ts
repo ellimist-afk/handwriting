@@ -1,17 +1,3 @@
-/**
- * TWO HAND-EDITED INK FILE CASES IN THE PAGE PARSER.
- *
- * 1. A stroke with no readable `createdAt` was stamped with the time of the
- *    load. Two devices that read one file then held two different strokes, and
- *    the adoption check recorded a fork where nothing diverged. The fallback is
- *    a fixed 0 now, so two parses of one file are equal under any two clocks.
- * 2. A leading byte-order mark made `JSON.parse` throw, so a note whose sidecar
- *    was saved by a tool that adds one showed no ink and locked. One leading
- *    U+FEFF is dropped before the parse, as the Markdown side already does.
- *
- * Every case runs the real parser. The two-clock cases freeze the clock at two
- * different values, because two parses in one millisecond agree by accident.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -39,7 +25,6 @@ function strokeJson(id: string, createdAt?: unknown): Record<string, unknown> {
 	};
 }
 
-/** A sidecar as a person or a tool would leave it: strokes with no `createdAt`. */
 function sidecar(strokes: Record<string, unknown>[]): string {
 	return JSON.stringify({
 		schemaVersion: 1,
@@ -59,8 +44,6 @@ afterEach(() => {
 });
 
 describe("a missing createdAt reads the same on every load", () => {
-	// The setup proof, green and first: the cells below rest on the clock being
-	// frozen, on one stroke loading, and on a real createdAt being kept exactly.
 	it("the harness holds: one stroke loads, a real createdAt is kept, the clock moves", () => {
 		vi.setSystemTime(T1);
 		const kept = parsePage(sidecar([strokeJson("s1", 12345)]), PAGE_ID);
@@ -112,8 +95,6 @@ describe("a missing createdAt reads the same on every load", () => {
 		expect(outgoingDiverges(outgoing, incoming)).toBe(false);
 	});
 
-	// The same shape through the real adoption route: no fork recorded, no
-	// recovery pair written, and the incoming revision is handed back whole.
 	it("adopting a file that only added a stroke records no fork and writes no recovery pair", async () => {
 		const fake = new FakeAdapter();
 		const store = new PageStore({ vault: { adapter: fake } } as never, ".handwriting", () => 5_000_000);
@@ -134,8 +115,6 @@ describe("a missing createdAt reads the same on every load", () => {
 		expect([...fake.files.keys()].filter((k) => k.includes(".conflict-"))).toEqual([]);
 	});
 
-	// CONTROL: a stroke the other device does not have is still a fork. The fix
-	// must not turn the divergence check into a check that never fires.
 	it("CONTROL: a stroke the incoming file lacks is still a divergence", () => {
 		vi.setSystemTime(T1);
 		const outgoing = parsePage(sidecar([strokeJson("s1"), strokeJson("mine")]), PAGE_ID).data;
@@ -144,8 +123,6 @@ describe("a missing createdAt reads the same on every load", () => {
 		expect(outgoingDiverges(outgoing, incoming)).toBe(true);
 	});
 
-	// CONTROL: a real createdAt that differs between the devices is still a
-	// difference in the stroke. The parser fix does not blind the comparison.
 	it("CONTROL: two real createdAt values that differ are still a divergence", () => {
 		const outgoing = parsePage(sidecar([strokeJson("s1", 111)]), PAGE_ID).data;
 		const incoming = parsePage(sidecar([strokeJson("s1", 222)]), PAGE_ID).data;
@@ -153,8 +130,6 @@ describe("a missing createdAt reads the same on every load", () => {
 	});
 
 	it("two parses of one file under two clocks give strokes that are equal field for field", () => {
-		// EVERY OPTIONAL FIELD MADE UNREADABLE, so any other clock default in the
-		// parser would also show here. Only the id and the points are kept.
 		const text = sidecar([{ id: "probe-1", pts: [10, 20, 0.5, 0, 30, 40, 0.5, 8] }]);
 		vi.setSystemTime(T1);
 		const first = parsePage(text, PAGE_ID).data.strokes[0]!;

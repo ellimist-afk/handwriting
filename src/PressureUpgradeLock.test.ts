@@ -1,13 +1,3 @@
-/**
- * Updating changes no ink. A vault whose data.json and notes were saved by 1.4.24 (no stroke carries its own pressure
- * setting) launches this build once with the switch on and once with it off. Every old stroke's ribbon, export ribbon,
- * SVG path and PDF ops are what 1.4.24 drew under that switch, after the first launch, after the switch is flipped
- * since, and after a second launch reads the data.json the first one saved.
- *
- * Runs the real loadSettings on a bare plugin with an in-memory device store for the lock, then hands the runtime the
- * two pressure values as applyRuntimeSettings does (PressureLegacyLock.test.ts pins those two lines). The strokes are the 1.4.22 fixture: 1.4.24 wrote the same
- * stroke shape and drew it under the switch.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -31,7 +21,6 @@ type Plugin = { settings: { pressureSensitivity: boolean }; legacyInkPressure?: 
 const device = new Map<string, string>();
 setLegacyPressureStore({ load: (k) => device.get(k) ?? null, save: (k, v) => void device.set(k, v) });
 
-/** Wait for the plugin's own settings write chain (persistSettings keeps it in settingsWriting) to finish, not a timer. */
 async function settingsWritten(plugin: Record<string, unknown>): Promise<void> {
 	while (plugin.settingsWriting) await (plugin.settingsWriting as Promise<void>);
 }
@@ -75,12 +64,10 @@ function oldInk(): InkStroke[] {
 	return parsed.data.strokes;
 }
 
-/** What 1.4.24 drew for each old stroke under this switch value: the frozen cases. */
 function as1424(on: boolean): unknown[] {
 	return frozen.cases.filter((c) => c.pressureOn === on).map((c) => [c.id, c.ribbon, c.svg, c.pdf]);
 }
 
-/** What this build draws for the same strokes now, in the same order. */
 function drawnNow(on: boolean): unknown[] {
 	const byId = new Map(oldInk().map((s) => [s.id, s]));
 	return frozen.cases.filter((c) => c.pressureOn === on).map((c) => {

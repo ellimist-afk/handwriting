@@ -18,14 +18,14 @@ describe("releaseVelocity — was that a flick?", () => {
 			1000
 		);
 		expect(v).not.toBeNull();
-		expect(v!.vx).toBeCloseTo(-1); // 80 px over 80 ms, leftward
+		expect(v!.vx).toBeCloseTo(-1);
 		expect(v!.vy).toBeCloseTo(0);
 	});
 
 	it("ignores stale samples outside the window", () => {
 		const v = releaseVelocity(
 			[
-				{ t: 0, x: 500, y: 0 }, // ancient — must not count
+				{ t: 0, x: 500, y: 0 },
 				{ t: 960, x: -40, y: 0 },
 				{ t: 1000, x: -80, y: 0 },
 			],
@@ -74,8 +74,6 @@ describe("flingStep — exponential glide", () => {
 				vy = s.vy;
 				if (s.done) break;
 			}
-			// Ideal glide is v·τ; the stop threshold truncates the final
-			// FLING_STOP_SPEED·τ ≈ 6.5 px of asymptotic tail.
 			const ideal = 1.5 * FLING_TAU_MS;
 			expect(travelled).toBeGreaterThan(ideal - 8);
 			expect(travelled).toBeLessThanOrEqual(ideal);
@@ -92,7 +90,7 @@ describe("flingStep — exponential glide", () => {
 			vy = s.vy;
 			if (s.done) break;
 		}
-		expect(steps).toBeLessThan(200); // ~2 s at 60 fps, comfortably finite
+		expect(steps).toBeLessThan(200);
 	});
 
 	it("zero/negative dt is a no-op, never NaN", () => {

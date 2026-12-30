@@ -1,4 +1,3 @@
-// Replace onto a closed PDF whose last save did not finish: the ink in that save is the page's ink, and Replace refuses.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetForks } from "../persistence/ForkResolution";
 import { PageStore } from "../persistence/PageStore";
@@ -38,21 +37,18 @@ function disk(files: Record<string, string>): ReplaceDisk {
 	return d;
 }
 
-/** A PDF ink page that claims the PDF at P. */
 const pdfPage = (id: string, names: string[]): string => pageText(id, names, { surface: "pdf", coordSpace: PDF_COORD_SPACE, pdfPaths: [P] });
 
 async function listRow(r: Rig, path: string): Promise<FoundRow> {
 	return rowFor(await runFind(r.disk, FOLDERS, r.look), path);
 }
 
-/** The stroke ids a fresh store loads for the id, as a restart would. */
 async function strokesAfterRestart(d: ReplaceDisk, id: string): Promise<string[]> {
 	const fresh = new PageStore({ vault: { adapter: d } }, F, () => NOW + 1000);
 	const loaded = await fresh.load(id);
 	return (loaded?.data.strokes ?? []).map((s) => s.id);
 }
 
-/** Each way a save can be left unfinished with no live file beside it: the file the load finishes it into, and its bytes. */
 const UNFINISHED: Record<string, (live: string, page: string) => [string, string]> = {
 	"a save cut off before its rename": (live, page) => [`${live}.tmp`, page],
 	"a background flush's carrier": (live, page) => [`${live}.flush`, `{"flushBase":null,"page":${page}}`],

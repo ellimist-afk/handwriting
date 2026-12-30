@@ -1,13 +1,3 @@
-/**
- * A Fit on a long note moves almost every anchored stroke by a fraction of a device pixel (the measure update reads each line
- * again; measured on a 5570 stroke note: 5564 strokes moved, at most 0.41 device px). The queued frame refused the stand-in for
- * any move of the shown strokes and drew the whole note by path, so the ink froze and popped in. The stand-in is kept when every
- * move since it was painted is known and the moves' bounds sum under one device pixel at the painting camera; any other move
- * refuses as before.
- *
- * Runs the real lineAnchorsMoved, followMoved, usableStandIn, paintCommittedWork, armExtentBuild and runExtentPiece on a bare
- * overlay holding one stand-in, and the real LineAnchors step accounting over a fake layout.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Text } from "@codemirror/state";
 
@@ -17,7 +7,6 @@ import { LineAnchors, type LineLayout } from "./LineAnchor";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
 
 const PATH = "stand-in-under-one-pixel.md";
-// At zoom 0.5 on a 128 device px canvas 64 css px wide: one world unit is one device pixel, so a bound reads as device px.
 const CAM = { x: 0, y: 0, zoom: 0.5 };
 
 function strokeAt(id: string, x: number, y: number): InkStroke {
@@ -25,7 +14,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** A canvas context that records every method called on it by name. */
 function recordingCtx(calls: string[]): CanvasRenderingContext2D {
 	return new Proxy({} as Record<string, unknown>, {
 		get: (target, key) => (key in target ? target[key as string] : () => { calls.push(String(key)); return key === "measureText" ? { width: 0 } : undefined; }),
@@ -33,10 +21,6 @@ function recordingCtx(calls: string[]): CanvasRenderingContext2D {
 	}) as unknown as CanvasRenderingContext2D;
 }
 
-/**
- * A bare overlay holding a stand-in painted with shownMoves 0 over the list `held`. The line anchors are a fake whose takeStep
- * answers the scripted steps in order (world units, null for a move whose size is not known), then null.
- */
 function overlay(steps: (number | null)[] = []) {
 	const proto = Object.create(InkOverlayPlugin.prototype) as object;
 	const o = new Proxy(proto, {
@@ -47,7 +31,6 @@ function overlay(steps: (number | null)[] = []) {
 	}) as Record<string, unknown>;
 	const asked: string[] = [], pen: string[] = [], hl: string[] = [], queried: unknown[] = [];
 	const held: readonly InkStroke[] = [strokeAt("s1", 10, 20), strokeAt("s2", 10, 60)];
-	// The list the overlay shows after a move: the same strokes in a new array, as the line anchors give it.
 	const shown: readonly InkStroke[] = held.slice();
 	const script = steps.slice();
 	o.selection = new SelectionModel();
@@ -79,8 +62,6 @@ function overlay(steps: (number | null)[] = []) {
 	o.markCommittedPaint = () => {};
 	o.retryStandInLater = () => {};
 	o.scheduleExtentPiece = () => asked.push("piece");
-	// A whole repaint with no extent raster held or building arms the overview (1.4.25): an unlocked frame and no builder let the
-	// arm run; its first piece is only asked for here, never drawn.
 	o.frame = { locked: false };
 	o.repaintScrollOnly = false;
 	o.builder = null;
@@ -105,7 +86,6 @@ function overlay(steps: (number | null)[] = []) {
 		count: held.length, generation: inlineInk.generation(PATH), mark: null, shownMoves: 0, store: inlineInk.strokes(PATH),
 	};
 	const plugin = o as unknown as InkOverlayPlugin;
-	/** Path draws on the pen layer: a whole paint by path or a rect's drawRegion fills ribbons. */
 	const pathDraws = () => pen.filter((n) => n === "fill" || n === "stroke").length;
 	const copies = () => pen.filter((n) => n === "drawImage").length;
 	return { o, plugin, held, shown, asked, pen, queried, script, pathDraws, copies };
@@ -113,7 +93,6 @@ function overlay(steps: (number | null)[] = []) {
 
 type Harness = ReturnType<typeof overlay>;
 
-/** The queued frame's whole paint on the shown list (or `list`); answers what it did. */
 function wholeFrame(h: Harness, list: readonly InkStroke[] = h.shown) {
 	const before = { copies: h.o.standInCopies as number, whole: h.o.wholePaints as number, draws: h.pathDraws(), images: h.copies() };
 	h.plugin.paintCommittedWork(CAM, "all", list);
@@ -160,13 +139,10 @@ describe("the stand-in is kept through moves that sum under one device pixel", (
 	});
 
 	it("A4: a move whose size is not known refuses as before: a reset, and followMoved's membership move over a pending read step", () => {
-		// (a) The line anchors' generation moved from no read (another note, a remount): the step is unknown.
 		const reset = overlay([null]);
 		reset.plugin.lineAnchorsMoved(PATH);
 		const a = wholeFrame(reset);
 		expect([a.copied, a.whole, a.held], "unknown step: the whole note by path, the stand-in let go").toEqual([0, 1, false]);
-		// (b) A read step of 0.1 device px is pending when followMoved's membership branch reports a move: that move is not a read,
-		// and the pending step is discarded with it, never recorded as known.
 		const member = overlay([0.1]);
 		member.plugin.followMoved(PATH, { members: new Map() } as never);
 		expect(member.o.shownMoves, "premise: the membership branch moved the shown strokes").toBe(1);
@@ -267,8 +243,6 @@ describe("the stand-in is kept through a small move only over the store list it 
 	});
 });
 
-// ---- the line anchors' step accounting -------------------------------------------------------------------------------------
-
 const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const lines = (n: number) => Text.of(Array.from({ length: n }, (_, i) => `line ${i + 1} words`));
 
@@ -285,7 +259,6 @@ function surface(doc: Text, heights: number[]) {
 	return { state, anchors };
 }
 
-/** Old ink taken while the editor holds estimates for lines 1 and 2 of `estimate` px each, 40 measured: a take of 80 - 2 * estimate. */
 function measuredTake(estimate: number) {
 	const doc = lines(8), heights = [40, 40, 40, 40, 40, 40, 40, 40], { state, anchors } = surface(doc, heights);
 	const seen = (from: number, to: number) => { anchors.drawn(from, to); anchors.drawn(from, to, true, true); };
@@ -295,13 +268,11 @@ function measuredTake(estimate: number) {
 	state.layout = layoutOf(doc, [estimate, estimate, 40, 40, 40, 40, 40, 40]);
 	anchors.layoutChanged(PATH, src);
 	seen(4, 8);
-	// Whatever the setup moved is taken: the step open now holds only the take.
 	anchors.takeStep();
 	expect(anchors.anchorMeasured(PATH, src), "premise: the stroke is taken").toBe(1);
 	return { anchors, old };
 }
 
-/** One anchored stroke on line 4, every move taken; `line1(px)` lays line 1 out that tall and reads the corrections again. */
 function readSurface() {
 	const doc = lines(6), { state, anchors } = surface(doc, [40, 40, 40, 40, 40, 40]);
 	const s = strokeAt("s", 10, 125), src = [s];
@@ -322,7 +293,6 @@ describe("the line anchors report the size of each move", () => {
 		expect(small.anchors.takeStep(), "the take's size").toBeCloseTo(0.3, 9);
 		const large = measuredTake(38.5);
 		expect(large.anchors.takeStep(), "the take's size").toBeCloseTo(3, 9);
-		// The same takes reported through the overlay: 0.3 device px keeps the stand-in, 3 refuse it.
 		for (const [estimate, kept] of [[39.85, true], [38.5, false]] as const) {
 			const { anchors } = measuredTake(estimate);
 			const h = overlay();
@@ -343,7 +313,6 @@ describe("the line anchors report the size of each move", () => {
 	it("A8 (c) to (e): control: a reset between reads, no move since the last take, and a read under float noise report no size", () => {
 		const c = readSurface();
 		c.line1(39.6);
-		// Another note: every correction of this one is read again from nothing.
 		c.anchors.layoutChanged("other-note.md", []);
 		c.line1(39.2);
 		expect(c.anchors.takeStep(), "(c) a reset in the step").toBeNull();

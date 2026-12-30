@@ -1,12 +1,3 @@
-/**
- * A PDF of a note that opens with inked blank lines (audit 3, diffs 7 and 19).
- *
- * Diff 7: the opening run's room moves the first block down by L. A phone or tablet export cuts the ink into one strip per
- * block from tops measured from the first block, while its ink is placed with the first block L down: every strip printed
- * L low. Diff 19: the last line of a kept run above a taller block took that block's line height, not the run's.
- * The rig is the print container of EmbedPrintFit.test.ts's kept-run cells: blocks of one 24 px paragraph whose margins
- * collapse as a browser's do.
- */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachEmbedInk, disarmPrintSwaps, initEmbedInkColumnWidth, initEmbedInkRefresh, MIN_HEIGHT_ATTR, teardownEmbedInk } from "./EmbedInk";
 import { printVectorFor } from "./EmbedInkPrint";
@@ -23,7 +14,6 @@ const STRIP = "handwriting-embed-ink-strip";
 type Css = Record<string, string | undefined> & { getPropertyValue(p: string): string; setProperty(p: string, v: string): void; removeProperty(p: string): void };
 const camel = (p: string): string => p.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
 
-/** An element whose style answers in camelCase and kebab-case alike; its style attribute absent until set, "" once emptied. */
 class FEl {
 	readonly attrs = new Map<string, string>();
 	readonly children: FEl[] = [];
@@ -32,7 +22,6 @@ class FEl {
 	readonly style: Css = new Proxy(this.props, {
 		get: (t, k) => {
 			if (k === "getPropertyValue") return (p: string) => t[camel(p)] ?? "";
-			// No priority kept: these cells read values only.
 			if (k === "getPropertyPriority") return () => "";
 			if (k === "setProperty") return (p: string, v: string) => this.put(camel(p), v);
 			if (k === "removeProperty") return (p: string) => this.put(camel(p), "");
@@ -121,7 +110,6 @@ class FEl {
 	setCssStyles(s: Record<string, string>): void {
 		for (const [k, v] of Object.entries(s)) this.style[k] = v;
 	}
-	// A room box reads as tall as it is set; anything else 300.
 	getBoundingClientRect() {
 		const room = this.classList.contains(ROOM);
 		return { left: 0, top: 0, width: 300, height: room ? parseFloat(this.attrs.get("height") ?? "") || 0 : 300 };
@@ -147,7 +135,6 @@ class FDoc {
 		paddingRight: "32px",
 		boxSizing: "border-box",
 		lineHeight: `${LINE}px`,
-		// No margin of the theme's own.
 		getPropertyValue: (p: string) => (p.startsWith("margin") ? "0px" : ""),
 	};
 	readonly defaultView = {
@@ -187,11 +174,6 @@ afterEach(() => {
 	teardownEmbedInk();
 });
 
-/**
- * A print container of blocks, each a div holding one 24 px paragraph, stacked as a browser stacks them: the margins between
- * two blocks collapse (each block's own and its paragraph's 16 px), and a block is its line tall plus, once a room box
- * follows its paragraph, the paragraph's bottom margin and the box.
- */
 function column(note: readonly string[], starts: readonly number[]): { root: FEl; blocks: FEl[]; tops: () => number[] } {
 	const root = new FEl("div", doc);
 	root.attrs.set("class", "markdown-preview-view markdown-rendered");
@@ -234,7 +216,6 @@ function column(note: readonly string[], starts: readonly number[]): { root: FEl
 	return { root, blocks, tops };
 }
 
-/** A stroke anchored on 0-based line i of `lines`, drawn from 4 px under that line's top, 8 px down, as the editor takes it. */
 function onLine(lines: readonly string[], i: number): InkStroke {
 	const top = i * LINE, y = top + 4;
 	const above = aboveOf(newAboveRun(), i + 1, (k) => lineKey(lines[k - 1]!));
@@ -253,10 +234,6 @@ function onLine(lines: readonly string[], i: number): InkStroke {
 	} as InkStroke;
 }
 
-/**
- * Lines 0-1 a run of blank lines that opens the note, block 0 ("alpha") at line 2, lines 3-5 a run, block 1 ("beta") at
- * line 6, block 2 ("gamma") at line 8. Ink on line 0 and line 4 keeps both runs; ink on alpha and beta too.
- */
 const NOTE = ["", "", "alpha", "", "", "", "beta", "", "gamma"];
 const STARTS = [2, 6, 8];
 const L = 2 * LINE;
@@ -272,11 +249,6 @@ function attached(): ReturnType<typeof column> {
 
 const viewBoxOf = (el: FEl): number[] => (el.getAttribute("viewBox") ?? "").split(" ").map(Number);
 
-/**
- * Where the ink at `y` (the layer's frame, px; the zoom is 1) prints: the block whose strip or room box draws it, and how far
- * under that block's top. A strip is placed at its style top; a room box sits in flow under its block's paragraph, which
- * the fold leaves one line tall with no margin.
- */
 function printedAt(blocks: readonly FEl[], y: number): { block: number; at: number } | null {
 	for (let k = 0; k < blocks.length; k++) {
 		for (const el of blocks[k]!.children) {
@@ -295,7 +267,6 @@ describe("diff 7: a phone or tablet PDF of a note that opens with inked blank li
 		const c = attached();
 		const el = c.root as unknown as HTMLElement;
 		expect(leadRoomOf(el, c.blocks[0] as unknown as HTMLElement), "premise: the opening run's room is two lines").toBe(L);
-		// As buildMobileExport builds: the old layer released, then the screen call with the cut.
 		printVectorFor(el, "a.md", false);
 		printVectorFor(el, "a.md", true, true);
 		const y = (line: number): number => line * LINE + 4;
@@ -310,7 +281,6 @@ describe("diff 7: a phone or tablet PDF of a note that opens with inked blank li
 });
 
 describe("diff 19: a drawing across blank lines above a heading", () => {
-	/** One block per text line at the given tops, each with its own height and line height. */
 	function spansOf(lines: readonly string[], at: ReadonlyArray<{ top: number; lh: number }>, kept: NonNullable<LineSpans["kept"]>): LineSpans {
 		const blocks: BlockLines[] = [];
 		let k = 0;
@@ -323,19 +293,16 @@ describe("diff 19: a drawing across blank lines above a heading", () => {
 	}
 
 	it("keeps the run's last line one body line above the heading, in step with the run's other lines", () => {
-		// P on line 0, a kept run on lines 1-3 at 24 px, an H1 on line 4 with a 36 px line height, at T.
 		const lines = splitLines(["para", "", "", "", "# Heading"].join("\n"));
 		const T = LINE + 3 * LINE;
 		const s = spansOf(lines, [{ top: 0, lh: LINE }, { top: T, lh: 36 }], [{ from: 1, to: 3, above: 0, below: 1, lineHeight: LINE }]);
 		expect([1, 2, 3].map((i) => lineTopIn(s, i)), "the run's lines a body line apart, the last right above the heading").toEqual([LINE, 2 * LINE, T - LINE]);
-		// The same when the run opens the note: counted up from the heading in body lines.
 		const open = splitLines(["", "", "# Heading"].join("\n"));
 		const o = spansOf(open, [{ top: 2 * LINE, lh: 36 }], [{ from: 0, to: 1, above: -1, below: 0, lineHeight: LINE }]);
 		expect([0, 1].map((i) => lineTopIn(o, i)), "an opening run before a heading").toEqual([0, LINE]);
 	});
 });
 
-/** A short, stable hash of a string (53-bit), for pinning long path data. */
 function hash53(s: string): string {
 	let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
 	for (let i = 0; i < s.length; i++) {
@@ -348,7 +315,6 @@ function hash53(s: string): string {
 	return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
 }
 
-/** Everything the desktop export writes for the ink: the layer, the min-height, and each block's strips and room boxes. */
 function desktopOutput(c: ReturnType<typeof column>): { shape: string[]; paths: string } {
 	const shape: string[] = [];
 	const paths: string[] = [];
@@ -370,7 +336,6 @@ function desktopOutput(c: ReturnType<typeof column>): { shape: string[]; paths: 
 	return { shape, paths: hash53(paths.join("\n")) };
 }
 
-/** The desktop export of the same note at 5ed213f3 (before this fix), every stroke anchored. */
 const DESKTOP_AT_BASE: { shape: string[]; paths: string } = {
 	shape: [
 		"layer vb=0 -44 42 152 w=42 h=152 top=56px left=0px pos= paths=4 class=handwriting-embed-ink is-stripped",
@@ -388,7 +353,6 @@ const DESKTOP_AT_BASE: { shape: string[]; paths: string } = {
 describe("a desktop export of the same note, every stroke anchored", () => {
 	it("comes out as it did before the fix: the same layer, min-height, strips, room box and path data", () => {
 		const c = attached();
-		// The screen call, then the print-media call, as Chromium makes them for one export.
 		doc.printMedia = false;
 		doc.fire("beforeprint");
 		doc.printMedia = true;

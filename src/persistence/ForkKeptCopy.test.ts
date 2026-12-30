@@ -1,16 +1,3 @@
-/**
- * A COPY THE SAVE GUARD KEPT, AS FIX INK DE-SYNC SEES IT.
- *
- * `<id>.conflict-<mtime>.json` is another revision the save guard moved aside
- * before writing this device's page. The live page is this device's side of
- * that fork, and the copy is the other. These cells pin what the scenario
- * cells do not reach: which names are listed, which way the question is
- * asked, and that no decision ever renames or rewrites the live page when
- * this device's side is chosen.
- *
- * Real `scanForForks`, `describeFork` and `applyForkDecision` over an
- * in-memory host.
- */
 import { describe, expect, it } from "vitest";
 import { applyForkDecision, describeFork, ForkHost, scanForForks } from "./ForkResolution";
 import { PageData, emptyPage, parsePage, serializePage } from "../model/PageData";

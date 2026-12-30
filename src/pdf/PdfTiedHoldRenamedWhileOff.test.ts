@@ -1,12 +1,3 @@
-/**
- * A tied copy renamed while the plugin is off (Obsidian closed, or the plugin turned off) inside a delete's grace. Two
- * byte-same inked PDFs are deleted in one grace, two new copies of the same bytes arrive, and the first one opened ties:
- * it opens blank and its path is held for both deletions. Then a quit inside the grace, and the copy is moved while no
- * plugin hears it, to a name that pairs it with the first deleted path. The hold was saved under the old name. At the
- * next session the deleted ink must not land on the moved copy, and the copy's own ink must show on it. Through the
- * plugin and the real stores, with an in-memory vault (the harness of PdfTiedHoldFollowsRename.test.ts, copied); the
- * move is made in the vault only, as no plugin session is there to hear it.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -26,8 +17,6 @@ import { parsePage } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
 
 
-// Execute the production host registration, including its load options, rather
-// than reconstructing that adapter in this fixture.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -61,7 +50,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** One vault (disk + file list) shared by any number of plugin sessions. */
 function vault() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -72,18 +60,15 @@ function vault() {
 		);
 		return { files, folders: [] };
 	};
-	// Every PDF here holds the same bytes: "Make a copy" of one file.
 	const pdfBytes = new TextEncoder().encode(
 		"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n" + "x".repeat(5000) + "\n%%EOF\n"
 	);
 	const files = new Set<string>();
-	/** This device's local storage, which outlives a plugin session. */
 	const local = new Map<string, unknown>();
 	function sidecar(id: string) {
 		const bytes = adapter.files.get(`.handwriting/${id}.json`);
 		return bytes === undefined ? undefined : parsePage(bytes, id).data;
 	}
-	/** The strokes of every ink file in the trash, one list per file. */
 	function trashInk(): string[][] {
 		return [...adapter.files.entries()]
 			.filter(([p]) => p.includes("/trash/"))
@@ -101,18 +86,11 @@ function pdfFile(path: string) {
 	});
 }
 
-/**
- * A plugin session (fresh memory) over the shared vault. Its vault events are
- * the plugin's own registrations; `layoutReady` is the workspace's flag.
- * `pendingStore` restores and saves deletions in their grace the way the
- * plugin does at load.
- */
 function session(
 	v: ReturnType<typeof vault>,
 	opts: { layoutReady?: boolean; pendingStore?: boolean; afterLayout?: (start: () => void) => void } = {}
 ) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
-	// afterLayout as the plugin hands it (main.ts): given, the restored deletions' grace starts only when the cell runs it.
 	const pdfStore = new PdfInkStore(opts.afterLayout ? { afterLayout: opts.afterLayout } : {});
 	const vaultOn = new Map<string, ((...a: unknown[]) => unknown)[]>();
 	const app = {
@@ -144,8 +122,6 @@ function session(
 		registerEvent: () => {},
 		register: () => {},
 	});
-	// The rename handler starts the no-pane claim move in the background. The move itself runs unchanged; it is
-	// only kept here, so a rename can be waited for.
 	const moves: Promise<void>[] = [];
 	const moveClaim = HandwritingPlugin.prototype.movePdfClaimOnRename;
 	plugin.movePdfClaimOnRename = (file: TFile, oldPath: string) => {
@@ -174,17 +150,14 @@ function session(
 	function draw(id: string, s: InkStroke) {
 		pdfStore.replaceAll(id, [...pdfStore.strokes(id), s]);
 	}
-	/** The vault removes the file, then the plugin's real delete handler runs. */
 	async function deleteFile(path: string) {
 		v.files.delete(path);
 		await plugin.onFileDeleted(pdfFile(path));
 	}
-	/** The vault adds the file, then every create handler the plugin registered runs. */
 	async function createFile(path: string) {
 		v.files.add(path);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(path));
 	}
-	/** The vault moves the file, then every rename handler the plugin registered runs, and any claim move it started. */
 	async function renameFile(from: string, to: string) {
 		expect(v.files.has(from), `precondition: ${from} exists before the rename`).toBe(true);
 		expect(vaultOn.get("rename")?.length, "precondition: the plugin listens for renames").toBeGreaterThan(0);
@@ -196,14 +169,12 @@ function session(
 	return { store, pdfStore, plugin, open, close, draw, deleteFile, createFile, renameFile };
 }
 
-/** A later session opens `path` and finds it blank. */
 async function expectBlank(v: ReturnType<typeof vault>, path: string) {
 	const s = session(v);
 	const opened = await s.open(path);
 	expect(s.pdfStore.strokes(opened.id).map((x) => x.id), `${path} opened wearing ink`).toEqual([]);
 }
 
-/** One session with one inked PDF per path, each closed again. */
 async function inked<const P extends readonly string[]>(
 	v: ReturnType<typeof vault>,
 	paths: P,
@@ -226,22 +197,18 @@ async function inked<const P extends readonly string[]>(
 	return { s, ids: ids as { [K in keyof P]: string } };
 }
 
-/** Run every grace out and let each retirement finish. */
 async function settleGrace(s: ReturnType<typeof session>) {
 	await vi.advanceTimersByTimeAsync(10_001);
 	await vi.waitFor(() => expect(s.pdfStore.pendingClaims().size).toBe(0));
 	await s.store.flush();
 }
 
-/** The first deleted PDF (ink-0) and the second (ink-1, another file name, so it scores lower against both copies). */
 const FIRST = "Notes/A.pdf";
 const SECOND = "Work/C.pdf";
-/** The two copies that arrive inside the grace. TIED is opened first and ties. */
 const TIED = "Inbox/A.pdf";
 const OTHER = "Archive/A.pdf";
 const PENDING_KEY = "handwriting-pdf-pending-deletes";
 
-/** Both deleted in one grace (FIRST then SECOND), then the two copies arrive. */
 async function deleteBothThenCopies(s: ReturnType<typeof session>) {
 	await s.deleteFile(FIRST);
 	await vi.advanceTimersByTimeAsync(500);
@@ -252,7 +219,6 @@ async function deleteBothThenCopies(s: ReturnType<typeof session>) {
 	await s.createFile(OTHER);
 }
 
-/** TIED opens blank and is held for every waiting deletion; its pane stays open. */
 async function openTied(s: ReturnType<typeof session>, deleted: readonly string[]) {
 	const tied = await s.open(TIED);
 	expect(s.pdfStore.strokes(tied.id).map((x) => x.id), "precondition: the tied copy opens blank").toEqual([]);
@@ -262,7 +228,6 @@ async function openTied(s: ReturnType<typeof session>, deleted: readonly string[
 	return tied;
 }
 
-/** Inks X1 (FIRST) and X2 (SECOND) deleted, both copies in, TIED opened and held, pane open. */
 async function tiedSetup(opts: { pendingStore?: boolean } = {}) {
 	const v = vault();
 	const { s, ids: [x1, x2] } = await inked(v, [FIRST, SECOND], opts);
@@ -272,7 +237,6 @@ async function tiedSetup(opts: { pendingStore?: boolean } = {}) {
 	return { v, s, x1, x2, tied };
 }
 
-/** The ink files that claim `path` on disk. */
 function claimersOnDisk(v: ReturnType<typeof vault>, ids: readonly string[], path: string) {
 	return ids.filter((id) => v.sidecar(id)?.pdfPaths?.includes(path));
 }
@@ -282,13 +246,8 @@ function endInSession(s: ReturnType<typeof session>) {
 	vi.useRealTimers();
 }
 
-/** TIED's new name, moved while the plugin is off: a folder named like FIRST's, so it pairs X1 by name. */
 const PAIRS = "Sub/Notes/A.pdf";
 
-/**
- * Quit inside the grace: the saved list keeps the hold under TIED (and any other held copy), then the vault moves TIED
- * to `to` with no plugin there to hear it.
- */
 function quitThenMoveWhileOff(
 	v: ReturnType<typeof vault>,
 	first: ReturnType<typeof session>,
@@ -304,7 +263,6 @@ function quitThenMoveWhileOff(
 	v.files.add(to);
 }
 
-/** The next session, both deletions restored in their grace. */
 function nextSession(v: ReturnType<typeof vault>, afterLayout?: (start: () => void) => void) {
 	const next = session(v, { pendingStore: true, ...(afterLayout ? { afterLayout } : {}) });
 	const waiting = next.pdfStore.pendingClaims();
@@ -312,13 +270,11 @@ function nextSession(v: ReturnType<typeof vault>, afterLayout?: (start: () => vo
 	return next;
 }
 
-/** Every stroke id kept: in the deleted inks' own files, or in the trash. */
 function keptStrokes(v: ReturnType<typeof vault>, ids: readonly string[]): string[] {
 	const live = ids.flatMap((id) => v.sidecar(id)?.strokes.map((s) => s.id) ?? []);
 	return [...new Set([...live, ...v.trashInk().flat()])].sort();
 }
 
-/** The tied copy drawn on before the quit and moved while off; the next session opens the other copy first. */
 async function drawnOnThenOtherOpened() {
 	const { v, s: first, x1, x2, tied } = await tiedSetup({ pendingStore: true });
 	first.draw(tied.id, stroke(50, "own"));
@@ -413,9 +369,6 @@ describe("a tied copy moved while the plugin is off, to a name that pairs it: th
 		expect(claimersOnDisk(v, [x1, x2], PAIRS), "a deleted ink was moved onto the moved copy").toEqual([]);
 	});
 
-	// K453-1 (the claim's old name), not this fix's: the copy's own ink file claims only the gone Inbox/A.pdf, so the
-	// first copy of these bytes opened takes it. Pinned as a known failure; it fails today and after this fix. The road
-	// and the checks that must hold on it are the cell above; this cell holds the limit's own lines only.
 	it.fails("the tied copy drawn on before the quit, the other copy opened first: it opens blank, not with the moved copy's own ink", async () => {
 		const { next, other, tied } = await drawnOnThenOtherOpened();
 		try {
@@ -478,7 +431,6 @@ describe("a held copy still in the vault after a restart: the hold counts as bef
 		const { v, s: first, x1 } = await tiedSetup({ pendingStore: true });
 		await first.renameFile(TIED, "Inbox/A2.pdf");
 		first.pdfStore.cancelPendingDeletes();
-		// The vault is still filling its list when the plugin loads: the renamed copy is listed only by layout ready.
 		v.files.delete("Inbox/A2.pdf");
 		let start: (() => void) | undefined;
 		const next = nextSession(v, (s) => {
@@ -493,9 +445,7 @@ describe("a held copy still in the vault after a restart: the hold counts as bef
 	});
 });
 
-/** A third inked PDF of the same bytes, deleted after the restart: no tied open holds anything for it. */
 const THIRD = "Old/A.pdf";
-/** A copy that arrives after the third deletion: its name scores the same against FIRST and THIRD. */
 const LATE = "Spare/A.pdf";
 
 describe("a claim whose hold is gone keeps its place in the pairing: no other claim takes a copy by elimination", () => {

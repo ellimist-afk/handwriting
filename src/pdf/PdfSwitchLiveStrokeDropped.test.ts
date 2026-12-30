@@ -1,27 +1,3 @@
-/**
- * A pane that opens another file while the pen is down on a PDF in it.
- *
- * The same leaf shows a second file (the file list, the quick switcher, Back
- * or Forward, or a sync tool replacing what the tab shows), and the layout
- * sweep sees the leaf's path change: it lets go of the old document's id and
- * calls forgetHistory (PdfClaims.ts, the `path !== "" && pdfFiles.get(root)
- * !== path` branch). The stroke in progress belonged to the PDF being left
- * and is dropped, never saved: keeping it would mean writing a partial stroke
- * into the document being left, and a wrong write there is wrong ink in a
- * saved file. These cells pin the drop as it stands: neither document is
- * written, on disk or in the store, and the stroke's live trail and the
- * strip's inking state are taken down.
- *
- * Production code driven: HandwritingPlugin.prototype.syncPdfControllers (it
- * builds and mounts the real PdfInkController, and runs the switch branch)
- * and resolvePdfId, over the real PageStore and PdfInkStore wired as main.ts
- * wires them. Fakes: an in-memory adapter, the leaves, the viewer probe, the
- * page's DOM, the tool strip and the router. The controller's pen is driven at
- * its penDown/penRaw seam, and the router (built by bindTo in a sync that never
- * runs here) is supplied, as PdfAbandonStrokeOnSwitch.test.ts supplies it: its
- * abandonActiveStroke answers true while the controller holds a stroke, as the
- * router answers with a pen on the glass.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const probe = vi.hoisted(() => ({ current: null as unknown, inking: [] as boolean[] }));
@@ -88,7 +64,6 @@ class NoopObserver {
 	disconnect(): void {}
 }
 
-/** A canvas whose context takes every call, as in PdfTurnMidStroke.test.ts. */
 function fakeCanvas(parent: unknown): Record<string, unknown> {
 	const ctx = new Proxy({} as Record<string, unknown>, {
 		get: (t, p) => (p in t ? t[p as string] : () => undefined),
@@ -152,7 +127,6 @@ function harness() {
 		prepareExternalAdoption: (id, outgoing) => store.prepareExternalAdoption(id, outgoing, "pdf"),
 		acceptExternalAdoption: (prepared) => store.acceptExternalAdoption(prepared),
 	});
-	// Two different files, so two different ids.
 	const bytes = (path: string) =>
 		new TextEncoder().encode("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n" + (path === A ? "a" : "b").repeat(4000) + "\n%%EOF\n");
 	type Leaf = { view: { containerEl: HTMLElement; file: { path: string } } };
@@ -177,7 +151,6 @@ function harness() {
 		pdfFiles: new Map(),
 	});
 
-	/** A second pane on B that the sweep leaves alone: a stub controller and the real resolvePdfId. */
 	async function openStub(path: string) {
 		const root = { isConnected: true } as unknown as HTMLElement;
 		const controller = { refresh() {}, refreshStrip() {}, unmount() {}, forgetHistory() {}, idle: true };
@@ -188,7 +161,6 @@ function harness() {
 		return plugin.pdfIds.get(root) as string;
 	}
 
-	/** The pane under test on A: the sweep builds, mounts and identifies its real controller. */
 	async function openReal(path: string) {
 		const pageEl: Record<string, unknown> = {
 			clientWidth: 600,
@@ -219,7 +191,6 @@ function harness() {
 		const win = {
 			devicePixelRatio: 1,
 			navigator: { userAgent: "test", platform: "", maxTouchPoints: 0 },
-			// Captured and never run: no repaint happens inside a cell.
 			setTimeout: () => 0,
 			clearTimeout: () => {},
 			requestAnimationFrame: () => 0,
@@ -256,10 +227,8 @@ function harness() {
 describe("a pane that opens another file while the pen is down on a PDF", () => {
 	it("drops the stroke: neither document is written on disk or in the store, and the live trail and the strip's inking are taken down", async () => {
 		const h = harness();
-		// B open in another pane, with saved ink.
 		const idB = await h.openStub(B);
 		h.pdfStore.replaceAll(idB, [stroke("b1", 60)]);
-		// The pane under test on A, with saved ink.
 		const a = await h.openReal(A);
 		expect(a.id, "premise: A and B are two documents").not.toBe(idB);
 		h.pdfStore.replaceAll(a.id, [stroke("a1", 10)]);
@@ -268,7 +237,6 @@ describe("a pane that opens another file while the pen is down on a PDF", () => 
 		const files = h.inkFiles();
 		expect([disk.a !== undefined, disk.b !== undefined], "premise: both documents' ink is on disk").toEqual([true, true]);
 
-		// Every way the store is written, watched from the pen-down on.
 		const writes: string[] = [];
 		for (const name of ["replaceAll", "replaceAllLive", "applyLivePage", "save"] as const) {
 			const real = (h.pdfStore[name] as (...args: unknown[]) => unknown).bind(h.pdfStore);
@@ -278,7 +246,6 @@ describe("a pane that opens another file while the pen is down on a PDF", () => 
 			}) as never);
 		}
 
-		// Pen down on page 1 and six moves.
 		const priv = a.controller as unknown as {
 			penDown(s: PenSample): void;
 			penRaw(s: PenSample[]): void;
@@ -295,9 +262,6 @@ describe("a pane that opens another file while the pen is down on a PDF", () => 
 		expect(pair, "premise: the stroke's live trail is on page 1").not.toBeNull();
 		const wetCleared = vi.spyOn(pair!.wet, "clearStroke");
 		const tailCleared = vi.spyOn(pair!.tail, "clear");
-		// The pen was driven at the controller's seam, and the real router is built by bindTo inside a sync this rig never
-		// lets run. So the router is supplied, as PdfAbandonStrokeOnSwitch.test.ts supplies it: its abandon says a stroke
-		// was torn down while the controller holds one, as the router says with a pen on the glass.
 		priv.router = {
 			abandonActiveStroke: () => priv.builder !== null,
 			finishActiveStroke: () => {},
@@ -305,7 +269,6 @@ describe("a pane that opens another file while the pen is down on a PDF", () => 
 			dispose: () => {},
 		};
 
-		// The same leaf shows B; the layout sweep runs.
 		const leaf = a.leaf;
 		leaf.view.file = { path: B };
 		h.plugin.syncPdfControllers();
@@ -315,7 +278,6 @@ describe("a pane that opens another file while the pen is down on a PDF", () => 
 		expect(probe.inking, "the strip leaves inking").toEqual([true, false]);
 		expect([h.ids(a.id), h.ids(idB)], "neither document's ink changed in the store [A, B]").toEqual([["a1"], ["b1"]]);
 
-		// The pane takes B's id; the old id is let go, its write settles.
 		await vi.waitFor(() => expect(h.plugin.pdfIds.get(a.root), "the pane is identified as B").toBe(idB));
 		await h.pdfStore.settle();
 		await h.store.flush();

@@ -1,36 +1,3 @@
-/**
- * INK ON A NOTE'S BODY MOVES AS ONE WITH THE BODY TEXT WHEN THE FRONTMATTER IS SHOWN ANOTHER WAY.
- *
- * Seen on the rig vault's ATMS note with Properties in document = Source: the first row of ink stayed on the opening `---`
- * while the second row dropped three lines with the text. The editor hides the frontmatter lines in Visible and Hidden, so
- * they share the first body line's top, and the line under a stroke on that body line was read as the first of them.
- *
- * A frontmatter display change is not a text change: each stroke keeps its offset to the body line it was drawn on, in every
- * one of the three views. The default view (Visible) does not change, saved ink included, and opening a note never writes
- * its ink file: a saved anchor's stored line may change, but only in a save made for another reason.
- *
- * The note is in the ATMS shape: four blank lines, then a paragraph. Strokes on body lines 0 and 1 and on the paragraph
- * (body line 4). Body line n is the nth line under the frontmatter, 0-based. Every cell draws or opens in Visible, then
- * switches to Source, to Hidden and back to Visible.
- *  - A: no frontmatter; draw; the plugin writes its page id at the top (the first stroke's claim).
- *  - B: page-id-only frontmatter first; draw.
- *  - C: saved ink whose first-body-line stroke is anchored to line 1 (the opening fence), as an older build saved it under
- *    hidden frontmatter; opened.
- *  - D: the same saved ink opened: through the open and all three switches the ink file and the note are not written.
- *  - E: page-id-only frontmatter; a stroke drawn from above body line 0 (its top above the line, a negative offset), with
- *    strokes on body line 0 and the paragraph beside it.
- * A switch is a display switch (the Properties in document setting), never a text edit: a decoration and block change with no
- * document change. Every check compares numbers the surface reports (each stroke's page y plus its line correction against
- * its line's top, editor px), never pixels.
- * Pass: after each switch each stroke's offset to its body line equals its first Visible offset within 1 px. In A to C the
- * strokes sit at one offset to their lines in Visible (each was drawn at the same place on its line) within 0.5 px plus the
- * fit's tolerance (the fit at the lift may move a new stroke by up to one device pixel), and in C each stroke sits where the
- * saving mount showed it within 0.5 px (saved ink is fitted once, when drawn). In E the stroke drawn from above keeps a negative offset.
- * Every row is written to HW_FRONTMATTER_INK_REPORT when set, so the Visible rows can be compared tree against tree (the
- * default view equals the tree before the fix within 0.5 px).
- *
- * Run: npx vitest run --config vitest.render.mts FrontmatterInk
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { writeFileSync } from "node:fs";
@@ -77,14 +44,12 @@ async function fresh(): Promise<Page> {
 	return page;
 }
 const call = (page: Page, fn: string, arg: unknown) => page.evaluate(([f, a]) => (window as any)[f](a), [fn, arg] as const) as Promise<any>;
-/** The report keeps every row; the ink file's bytes and the note text are kept as lengths only. */
 const log = (name: string, v: any) => {
 	const kept = v && typeof v === "object" && "sidecar" in v ? { ...v, sidecar: v.sidecar?.length ?? null, text: v.text?.length ?? null } : v;
 	report[name] = kept;
 	console.log("FRONTMATTER-INK", name, JSON.stringify(kept));
 };
 
-/** The first Visible read, then one read after each switch: Source, Hidden, Visible again. */
 async function allSwitches(page: Page, cell: string, bodyLines: number[]): Promise<{ def: Read; after: Read[] }> {
 	const def = await call(page, "fmRead", bodyLines) as Read;
 	log(`${cell}.visible`, def);
@@ -98,7 +63,6 @@ async function allSwitches(page: Page, cell: string, bodyLines: number[]): Promi
 	return { def, after };
 }
 
-/** After every switch each row's offset against its first Visible offset. */
 function expectKeepsOffsets(cell: string, def: Read, after: Read[]): void {
 	for (const r of after) {
 		expect(r.rows.length, `${cell}: strokes in ${r.mode}`).toBe(def.rows.length);
@@ -109,10 +73,6 @@ function expectKeepsOffsets(cell: string, def: Read, after: Read[]): void {
 	}
 }
 
-/**
- * In Visible the strokes drawn alike sit at one offset to their lines, give or take the fit: the fit at the lift may move
- * a new stroke's points by up to its tolerance, so each drawn stroke's top may sit up to that much off the others.
- */
 async function expectOneOffset(page: Page, cell: string, def: Read): Promise<void> {
 	expect(def.rows.length, `${cell}: strokes`).toBe(STROKES_ON.length);
 	const fitPx = await call(page, "fmFitTolPx", null) as number;
@@ -122,7 +82,6 @@ async function expectOneOffset(page: Page, cell: string, def: Read): Promise<voi
 	for (const r of def.rows) expect(Math.abs(r.offset - first), `${cell}: Visible, body line ${r.body} offset ${r.offset} against ${first} (0.5 px + the fit's ${fitPx} px)`).toBeLessThanOrEqual(0.5 + fitPx);
 }
 
-/** Draw on page-id-only frontmatter, read, and write the saved page with the first body line's stroke on the fence. */
 async function savedOnTheFence(cell: string): Promise<{ saved: Read; sidecar: string }> {
 	const first = await fresh();
 	log(`${cell}.save.mount`, await call(first, "fmMount", { text: FRONTMATTER + BODY, paneW: PANE.w, paneH: PANE.h }));
@@ -167,7 +126,6 @@ it("C: saved ink anchored to the opening fence under page-id-only frontmatter, o
 	const page = await fresh();
 	log("C.mount", await call(page, "fmMount", { text: FRONTMATTER + BODY, sidecar, paneW: PANE.w, paneH: PANE.h }));
 	const { def, after } = await allSwitches(page, "C", STROKES_ON);
-	// The saved fence anchor survives the load as a screen fact: each stroke shows where the saving mount showed it.
 	for (let i = 0; i < saved.rows.length; i++) {
 		const was = saved.rows[i]!, now = def.rows[i]!;
 		expect(Math.abs(now.offset - was.offset), `C: Visible, body line ${was.body} offset ${now.offset} against ${was.offset} when saved`).toBeLessThanOrEqual(0.5);

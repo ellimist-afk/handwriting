@@ -1,9 +1,3 @@
-/**
- * The stored target text and context follow the document. Without this, an edit in or near the attached words makes
- * the group "Needs reattachment" at the next open, shown where it was first attached. An edit inside the target or within its context, mapped through the overlay's editor update, then the page
- * as written and a reopen on the new text (the real lineAnchorInkLoaded): the group resolves and follows the text. A
- * target an edit deleted keeps its old text, so an undo can find it again. A bare overlay, a fake view: no DOM.
- */
 import { describe, expect, it, vi } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -13,12 +7,10 @@ import { LineAnchors } from "./LineAnchor";
 import { emptyPage } from "../model/PageData";
 import { targetAt, type AttachmentData, type AttachmentRecord, type AttachmentStatus } from "./InkAttachments";
 
-/** The first line is longer than the context, so an edit at its start is outside the target's window. */
 const DOC = "Intro line with many more words so the context ends here.\nThe word benzene here.\nLast line.\n";
 const LH = 30;
 const FROM = DOC.indexOf("benzene");
 
-/** The overlay's editor update on `path`, one attached group on "benzene". */
 function rig(path: string) {
 	const record: AttachmentRecord = { v: 1, id: "att-1", strokeIds: ["s1"], target: targetAt(DOC, FROM, FROM + 7, "range"), ref: { x: 0, y: LH }, layout: { width: 600, font: 16 }, probe: { id: "s1", x: 1, y: 40 } };
 	const rec = inlineInk.record(path);
@@ -38,12 +30,10 @@ function rig(path: string) {
 		state.doc = changes.apply(state.doc);
 		overlay.followDocChanged(path, { changes, startState, state: { doc: state.doc } } as unknown as ViewUpdate);
 	};
-	/** The group needs reattachment, as a load that could not find its words leaves it. */
 	const hold = () => overlay.lineAnchors.follow.setList(inlineInk.attachments(path), new Map<string, AttachmentStatus>([["att-1", "needs-reattachment"]]));
 	return { change, doc: () => state.doc, writes, hold, follow: overlay.lineAnchors.follow };
 }
 
-/** The page as written (its attachments through JSON), opened on `doc` in a fresh session: the real load resolve. */
 function reopen(path: string, doc: Text) {
 	const written = JSON.parse(JSON.stringify(inlineInk.attachments(path))) as AttachmentData[];
 	const again = `${path}-reopened`;
@@ -61,8 +51,6 @@ function reopen(path: string, doc: Text) {
 
 describe("the stored target text follows the document", () => {
 	it("a line typed just before the target, within its context, then two lines at the top: resolved at reopen", () => {
-		// Defect: the stored context is never refreshed, so the reopen finds neither the stored offsets
-		// nor the old context: "Needs reattachment", shown at its Attach place.
 		const path = "attach-refresh-before.md";
 		const { change, doc } = rig(path);
 		change({ from: DOC.indexOf("The"), insert: "abc\n" });
@@ -73,7 +61,6 @@ describe("the stored target text follows the document", () => {
 	});
 
 	it("a typo fixed inside the target, then a line at the top: resolved at reopen on the new words", () => {
-		// Defect: the stored text is the old word, which is nowhere in the note now.
 		const path = "attach-refresh-inside.md";
 		const { change, doc } = rig(path);
 		change({ from: FROM + 3, insert: "x" });
@@ -93,7 +80,6 @@ describe("the stored target text follows the document", () => {
 	});
 
 	it("control: a deleted target keeps its old text, so the undo finds it again", () => {
-		// Defect guarded: a refresh of a collapsed target stores the empty text, and the undo's text is never found.
 		const path = "attach-refresh-deleted.md";
 		const { change } = rig(path);
 		change({ from: FROM, to: FROM + 7 });
@@ -104,8 +90,6 @@ describe("the stored target text follows the document", () => {
 	});
 
 	it("control: a target that needs reattachment keeps its old text through an edit next to it", () => {
-		// Defect guarded: a held target's offsets are stale, so a refresh there stores whatever words now sit at them and
-		// a reattachment can no longer find the old ones.
 		const path = "attach-refresh-held.md";
 		const { change, hold, writes } = rig(path);
 		const was = (inlineInk.attachments(path)[0] as AttachmentRecord).target;
@@ -117,8 +101,6 @@ describe("the stored target text follows the document", () => {
 	});
 
 	it("a key just before the target on its own line, no line moved: the page is written with the new context", () => {
-		// Defect: a mapped-only list is held and typing writes nothing, so a close keeps the old context
-		// on disk and the reopen cannot find the target.
 		const path = "attach-refresh-write.md";
 		const { change, writes, doc } = rig(path);
 		change({ from: FROM - 1, insert: "x" });
@@ -138,8 +120,6 @@ describe("the stored target text follows the document", () => {
 	});
 
 	it("the refresh's time is read only while the diagnostics switch is on: one part per change, off reads no clock", () => {
-		// Defect: the refresh has no measured part, so a keystroke budget cannot say what it costs; or the part is
-		// timed with the switch off and every key pays the clock.
 		const path = "attach-refresh-timed.md";
 		const { change, follow } = rig(path);
 		const clock = vi.spyOn(performance, "now");

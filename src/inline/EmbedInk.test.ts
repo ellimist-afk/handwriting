@@ -41,10 +41,6 @@ describe("embedInkExtent", () => {
 	});
 
 	it("never clips, however far down the page the ink goes", () => {
-		// The 2048-per-side cap this replaces did not bound cost - two capped
-		// sides still buy 4.2M pixels - and it silently dropped every stroke
-		// below the line on a long note, in reading view and in anything
-		// printed from it.
 		const { w, h } = embedInkExtent([strokeWithBBox(0, 0, 900, 9000)]);
 		expect(w).toBe(900);
 		expect(h).toBe(9000);
@@ -66,8 +62,6 @@ describe("embedInkScale", () => {
 	});
 
 	it("spends resolution, not strokes, when the page is enormous", () => {
-		// Never clips. A page can hold as much ink as someone wants to draw;
-		// what gives way under an enormous one is sharpness, not content.
 		const scale = embedInkScale(2000, 20000, 3);
 		expect(scale).toBeLessThan(1);
 		expect(2000 * 20000 * scale * scale).toBeLessThanOrEqual(4_000_000 + 1);
@@ -78,16 +72,12 @@ describe("embedInkScale", () => {
 	});
 
 	it("keeps a tall narrow page's backing store under the browser's per-side canvas limit (audit 189)", () => {
-		// About 10,000 lines of ink in an ordinary-width note: the area budget
-		// alone floors the scale at 0.25, and 0.25 * h still clears the
-		// browser's own per-side limit, so the canvas silently fails to size
-		// and every stroke in it vanishes from reading view and embeds.
 		const w = 700;
 		const h = 280_000;
 		const scale = embedInkScale(w, h, 3);
 		expect(w * scale).toBeLessThanOrEqual(65_000);
 		expect(h * scale).toBeLessThanOrEqual(65_000);
-		expect(scale).toBeGreaterThan(0); // still a picture, only softer
+		expect(scale).toBeGreaterThan(0);
 	});
 });
 
@@ -103,9 +93,6 @@ describe("embedInkNeedsPaint (reading view drops the canvas, keeps the marker)",
 	const marker = embedInkMarker("note.md", 3);
 
 	it("repaints when the canvas is gone even though the marker matches", () => {
-		// The reported bug: reading view re-renders sections while keeping
-		// the sizer, so the canvas disappears and the attribute survives. A
-		// marker-only check called that up to date and drew nothing.
 		expect(embedInkNeedsPaint(marker, marker, false)).toBe(true);
 	});
 
@@ -122,12 +109,6 @@ describe("embedInkNeedsPaint (reading view drops the canvas, keeps the marker)",
 	});
 });
 
-/**
- * A minimal stand-in for the one DOM method `embedInkRoot` calls: `closest`,
- * walking a `parent` chain and matching a single class per fake element. No
- * jsdom in this suite (see the teardown fakes below), and `closest` is all
- * either function touches, so a real element would only add ceremony.
- */
 function fakeNode(cls: string | null, parent: { closest(sel: string): unknown } | null = null) {
 	const node = {
 		closest(sel: string): unknown {
@@ -140,19 +121,15 @@ function fakeNode(cls: string | null, parent: { closest(sel: string): unknown } 
 
 describe("embedInkRootFor (the renderer loads a section before inserting it)", () => {
 	it("climbs from a detached section's container to the embed content around it", () => {
-		// The virtualised renderer's own case: the section is not in any
-		// tree yet, but the sizer it will eventually sit in already is.
 		const embedContent = fakeNode("markdown-embed-content");
 		const sizer = fakeNode("markdown-preview-sizer", embedContent);
-		const detachedSection = fakeNode(null); // no class, no parent: unreachable via closest
+		const detachedSection = fakeNode(null);
 		expect(embedInkRootFor(detachedSection as unknown as HTMLElement, sizer as unknown as HTMLElement)).toBe(
 			embedContent
 		);
 	});
 
 	it("prefers the preview view over the sizer inside it, in a plain reading view", () => {
-		// The sizer is nearer the section and used to win, but the renderer
-		// evicts a canvas appended to it. The view survives a re-render.
 		const view = fakeNode("markdown-preview-view");
 		const sizer = fakeNode("markdown-preview-sizer", view);
 		const section = fakeNode(null, sizer);
@@ -160,7 +137,6 @@ describe("embedInkRootFor (the renderer loads a section before inserting it)", (
 	});
 
 	it("still falls back to a bare sizer when nothing recognisable sits above it", () => {
-		// An evicted canvas is a better failure than no root at all.
 		const sizer = fakeNode("markdown-preview-sizer");
 		const detachedSection = fakeNode(null);
 		expect(embedInkRootFor(detachedSection as unknown as HTMLElement, sizer as unknown as HTMLElement)).toBe(
@@ -169,8 +145,6 @@ describe("embedInkRootFor (the renderer loads a section before inserting it)", (
 	});
 
 	it("keeps an embed on its own content box, never the view inside it", () => {
-		// An embed holds a preview view of its own; the content box must keep
-		// winning, or every embed's ink would move by that view's margins.
 		const embedContent = fakeNode("markdown-embed-content");
 		const view = fakeNode("markdown-preview-view", embedContent);
 		const sizer = fakeNode("markdown-preview-sizer", view);
@@ -194,19 +168,6 @@ describe("embedInkRootFor (the renderer loads a section before inserting it)", (
 	});
 });
 
-/**
- * Unload takes the layers back out of the DOM (audit, 2026-09-01).
- *
- * These layers live in rendered views, hover previews and exported panes -
- * someone else's tree, which Obsidian does not clean up for us. Disabling the
- * plugin left the canvas, the marker attribute and the `position: relative`
- * patch behind on every rendered embed, still showing ink from a plugin that
- * was no longer running, until each section happened to re-render.
- *
- * No jsdom here, so the root is the smallest object the code actually
- * touches. Zero strokes on purpose: paint() returns before it needs a
- * canvas context, which keeps the fake to the surface under test.
- */
 function fakeRoot() {
 	const attrs = new Map<string, string>();
 	const removed: string[] = [];
@@ -214,8 +175,6 @@ function fakeRoot() {
 		removed,
 		attrs,
 		isConnected: true,
-		// Not an embed content box: these tests exercise teardown's generic
-		// canvas/marker/position cleanup, which runs the same regardless.
 		classList: { contains: () => false },
 		style: {
 			position: "relative",
@@ -241,11 +200,9 @@ describe("teardownEmbedInk", () => {
 	it("removes the canvas, the marker and our position patch", () => {
 		const root = fakeRoot();
 		attachEmbedInk(root as unknown as HTMLElement, "note.md", []);
-		// What paint records when it is the one that made a static root relative.
-		// Without it the inline `relative` is the host's own and stays.
 		root.attrs.set("data-handwriting-embed-position", "");
 		expect(embedInkLayerCount()).toBe(1);
-		root.removed.length = 0; // attach's own empty-canvas cleanup is not the subject
+		root.removed.length = 0;
 
 		teardownEmbedInk();
 		expect(root.removed).toContain("canvas");
@@ -256,8 +213,6 @@ describe("teardownEmbedInk", () => {
 	});
 
 	it("leaves a position the plugin did not set", () => {
-		// `relative` is ours; anything else belonged to the theme or to
-		// Obsidian, and removing it would move somebody else's layout.
 		const root = fakeRoot();
 		root.style.position = "absolute";
 		attachEmbedInk(root as unknown as HTMLElement, "note.md", []);
@@ -278,7 +233,6 @@ describe("teardownEmbedInk", () => {
 	});
 });
 
-/** A fake sizer for `embedInkAnchor`: offsets, and an optional `.mod-header` child. */
 type FakeSizer = {
 	offsetLeft: number;
 	offsetTop: number;
@@ -296,7 +250,6 @@ function fakeSizer(offsetLeft: number, offsetTop: number, headerHeight?: number)
 	};
 }
 
-/** A root for `embedInkAnchor`: a class list and one optional child sizer. */
 function fakeAnchorRoot(cls: string, sizer: FakeSizer | null) {
 	return {
 		classList: { contains: (c: string) => c === cls },
@@ -318,17 +271,11 @@ describe("embedInkAnchor", () => {
 	});
 
 	it("keeps the last offset for a reading view that is not laid out", () => {
-		// `display: none` gives every offset the value 0, which is a real
-		// coordinate and not a missing one.
 		const root = fakeAnchorRoot("markdown-preview-view", fakeSizer(0, 0));
 		expect(embedInkAnchor(root as unknown as HTMLElement)).toBeNull();
 	});
 
 	it("adds the sizer's own header height to top, so ink does not land under the inline title/properties (audit 18)", () => {
-		// Editor y=0 is `.cm-content`'s top, always below the header. The
-		// reading-view sizer's first section IS the header, so anchoring to
-		// the sizer's own top (no adjustment) put every stroke that high
-		// in the editor.
 		const sizer = fakeSizer(32, 100, 48);
 		const root = fakeAnchorRoot("markdown-preview-view", sizer);
 		sizer.offsetParent = root;
@@ -336,16 +283,13 @@ describe("embedInkAnchor", () => {
 	});
 
 	it("a note with no inline title and no Properties (no header section) is unaffected", () => {
-		const sizer = fakeSizer(32, 100); // no header arg: querySelector(".mod-header") is null
+		const sizer = fakeSizer(32, 100);
 		const root = fakeAnchorRoot("markdown-preview-view", sizer);
 		sizer.offsetParent = root;
 		expect(embedInkAnchor(root as unknown as HTMLElement)).toEqual({ left: 32, top: 100 });
 	});
 
 	it("keeps the header height while the renderer has detached the header section (audit 18)", () => {
-		// Deep in a long note the reading view detaches the header section and
-		// hands its height to the pusher's margin: the text stays put, so the
-		// anchor must too.
 		let attached = true;
 		const sizer = {
 			offsetLeft: 32,
@@ -361,9 +305,6 @@ describe("embedInkAnchor", () => {
 	});
 
 	it("print: the layer starts at the first block below the file-name title, at the text's left (audit 18 print half)", () => {
-		// Obsidian's print container: a markdown-preview-view with NO sizer and
-		// padding round the text, the file-name h1 first, then the note's
-		// blocks, each in a div of its own. The padding edge is not the text's.
 		const root = fakePrintRoot();
 		const h1 = fakePrintChild(root, 32, 32, 44);
 		const first = fakePrintChild(root, 32, 76, 24);
@@ -412,12 +353,6 @@ describe("embedInkAnchor", () => {
 	});
 });
 
-/**
- * Obsidian's print container for `embedInkAnchor`: no sizer, children in
- * order, the file-name title as `:scope > h1` when set. With `rectLeft` the
- * root and its children answer `getBoundingClientRect`, so the column is read
- * from their boxes; without it the column falls back to the block's offset.
- */
 function fakePrintRoot(rectLeft?: number) {
 	const root = {
 		kids: [] as FakePrintChild[],
@@ -466,18 +401,6 @@ describe("embedInkRootIsEmbed", () => {
 	});
 });
 
-/**
- * An embed's content box sizes itself to its TEXT and clips the ink hanging
- * below it (measured: a 24px-tall box against 368px of ink). `paint` grows
- * `.markdown-embed-content` roots to the ink's own height so nothing is lost;
- * a plain reading view's sizer is left alone (its own describe block below).
- *
- * `querySelector` always answers "no canvas yet", same trick as `fakeRoot`
- * above but pushed one step further: it means `paint` never thinks a canvas
- * is already there, so every call re-enters the paint path regardless of
- * marker state, without this suite having to reach into `embedInkChanged`'s
- * revision bookkeeping just to force a second paint.
- */
 function fakeEmbedRoot(cls: string) {
 	const attrs = new Map<string, string>();
 	return {
@@ -557,10 +480,6 @@ describe("embed min-height (the embed grows to hold ink that would otherwise cli
 	});
 
 	it("leaves a foreign min-height alone: paint never wrote it, so teardown won't clear it", () => {
-		// Mirrors the `position` revert test above: a value we never recorded
-		// as ours (MIN_HEIGHT_ATTR unset) is not ours to remove, whatever it
-		// is set to. Zero strokes means `paint` returns before touching
-		// min-height at all, so this root's own value stands.
 		const root = fakeEmbedRoot("markdown-embed-content");
 		root.style.minHeight = "500px";
 		attachEmbedInk(root as unknown as HTMLElement, "note.md", []);
@@ -573,17 +492,11 @@ describe("embedInkBounds - ink left of the text column is kept (audit 24)", () =
 	it("moves the layer's origin left and widens it to cover a negative-x stroke", () => {
 		const b = embedInkBounds([strokeWithBBox(-40.5, 10, 30, 5), strokeWithBBox(20, 10, 60, 5)]);
 		expect(b.x).toBe(-41);
-		expect(b.w).toBe(121); // from -41 to 80
+		expect(b.w).toBe(121);
 		expect(b.y).toBe(0);
 	});
 });
 
-/**
- * Registry hooks (audits 25, 118, 119). Zero strokes on purpose, as in the
- * teardown suite: `paint` records its marker before it needs a canvas, so the
- * marker attribute is the observable for "this root was (re)painted for this
- * path at this revision".
- */
 describe("embed ink registry hooks", () => {
 	const MARKER = "data-handwriting-embed-ink";
 	function root(classes: string[], inside?: { contains(n: unknown): boolean }) {
@@ -622,13 +535,9 @@ describe("embed ink registry hooks", () => {
 		const r = root(["markdown-preview-view"]);
 		attachEmbedInk(r as unknown as HTMLElement, "old.md", []);
 		embedInkChangedFor("old.md");
-		embedInkChangedFor("old.md"); // revision 2
+		embedInkChangedFor("old.md");
 		embedInkRenamed("old.md", "new.md");
-		// The revision travels (2) and the rename's own repaint bumps it (3): a
-		// counter that restarted at the new path would read 1 and could collide
-		// with a marker an earlier layer of that path already holds.
 		expect(r.attrs.get(MARKER)).toBe(embedInkMarker("new.md", 3));
-		// It answers to the new path now, and no longer to the old one.
 		const before = r.attrs.get(MARKER);
 		embedInkChangedFor("old.md");
 		expect(r.attrs.get(MARKER)).toBe(before);
@@ -655,7 +564,6 @@ describe("embed ink registry hooks", () => {
 	});
 });
 
-/** A block in a rendered note: its class and where its border box sits on screen. */
 function fakeBlock(reads: { n: number }, left: number, width = 600, cls = "el-p") {
 	return {
 		classList: { contains: (c: string) => c === cls },
@@ -666,7 +574,6 @@ function fakeBlock(reads: { n: number }, left: number, width = 600, cls = "el-p"
 	};
 }
 
-/** A reading view whose sizer has rendered blocks: offsets, the sizer's own rect, and its children. */
 function columnRoot(reads: { n: number }, offsetLeft: number, sizerLeft: number, blocks: unknown[]) {
 	const sizer = {
 		offsetLeft,
@@ -694,8 +601,6 @@ describe("embedInkAnchor: the x origin is the text column's left edge, measured 
 	it("stock shape, the sizer is the column: the sizer's left, not doubled", () => {
 		const reads = { n: 0 };
 		const root = columnRoot(reads, 32, 376, [fakeBlock(reads, 376)]);
-		// The view itself on screen, 32 left of its sizer: a column measured
-		// from the view and not the sizer reads 64.
 		(root as unknown as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () =>
 			({ left: 344, width: 664, right: 1008, top: 0, height: 600, bottom: 600 });
 		expect(embedInkAnchor(root)?.left).toBe(32);
@@ -718,7 +623,6 @@ describe("embedInkAnchor: the x origin is the text column's left edge, measured 
 	});
 
 	it("Minimal with readable line length on: the layer lands under 1 px from the text, not 38.6 px left", () => {
-		// Measured in Minimal with readable line length on: view at 344, sizer offsetLeft 32 (rect 376), text at 414.1.
 		const reads = { n: 0 };
 		const root = columnRoot(reads, 32, 376, [fakeBlock(reads, 414.1)]);
 		const textFromRoot = 414.1 - 344;
@@ -726,7 +630,6 @@ describe("embedInkAnchor: the x origin is the text column's left edge, measured 
 	});
 
 	it("an embed whose text sits 24 px inside its content box: the layer starts 24 in, top unchanged", () => {
-		// An embed, measured in every theme: root at 444.7, text at 468.7.
 		const reads = { n: 0 };
 		const embed = {
 			classList: { contains: (c: string) => c === "markdown-embed-content" },
@@ -741,8 +644,6 @@ describe("embedInkAnchor: the x origin is the text column's left edge, measured 
 	});
 
 	it("an embed with a column it remembers looks nothing up inside itself on the next paint", () => {
-		// The embed's sizer is found by a descendant query, a walk of the
-		// embed; it runs only when the column is measured.
 		const reads = { n: 0 };
 		const deep = { n: 0 };
 		const embed = {

@@ -1,16 +1,8 @@
-/**
- * The Turn on / Turn off button for the ink-folder move must stay disabled for the WHOLE move, including the
- * settle that runs before the store starts holding writes (audit 183). During that span the store does not yet
- * report a move, so a settings row rebuilt then used to hand out a fresh enabled button and a second click
- * started a second move over the same files. The real changeInkFolder and the real settings row run here; only
- * the store and the settle are stand-ins.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin, { HandwritingSettingTab } from "./main";
 import { inlineInk } from "./inline/InkOverlay";
 
 beforeEach(() => {
-	// The row polls for the move's end through window.setInterval; the interval is never allowed to fire here.
 	vi.stubGlobal("window", { setInterval: () => 1, clearInterval: () => {} });
 });
 afterEach(() => {
@@ -52,7 +44,6 @@ function rig() {
 		calls.push(target);
 		return real(target);
 	};
-	/** Draw the settings row the way the settings tab does; returns what it did to its button. */
 	function drawRow() {
 		const log = { disabled: [] as boolean[], click: (): void => {} };
 		const button = {
@@ -95,7 +86,6 @@ describe("ink-folder move guard (audit 183)", () => {
 		const first = r.drawRow();
 		first.click();
 		expect(r.calls, "the first click starts the move").toHaveLength(1);
-		// The move is in its settle: the store is not holding writes yet.
 		expect(r.store.movingFolder).toBe(false);
 
 		const rebuilt = r.drawRow();
@@ -120,7 +110,7 @@ describe("ink-folder move guard (audit 183)", () => {
 		const r = rig();
 		const done = r.plugin.changeInkFolder(".handwriting-x") as Promise<void>;
 		expect(r.plugin.inkFolderMoving()).toBe(true);
-		r.settle.resolve(false); // settle refuses: outcome busy
+		r.settle.resolve(false);
 		await done;
 		expect(r.plugin.inkFolderMoving()).toBe(false);
 	});

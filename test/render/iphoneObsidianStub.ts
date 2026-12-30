@@ -1,12 +1,3 @@
-/**
- * Browser-runtime Obsidian seam for the iPhone inline-ink acceptance page.
- *
- * The ordinary render shim models the Windows machine that runs the suite.
- * This one changes only the platform answer and supplies the real CodeMirror
- * StateField that Obsidian installs for file-backed Markdown editors. Keeping
- * the field real is what lets the fixture reuse one mounted EditorView across
- * note A -> note B instead of calling InkOverlayPlugin methods by hand.
- */
 export * from "../obsidian-stub";
 
 import { StateEffect, StateField } from "@codemirror/state";

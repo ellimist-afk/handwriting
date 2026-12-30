@@ -1,9 +1,3 @@
-/**
- * Native-event ownership decisions (M2 input fixes). The DOM wiring is thin;
- * these predicates ARE the policy: a claimed pen gesture decisively owns its
- * mouse-like fallout, and nothing else is ever suppressed.
- */
-
 import { describe, expect, it } from "vitest";
 import { contextMenuSuppressed, ownsNativeFallout, suppressNativeFallout } from "./InlinePenRouter";
 
@@ -41,8 +35,6 @@ describe("contextMenuSuppressed", () => {
 	});
 
 	it("suppresses in the tail — the side-button menu fires AFTER pointerup", () => {
-		// This is the exact stacking bug: activePenId was already null when the
-		// contextmenu event arrived, so the old during-stroke check let it by.
 		expect(contextMenuSuppressed({ ...base, ownershipTailUntil: 1300 })).toBe(true);
 	});
 

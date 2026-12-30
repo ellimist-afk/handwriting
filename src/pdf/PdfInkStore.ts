@@ -1,44 +1,17 @@
-/**
- * A PDF's ink, for the session and for the disk.
- *
- * A deliberate sibling of `InlineInkStore` rather than a generalization of it.
- * The note store carries locks that were each paid for with a bug - page-id
- * claiming, frontmatter round-trips, legacy canvas surfaces, duplicate-id
- * detection - and none of them apply here: a PDF's id comes from its own
- * bytes, so there is nothing to claim, nothing to write into the file, and no
- * older format to refuse. Sharing the code would mean carrying five
- * conditions that are always false, and risking the store that already works.
- *
- * What IS carried over, because they are not incidental:
- *
- * - **Never snapshot mid-load.** A save while the sidecar is still being read
- *   would hold only this session's strokes and, written, replace the ones on
- *   disk. Every mutation path defers behind the read.
- * - **Fail closed on an unreadable sidecar.** If the bytes could not be
- *   understood, `data` is a placeholder rather than the user's ink, and
- *   writing it would destroy what the file held. Locked, with one notice.
- * - **Refuse a future schema.** A sidecar from a newer version is not ours to
- *   rewrite.
- *
- * Strokes are stored flat and filtered by page on read. A hundred-page
- * document holds one record, not a hundred: the page is a property of the
- * stroke (see `InkStroke.page`), which is what makes "move this stroke to
- * another page" a field change rather than a migration.
- */
-
 import { InkStroke } from "../ink/Stroke";
-import { PageData, ParseResult, emptyPage, parsePage, serializePage } from "../model/PageData";
+import { PageData, ParseResult, emptyPage, parsePage, serializePage, type PdfLinkData } from "../model/PageData";
+import { holdsWrittenNumbers, withPlainNumbers, withWrittenFields, writtenJson } from "../model/PageMigrate";
 import { ADOPTION_QUIET_MS, ADOPTION_RUN_GAP_MS, ADOPTION_STILL_FAILING } from "../inline/InlineInkStore";
 import type {
 	ExternalAdoptionHeldReason,
 	ExternalAdoptionResult,
 } from "../inline/InlineInkStore";
 import type { ExternalAdoptionPrep, PreparedExternalAdoption } from "../persistence/PageStore";
-import { contentStamp } from "../persistence/PageStore";
+import { contentStamp, pdfLinksLost } from "../persistence/PageStore";
 import { InkFolderListingFailed } from "../persistence/InkFolder";
 import { runDetached } from "../util/Detached";
-import { applyOp } from "./PdfInkHistory";
-import { carriedBase } from "./PdfCarryBase";
+import { applyOp, cutFrom, rememberDepth, splitParents, type LinkStep } from "./PdfInkHistory";
+import { canCarryPdfLinks, carriedBase, mergePdfLinks } from "./PdfCarryBase";
 import type { InkOp } from "../inline/InkHistory";
 import { timerHost } from "../util/RuntimeScheduler";
 import {
@@ -57,34 +30,16 @@ import {
 import { tl } from "../i18n/tl";
 
 const EMPTY: readonly InkStroke[] = [];
-/** The wait before a deferred deletion's first retry. Each later wait is twice the last, up to the ceiling below. */
 const DEFERRED_RETRY_FIRST_MS = 10_000;
-/** The longest wait between two retries of a deferred deletion. */
 const DEFERRED_RETRY_MOST_MS = 5 * 60_000;
-/**
- * How long a PDF's create counts as new at a delete. A sync tool may send a rename as the new name first and the
- * old name's removal up to a minute later. The cost: a same-bytes copy made this close before its original is
- * deleted takes the original's ink. The wait after a delete is the context's grace, apart from this.
- */
 const PDF_CREATE_MARK_MS = 90_000;
-/** How long the write of a claim a retirement moved waits before its late look. */
 const CLAIM_WAIT_MS = PDF_CREATE_MARK_MS;
 const MISSING_INK_FILE = tl("this PDF's ink file is missing.\n\nyour ink is still on screen. your next stroke saves it again.");
 
-/**
- * What the visible ink looks like, for deciding whether a reload changed
- * anything worth repainting.
- *
- * Ids and positions, not a count: an erase-to-empty, a paste and a move all
- * have to register, and identical content must not. A blanket "something was
- * read" makes every poll tick repaint, and on a platform whose file times are
- * approximate that is a flicker once a second forever.
- */
 function inkFingerprint(strokes: readonly InkStroke[]): string {
 	return strokes.map((s) => `${s.page}/${s.id}:${s.bbox.x},${s.bbox.y}:${s.color}`).join("|");
 }
 
-/** A detached lossless copy captured before preservation begins awaiting I/O. */
 function freezePage(page: PageData): PageData | null {
 	return typeof structuredClone === "function" ? structuredClone(page) : null;
 }
@@ -95,167 +50,65 @@ function adoptionHeld(reason: ExternalAdoptionHeldReason): ExternalAdoptionResul
 
 const ADOPTION_UNAVAILABLE: ExternalAdoptionResult = { outcome: "unavailable", changed: false };
 
-/**
- * The coordinate convention every pdf stroke is written in: page-local css px
- * at scale 1.0, top-left origin of the page div.
- *
- * Stamped on every write so a later migration can be versioned. Both this and
- * PDF user units produce plausible-looking numbers, so a file that does not
- * say which one it used cannot be told apart afterwards - the stamp is the
- * only thing that would make such a migration safe rather than a guess.
- */
 export const PDF_COORD_SPACE = "page-css@1";
 
-/**
- * The persistence this store needs. `PageStore` satisfies it as-is.
- *
- * `schedule` takes NO writer, and that is load-bearing rather than an
- * omission. `PageStore.reconcileInProcess` unions the page on disk with the
- * one being written whenever a DIFFERENT in-process writer of the same store
- * has already written that id. A union is correct there: two canvas panes are
- * peers, neither is authoritative, and a stroke either holds is one the user
- * made and nobody deliberately removed.
- *
- * It is wrong for anything that can receive an EXTERNAL revision. A revision
- * that arrives by sync is a different authority, not a peer - erase a stroke
- * on one device and a union resurrects it from the other's copy, on every
- * sync, silently.
- *
- * PDFs cannot reach the union today only because they pass no writer through
- * this signature. That containment is an accident of the interface, not a
- * stated rule. Add a writer parameter here and PDFs inherit the union with no
- * other change - and it would present as a sync bug rather than as the
- * interface change that caused it.
- */
 export interface PdfInkHost {
 	load(id: string, options?: { restore?: boolean }): Promise<ParseResult | null>;
 	schedule(id: string, data: PageData): void;
 	notice(message: string): void;
 	prepareExternalAdoption?(id: string, outgoing: PageData): Promise<ExternalAdoptionPrep>;
 	acceptExternalAdoption?(prepared: PreparedExternalAdoption): void;
-	/** Whether a pen is on the screen now; each ask makes sure pen contacts are watched. Absent: no pen is down. */
 	penDown?(): boolean;
-	/** Whether `id`'s ink file is where the load reads it, with no bytes read. Absent: a check under the lock never loads. */
 	inkFileThere?(id: string): Promise<boolean>;
 }
 
-/** Only the claim and recycle operations needed for a deleted PDF. */
 interface PdfClaimStore {
 	listIds(prefix: string): Promise<string[]>;
 	readPdfPaths(id: string): Promise<string[] | null>;
-	/** Null when there is no live ink file; used here only to tell that from one whose claim cannot be read. */
 	readPdfClaim(id: string): Promise<{ paths: string[] | null; mtime: number } | null>;
-	/** True when no live ink file is left for `id`; false when the move into the trash failed or the page is queued again. */
 	remove(id: string): Promise<boolean>;
-	/** Where the ink file for `id` is. */
 	resolvePath(id: string): Promise<string>;
 	readText(path: string): Promise<string>;
-	/** The content stamp of the bytes this session last read or wrote for each id. A failed write does not move it. */
 	readonly knownHash: ReadonlyMap<string, string>;
 	hasQueuedWrite(id: string): boolean;
 }
 
-/** What retiring a deleted PDF's claim reads from the vault and the sidecars. */
 export interface PdfDeleteContext {
 	store: PdfClaimStore;
 	listPdfPaths: () => string[];
 	familyForPath: (path: string) => Promise<string | null>;
 	graceMs: number;
-	/**
-	 * Let go of a record the retirement loaded, once what it holds is on disk,
-	 * unless a pane shows it. Only the host knows the panes.
-	 */
 	release: (id: string) => void;
-	/**
-	 * The retirement put ink `id`'s claim on `path`, a new name for the deleted file. A pane there still on a blank
-	 * opened before the vault's list was full moves to it. Only the host knows the panes.
-	 */
 	inkPairedOnto?: (path: string, id: string) => void;
-	/**
-	 * Each leave owed off `path` that ink `id` is a side of (the found ink that is to leave the path, or the kept ink it
-	 * leaves it to), with the names the copy had before a rename while the leave was owed. Read from the owed leaves at
-	 * each call; nothing of it is kept on the deletion. Only the host knows the leaves.
-	 */
 	leaveTies?: (id: string, path: string) => LeaveTie[];
-	/**
-	 * The retirement moved ink `id`'s claim off the deleted `path` onto `next`, a name the copy had while a leave was owed
-	 * off `path`: the copy moved back by a delete and a create. Each such leave `id` is a side of is owed off `next` now,
-	 * as a rename moves it. Only the host knows the leaves.
-	 */
 	leaveMovedBack?: (id: string, path: string, next: string) => void;
-	/**
-	 * Each leave owed off `path`, under any name the copy had: its found ink and its kept ink. Read at each call; nothing of
-	 * it is kept on the deletion. Only the host knows the leaves.
-	 */
 	leavesOff?: (path: string) => { found: string; kept: string }[];
-	/**
-	 * The ink `kept` moved off the deleted `path` onto `next`, its next name, while the leave of `found` off `path` for it was
-	 * owed: that leave is owed off `next` now, `path` among the names the copy had, as a rename moves it. Only the host
-	 * knows the leaves.
-	 */
 	leaveFollowed?: (found: string, kept: string, path: string, next: string) => void;
-	/**
-	 * Each name the file at `path` had before a rename whose claim move has not landed, with the content family that
-	 * move read from the file, asked at the delete: the deleted file's ink may still claim that name. A move with no
-	 * family read yet is not named. Only the host knows the moves.
-	 */
 	renamedFrom?: (path: string) => { path: string; family: string }[];
-	/**
-	 * The content families of files renamed off `path` whose claim moves have not landed and that stand elsewhere now,
-	 * asked at the delete: ink of such a family that claims `path` is that live file's, not the deleted file's. Only the
-	 * host knows the moves.
-	 */
 	keptFor?: (path: string) => string[];
-	/**
-	 * The content families of files renamed off `oldPath` whose claim moves have not landed, each standing now at a path
-	 * other than `deletedPath`, asked at the retirement: ink of such a family on `oldPath` is that live file's, and its
-	 * own move carries it. A move whose file was at `deletedPath` is the deleted file's own and is passed over. Only the
-	 * host knows the moves.
-	 */
 	renamedOffStanding?: (oldPath: string, deletedPath: string) => string[];
 }
 
-/** A leave owed off a path: its found ink, its kept ink, and the names the copy had before a rename while it was owed. */
 export interface LeaveTie {
 	found: string;
 	kept: string;
 	was: readonly string[];
 }
 
-/**
- * Where deletions still in their grace are kept across a restart, and what
- * retiring a restored one needs. Without it a deletion still in its grace at
- * quit is forgotten, as it always was.
- */
 export interface PdfPendingDeleteStore {
 	load(): unknown;
 	save(saved: string | null): void;
 	context(): PdfDeleteContext;
 }
 
-/** One deletion still in its grace, as kept across a restart. */
 interface SavedPendingDelete {
 	path: string;
 	existingPaths: string[];
-	/** PendingPdfDeletion.held; absent when empty, and in lists saved before it. */
 	held?: string[];
-	/** PendingPdfDeletion.paired; absent when false, and in lists saved before it. */
 	paired?: true;
-	/** PendingPdfDeletion.arrived; absent when empty, and in lists saved before it. */
 	arrived?: string[];
-	/**
-	 * PendingPdfDeletion.moved; written, empty or not, for a file renamed onto the path with ink arrived there (`onto`
-	 * and `arrived`), absent otherwise and in lists saved before it. Absent there, the list is an earlier build's: it
-	 * took every arrived ink as come with the file, so it is read as all moved.
-	 */
 	moved?: string[];
-	/** PendingPdfDeletion.newAtDefer; absent until its retirement deferred, and in lists saved before it. */
 	deferred?: string[];
-	/**
-	 * Set when existingPaths holds the deleted path: a file that existed at the delete was renamed onto it. Absent in
-	 * lists an older build saved, whose existingPaths could hold the deleted path only because the vault still listed
-	 * it when the delete was heard.
-	 */
 	onto?: true;
 }
 
@@ -272,95 +125,25 @@ interface PendingPdfDeletion {
 	leaveFollowed?: (found: string, kept: string, path: string, next: string) => void;
 	renamedOffStanding?: (oldPath: string, deletedPath: string) => string[];
 	timer: number;
-	/**
-	 * Its retirement has paired, or this deletion was one of two or more of
-	 * its family pending at once, at a retirement or at an open that paired
-	 * by name (markPaired). Kept once set, across a restart too: the last of
-	 * them to retire is alone by then, and taking the first new file in vault
-	 * order would hand it a path the pairing left to nobody.
-	 */
 	paired: boolean;
-	/**
-	 * New paths an open paired by name and found unpaired, so opened blank
-	 * (PdfIdentity.chooseInstance), while this claim was one it paired. Each
-	 * still counts for this claim though its blank instance claims it, and is
-	 * never given this claim's ink: otherwise the file it tied with took that
-	 * ink by elimination. Kept for as long as this deletion is pending, and
-	 * across a restart with it; it never looks at the blank's strokes or pane.
-	 */
 	held: Set<string>;
-	/**
-	 * Ink ids that came to claim the deleted path after another file that
-	 * existed at the delete was renamed onto it (the path is then in its own
-	 * existingPaths while that file is on it: notePdfRenamed). They are that
-	 * file's ink, or the blank it opened with, never the deleted file's: its
-	 * retirement passes them by and an open may use them. Kept across a
-	 * restart; not carried into a deletion that replaces this one.
-	 */
 	arrived: Set<string>;
-	/**
-	 * The arrived ids moved onto the path from the old name of the file renamed onto it (renamePath): the ink it came
-	 * with. With none, ink of that file's bytes claiming the path is that file's too, in whatever order it reached
-	 * this device (ontoFamily); with one, only `arrived` is. Kept across a restart, as `arrived` is.
-	 */
 	moved: Set<string>;
-	/**
-	 * The content family of the file renamed onto the path, read while it is on it. Undefined until read, or when the
-	 * read failed. Session memory only: read again after a restart, and by every retirement.
-	 */
 	ontoFamily?: string | null;
-	/** Counts the reads of ontoFamily, so a read that ends after the file left the path, or after a newer read, is dropped. */
 	ontoReads: number;
-	/**
-	 * Every name a file renamed onto the deleted path has had since it was
-	 * renamed off it again in this session. The path left existingPaths with
-	 * it, but the claim move that rename started may still be running, and it
-	 * must not take the deleted file's claim along (claimHeldByDeletion).
-	 * Session memory only: a claim move does not outlive its session.
-	 */
 	leftTo: Set<string>;
-	/**
-	 * Set at its retirement's first defer, on a new path it could not read: the paths new for it then. From then
-	 * on only these, under the names vault renames give them (notePdfRenamed), are new for it, at a retry and at an
-	 * open; a path created after is not (PdfIdentity.isNewFor). Kept across a restart, saved as `deferred`. A
-	 * deletion that replaces this one does not take it, but every path in it stays new there (pathsAtDeletion). A
-	 * path in it moved again by a sync delete and create is not followed: a known gap, its ink goes to the trash.
-	 */
 	newAtDefer?: Set<string>;
-	/** The wait before its next retry once deferred: 0 before the first. Session memory only. */
 	retryMs: number;
-	/**
-	 * Each ink file its retirement found still the bytes the session last read or wrote (isOwnRevision), by their
-	 * stamp. A remove lets go of the store's stamp before its move into the trash, and a failed move does not give it
-	 * back: a retry knows the same bytes by this. Session memory only.
-	 */
 	ownStamps: Map<string, string>;
-	/**
-	 * The names the deleted file had before a rename whose claim move had not landed at the delete, each with the
-	 * family that move read (PdfDeleteContext.renamedFrom). Ink of that family still claiming such a name, with no file
-	 * there now, is the deleted file's too, whatever became of the move. Session memory only, not saved: a relaunch
-	 * before the retirement retires the path alone, as before.
-	 */
 	oldNames: readonly { path: string; family: string }[];
-	/**
-	 * The families of files renamed off the path that stood elsewhere at the delete, their claim moves not landed
-	 * (PdfDeleteContext.keptFor). Their ink on the path is theirs: the retirement leaves it. Session memory only, not
-	 * saved, as `oldNames`.
-	 */
 	keptFamilies: ReadonlySet<string>;
 }
 
-/** A claim move a retirement made whose write waits, per ink id. Saved as the pairing itself (SavedClaimWait). */
 interface ClaimWait {
-	/** The deleted path of the first pairing. */
 	from: string;
-	/** The ink file's stamp at the first pairing. */
 	stamp: string;
-	/** The names the pairings took off the ink. */
 	gone: Set<string>;
-	/** The record's claims less `gone` at the last save. */
 	claims: string[];
-	/** Brought back by a restart: written at its late look, once the record holds the pairing's bytes. */
 	restored: boolean;
 	store: PdfClaimStore;
 	release: (id: string) => void;
@@ -368,55 +151,191 @@ interface ClaimWait {
 	retryMs: number;
 }
 
-/** A waiting claim move as kept across a restart. No `path`: an older build skips it. */
 interface SavedClaimWait {
 	claimWait: { id: string; from: string; claims: string[]; gone: string[]; stamp: string };
 }
 
 interface PdfRecord {
 	strokes: InkStroke[];
-	/** Monotonic session generation; catches A -> B -> A across an await. */
+	links: PdfLinkData[];
 	mutationGeneration: number;
 	load: "no" | "loading" | "yes";
-	/** The parsed sidecar, kept so unknown keys survive a round-trip. */
 	basePage: PageData | null;
-	/**
-	 * The vault paths this sidecar belongs to - instance identity's anchor
-	 * (see PdfIdentity.chooseInstance). Null until a claim or a load sets
-	 * it; authoritative once set, and written out as `pdfPaths`.
-	 */
 	claimedPaths: string[] | null;
 	loadInFlight: Promise<void> | null;
-	/** The sidecar could not be read; writing would destroy it. */
 	unreadableLocked: boolean;
-	/** Written by a newer Handwriting; not ours to rewrite. */
 	futureLocked: boolean;
-	/** The unreadable lock's notice was shown. */
 	noticed: boolean;
-	/** The newer-version lock's notice was shown: its own flag, so a record that was unreadable first still says it. */
 	futureNoticed: boolean;
-	/**
-	 * The other device's ink failing to load, as a note keeps it: the first
-	 * failure of a run, the last one, and whether this run has spoken. See
-	 * noteAdoptionFailure.
-	 */
 	adoptionNoticed: boolean;
 	adoptionFailingSince: number | null;
 	adoptionLastFailureAt: number | null;
-	/**
-	 * One page's strokes while a live erase runs on it; see applyLivePage.
-	 * `slots` are the positions that page's strokes held in `strokes` when the
-	 * gesture began, and `list` is that page as the gesture has left it.
-	 * `strokes` is stale for this page until `materialize` folds `list` back.
-	 */
 	live: { page: number; slots: number[]; list: InkStroke[] } | null;
-	/** Strokes by page, for the `strokes` array and length it was built from. */
 	byPage: { from: InkStroke[]; length: number; pages: Map<number, InkStroke[]> } | null;
+	eraseRevision?: number;
+	arrivals?: { id: string; page: number; createdAt: number; here?: boolean }[];
+	linkHistory?: {
+		removed: Map<string, number>;
+		parents: Map<string, string>;
+		steps: Map<LinkStep, Pick<LinkStep, "before" | "after">>;
+	};
+}
+
+function grownLinks(pieces: ReadonlyMap<string, string>, links: readonly PdfLinkData[], undo: boolean): readonly PdfLinkData[] {
+	if (!pieces.size || !links.length) return links;
+	const owner = new Map<string, number>();
+	links.forEach((link, i) => link.strokeIds.forEach((s) => owner.set(s, i)));
+	const added: string[][] = links.map(() => []);
+	if (undo) {
+		const parents = new Map<string, number>();
+		for (const [piece, from] of pieces) {
+			if (owner.has(from)) continue;
+			const i = owner.get(piece) ?? -1;
+			parents.set(from, parents.has(from) && parents.get(from) !== i ? -1 : i);
+		}
+		for (const [from, i] of parents) if (i >= 0) added[i]!.push(from);
+	} else {
+		for (const [piece, from] of pieces) {
+			const i = owner.get(from);
+			if (i === undefined || owner.has(piece)) continue;
+			owner.set(piece, i);
+			added[i]!.push(piece);
+		}
+	}
+	if (!added.some((ids) => ids.length)) return links;
+	return links.map((link, i) => (added[i]!.length ? { ...link, strokeIds: [...link.strokeIds, ...added[i]!] } : link));
+}
+
+function linkHistory(rec: PdfRecord): NonNullable<PdfRecord["linkHistory"]> {
+	return rec.linkHistory ??= { removed: new Map(), parents: new Map(), steps: new Map() };
+}
+
+function resetRemovals(rec: PdfRecord, incoming?: readonly PdfLinkData[], prior = rec.links) {
+	const history = rec.linkHistory;
+	if (!history) return { links: incoming };
+	const placed = new Set(rec.strokes.map(st => st.id));
+	const named = new Set(incoming?.flatMap(link => link.strokeIds));
+	const previous = new Map(prior.map(link => [link.id, link]));
+	const links = incoming?.map(link => {
+		const old = previous.get(link.id);
+		if (!old || old.page !== link.page || !link.strokeIds.some(id => old.strokeIds.includes(id))) return link;
+		const missing = old.strokeIds.filter(id => !named.has(id) && !placed.has(id) && history.removed.get(id) === link.page);
+		for (const id of missing) named.add(id);
+		return missing.length ? { ...link, strokeIds: [...link.strokeIds, ...missing] } : link;
+	});
+	const represented = new Set<string>();
+	for (const piece of named) {
+		let parent = history.parents.get(piece);
+		while (parent && !represented.has(parent)) {
+			represented.add(parent);
+			parent = history.parents.get(parent);
+		}
+	}
+	const absent = new Map<string, number>();
+	for (const [id, page] of history.removed) {
+		if (placed.has(id) || (!named.has(id) && !represented.has(id))) history.removed.delete(id);
+		else if (!represented.has(id)) absent.set(id, page);
+	}
+	for (const [piece, parent] of history.parents) if (placed.has(piece)) absent.delete(parent);
+	return { links, absent };
+}
+
+function pruneRemovals(rec: PdfRecord, pending?: readonly PdfLinkData[]): void {
+	const history = rec.linkHistory;
+	if (!history?.removed.size) return;
+	const needed = new Set<string>();
+	const keep = (links: readonly PdfLinkData[]) => {
+		for (const link of links) for (const id of link.strokeIds) needed.add(id);
+	};
+	keep(rec.links);
+	if (pending) keep(pending);
+	for (const step of history.steps.values()) {
+		keep(step.before);
+		keep(step.after);
+	}
+	for (const id of history.removed.keys()) {
+		if (needed.has(id)) continue;
+		history.removed.delete(id);
+		history.parents.delete(id);
+	}
+}
+
+const returnPage = new WeakMap<readonly InkStroke[], { pages: Set<number>; arrivals: NonNullable<PdfRecord["arrivals"]>; from: number; whole: Set<string>; sources: Set<string>; beside: Set<string> }>();
+
+const line = (rec: PdfRecord, ids: Iterable<string>) => { const up = new Set(ids); for (const key of up) up.add(cutFrom(rec, key) ?? key); return up; };
+
+function noteRead(rec: PdfRecord, incoming: readonly InkStroke[], shown: readonly InkStroke[] = []): void {
+	const had = new Set([...rec.strokes, ...(rec.live?.list ?? []), ...shown].map(st => st.id)), arrivals = rec.arrivals ??= [];
+	for (const { id, page, createdAt } of incoming) if (page !== undefined && !had.has(id)) arrivals.push({ id, page, createdAt });
+}
+
+const stepMembers = new WeakMap<readonly InkStroke[], Set<string>>();
+const stepFields = new WeakMap<readonly InkStroke[], Map<string, string>>();
+type MovePositions = Map<string, { before: InkStroke; after: InkStroke }>;
+const movedInk = new WeakMap<InkOp, MovePositions>();
+const movingInk = new WeakMap<object, { path: string; record: PdfRecord; positions: MovePositions } | null>();
+const heldMembers = new WeakMap<PdfRecord, Set<Set<string>>>();
+const pendingRelease = new WeakMap<PdfRecord, Set<string>>();
+
+function trackStepMembers(rec: PdfRecord, removed: readonly InkStroke[], held: Set<string>): void {
+	held.clear();
+	const absent = rec.linkHistory?.removed;
+	if (!absent?.size) return;
+	for (const st of removed) if (absent.has(st.id)) held.add(st.id);
+}
+
+function trackLinkMembers(rec: PdfRecord, op: InkOp, sources?: ReadonlyMap<string, string>): void {
+	rememberDepth(rec, rec.strokes, op, sources);
+	if (!rec.links.length && !rec.linkHistory?.steps.size) return;
+	if (op.type !== "replace" && op.type !== "remove" && op.type !== "add") return;
+	const history = linkHistory(rec);
+	const removed = op.type === "replace" ? op.removed : op.type === "remove" ? op.strokes : [];
+	const inserted = op.type === "replace" ? op.inserted : op.type === "add" ? op.strokes : [];
+	for (const stroke of removed) {
+		if (stroke.page !== undefined) history.removed.set(stroke.id, stroke.page);
+	}
+	for (const stroke of inserted) history.removed.delete(stroke.id);
+	const inverse = op.type === "replace" && !sources ? splitParents.get(op.removed) : undefined;
+	for (const [piece, parent] of sources ?? inverse ?? []) history.parents.set(piece, parent);
+	if (removed.length) pruneRemovals(rec);
+	const held = stepMembers.get(removed) ?? stepMembers.get(inserted);
+	if (held) trackStepMembers(rec, removed, held);
+	const pieces = sources ?? inverse;
+	if (!pieces?.size) return;
+	const grow = (links: readonly PdfLinkData[]) => grownLinks(pieces, links, !!inverse);
+	const grown = grow(rec.links);
+	if (grown !== rec.links) {
+		rec.links = grown.map((link, index) => {
+			const placed = rec.links[index]!;
+			if (!inverse || link === placed) return link;
+			const recovered = new Set(link.strokeIds.slice(placed.strokeIds.length));
+			for (const step of history.steps.values()) {
+				for (const prior of [step.before[index], step.after[index]]) {
+					if (prior?.id !== link.id || prior.strokeIds.length !== link.strokeIds.length) continue;
+					const rest = prior.strokeIds.filter(id => !recovered.has(id));
+					if (rest.length === placed.strokeIds.length && rest.every((id, i) => id === placed.strokeIds[i])) {
+						return { ...link, strokeIds: prior.strokeIds };
+					}
+				}
+			}
+			return link;
+		});
+	}
+	for (const step of history.steps.values()) {
+		step.before = grow(step.before);
+		step.after = grow(step.after);
+	}
+}
+
+function withLiveLinks(rec: PdfRecord, base: PageData): PageData {
+	if (Object.hasOwn(base.unknownTop, "pdfLinks")) return base;
+	return rec.links.length || base.pdfLinks !== undefined ? { ...base, pdfLinks: rec.links } : base;
 }
 
 function freshRecord(): PdfRecord {
 	return {
 		strokes: [],
+		links: [],
 		mutationGeneration: 0,
 		load: "no",
 		basePage: null,
@@ -434,43 +353,18 @@ function freshRecord(): PdfRecord {
 	};
 }
 
-/**
- * Records whose ink changed while their file could not be read, so a save was refused. The pen, paste, delete, a
- * dragged selection and undo all end in that one refusal, and so does a rename's claim move. The next sound read
- * saves them once, merged with the file. The mark is dropped only where persist hands that save off: parked behind
- * the read (parkedInk counts it from there) or given to the host's schedule (the page store carries it from there).
- * Under either lock persist returns before both, so the ink stays owed and counts at the exits (owedAtExit).
- */
 const unsavedWhileUnreadable = new WeakSet<PdfRecord>();
 
-/**
- * The names a locked record's claim was renamed off. The save was refused, so the file still names them. The sound
- * read that lifts the lock takes them off the file's names before joining those with the session's, and drops the
- * set. Joined whole, the old name came back with that read and its save, and a same-bytes file at the old name
- * opened wearing this ink.
- */
+const writtenNumbers = new WeakMap<PdfRecord, { base: PageData; written: unknown }>();
+
 const renamedOffUnderLock = new WeakMap<PdfRecord, Set<string>>();
 
-/**
- * The wait between looks at a damaged ink file: while ink is owed under its lock, and from a read that finds it gone to
- * the look that lifts the lock (a sync replacing the file writes it back first).
- */
 const GONE_LOOK_MS = 10_000;
 
-/** How long that look waits again when a pen is down at its time. */
 const GONE_LOOK_PEN_MS = 1000;
 
-/** Locked records read again at an app close or plugin unload: that read lifts the lock if the file is gone, and spends the mark. */
 const readAtExit = new WeakSet<PdfRecord>();
 
-/**
- * Fold a live page back into the document list. Every stroke that survived
- * the gesture stays in its own slot, and new pieces follow the survivor before
- * them (or come first, at the page's first slot); a removed stroke's slot is
- * dropped. Keeping survivors in place is what lets the pen-up diff describe
- * the gesture as removals and insertions alone, so undo puts a restored
- * stroke back under the strokes it was under. Every other page is untouched.
- */
 function materialize(rec: PdfRecord): void {
 	const live = rec.live;
 	if (!live) return;
@@ -480,13 +374,11 @@ function materialize(rec: PdfRecord): void {
 		rec.strokes = [...rec.strokes, ...list];
 		return;
 	}
-	const kept = keepSlots(rec.strokes, slots, list);
+	const kept = standInPlace(rec, slots, list) ?? keepSlots(rec.strokes, slots, list);
 	if (kept) {
 		rec.strokes = kept;
 		return;
 	}
-	// The page's survivors changed order, which an erase never does: fill the
-	// slots in list order instead, extra pieces after the last slot.
 	const out: InkStroke[] = [];
 	let next = 0;
 	let slot = 0;
@@ -500,15 +392,32 @@ function materialize(rec: PdfRecord): void {
 	rec.strokes = out;
 }
 
-/**
- * The document with the live page folded back, survivors in their own slots;
- * null when the page's survivors are not in slot order.
- *
- * The survivors cut the page into gaps. A new piece belongs to the gap it sits
- * in within `list`, and takes that gap's removed slots in order; pieces beyond
- * them follow the gap's last removed slot, and a gap with no removed slot puts
- * its pieces at the next survivor's slot, or after the last survivor.
- */
+function standInPlace(rec: PdfRecord, slots: readonly number[], list: readonly InkStroke[]): InkStroke[] | null {
+	const strokes = rec.strokes;
+	const slotOf = new Map<string, number>();
+	slots.forEach((i, k) => slotOf.set(strokes[i]!.id, k));
+	const held: InkStroke[][] = slots.map(() => []);
+	let last = 0;
+	for (const s of list) {
+		let k = slotOf.get(s.id);
+		const walked = new Set<string>();
+		for (let from = cutFrom(rec, s.id); k === undefined && from !== undefined && !walked.has(from); from = cutFrom(rec, from)) {
+			walked.add(from);
+			k = slotOf.get(from);
+		}
+		if (k === undefined || k < last) return null;
+		last = k;
+		held[k]!.push(s);
+	}
+	const out: InkStroke[] = [];
+	let k = 0;
+	for (let i = 0; i < strokes.length; i++) {
+		if (k < slots.length && slots[k] === i) out.push(...held[k++]!);
+		else out.push(strokes[i]!);
+	}
+	return out;
+}
+
 function keepSlots(strokes: readonly InkStroke[], slots: readonly number[], list: readonly InkStroke[]): InkStroke[] | null {
 	const slotOf = new Map<string, number>();
 	slots.forEach((i, k) => slotOf.set(strokes[i]!.id, k));
@@ -524,7 +433,6 @@ function keepSlots(strokes: readonly InkStroke[], slots: readonly number[], list
 			pieces.push([]);
 		} else pieces[pieces.length - 1]!.push(s);
 	}
-	// Per gap, its removed slots.
 	const removed: number[][] = pieces.map(() => []);
 	let gap = 0;
 	for (let k = 0; k < slots.length; k++) {
@@ -564,68 +472,27 @@ function strokeCount(rec: PdfRecord): number {
 export class PdfInkStore {
 	private byId = new Map<string, PdfRecord>();
 	private host: PdfInkHost | null = null;
-	/** Locked records' waiting looks at their ink file: the timer, whether it has come, and whether a read found the file gone. */
 	private readonly goneLooks = new Map<PdfRecord, { timer: number; due: boolean; gone: boolean }>();
-	/** Set at unload: no look is armed after it. */
 	private looksStopped = false;
 	private pendingDeleted = new Map<string, PendingPdfDeletion>();
-	/** The claim moves whose write waits, by ink id. */
 	private claimWaits = new Map<string, ClaimWait>();
-	/** A claim move written at its wait's end, until that write lands: the names it took off and where the PDF is. */
 	private landing = new Map<string, { gone: Set<string>; to: string[]; store: PdfClaimStore }>();
-	/** The inks let go once none of their ids has a waiting claim move (releaseAfterClaimWaits), by ink id. */
 	private waitsEnded = new Map<string, { ids: string[]; release: (id: string) => void }>();
-	/**
-	 * When each PDF this session saw created was created, once the layout was
-	 * ready. Session memory only: a sync rename can land its new file just
-	 * before it deletes the old one, and a file that new must not count as
-	 * having existed at the delete.
-	 */
 	private readonly createdAt = new Map<string, number>();
-	/** Retirements run one at a time: each reads the claims after the one before has written. */
 	private retiring: Promise<void> = Promise.resolve();
-	/** Where the deletions above outlive a restart; none until the plugin attaches one. */
 	private pendingStore: PdfPendingDeleteStore | null = null;
-	/** Saves parked behind a sidecar read, until each has run. */
 	private parkedPersists = new Set<Promise<void>>();
-	/** How many of those saves each document has waiting. An adoption is held while its document has one. */
 	private parkedById = new Map<string, number>();
-	/** When the deletions restored from the last session start their grace; see the constructor. */
 	private readonly afterLayout: ((start: () => void) => void) | undefined;
-	/** What waits for the layout, run in order by the one start handed to `afterLayout` (whenLayoutReady). */
 	private layoutWaiting: (() => void)[] | undefined;
-	/** That start has run: the layout is ready. */
 	private layoutCame = false;
-	/**
-	 * Set from the restore of last session's deletions until their `start` runs: the vault may not list every file yet,
-	 * so an open that pairs by name decides nothing (WaitingDeletion.beforeList). Session memory only.
-	 */
 	private listPending = false;
-	/** Ids opened blank while the list was pending; each counts as such while it stays blank and unwritten (earlyBlank). */
 	private readonly openedBeforeList = new Set<string>();
 
-	/**
-	 * `afterLayout` is handed one `start` for the deletions restored from the
-	 * last session and runs it once the app's layout is ready: the app lists
-	 * the vault only after every plugin has loaded, so a grace timed from the
-	 * load could end while the vault still listed no file, and read a PDF back
-	 * at its name, or a sync rename's new name, as gone. With none, as every
-	 * harness that builds the store bare, `start` runs at once.
-	 */
 	constructor(opts: { afterLayout?: (start: () => void) => void } = {}) {
 		this.afterLayout = opts.afterLayout;
 	}
 
-	/**
-	 * Best-effort unload: wait (bounded) for in-flight sidecar reads. A stroke
-	 * committed during a read parks its persist as a `then` on that read's
-	 * promise, so it reaches the host's `schedule` only once the read lands - a
-	 * store flush that runs first finds nothing to write for it. Waiting on the
-	 * read is enough: the parked `then` runs before this wait resumes, and the
-	 * passes re-check for a read that started meanwhile.
-	 * `InlineInkStore.settle`'s shape and reasons: bounded so a hung read cannot
-	 * wedge shutdown. TRUE only when everything drained. Not crash durability.
-	 */
 	async settle(maxWaitMs = 2000): Promise<boolean> {
 		let expire: (v: boolean) => void = () => {};
 		const deadline = new Promise<boolean>((r) => {
@@ -647,33 +514,14 @@ export class PdfInkStore {
 		}
 	}
 
-	/**
-	 * Ink is waiting to be saved: a stroke's save parked behind a read. A settle that gave up with none parked left
-	 * only a read open, and no ink rides on it; the unload notice asks this.
-	 */
 	parkedInk(): boolean {
 		return this.parkedPersists.size > 0;
 	}
 
-	/** No host = session-memory mode, which is how the tests run it. */
 	attachHost(host: PdfInkHost): void {
 		this.host = host;
 	}
 
-	/**
-	 * Deletions that were still in their grace when Obsidian last quit. Each
-	 * one gets its grace again and goes on blocking adoption meanwhile.
-	 * Dropped at quit, as they used to be, the deleted copy's sidecar claimed
-	 * only a path that no longer existed, and the next session handed it -
-	 * ink and all - to the first same-byte file opened, usually the template
-	 * the copy was made from.
-	 *
-	 * Each is restored now, so it blocks adoption from the load on, but its
-	 * grace starts at `afterLayout` (the constructor). A live delete of the
-	 * same path before then replaces it and keeps its own grace; one an open or
-	 * a rename cancelled is gone. `start` arms only an entry still the one
-	 * restored here.
-	 */
 	attachPendingDeletes(store: PdfPendingDeleteStore): void {
 		this.pendingStore = store;
 		const context = store.context();
@@ -694,10 +542,6 @@ export class PdfInkStore {
 			const saved = entry as Partial<SavedPendingDelete> | null;
 			if (typeof saved?.path !== "string" || !Array.isArray(saved.existingPaths)) continue;
 			let existing = saved.existingPaths.filter((p): p is string => typeof p === "string");
-			// Saved by an older build: its list took in whatever the vault still listed at the delete, the deleted name
-			// too, and nothing in the entry says a file was renamed onto the name, so the name is not in the list. This
-			// build marks a rename onto the name (onto); an entry with a field only later builds write (held, paired,
-			// arrived, deferred) keeps its list as saved.
 			const old =
 				saved.onto !== true &&
 				saved.held === undefined &&
@@ -720,7 +564,6 @@ export class PdfInkStore {
 			restored.push([saved.path, pending]);
 			this.savePendingDeletes();
 		}
-		// Waits alone restored: the list is pending till the layout too, so an open before it decides nothing.
 		if (restored.length === 0 && this.claimWaits.size === 0) return;
 		const start = (): void => {
 			this.listPending = false;
@@ -734,12 +577,6 @@ export class PdfInkStore {
 		} else start();
 	}
 
-	/**
-	 * Run `fn` once the app's layout is ready, after what was handed here before it. `afterLayout` is handed one start
-	 * for all of them, the first time one waits, and runs it then; from that start on, and with no `afterLayout` (as
-	 * every harness that builds the store bare), `fn` runs at once. Never waited on: the app makes the layout ready only
-	 * once every plugin's load has ended.
-	 */
 	whenLayoutReady(fn: () => void): void {
 		if (!this.afterLayout || this.layoutCame) return fn();
 		if (this.layoutWaiting) {
@@ -755,12 +592,10 @@ export class PdfInkStore {
 		});
 	}
 
-	/** Something waits for the app's layout (whenLayoutReady) and its start has not run yet. */
 	waitsForLayout(): boolean {
 		return this.afterLayout !== undefined && !this.layoutCame;
 	}
 
-	/** Write the deletions in their grace where the next session will find them. */
 	private savePendingDeletes(): void {
 		if (!this.pendingStore) return;
 		const saved: (SavedPendingDelete | SavedClaimWait)[] = [...this.pendingDeleted].map(([path, p]) => this.savedForm(path, p));
@@ -768,14 +603,12 @@ export class PdfInkStore {
 		this.pendingStore.save(saved.length > 0 ? JSON.stringify(saved) : null);
 	}
 
-	/** One waiting claim move as kept across a restart: the record's claims now, less the names gone. */
 	private savedWait(id: string, wait: ClaimWait): SavedClaimWait["claimWait"] {
 		const live = this.byId.get(id)?.claimedPaths;
 		if (live) wait.claims = [...new Set(live)].filter((p) => !wait.gone.has(p));
 		return { id, from: wait.from, claims: [...wait.claims], gone: [...wait.gone], stamp: wait.stamp };
 	}
 
-	/** A claim move that waited at the quit: the record holds its claims at once, is read, and the wait runs again. */
 	private restoreWait(saved: Partial<SavedClaimWait["claimWait"]>, context: PdfDeleteContext): void {
 		const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((p): p is string => typeof p === "string") : []);
 		const { id, from, stamp } = saved;
@@ -790,25 +623,21 @@ export class PdfInkStore {
 		this.readRestored(id);
 	}
 
-	/** The read of a restored wait's ink, when none landed or is out. */
 	private readRestored(id: string): void {
 		const rec = this.byId.get(id);
 		if (!this.host || !rec || rec.load !== "no") return;
 		runDetached(this.loadRecord(id), `read the PDF ink of ${id} after a restart`);
 	}
 
-	/** The record of a restored wait holds the bytes of its pairing: read from that file, and nothing written since. */
 	private fromPairing(id: string, wait: ClaimWait): boolean {
 		return this.byId.get(id)?.basePage != null && wait.store.knownHash.get(id) === wait.stamp;
 	}
 
-	/** A restored wait's record that does not hold its pairing's bytes is read again at its next load. */
 	private unreadRestored(id: string, wait: ClaimWait): void {
 		const rec = this.byId.get(id);
 		if (wait.restored && rec && rec.load === "yes" && !rec.loadInFlight && !this.fromPairing(id, wait)) rec.load = "no";
 	}
 
-	/** One deletion as kept across a restart. */
 	private savedForm(path: string, p: PendingPdfDeletion): SavedPendingDelete {
 		return {
 			path,
@@ -826,11 +655,6 @@ export class PdfInkStore {
 		return this.held(id)?.strokes ?? EMPTY;
 	}
 
-	/**
-	 * This page's strokes, in the order they were drawn. Served from a
-	 * by-page index built once per change of the document list, so a caller
-	 * asking at input rate pays for the page, not for every page's ink.
-	 */
 	strokesOnPage(id: string, page: number): InkStroke[] {
 		const rec = this.byId.get(id);
 		if (!rec) return [];
@@ -853,21 +677,16 @@ export class PdfInkStore {
 		return !!rec && strokeCount(rec) > 0;
 	}
 
-	/** A destructive gesture needs the first sound sidecar read in hand. */
 	inkReady(id: string): boolean {
 		const rec = this.byId.get(id);
 		return !!rec && rec.load === "yes" && !rec.loadInFlight && !rec.unreadableLocked && !rec.futureLocked;
 	}
 
-	/**
-	 * Apply one live op of a gesture on a single page, without writing: the
-	 * eraser's per-sample path. The op's indices are positions in that page's
-	 * stroke list, not the document's. The first op of a gesture takes the
-	 * page out of the document list once; every op after it costs the page
-	 * alone, however much ink the other pages hold. Anything that reads the
-	 * whole document folds the page back first.
-	 */
-	applyLivePage(id: string, op: InkOp): void {
+	eraseRevision(id: string): number {
+		return this.byId.get(id)?.eraseRevision ?? 0;
+	}
+
+	applyLivePage(id: string, op: InkOp, sources?: ReadonlyMap<string, string>): void {
 		if (op.type !== "replace") throw new Error("Handwriting: applyLivePage takes a single-page replace");
 		const page = (op.removed[0] ?? op.inserted[0])?.page;
 		if (typeof page !== "number") return;
@@ -879,39 +698,19 @@ export class PdfInkStore {
 			rec.live = { page, slots, list: slots.map((i) => rec.strokes[i]!) };
 		}
 		rec.live.list = applyOp(rec.live.list, op);
+		trackLinkMembers(rec, op, sources);
 		rec.mutationGeneration++;
 	}
 
-	/** The record with any live page folded back, for readers of the whole document. */
 	private held(id: string): PdfRecord | undefined {
 		const rec = this.byId.get(id);
 		if (rec) materialize(rec);
 		return rec;
 	}
 
-	/**
-	 * Can this document's ink reach the disk right now?
-	 *
-	 * A read-only question, asked by destructive commands that need to know
-	 * their safety copy is worth anything. It reports existing state and
-	 * changes none: no host is attached, no load is started or finished, no
-	 * lock is cleared, no write is scheduled, no identity is invented.
-	 *
-	 * The conditions are `persist`'s own refusals asked positively. Session
-	 * memory, an unfinished read, and the two locks are exactly the states in
-	 * which a scheduled write never lands - so the ink on screen is not in the
-	 * file and a copy of that file does not contain it. `reloadExternal`
-	 * refuses on the same three flags, for the neighbouring reason. The
-	 * completed load is the fourth: a record that has not read its sidecar
-	 * cannot say what is in it yet.
-	 *
-	 * Deliberately NOT a question about queued writes. `preserve` settles
-	 * those on purpose, and treating a pending save as unready would refuse
-	 * every ordinary deletion.
-	 */
 	canPersist(id: string): boolean {
 		const rec = this.byId.get(id);
-		if (!rec) return false; // never touched: nothing is loaded
+		if (!rec) return false;
 		return (
 			this.host !== null &&
 			rec.load === "yes" &&
@@ -921,7 +720,6 @@ export class PdfInkStore {
 		);
 	}
 
-	/** Diagnostics: documents held, and how much ink between them. */
 	stats(): { documents: number; strokes: number } {
 		let strokes = 0;
 		for (const rec of this.byId.values()) strokes += strokeCount(rec);
@@ -938,25 +736,17 @@ export class PdfInkStore {
 		return rec;
 	}
 
-	/**
-	 * Bring a document's ink into the session, once.
-	 *
-	 * Resolves true when the visible strokes changed, so a caller can repaint
-	 * only when there is something new to show.
-	 */
 	async ensureLoaded(id: string): Promise<boolean> {
 		const wait = this.claimWaits.get(id);
 		if (wait) await this.waitLook(id, wait);
 		return this.loadRecord(id);
 	}
 
-	/** An open of an id whose claim move waits: a file another device wrote since the pairing ends the wait and is read. */
 	private async waitLook(id: string, wait: ClaimWait): Promise<void> {
 		const look = await this.fileLook(wait.store, id);
 		if (this.claimWaits.get(id) !== wait || typeof look === "string") return;
 		if (look.stamp === wait.stamp) return this.unreadRestored(id, wait);
 		if (look.stamp === wait.store.knownHash.get(id)) return this.endWait(id, wait, false);
-		// Another device's save: read again with claims kept, unless the record may hold ink the file lacks: a read or save out, a save here since the pairing, a lock.
 		const claims = this.byId.get(id)?.claimedPaths;
 		const owed = this.readOut(id) || wait.store.hasQueuedWrite(id) || wait.store.knownHash.get(id) !== wait.stamp || this.byId.get(id)?.unreadableLocked === true;
 		if (!owed) {
@@ -966,21 +756,19 @@ export class PdfInkStore {
 		this.armLateLook(id, wait, 0);
 	}
 
-	/** Whether a read of `id`'s ink is out now: ensureLoaded answers at once then, before the record's claims are in. */
 	readOut(id: string): boolean {
 		return !!this.byId.get(id)?.loadInFlight;
 	}
 
-	/** Resolves once no read of `id`'s ink is out, however long that takes; a read started meanwhile is waited too. */
 	async readLanded(id: string): Promise<void> {
 		for (let rec = this.byId.get(id); rec?.loadInFlight; rec = this.byId.get(id)) await rec.loadInFlight;
 	}
 
-	private async loadRecord(id: string, recoverUnadopted?: () => void): Promise<boolean> {
+	private async loadRecord(id: string, recoverUnadopted?: () => void, priorLinks?: PdfLinkData[],
+		prior?: { strokes: readonly InkStroke[]; page: PageData | null }): Promise<boolean> {
 		const rec = this.record(id);
-		// A damaged first read is locked against writes, but a later open may
-		// retry it. Keep the lock until a sound read has actually landed.
 		if (!this.host || rec.load === "loading" || (rec.load === "yes" && !rec.unreadableLocked)) return false;
+		const retryingDamagedRead = rec.unreadableLocked;
 		rec.load = "loading";
 		let settle = (): void => {};
 		rec.loadInFlight = new Promise<void>((resolve) => {
@@ -989,7 +777,6 @@ export class PdfInkStore {
 		try {
 			const result = await this.host.load(id, { restore: false });
 			if (!result) {
-				// A damaged file gone: still locked at the first such read, lifted at the look after the wait or at an exit.
 				if (rec.unreadableLocked) {
 					const look = this.goneLooks.get(rec);
 					if (readAtExit.has(rec) || (look?.gone === true && look.due)) this.liftGone(id, rec);
@@ -997,11 +784,7 @@ export class PdfInkStore {
 				}
 				return false;
 			}
-			// A file is there: a look waiting on its absence is dropped.
 			this.dropGoneLook(rec);
-			// `damaged` means the bytes could not be understood and `data` is a
-			// PLACEHOLDER, not the user's ink. Writing it would overwrite what
-			// the file actually held, so this is the fail-closed case.
 			if (result.damaged) {
 				rec.unreadableLocked = true;
 				this.noteOnce(
@@ -1013,77 +796,51 @@ export class PdfInkStore {
 				return false;
 			}
 			rec.unreadableLocked = false;
-			// The parser reports a newer schema rather than making us compare
-			// version numbers ourselves, and it is authoritative about it.
 			if (result.futureVersion !== undefined) {
-				// Locked, and still rendered. Returning here showed no ink at
-				// all for a document whose sidecar came from a newer build,
-				// which reads as loss; the parser has already migrated what
-				// this build understands and persist() refuses for a
-				// future-locked record, so the ink can be shown safely. Same
-				// change as the inline surface, same reason.
 				rec.futureLocked = true;
 				this.noteOnce(
 					rec,
 					"futureNoticed",
 					tl("Handwriting: this PDF's ink was written by a newer version of Handwriting. ink drawn on it is not saved.")
 				);
-				// Zero strokes out of a schema we do not fully understand is
-				// ambiguous - erased, or written in a form we cannot decode -
-				// and adopting on the second reading would blank the document.
-				// What is on screen stays. See the inline surface for the
-				// longer version of this.
 				if (result.data.strokes.length === 0) return false;
 			}
 			rec.basePage = result.data;
-			// Claims made before the read landed survive it: the disk's paths
-			// and the session's are one set, less the names this session
-			// renamed the claim off while the file was locked.
 			const off = renamedOffUnderLock.get(rec);
 			renamedOffUnderLock.delete(rec);
-			// Less the names a waiting claim move took off, as a restored wait's record holds them.
 			const gone = this.claimWaits.get(id)?.gone;
 			const disk = (result.data.pdfPaths ?? []).filter((p) => !off?.has(p) && gone?.has(p) !== true);
 			rec.claimedPaths = [...new Set([...disk, ...(rec.claimedPaths ?? [])])];
-			// Session strokes drawn while the read was in flight come FIRST in
-			// time but must not be lost to it, so the persisted set is merged
-			// underneath them rather than replacing them.
 			const persisted = result.data.strokes.filter((s) => typeof s.page === "number");
 			materialize(rec);
 			const seen = new Set(rec.strokes.map((s) => s.id));
+			noteRead(rec, persisted, prior?.strokes);
 			rec.strokes = [...persisted.filter((s) => !seen.has(s.id)), ...rec.strokes];
+			const incoming = retryingDamagedRead || recoverUnadopted
+				? resetRemovals(rec, result.data.pdfLinks, priorLinks) : { links: result.data.pdfLinks };
+			rec.links = mergePdfLinks(retryingDamagedRead ? [] : rec.links, incoming.links, rec.strokes, incoming.absent);
 			rec.mutationGeneration++;
-			// Ink changed while the file could not be read was never written. Save it now: the read is still in
-			// flight here, so the save waits for it to settle, and it is written once, over the merged page. The
-			// mark goes where persist hands the save off; under the newer lock persist returns first and it stays.
 			if (unsavedWhileUnreadable.has(rec)) this.persist(id, rec);
+			if (prior && !rec.futureLocked && result.data.pageId === id) {
+				this.rememberReload(id, prior.strokes, prior.page, result.data, persisted, seen);
+			}
 			return persisted.length > 0;
 		} finally {
-			// The exit mark is spent by the read it marked, whatever that read found.
 			readAtExit.delete(rec);
-			// A reload must recover before queued writes can snapshot the record,
-			// including when the read throws. A valid empty page was adopted too.
 			if (rec.basePage === null) recoverUnadopted?.();
 			rec.load = "yes";
 			rec.loadInFlight = null;
 			settle();
+			this.finishRelease(id, rec);
 		}
 	}
 
-	/** The damaged file is still gone: nothing is left to write over, so the lock lifts and the ink owed under it is saved. */
 	private liftGone(id: string, rec: PdfRecord): void {
 		this.dropGoneLook(rec);
 		rec.unreadableLocked = false;
 		if (unsavedWhileUnreadable.has(rec)) this.persist(id, rec);
 	}
 
-	/**
-	 * One more read of a locked record's ink file after GONE_LOOK_MS, put off while a pen is down. `gone`: a read just
-	 * found the file gone, and this look lifts the lock if it is still gone; it replaces a waiting check. Otherwise a
-	 * check while ink is owed: the poll does not read a damaged file that is then removed, so the check asks whether
-	 * the file is there and reads it only when it is not. Ink owed under the lock was never scheduled, so the page
-	 * store's pen watch may be off: the ask here starts it.
-	 */
 	private armLook(id: string, rec: PdfRecord, gone: boolean): void {
 		const waiting = this.goneLooks.get(rec);
 		if (this.looksStopped || (waiting !== undefined && (waiting.gone || !gone))) return;
@@ -1095,14 +852,12 @@ export class PdfInkStore {
 				this.goneLooks.delete(rec);
 				return;
 			}
-			// A look that finds the file back parses it and re-orders the strokes, so none is taken under a pen.
 			if (this.host?.penDown?.() === true) {
 				look.timer = timerHost().setTimeout(fire, GONE_LOOK_PEN_MS);
 				return;
 			}
 			look.due = true;
 			const read = (gone ? this.ensureLoaded(id) : this.checkThenLoad(id, rec, look)).finally(() => {
-				// A look whose read threw or did not run leaves no stale entry: the checks go on while ink is owed.
 				if (this.goneLooks.get(rec) !== look) return;
 				this.goneLooks.delete(rec);
 				if (rec.unreadableLocked && unsavedWhileUnreadable.has(rec)) this.armLook(id, rec, false);
@@ -1113,7 +868,6 @@ export class PdfInkStore {
 		this.goneLooks.set(rec, look);
 	}
 
-	/** A check: no file there, and the check still waiting on it, is the one case that reads; the read alone may lift. */
 	private async checkThenLoad(id: string, rec: PdfRecord, look: object): Promise<void> {
 		const ask = this.host?.inkFileThere?.(id);
 		if (ask === undefined || (await ask)) return;
@@ -1121,7 +875,6 @@ export class PdfInkStore {
 		await this.ensureLoaded(id);
 	}
 
-	/** Stop a waiting look, if any. */
 	private dropGoneLook(rec: PdfRecord): void {
 		const look = this.goneLooks.get(rec);
 		if (!look) return;
@@ -1129,7 +882,6 @@ export class PdfInkStore {
 		this.goneLooks.delete(rec);
 	}
 
-	/** Add a finished stroke and persist. */
 	commit(id: string, stroke: InkStroke): void {
 		const rec = this.record(id);
 		rec.strokes.push(stroke);
@@ -1137,45 +889,434 @@ export class PdfInkStore {
 		this.persist(id, rec);
 	}
 
-	/**
-	 * Replace this document's whole stroke set and persist.
-	 *
-	 * The blunt path, used by erase, lasso edits and undo. Blunt on purpose:
-	 * the alternative is a diff protocol between the controller and the store,
-	 * and the sidecar is rewritten whole either way.
-	 */
 	replaceAll(id: string, strokes: readonly InkStroke[]): void {
 		const rec = this.record(id);
+		const colour = this.pendingColour;
+		this.pendingColour = undefined;
+		if (colour && colour.rec === rec && colour.generation === rec.mutationGeneration && colour.before === rec.strokes) {
+			this.carryColourVersion(colour.op, colour.before, strokes);
+		}
 		rec.live = null;
 		rec.strokes = [...strokes];
 		rec.mutationGeneration++;
 		this.persist(id, rec);
 	}
 
-	/**
-	 * The parsed file a carry from this document takes its other fields from (PdfCarryBase), or null when none was
-	 * read. Read only: nothing is folded, counted or written, so the record's release still finds it unchanged. A
-	 * read or adoption replaces the base whole and never edits it, so the object stays as it was when asked for.
-	 */
-	carrySource(id: string): PageData | null {
-		return this.byId.get(id)?.basePage ?? null;
+	dropLinksCleared(id: string, cleared: readonly InkStroke[], copied: readonly PdfLinkData[]): void {
+		const rec = this.byId.get(id);
+		if (!rec || !rec.links.length || !cleared.length) return;
+		if (rec.basePage && Object.hasOwn(rec.basePage.unknownTop, "pdfLinks")) return;
+		materialize(rec);
+		const gone = new Map(cleared.map((s) => [s.id, s.page]));
+		const here = new Set(rec.strokes.map((s) => s.id));
+		const onPage = (link: PdfLinkData) => JSON.stringify({ ...link, strokeIds: link.strokeIds.filter((s) => gone.has(s) || here.has(s)) });
+		const inCopy = new Set(copied.map(onPage));
+		const links = rec.links.filter((link) =>
+			!link.strokeIds.some((s) => gone.has(s)) || link.strokeIds.some((s) => here.has(s)) || !inCopy.has(onPage(link)));
+		const named = new Set(links.flatMap((link) => link.strokeIds));
+		for (const [stroke, page] of gone) {
+			if (page !== undefined && named.has(stroke) && !here.has(stroke)) linkHistory(rec).removed.set(stroke, page);
+		}
+		if (links.length === rec.links.length) return;
+		rec.links = links;
+		pruneRemovals(rec);
+		rec.mutationGeneration++;
+		this.persist(id, rec);
 	}
 
-	/**
-	 * Carry ink into this document (PdfClaims.carryInk): the placed strokes `added` go after its own, and what `from`
-	 * holds beside its placed strokes goes into its base, in one step, then one save. A carry that brings anything
-	 * beside the strokes, even to an empty file, is refused, writing nothing, while this record's read is out or it is
-	 * locked: the read's landing replaces the base, and the strokes would be written without what was carried beside
-	 * them. One that brings the strokes alone (an old file of placed strokes only, as every PDF ink file is today) is
-	 * not refused: the landing merges the read's strokes under the session's (loadRecord), as for a stroke drawn
-	 * meanwhile, so it carries as it did before this rule. True when carried.
-	 */
+	keepWrittenNumbers(id: string, text: string): void {
+		const rec = this.byId.get(id);
+		if (!rec?.basePage) return;
+		const written = writtenJson(text);
+		if (written !== null) writtenNumbers.set(rec, { base: rec.basePage, written });
+	}
+
+	carrySource(id: string): PageData | null {
+		const rec = this.byId.get(id);
+		if (!rec || (!rec.basePage && !rec.links.length)) return null;
+		return withLiveLinks(rec, rec.basePage ?? emptyPage(id));
+	}
+
+	links(id: string): readonly PdfLinkData[] {
+		return this.byId.get(id)?.links ?? [];
+	}
+
+	setLinks(id: string, links: readonly PdfLinkData[]): boolean {
+		if (!this.inkReady(id)) return false;
+		const rec = this.record(id);
+		if (rec.basePage && Object.hasOwn(rec.basePage.unknownTop, "pdfLinks")) return false;
+		const next = mergePdfLinks([], links, rec.strokes);
+		if (JSON.stringify(next) === JSON.stringify(rec.links)) return true;
+		rec.links = next;
+		pruneRemovals(rec);
+		rec.mutationGeneration++;
+		this.persist(id, rec);
+		return true;
+	}
+
+	markRemoval(op: InkOp): void {
+		const rec = this.byId.get(op.path);
+		if (!rec) return;
+		const removed = op.type === "remove" ? op.strokes : op.type === "replace" ? op.removed : [];
+		const added = op.type === "add" ? op.strokes : op.type === "replace" ? op.inserted : [];
+		for (const { id, page, createdAt } of added) if (page !== undefined) (rec.arrivals ??= []).push({ id, page, createdAt, here: true });
+		if (!removed.length) return;
+		const parents = added.length ? splitParents.get(added) : undefined;
+		if (added.length && !parents) return;
+		const split = new Set(parents?.values());
+		const pages = new Set<number>();
+		for (const st of removed) if (st.page !== undefined && !split.has(st.id)) pages.add(st.page);
+		const arrivals = rec.arrivals ??= [];
+		const whole = new Set(removed.filter(st => !split.has(st.id)).map(st => st.id));
+		const beside = new Set(rec.strokes.filter(st => pages.has(st.page!) && !whole.has(st.id)).map(st => st.id));
+		returnPage.set(removed, { pages, arrivals, from: arrivals.length, whole, sources: line(rec, whole), beside });
+	}
+
+	allowReturn(id: string, returning: readonly InkStroke[]): ReadonlySet<string> {
+		const may = new Set(returning.map(st => st.id)), left = returnPage.get(returning);
+		if (!left) return may;
+		const rec = this.held(id), now = rec?.arrivals ?? [];
+		const came = now.slice(now === left.arrivals ? left.from : 0)
+			.filter(st => left.pages.has(st.page) && !may.has(st.id) && !left.beside.has(st.id) && (!st.here || now !== left.arrivals || left.sources.has(st.id)));
+		for (const page of left.pages) {
+			const lying = rec ? line(rec, rec.strokes.filter(st => st.page === page).map(st => st.id)) : new Set<string>();
+			const times = new Set(came.filter(st => st.page === page).map(st => (st.createdAt > 0 ? st.createdAt : 0)));
+			for (const st of returning) {
+				if (st.page !== page) continue;
+				if (left.whole.has(st.id) && lying.has(st.id)) may.delete(st.id);
+				else if (times.size && (!(st.createdAt > 0) || times.has(0) || times.has(st.createdAt))) may.delete(st.id);
+			}
+		}
+		return may;
+	}
+
+	followStep(strokes: readonly InkStroke[], kept: readonly InkStroke[]): void {
+		const held = stepMembers.get(strokes), fields = stepFields.get(strokes);
+		if (held) stepMembers.set(kept, held);
+		if (fields) stepFields.set(kept, fields);
+	}
+
+	private readonly versions = new WeakMap<InkStroke, { origin: object; read: boolean }>();
+
+	private pendingColour?: {
+		rec: PdfRecord; generation: number; before: InkStroke[]; op: Extract<InkOp, { type: "recolour" }>;
+	};
+
+	private carryColourVersion(op: Extract<InkOp, { type: "recolour" }>, before: InkStroke[], after: readonly InkStroke[]): void {
+		if (before.length !== after.length || op.strokeIds.length !== op.before.length || op.before.length !== op.after.length) return;
+		const edits = new Map(op.strokeIds.map((id, i) => [id, i]));
+		if (edits.size !== op.strokeIds.length || new Set(before.map(st => st.id)).size !== before.length) return;
+		const changed: number[] = [];
+		for (const [index, old] of before.entries()) {
+			const next = after[index]!, i = edits.get(old.id);
+			if (i === undefined) {
+				if (next !== old) return;
+				continue;
+			}
+			if (old.color !== op.before[i] || next.color !== op.after[i] || old.color === next.color) return;
+			const keys = Object.keys(old) as (keyof InkStroke)[];
+			if (keys.length !== Object.keys(next).length ||
+				keys.some(k => !Object.hasOwn(next, k) || (k !== "color" && old[k] !== next[k]))) return;
+			changed.push(index);
+		}
+		if (changed.length !== edits.size) return;
+		for (const i of changed) {
+			const version = this.versions.get(before[i]!);
+			if (version) this.versions.set(after[i]!, version);
+		}
+	}
+
+	private copyVersion(from: InkStroke, to: InkStroke): void {
+		const version = this.versions.get(from) ?? { origin: {}, read: false };
+		this.versions.set(from, version);
+		this.versions.set(to, version);
+	}
+
+	private rememberReload(id: string, before: readonly InkStroke[], prior: PageData | null, page: PageData,
+		persisted: readonly InkStroke[], local: ReadonlySet<string>): void {
+		const previous = new Map(before.map(st => [st.id, st]));
+		if (previous.size !== before.length || new Set(persisted.map(st => st.id)).size !== persisted.length) return;
+		const base = emptyPage(id);
+		for (const now of persisted) {
+			const old = previous.get(now.id);
+			if (!old || local.has(now.id)) continue;
+			const version = this.versions.get(old);
+			if (!version || now.points.length !== old.points.length || !old.points.every((p, i) =>
+				Math.round(p.x * 100) / 100 === now.points[i]!.x && Math.round(p.y * 100) / 100 === now.points[i]!.y)) continue;
+			if (JSON.stringify(prior?.unknownByObject[now.id]) !== JSON.stringify(page.unknownByObject[now.id])) continue;
+			if (serializePage({ ...base, strokes: [old] }) !== serializePage({ ...base, strokes: [now] })) continue;
+			this.versions.set(now, { origin: version.origin, read: true });
+		}
+	}
+
+	private positionStands(recorded: InkStroke, now: InkStroke): boolean {
+		const version = this.versions.get(now);
+		const read = version?.read && version.origin === this.versions.get(recorded)?.origin;
+		const same = (a: number, b: number) => a === b || (read && Math.round(a * 100) / 100 === b);
+		return recorded.page === now.page && recorded.points.length === now.points.length &&
+			recorded.points.every((p, i) => same(p.x, now.points[i]!.x) && same(p.y, now.points[i]!.y));
+	}
+
+	outgoingStands(id: string, leaving: readonly InkStroke[], live: readonly InkStroke[]): boolean {
+		const extra = this.byId.get(id)?.basePage?.unknownByObject;
+		const fields = stepFields.get(leaving);
+		const wanted = new Map(leaving.map(st => [st.id, st]));
+		if (wanted.size !== leaving.length) return false;
+		let seen = 0;
+		for (const now of live) {
+			const recorded = wanted.get(now.id);
+			if (!recorded) continue;
+			seen++;
+			if (fields?.get(now.id) !== JSON.stringify(extra?.[now.id])) return false;
+			if (recorded === now) continue;
+			if (!this.positionStands(recorded, now)) return false;
+			const base = emptyPage(id);
+			if (serializePage({ ...base, strokes: [recorded] }) !== serializePage({ ...base, strokes: [now] })) return false;
+		}
+		return seen === leaving.length;
+	}
+
+	rememberMove(step: InkOp, owner: object, phase: "frame" | "record"): (() => void) | undefined {
+		if (step.type !== "move") return;
+		const previous = movingInk.get(owner);
+		if (phase === "record") movingInk.delete(owner);
+		else movingInk.set(owner, null);
+		const record = this.held(step.path);
+		if (!record || previous === null || (previous && (previous.record !== record || previous.path !== step.path))) return;
+		const ids = new Set(step.strokeIds);
+		if (!ids.size || ids.size !== step.strokeIds.length) return;
+		const members = () => record.strokes.filter(st => ids.has(st.id));
+		const matches = (positions: MovePositions) => {
+			const live = members();
+			return positions.size === ids.size && live.length === ids.size && new Set(live.map(st => st.id)).size === ids.size &&
+				live.every(st => {
+					const last = positions.get(st.id)?.after;
+					return last && st.page === last.page && st.points.length === last.points.length &&
+						st.bbox.x === last.bbox.x && st.bbox.y === last.bbox.y &&
+						st.bbox.width === last.bbox.width && st.bbox.height === last.bbox.height &&
+						st.points.every((p, i) => p.x === last.points[i]!.x && p.y === last.points[i]!.y);
+				});
+		};
+		if (previous && !matches(previous.positions)) return;
+		if (phase === "record") {
+			if (previous) movedInk.set(step, previous.positions);
+			return;
+		}
+		const start = previous ? [...previous.positions.values()].map(p => p.after) : members();
+		const before = previous ? start : applyOp(start, { ...step, dx: 0, dy: 0 });
+		if (!previous) before.forEach((st, i) => this.copyVersion(start[i]!, st));
+		const after = applyOp(before, step);
+		const positions: MovePositions = new Map(after.map((st, i) => [st.id, {
+			before: previous?.positions.get(st.id)?.before ?? before[i]!, after: st,
+		}]));
+		return () => {
+			if (this.held(step.path) !== record || !matches(positions)) return;
+			for (const st of members()) this.copyVersion(st, positions.get(st.id)!.after);
+			movingInk.set(owner, { path: step.path, record, positions });
+		};
+	}
+
+	moveStands(step: InkOp, live: readonly InkStroke[], redo: boolean): InkOp | undefined {
+		if (step.type !== "move") return;
+		const expected = movedInk.get(step);
+		if (!expected || expected.size !== step.strokeIds.length) return;
+		const removed: InkStroke[] = [], slots: number[] = [];
+		for (const [index, now] of live.entries()) {
+			const positions = expected.get(now.id);
+			if (!positions) continue;
+			const from = redo ? positions.before : positions.after;
+			if (!this.positionStands(from, now)) return;
+			removed.push(now);
+			slots.push(index);
+		}
+		if (removed.length !== expected.size || new Set(removed.map(st => st.id)).size !== expected.size) return;
+		const inserted = applyOp(removed, { ...step, dx: 0, dy: 0 });
+		for (const st of inserted) {
+			const positions = expected.get(st.id)!;
+			const to = redo ? positions.after : positions.before;
+			st.points.forEach((p, i) => {
+				p.x = to.points[i]!.x;
+				p.y = to.points[i]!.y;
+			});
+			st.bbox = { ...to.bbox };
+			this.copyVersion(to, st);
+		}
+		return { type: "replace", path: step.path, removed, removedAt: slots, inserted, insertedAt: slots };
+	}
+
+	rememberInkStep(op: InkOp): ((reason?: "refused") => void) | undefined {
+		if (!op.path || (op.type !== "replace" && op.type !== "add" && op.type !== "remove")) return;
+		const id = op.path;
+		const rec = this.byId.get(id);
+		if (!rec) return;
+		this.markRemoval(op);
+		const held = new Set<string>();
+		const sides = op.type === "replace" ? [op.removed, op.inserted] : [op.strokes];
+		for (const side of sides) {
+			stepMembers.set(side, held);
+			const fields = new Map<string, string>();
+			for (const st of side) {
+				if (!this.versions.has(st)) this.versions.set(st, { origin: {}, read: false });
+				const extra = rec.basePage?.unknownByObject[st.id];
+				if (extra) fields.set(st.id, JSON.stringify(extra));
+			}
+			if (fields.size) stepFields.set(side, fields);
+		}
+		const active = heldMembers.get(rec) ?? new Set<Set<string>>();
+		heldMembers.set(rec, active);
+		active.add(held);
+		if (op.type !== "add") trackStepMembers(rec, sides[0]!, held);
+		return reason => {
+			active.delete(held);
+			for (const side of sides) stepMembers.delete(side);
+			if (reason === "refused") return;
+			if (!held.size || this.byId.get(id) !== rec) return;
+			const pending = pendingRelease.get(rec) ?? new Set<string>();
+			for (const key of held) pending.add(key);
+			pendingRelease.set(rec, pending);
+			this.finishRelease(id, rec);
+		};
+	}
+
+	private finishRelease(id: string, rec: PdfRecord): void {
+		const held = pendingRelease.get(rec);
+		if (!held || this.byId.get(id) !== rec || !this.inkReady(id)) return;
+		pendingRelease.delete(rec);
+		const reachable = new Set(this.strokes(id).map(st => st.id));
+		for (const other of heldMembers.get(rec) ?? []) for (const key of other) reachable.add(key);
+		const links = rec.links.filter(link => !link.strokeIds.some(key => held.has(key)) ||
+			link.strokeIds.some(key => reachable.has(key)));
+		if (links.length !== rec.links.length && !this.putLinks(id, links)) return;
+		for (const key of held) {
+			if (reachable.has(key) || links.some(link => link.strokeIds.includes(key))) continue;
+			rec.linkHistory?.removed.delete(key);
+			rec.linkHistory?.parents.delete(key);
+		}
+	}
+
+	trackLinkOp(op: InkOp): void {
+		const rec = this.byId.get(op.path);
+		this.pendingColour = rec && op.type === "recolour"
+			? { rec, generation: rec.mutationGeneration, before: rec.strokes, op } : undefined;
+		if (rec) trackLinkMembers(rec, op, op.type === "replace" ? splitParents.get(op.inserted) : undefined);
+	}
+
+	retireErasePieces(id: string, pieces: ReadonlySet<string>): void {
+		const rec = this.byId.get(id);
+		if (!rec?.linkHistory) return;
+		const withoutPieces = (links: readonly PdfLinkData[]) => links.flatMap(link => {
+			const strokeIds = link.strokeIds.filter(member => !pieces.has(member));
+			if (strokeIds.length === link.strokeIds.length) return [link];
+			return strokeIds.length ? [{ ...link, strokeIds }] : [];
+		});
+		rec.links = withoutPieces(rec.links);
+		for (const step of rec.linkHistory.steps.values()) {
+			step.before = withoutPieces(step.before);
+			step.after = withoutPieces(step.after);
+		}
+		pruneRemovals(rec);
+	}
+
+	rememberLinkStep(entry: LinkStep): () => void {
+		const rec = this.record(entry.path);
+		const history = linkHistory(rec);
+		history.steps.set(entry, { before: entry.before, after: entry.after });
+		return () => {
+			history.steps.delete(entry);
+			if (history === rec.linkHistory) pruneRemovals(rec);
+		};
+	}
+
+	linkSides(entry: LinkStep): Pick<LinkStep, "before" | "after"> {
+		return this.byId.get(entry.path)?.linkHistory?.steps.get(entry) ?? entry;
+	}
+
+	withoutPicked(id: string, link: PdfLinkData, picked: ReadonlySet<string>): string[] {
+		const history = this.byId.get(id)?.linkHistory;
+		const parents = history?.parents;
+		if (!history || !parents?.size) return link.strokeIds.filter(member => !picked.has(member));
+		const members = new Set(link.strokeIds);
+		const root = (key: string) => {
+			const seen = new Set<string>();
+			while (parents.has(key) && !seen.has(key)) {
+				seen.add(key);
+				key = parents.get(key)!;
+			}
+			return key;
+		};
+		const moved = new Set<string>(), staying = new Set<string>();
+		for (const key of members) {
+			if (picked.has(key)) moved.add(root(key));
+			else if (!history.removed.has(key)) staying.add(root(key));
+		}
+		return link.strokeIds.filter(member => {
+			if (picked.has(member)) return false;
+			if (!history.removed.has(member)) return true;
+			const family = root(member);
+			if (moved.has(family) && !staying.has(family)) return false;
+			const seen = new Set<string>();
+			let key = parents.get(member);
+			while (key && members.has(key) && !seen.has(key)) {
+				if (picked.has(key)) return false;
+				seen.add(key);
+				key = parents.get(key);
+			}
+			return true;
+		});
+	}
+
+	linksFit(id: string, links: readonly PdfLinkData[]): boolean {
+		const pages = new Map(this.strokes(id).map((s) => [s.id, s.page]));
+		const removed = this.byId.get(id)?.linkHistory?.removed;
+		const seen = new Set<string>(), linkIds = new Set<string>();
+		return links.every((link) => {
+			if (!link.strokeIds.length || linkIds.has(link.id)) return false;
+			linkIds.add(link.id);
+			return link.strokeIds.every((s) => {
+				const page = pages.has(s) ? pages.get(s) : removed?.get(s);
+				if (seen.has(s) || page !== link.page) return false;
+				seen.add(s);
+				return true;
+			});
+		});
+	}
+
+	putLinks(id: string, links: readonly PdfLinkData[], pending?: readonly PdfLinkData[]): boolean {
+		if (!this.inkReady(id)) return false;
+		const rec = this.record(id);
+		if (rec.basePage && Object.hasOwn(rec.basePage.unknownTop, "pdfLinks")) return false;
+		if (!this.linksFit(id, links)) return false;
+		if (JSON.stringify(links) === JSON.stringify(rec.links)) return true;
+		rec.links = [...links];
+		pruneRemovals(rec, pending);
+		rec.mutationGeneration++;
+		this.persist(id, rec);
+		return true;
+	}
+
+	carryLinksInto(id: string, from: PageData | null): boolean {
+		if (!this.inkReady(id)) return false;
+		if (!from) return true;
+		const rec = this.record(id);
+		if (!canCarryPdfLinks(this.carrySource(id), from)) return false;
+		const links = mergePdfLinks(rec.links, from.pdfLinks, rec.strokes);
+		const opaque = Object.hasOwn(from.unknownTop, "pdfLinks") &&
+			(!rec.basePage || !Object.hasOwn(rec.basePage.unknownTop, "pdfLinks"));
+		if (!opaque && links === rec.links) return true;
+		if (opaque) {
+			const base = rec.basePage ?? emptyPage(id);
+			rec.basePage = { ...base, unknownTop: { ...base.unknownTop, pdfLinks: from.unknownTop.pdfLinks } };
+		}
+		rec.links = links;
+		rec.mutationGeneration++;
+		this.persist(id, rec);
+		return true;
+	}
+
 	carryInto(id: string, added: readonly InkStroke[], from: PageData | null): boolean {
-		const beside = from !== null && carriedBase(null, id, from, added) !== null;
+		if (from && !canCarryPdfLinks(this.carrySource(id), from)) return false;
+		const beside = from !== null && (!!from.pdfLinks?.length || carriedBase(null, id, from, added) !== null);
 		if (beside && !this.inkReady(id)) return false;
-		// A record let go (or never read in) would be made fresh here: its save writes the carried strokes alone, claiming
-		// nothing, over the file, and the file's own strokes are gone. Refused, writing nothing, so a later carry can still
-		// make it.
 		const held = this.byId.get(id);
 		if (held === undefined || held.load === "no") return false;
 		const rec = this.record(id);
@@ -1183,20 +1324,12 @@ export class PdfInkStore {
 		if (base) rec.basePage = base;
 		rec.live = null;
 		rec.strokes = [...rec.strokes, ...added];
+		rec.links = mergePdfLinks(rec.links, from?.pdfLinks, rec.strokes);
 		rec.mutationGeneration++;
 		this.persist(id, rec);
 		return true;
 	}
 
-	/**
-	 * Replace the stroke set WITHOUT writing: the live half of a gesture.
-	 *
-	 * The eraser, the lasso drag and insert-space each apply an op per
-	 * pointer sample, and every one of those went through replaceAll - a
-	 * scheduled sidecar write per sample, on top of the copies applyOp and
-	 * replaceAll each make of the whole document. The screen has to keep up
-	 * with the pen; the disk does not. `save` is the single write at pen-up.
-	 */
 	replaceAllLive(id: string, strokes: readonly InkStroke[]): void {
 		const rec = this.record(id);
 		rec.live = null;
@@ -1204,102 +1337,92 @@ export class PdfInkStore {
 		rec.mutationGeneration++;
 	}
 
-	/**
-	 * A restored revision replaces what a loaded record shows, so the record's
-	 * next save does not write the replaced revision back over it. Writes
-	 * nothing: the caller writes the restored page. True when a loaded record
-	 * held this document.
-	 *
-	 * A page an erase holds live belongs to the replaced revision: it goes with
-	 * it, as in replaceAll, or the page read would go on serving it and the next
-	 * fold would put it back into the restored one at its old positions. The
-	 * eraser's next sample reads the restored page and goes live on that.
-	 */
-	restoreRevision(id: string, page: PageData): boolean {
+	restoreRevision(id: string, restored: PageData, mode?: "guarded"): boolean {
 		const rec = this.byId.get(id);
 		if (!rec) return false;
+		const written = holdsWrittenNumbers(restored.unknownTop) || holdsWrittenNumbers(restored.pdfLinks);
+		const page: PageData = written ? { ...restored, unknownTop: withPlainNumbers(restored.unknownTop) } : restored;
+		if (written && restored.pdfLinks !== undefined) page.pdfLinks = withPlainNumbers(restored.pdfLinks);
+		noteRead(rec, page.strokes);
 		rec.live = null;
-		rec.strokes = page.strokes.slice();
+		resetRemovals(rec);
+		rec.eraseRevision = (rec.eraseRevision ?? 0) + 1;
+		rec.strokes = mode === "guarded" ? page.strokes.filter(st => typeof st.page === "number") : page.strokes.slice();
+		const opaque = Object.hasOwn(page.unknownTop, "pdfLinks");
+		rec.links = opaque ? [] : mergePdfLinks([], page.pdfLinks, rec.strokes);
+		const prior = rec.basePage;
+		if (mode === "guarded") {
+			rec.basePage = page;
+		} else if (opaque || page.pdfLinks !== undefined || prior?.pdfLinks !== undefined ||
+			(prior && Object.hasOwn(prior.unknownTop, "pdfLinks"))) {
+			const base = prior ?? emptyPage(id);
+			const next = { ...base, unknownTop: { ...base.unknownTop } };
+			delete next.pdfLinks;
+			if (opaque) {
+				const pdfLinks = page.unknownTop.pdfLinks;
+				if (Object.hasOwn(base.unknownTop, "pdfLinks")) next.unknownTop.pdfLinks = pdfLinks;
+				else next.unknownTop = { pdfLinks, ...base.unknownTop };
+			} else {
+				delete next.unknownTop.pdfLinks;
+				if (page.pdfLinks !== undefined) next.pdfLinks = rec.links;
+			}
+			rec.basePage = next;
+		}
+		if (written && rec.basePage) {
+			const fields = { ...restored.unknownTop, ...(restored.pdfLinks ? { pdfLinks: restored.pdfLinks } : {}) };
+			writtenNumbers.set(rec, { base: rec.basePage, written: fields });
+		} else writtenNumbers.delete(rec);
 		rec.mutationGeneration++;
 		return true;
 	}
 
-	/** Write the current state now: the end of a live gesture. */
 	save(id: string): void {
 		this.persist(id, this.record(id));
 	}
 
-	/**
-	 * Re-read a document's sidecar because something else wrote it.
-	 *
-	 * True when the visible ink actually changed, so the caller repaints only
-	 * then. This is what makes ink drawn on a tablet appear on a desktop: the
-	 * sidecars live in a folder the vault does not index, so nothing tells us
-	 * they changed and the caller polls.
-	 *
-	 * Refuses while a read is in flight or the record is locked, for the same
-	 * reason `persist` does: dropping the record would reset the lock, and the
-	 * next stroke would write into a file we had already decided not to touch.
-	 *
-	 * `atExit`: an app close or plugin unload reads again; there a damaged file found gone, by this read or one already
-	 * out, lifts the lock at once.
-	 */
 	async reloadExternal(id: string, atExit = false): Promise<boolean> {
 		const rec = this.held(id);
 		if (atExit && rec?.unreadableLocked) readAtExit.add(rec);
 		if (!rec || rec.load !== "yes") return false;
 		if (rec.loadInFlight || rec.futureLocked) return false;
+		const beforeLinks = JSON.stringify(rec.links);
 		if (rec.unreadableLocked) {
 			const before = inkFingerprint(rec.strokes);
 			await this.ensureLoaded(id);
-			return !rec.unreadableLocked && inkFingerprint(this.strokes(id)) !== before;
+			return !rec.unreadableLocked &&
+				(inkFingerprint(this.strokes(id)) !== before || JSON.stringify(rec.links) !== beforeLinks);
 		}
 		const before = inkFingerprint(rec.strokes);
-		// Kept, because clearing first is only safe if the re-read succeeds. A
-		// sidecar being written by a sync client at this moment reads as damaged,
-		// and the poll picks exactly those moments: it fires BECAUSE the file
-		// just changed. Losing the session copy there empties the screen, and if
-		// the file has gone rather than merely being unreadable it throws away
-		// the only remaining copy of the ink.
 		const kept = rec.strokes;
 		const keptPage = rec.basePage;
+		const keptLinks = rec.links;
 		let restored = false;
 		rec.mutationGeneration++;
 		rec.load = "no";
 		rec.strokes = [];
 		rec.basePage = null;
+		rec.links = [];
 		await this.loadRecord(id, () => {
-			// No page was adopted. Preserve edits made while reading, with the
-			// current session version winning any repeated stroke ID. Keep the
-			// old page's unknown data and any locks set by the unsuccessful read.
 			materialize(rec);
 			const seen = new Set(rec.strokes.map((s) => s.id));
 			rec.strokes = [...kept.filter((s) => !seen.has(s.id)), ...rec.strokes];
 			rec.basePage = keptPage;
+			rec.links = keptLinks;
 			rec.mutationGeneration++;
 			restored = true;
-		});
+		}, keptLinks, { strokes: kept, page: keptPage });
 		if (restored) return false;
-		return inkFingerprint(this.strokes(id)) !== before;
+		return inkFingerprint(this.strokes(id)) !== before || JSON.stringify(rec.links) !== beforeLinks;
 	}
 
-	/** Forget a document's session state. The file is untouched. */
 	forget(id: string): void {
 		this.byId.delete(id);
 	}
 
-	/** The record's mutation generation, or null when none is held. See forgetIfUnchanged. */
 	generation(id: string): number | null {
 		return this.byId.get(id)?.mutationGeneration ?? null;
 	}
 
-	/**
-	 * Forget a document no pane shows any more, once what it held is on disk,
-	 * so the next open reads the sidecar as it is then. Kept while a read is in
-	 * flight, while either lock is set (writes are refused, so the session copy
-	 * is all there is), and when anything changed since `generation` was taken.
-	 * True when forgotten.
-	 */
 	forgetIfUnchanged(id: string, generation: number): boolean {
 		const rec = this.byId.get(id);
 		if (!rec || rec.loadInFlight || rec.unreadableLocked || rec.futureLocked || this.claimWaits.has(id)) return false;
@@ -1308,43 +1431,24 @@ export class PdfInkStore {
 		return true;
 	}
 
-	/**
-	 * The held ids whose read was damaged and that hold ink drawn or a claim moved since, not written: the session copy
-	 * is the only one. The live-reload poll reads these again when no pane shows them (the pane closed under the lock,
-	 * or the PDF's bytes changed and its pane moved to a new ink file). Reads only.
-	 */
 	lockedWithUnsavedInk(): string[] {
 		const out: string[] = [];
 		for (const [id, rec] of this.byId) if (rec.unreadableLocked && unsavedWhileUnreadable.has(rec)) out.push(id);
 		return out;
 	}
 
-	/**
-	 * Ink is owed to disk at an exit: a held record changed while its file could not be read and no save of it has been
-	 * handed off, under whatever lock it is now (a later read can find the file newer, or empty and newer), or a save is
-	 * parked behind a read. Quit and unload ask this; the poll keeps lockedWithUnsavedInk. Reads only.
-	 */
 	owedAtExit(): boolean {
 		for (const rec of this.byId.values()) if (unsavedWhileUnreadable.has(rec)) return true;
 		return this.parkedInk();
 	}
 
-	/**
-	 * Would writing `page` over this document's file lose nothing the session holds? True only under the damaged lock
-	 * alone - the read landed damaged, no read is in flight, the file is not locked as newer - with nothing owed to the
-	 * file (lockedWithUnsavedInk does not list it) and every stroke the record holds in `page`. A record that read
-	 * soundly and then met a damaged poll keeps its strokes in memory only and is never owed, so the strokes are
-	 * compared too. An empty record passes. Reads only: a live page is read where it is, not folded back.
-	 *
-	 * A stroke is in `page` when `page` holds one with its id and its content as the ink file stores a stroke (the
-	 * serializer's own rounding: points to 0.01, pressure to 0.001). A stroke moved, resized or recoloured keeps its id
-	 * and is not the stroke `page` holds; one drawn and saved this session is, though memory keeps it unrounded.
-	 */
-	damagedLockLosesNothing(id: string, page: { readonly strokes: readonly InkStroke[] }): boolean {
+	damagedLockLosesNothing(id: string, page: { readonly strokes: readonly InkStroke[] } & Partial<Pick<PageData, "pdfLinks" | "unknownTop">>): boolean {
 		const rec = this.byId.get(id);
 		if (!rec || !rec.unreadableLocked || rec.futureLocked) return false;
 		if (rec.load !== "yes" || rec.loadInFlight) return false;
 		if (unsavedWhileUnreadable.has(rec)) return false;
+		const source = this.carrySource(id);
+		if (source && pdfLinksLost(source, page)) return false;
 		const blank = emptyPage(id);
 		const filed = (s: InkStroke): string => serializePage({ ...blank, strokes: [s] });
 		const written = new Set(page.strokes.map(filed));
@@ -1352,11 +1456,6 @@ export class PdfInkStore {
 		return held.every((s) => written.has(filed(s)));
 	}
 
-	/**
-	 * The instances this session holds whose id matches, with the paths each
-	 * claims - including a fresh instance whose sidecar is not on disk yet, so
-	 * a byte-identical copy opened beside it is not handed the same id.
-	 */
 	claimedInstances(match: (id: string) => boolean): { id: string; paths: string[] }[] {
 		const out: { id: string; paths: string[] }[] = [];
 		for (const [id, rec] of this.byId) {
@@ -1366,10 +1465,6 @@ export class PdfInkStore {
 		return out;
 	}
 
-	/**
-	 * Opened blank while the vault's list was pending, and still blank: nothing drawn, nothing written. Its claim names
-	 * no deleted ink's new path, at an open or at the retirement (InstanceClaim.beforeList).
-	 */
 	private earlyBlank(id: string): boolean {
 		if (!this.openedBeforeList.has(id)) return false;
 		const rec = this.byId.get(id);
@@ -1378,12 +1473,6 @@ export class PdfInkStore {
 		return false;
 	}
 
-	/**
-	 * Another record this session holds claims `path`, and is no blank opened before the list was full. The retirement
-	 * reads every claim once, then awaits; a pane's first stroke on its blank inside those awaits makes that blank ink
-	 * of the path's own, and the deleted ink does not move onto it, as for a blank drawn on before. A record in `except`
-	 * does not count. Reads only.
-	 */
 	private heldByOtherInk(id: string, path: string, except?: ReadonlySet<string>): boolean {
 		for (const [other, rec] of this.byId) {
 			if (other !== id && except?.has(other) !== true && rec.claimedPaths?.includes(path) === true && !this.earlyBlank(other)) return true;
@@ -1391,25 +1480,14 @@ export class PdfInkStore {
 		return false;
 	}
 
-	/**
-	 * Whether `id` is a blank opened before the vault's list was full, never drawn on (earlyBlank). Reads only, but
-	 * a blank drawn on since is dropped from the list, as earlyBlank does.
-	 */
 	isEarlyBlank(id: string): boolean {
 		return this.earlyBlank(id);
 	}
 
-	/** Whether this session opened any blank before the vault's list was full (earlyBlank), drawn on since or not. */
 	hasEarlyBlanks(): boolean {
 		return this.openedBeforeList.size > 0;
 	}
 
-	/**
-	 * Take `path` off a sound record's claims: ink paired onto a path whose pane drew on its blank before it moved
-	 * (PdfClaims.moveBlankPanes). Written when a claim is left. With none left nothing is written, so no file that
-	 * claims nothing is left for any copy to adopt: the caller moves the file into the trash. The claims left, or null
-	 * when no sound record is held.
-	 */
 	dropClaim(id: string, path: string): string[] | null {
 		const rec = this.byId.get(id);
 		if (!rec || rec.claimedPaths === null || !this.inkReady(id)) return null;
@@ -1420,12 +1498,6 @@ export class PdfInkStore {
 		return left;
 	}
 
-	/**
-	 * Put back the claim on `path` that dropClaim took, when the move of the file into the trash that was to follow
-	 * failed: the file is still live and still claims `path`. A record left claiming nothing would read as one that
-	 * already left `path`, and a save from it would write a file that claims nothing. Nothing is written here: the
-	 * file already claims it.
-	 */
 	restoreClaim(id: string, path: string): void {
 		const rec = this.byId.get(id);
 		if (!rec || rec.claimedPaths === null || rec.claimedPaths.includes(path)) return;
@@ -1433,27 +1505,22 @@ export class PdfInkStore {
 		rec.mutationGeneration++;
 	}
 
-	/** A deleted claim still blocks older same-byte files during the grace. */
 	pendingClaims(): ReadonlyMap<string, ReadonlySet<string>> {
 		return new Map([...this.pendingDeleted].map(([path, p]) => [path, p.existingPaths]));
 	}
 
-	/** Per deleted claim in its grace, the new paths tied opens hold for it (PendingPdfDeletion.held). */
 	heldPaths(): ReadonlyMap<string, ReadonlySet<string>> {
 		return new Map([...this.pendingDeleted].filter(([, p]) => p.held.size > 0).map(([path, p]) => [path, new Set(p.held)]));
 	}
 
-	/** Every deletion in its grace, as an open and the retirement read it to name a waiting ink's new path. */
 	waitingDeletions(): ReadonlyMap<string, WaitingDeletion> {
 		return new Map([...this.pendingDeleted].map(([path, p]) => [path, this.waitingOf(path, p)]));
 	}
 
-	/** Per deletion in its grace, the names it takes off ink of a family besides its path (PendingPdfDeletion.oldNames). */
 	waitingOldNames(): ReadonlyMap<string, readonly { path: string; family: string }[]> {
 		return new Map([...this.pendingDeleted].filter(([, p]) => p.oldNames.length > 0).map(([path, p]) => [path, p.oldNames]));
 	}
 
-	/** One deletion in its grace, as an open and the retirement read it. */
 	private waitingOf(path: string, p: PendingPdfDeletion): WaitingDeletion {
 		const onto = p.existingPaths.has(path);
 		const leaving = new Map<string, string[]>();
@@ -1471,12 +1538,6 @@ export class PdfInkStore {
 		};
 	}
 
-	/**
-	 * Read the family of the file renamed onto a deleted path, in the background: an open of another path, and a
-	 * claim move, then know ink of its bytes there is its. Until read, and if the read fails, that ink counts as the
-	 * deleted file's at those readers, as before; the open of the path itself knows the family, and the retirement
-	 * reads it again.
-	 */
 	private readOnto(path: string, pending: PendingPdfDeletion): void {
 		const read = ++pending.ontoReads;
 		pending.ontoFamily = undefined;
@@ -1490,12 +1551,6 @@ export class PdfInkStore {
 		);
 	}
 
-	/**
-	 * Every PDF ink file's claims: what each file on disk claims, with what
-	 * this session's record holds. The retirement counts these, and an open
-	 * that pairs by name counts the same. A file whose claim cannot be read
-	 * and that no record holds is left out; listed, its id goes in `unread`.
-	 */
 	async inkClaims(store: PdfClaimStore, unread?: Set<string>): Promise<Map<string, string[]>> {
 		const listed = new Set((await store.listIds("pdf-")).filter(isPdfInkId));
 		const ids = new Set(listed);
@@ -1503,7 +1558,6 @@ export class PdfInkStore {
 		const claims = new Map<string, string[]>();
 		for (const id of ids) {
 			const disk = this.offWaiting(id, await store.readPdfPaths(id));
-			// A blank opened before the list was full claims for nothing yet: its path stays offered to the deleted inks.
 			const held = this.earlyBlank(id) ? [] : (this.byId.get(id)?.claimedPaths ?? []);
 			if (disk !== null || held.length) claims.set(id, [...new Set([...(disk ?? []), ...held])]);
 			else if (listed.has(id)) unread?.add(id);
@@ -1511,18 +1565,15 @@ export class PdfInkStore {
 		return claims;
 	}
 
-	/** An ink file's claims less the names a waiting claim move of that ink took off. */
 	private offWaiting(id: string, paths: string[] | null): string[] | null {
 		const wait = this.claimWaits.get(id);
 		return wait && paths ? paths.filter((p) => !wait.gone.has(p)) : paths;
 	}
 
-	/** Ink `id`'s claims as an open counts them while a claim move took names off: the moved names when the moved PDF is there, else as read. */
 	async claimsLessMovedOff(id: string, paths: string[], unlistedNow: Set<string>, familyAt: (path: string) => Promise<string | null>): Promise<string[]> {
 		const off = this.claimMovedOff(id);
 		if (!off || !paths.some((p) => off.gone.has(p))) return paths;
 		const moved = [...new Set([...paths.filter((p) => !off.gone.has(p)), ...off.to])];
-		// Never none: ink that claims nothing is adopted by any copy.
 		if (moved.length === 0) return paths;
 		if (this.listPending) {
 			for (const p of off.to) unlistedNow.add(p);
@@ -1537,7 +1588,6 @@ export class PdfInkStore {
 		return paths;
 	}
 
-	/** The names a claim move of `id` took off and the PDF's names now, from the wait till its write lands; null when none. */
 	claimMovedOff(id: string): { gone: ReadonlySet<string>; to: readonly string[] } | null {
 		const wait = this.claimWaits.get(id);
 		let gone: ReadonlySet<string>;
@@ -1558,12 +1608,6 @@ export class PdfInkStore {
 		return off.size > 0 ? { gone: off, to } : null;
 	}
 
-	/**
-	 * An open paired `path` by name with these deleted claims and found it
-	 * unpaired (InstanceChoice.heldFor): it opened blank, and each of them
-	 * keeps counting it, so the file it tied with cannot take that ink by
-	 * elimination.
-	 */
 	holdTiedPath(path: string, deletedPaths: readonly string[]): void {
 		let changed = false;
 		for (const d of deletedPaths) {
@@ -1575,11 +1619,6 @@ export class PdfInkStore {
 		if (changed) this.savePendingDeletes();
 	}
 
-	/**
-	 * These deleted claims were paired over together, at an open that paired
-	 * by name or at a retirement: each stays paired for as long as its
-	 * deletion is pending, and across a restart with it.
-	 */
 	markPaired(deletedPaths: readonly string[]): void {
 		let changed = false;
 		for (const d of deletedPaths) {
@@ -1591,31 +1630,14 @@ export class PdfInkStore {
 		if (changed) this.savePendingDeletes();
 	}
 
-	/**
-	 * The vault renamed a PDF. A rename keeps a file existing: every deletion
-	 * in its grace that counted it at `oldPath` counts it at `newPath` too,
-	 * whatever that name is. So a file that existed at a delete never becomes
-	 * a new path that deleted ink could follow, and one renamed onto the
-	 * deleted path itself puts that path in its own deletion's list: the path
-	 * is the other file's now, and only the grace ends that deletion. Renamed
-	 * off it again, that file takes the path out of the list: the deletion is
-	 * as it was before the file came, so the path created again inside the
-	 * grace is the deleted file's own return. A file new since the delete is
-	 * in no existing list. Its renames carry only what a deletion keeps for
-	 * that path: new for a deferred deletion (newAtDefer), or held for it by
-	 * a tied open (held), so the copy it tied with cannot take that ink by
-	 * elimination.
-	 */
 	notePdfRenamed(oldPath: string, newPath: string): void {
 		let changed = false;
 		for (const [path, pending] of this.pendingDeleted) {
 			if (pending.leftTo.has(oldPath)) pending.leftTo.add(newPath);
-			// A path new for a deferred deletion stays new for it under the name a vault rename gives it.
 			if (pending.newAtDefer?.delete(oldPath)) {
 				pending.newAtDefer.add(newPath);
 				changed = true;
 			}
-			// A path a tied open holds for this deletion stays held under the name a vault rename gives it.
 			if (pending.held.delete(oldPath)) {
 				pending.held.add(newPath);
 				changed = true;
@@ -1631,10 +1653,8 @@ export class PdfInkStore {
 				pending.moved.clear();
 				changed = true;
 			}
-			// The file now on the path, or none: what is of its bytes there is read again.
 			if (oldPath === path || newPath === path) this.readOnto(path, pending);
 		}
-		// An ended deletion's record follows a vault rename as a waiting one's does.
 		for (const w of this.ended.values()) {
 			if (!w) continue;
 			if (w.existing.has(oldPath)) w.existing.add(newPath);
@@ -1643,28 +1663,16 @@ export class PdfInkStore {
 		if (changed) this.savePendingDeletes();
 	}
 
-	/** The deletion of `path` while another file that existed at the delete, renamed onto it, is on it. */
 	private deletionRenamedOnto(path: string): PendingPdfDeletion | undefined {
 		const pending = this.pendingDeleted.get(path);
 		return pending?.existingPaths.has(path) ? pending : undefined;
 	}
 
-	/**
-	 * Whether `id`'s claim on `path` is the deleted file's while another file,
-	 * renamed onto the path inside the grace, is on it: `id` did not arrive
-	 * with that file, so its ink is not that file's to carry.
-	 */
 	claimTakenByRename(id: string, path: string): boolean {
 		const pending = this.deletionRenamedOnto(path);
 		return pending !== undefined && isDeletedClaim(this.waitingOf(path, pending), id);
 	}
 
-	/**
-	 * Ink id `id` came to claim `path` after a file that existed at its
-	 * delete was renamed onto it: it is that file's, not the deleted file's.
-	 * An open notes its choice here at once, before its load, so a second
-	 * pane opening the same file meanwhile uses the same id.
-	 */
 	noteArrived(path: string, id: string): void {
 		const pending = this.deletionRenamedOnto(path);
 		if (!pending || pending.arrived.has(id)) return;
@@ -1672,61 +1680,36 @@ export class PdfInkStore {
 		this.savePendingDeletes();
 	}
 
-	/** The ink ids that came to claim `path` since a file was renamed onto it inside its deletion's grace. */
 	arrivedAt(path: string): ReadonlySet<string> | undefined {
 		return this.pendingDeleted.get(path)?.arrived;
 	}
 
-	/**
-	 * Whether `id`'s claim on `path` is the deleted file's, kept for its
-	 * retirement, as the file at `path` is renamed to `newPath`: the path was
-	 * deleted, another file was renamed onto it in the grace and is the one
-	 * leaving it now (or one is on it still), and `id` did not arrive with that
-	 * file. Renaming that file on does not move this claim.
-	 */
 	claimHeldByDeletion(id: string, path: string, newPath: string): boolean {
 		const pending = this.pendingDeleted.get(path);
 		if (!pending || !isDeletedClaim(this.waitingOf(path, pending), id)) return false;
 		return pending.existingPaths.has(path) || pending.leftTo.has(newPath);
 	}
 
-	/** The deletion waiting at `path` now, as a token only: a later delete there, or one that replaces it, is another. */
 	deletionAt(path: string): object | undefined {
 		return this.pendingDeleted.get(path);
 	}
 
-	/**
-	 * The vault created a PDF at `path`: once the layout is ready, or before it at a path this device never saw (the
-	 * vault's own load is not a create).
-	 */
 	notePdfCreated(path: string, at = Date.now()): void {
 		this.createdAt.set(path, at);
 		this.lookNowAt(path);
 	}
 
-	/** A file came to or went from the path a waiting claim move left: its late look runs now. */
 	private lookNowAt(path: string): void {
 		for (const [id, wait] of this.claimWaits) if (wait.from === path) this.armLateLook(id, wait, 0);
 	}
 
-	/**
-	 * The vault has removed a PDF. Keep its claim for a sync delete+create
-	 * rename, then retire it if no same-family CREATE arrives in the grace.
-	 * The snapshot is taken before any await, so an older template is marked
-	 * as existing even while the sidecar list is being read elsewhere.
-	 */
 	markDeletedPath(
 		path: string,
 		context: PdfDeleteContext,
-		/** The paths that existed at deletion, when restoring one from an earlier session. */
 		existingAtDeletion?: readonly string[],
-		/** Its held paths, when restoring one from an earlier session. */
 		heldAtDeletion?: readonly string[],
-		/** Whether it was paired, when restoring one from an earlier session. */
 		pairedAtDeletion?: boolean,
-		/** Its arrived ids, when restoring one from an earlier session. */
 		arrivedAtDeletion?: readonly string[],
-		/** The paths new for it when its retirement deferred, when restoring one from an earlier session. */
 		newAtDeferAtDeletion?: readonly string[]
 	): void {
 		const pending = this.recordDeletion(path, context, existingAtDeletion, heldAtDeletion, pairedAtDeletion, arrivedAtDeletion, newAtDeferAtDeletion);
@@ -1736,7 +1719,6 @@ export class PdfInkStore {
 		this.lookNowAt(path);
 	}
 
-	/** markDeletedPath's entry, in place of any at `path`, not yet armed and not yet saved. */
 	private recordDeletion(
 		path: string,
 		context: PdfDeleteContext,
@@ -1747,9 +1729,6 @@ export class PdfInkStore {
 		newAtDeferAtDeletion?: readonly string[]
 	): PendingPdfDeletion {
 		const replaced = this.pendingDeleted.get(path);
-		// A deletion that replaces a deferred one is a new delete: the file was back in the vault. What is new for it
-		// is fixed at its own first defer, not taken from the one it replaces; only a restore brings a fixed set. What
-		// was new for the one it replaces stays new; every other path counts as at a fresh delete (pathsAtDeletion).
 		this.cancelPending(path);
 		const pending: PendingPdfDeletion = {
 			existingPaths: new Set(existingAtDeletion ?? this.pathsAtDeletion(path, context, replaced)),
@@ -1764,7 +1743,6 @@ export class PdfInkStore {
 			leaveFollowed: context.leaveFollowed,
 			renamedOffStanding: context.renamedOffStanding,
 			timer: 0,
-			// A deletion that replaces one in its grace is the same claim: its pairing and its holds stay.
 			paired: pairedAtDeletion ?? replaced?.paired ?? false,
 			held: new Set(heldAtDeletion ?? replaced?.held ?? []),
 			arrived: new Set(arrivedAtDeletion ?? []),
@@ -1774,7 +1752,6 @@ export class PdfInkStore {
 			newAtDefer: newAtDeferAtDeletion ? new Set(newAtDeferAtDeletion) : undefined,
 			retryMs: 0,
 			ownStamps: new Map(),
-			// Read at the delete itself, never at a restore: the moves are this session's.
 			oldNames: existingAtDeletion === undefined ? (context.renamedFrom?.(path) ?? []) : [],
 			keptFamilies: new Set(existingAtDeletion === undefined ? (context.keptFor?.(path) ?? []) : []),
 		};
@@ -1782,7 +1759,6 @@ export class PdfInkStore {
 		return pending;
 	}
 
-	/** Run this deletion's retirement in `ms`, in turn with every other retirement. */
 	private armRetirement(path: string, pending: PendingPdfDeletion, ms: number): void {
 		pending.timer = timerHost().setTimeout(() => {
 			const run = this.retiring.then(() => this.retireDeletedPath(path, pending));
@@ -1791,19 +1767,6 @@ export class PdfInkStore {
 		}, ms);
 	}
 
-	/**
-	 * The PDFs that count as existing when a PDF is deleted: what the vault
-	 * holds, less any file created less than PDF_CREATE_MARK_MS before the
-	 * delete, which may be the new name of this very file, synced in ahead of
-	 * the delete.
-	 * When this deletion replaces one still in its grace (the same path came
-	 * back and went again), a path new for that one stays new for this one.
-	 * Once that one deferred, only its fixed set was (PdfIdentity.isNewFor):
-	 * a file made after it deferred counts as at a fresh delete, existing
-	 * once it is PDF_CREATE_MARK_MS old. The deleted path itself never counts, whether
-	 * or not the vault still lists it when the delete is heard: only a file
-	 * renamed onto it puts it in the list.
-	 */
 	private pathsAtDeletion(path: string, context: PdfDeleteContext, replaced: PendingPdfDeletion | undefined): string[] {
 		const now = Date.now();
 		for (const [p, at] of this.createdAt) if (now - at >= PDF_CREATE_MARK_MS) this.createdAt.delete(p);
@@ -1814,12 +1777,6 @@ export class PdfInkStore {
 			.filter((p) => p !== path && !this.createdAt.has(p) && !newForReplaced(p));
 	}
 
-	/**
-	 * Unload stops the grace and retry timers but keeps the saved list: the
-	 * next session restores each deletion, a deferred one's paths new at its
-	 * defer too, and gives it its grace again. It also drops every waiting look
-	 * for a damaged file found gone, and no look is armed after it.
-	 */
 	cancelPendingDeletes(): void {
 		this.looksStopped = true;
 		for (const look of this.goneLooks.values()) timerHost().clearTimeout(look.timer);
@@ -1840,10 +1797,6 @@ export class PdfInkStore {
 	}
 
 	private async retireDeletedPath(path: string, pending: PendingPdfDeletion): Promise<void> {
-		// Records loaded here are for PDFs no pane may show. Kept, one stood in
-		// for its sidecar at the next open, and ink another device added
-		// meanwhile was missing. Every one is released at every exit, except a
-		// record this retirement deleted along with its sidecar.
 		const loaded = new Set<string>();
 		try {
 			await this.retireDeletedPathLoading(path, pending, loaded);
@@ -1855,13 +1808,8 @@ export class PdfInkStore {
 	private async retireDeletedPathLoading(path: string, pending: PendingPdfDeletion, loaded: Set<string>): Promise<void> {
 		if (this.pendingDeleted.get(path) !== pending) return;
 		const now = pending.listPdfPaths();
-		// A same-path recreation is the same claim. It needs no rewrite. A file that existed at the delete and was
-		// renamed onto the path is another file: the deleted claim goes on to retire.
 		if (now.includes(path) && !pending.existingPaths.has(path)) { this.cancelPending(path); return; }
-		// The file renamed onto the path, with no ink of its own: ink of its bytes there is its, read now. Unread, no
-		// claim can be told from the deleted file's, so none is acted on.
 		let ontoUnread = false;
-		// With no file on the path now, there is none whose bytes to read: every claim on it is the deleted file's.
 		if (pending.existingPaths.has(path) && pending.moved.size === 0 && now.includes(path)) {
 			const read = ++pending.ontoReads;
 			try { pending.ontoFamily = await pending.familyForPath(path); }
@@ -1875,9 +1823,6 @@ export class PdfInkStore {
 			claims = await this.inkClaims(pending.store, unread);
 		} catch (e) {
 			if (!(e instanceof InkFolderListingFailed)) throw e;
-			// The ink folder would not list: no claim can be counted, so none is acted on. It waits, saved, and is tried
-			// again as a deferred one is. What is new for it is fixed at its first wait, as at a defer: a PDF made after
-			// is another file, as when the listing works and this ends at its grace.
 			if (this.pendingDeleted.get(path) !== pending) return;
 			pending.newAtDefer ??= new Set(pending.listPdfPaths().filter((p) => p !== path && isNewFor({ existing: pending.existingPaths }, p)));
 			pending.retryMs = Math.min(pending.retryMs > 0 ? pending.retryMs * 2 : DEFERRED_RETRY_FIRST_MS, DEFERRED_RETRY_MOST_MS);
@@ -1885,11 +1830,6 @@ export class PdfInkStore {
 			this.savePendingDeletes();
 			return;
 		}
-		// A listed ink file whose claim was not read and that no record holds: what it claims is not known, and it may be
-		// this deletion's ink. Each is given the last look's test. On a look that failed no claim is acted on, as when the
-		// folder would not list: the deletion waits, saved, and is tried again. No file, or bytes that do not parse or
-		// decode with loss, count for nothing, as before. The limit: one whose look keeps failing keeps every deletion
-		// waiting until it works.
 		for (const id of unread) {
 			const look = await this.unreadClaim(pending.store, id);
 			if (this.pendingDeleted.get(path) !== pending) return;
@@ -1911,24 +1851,11 @@ export class PdfInkStore {
 		const claimedByOther = (id: string, next: string, except: ReadonlySet<string>) =>
 			[...claims].some(([other, ps]) => other !== id && !except.has(other) && ps.includes(next));
 		let deferred = false;
-		// A found ink whose leave of the path is owed, its kept ink claiming the path too, is walked after every other ink:
-		// its claim is not counted while the kept ink's walk pairs or moves it (PdfIdentity.isLeavingClaim), and the found
-		// ink follows a kept ink that moved (followLeaves). Reached with the kept ink not moved, the found ink's claim counts
-		// as it did before the leave was owed, and its walk ends as it did then. Walked in the listing order, a found ink
-		// listed first moved alone, or tied the kept ink's claim, and both went to the trash.
 		const atStart = this.waitingOf(path, pending);
 		const leavingIds = new Set([...claims.keys()].filter((id) => isLeavingClaim(atStart, path, id, (k) => claims.get(k))));
 		const walk = [...claims.keys()].filter((id) => !leavingIds.has(id)).concat([...leavingIds]);
 		for (const id of walk) {
 			const paths = claims.get(id)!;
-			// The names this deletion takes off this ink: the path, and each name the deleted file had before a rename whose
-			// claim move had not landed, when the ink is of the family that move read, unless a file of that family stands at
-			// the name now: those bytes put back keep it. Another document there takes nothing from the deleted file. A file
-			// there that cannot be read could be either: nothing is acted on for the ink, and the deletion waits.
-			// A file of that family renamed off the name, its claim move not landed, standing now at a path other than the
-			// deleted one, keeps the name too, whether it was renamed off before the delete or inside the grace: the ink is
-			// that live file's, and its own move carries it (PdfDeleteContext.renamedOffStanding, asked here, not at the
-			// delete). A move with no family read yet keeps nothing, and at a restore there are no old names, as before.
 			const gone = new Set([path]);
 			let oldUnread = false;
 			for (const old of pending.oldNames) {
@@ -1943,35 +1870,26 @@ export class PdfInkStore {
 			}
 			if (!oldUnread && !paths.some((p) => gone.has(p))) continue;
 			if (this.pendingDeleted.get(path) !== pending) return;
-			// Ink of a file renamed off the path, standing elsewhere at the delete, its claim move not landed: that file's.
 			if (pending.keptFamilies.has(familyOf(id))) continue;
-			// The ink of the file renamed onto the path, or its blank, or ink of its bytes: not this deletion's.
 			if (!isDeletedClaim(this.waitingOf(path, pending), id)) continue;
 			if (ontoUnread || oldUnread) { deferred = true; continue; }
 			let moved = false;
 			let unknown = false;
-			// Every waiting claim of this ink's family. Two or more share the same new files by content, so their
-			// names pair them; an open counts the same claims and offers the same paths (PdfIdentity.waitingClaims).
 			const waiting = this.waitingDeletions();
 			const deleted = waitingClaims(familyOf(id), claims, waiting, leavingIds.has(id) ? id : undefined);
-			// The found inks whose leave of the path is owed for this ink, each claiming the path too: they follow it.
 			const followers = this.leavingWith(pending, id, path, leavingIds);
 			if (pairsByName(deleted, waiting)) {
 				this.markPaired(deleted.map((d) => d.deleted));
-				// A path a tied open holds for a claim still counts for it, though its blank claims it.
 				const offered = offeredPaths(deleted, now, claims, waiting);
 				for (const q of new Set(offered.flatMap((o) => o.fresh))) await readFamily(q);
 				if (this.pendingDeleted.get(path) !== pending) return;
-				// A failed read cannot rule a path in or out of the pairing; keep this claim pending.
 				if (offered.some((o) => o.fresh.some((q) => unreadableFamilies.has(q)))) { deferred = true; continue; }
-				// Never onto a held path: the pair is dropped, and this claim pairs nothing lower.
 				const next = pairWaiting(offered, (q) => families.get(q) === familyOf(id), waiting).get(waitingKey({ id, deleted: path }));
 				if (next !== undefined) {
 					loaded.add(id);
 					await this.ensureLoaded(id);
 					await this.loadFollowers(followers, loaded);
 					if (this.pendingDeleted.get(path) !== pending) return;
-					// Not onto a path a pane's ink came to claim during the awaits (heldByOtherInk).
 					if (this.inkReady(id) && !this.heldByOtherInk(id, next)) {
 						const held = this.writeWaits(id, pending.store);
 						this.renameGone(id, path, gone, paths, next, false, held);
@@ -1983,18 +1901,7 @@ export class PdfInkStore {
 					}
 				}
 			} else {
-				// A leave owed off this path ties this ink to another (PdfClaims.pairedInkLeaves). The copy moved back by a
-				// delete here and a create at a name it had while the leave was owed: the other ink of the leave may still
-				// claim that name, its claim passed over at the rename. That claim is the leave's own, not another
-				// document's, so it does not keep the path from this ink. Skipped, this ink went to the trash and the other
-				// was left with the leave owed for good.
 				const ties = pending.leaveTies?.(id, path) ?? [];
-				// The other ink of such a leave already left this path: a rename made where the leave is not held moved only
-				// that ink's claim. Its one name is the copy's, though a file stood there at the delete: this ink, walked as
-				// the deleted file's, follows it there, tried first, and the other ink's claim does not keep the name from it.
-				// Another document there, no file, or one unread ends as at a fresh path below. The leave stays owed off this
-				// path, and its run carries it to that name (PdfClaims.leaveMovedTo). Skipped, this ink went to the trash
-				// with the deletion, and the leave was owed for good.
 				const partner = this.partnerName(pending, id, path, gone, claims);
 				const tries = partner === undefined ? freshPaths : [partner.name, ...freshPaths.filter((p) => p !== partner.name)];
 				for (const next of tries) {
@@ -2012,14 +1919,6 @@ export class PdfInkStore {
 					if (this.pendingDeleted.get(path) !== pending) return;
 					if (!this.inkReady(id)) break;
 					if (this.heldByOtherInk(id, next, tied)) continue;
-					// On the partner's name, where no leave's `was` holds it, the claim moves as the rename's own claim move
-					// made late, as the leave's run makes it (PdfClaims movedLeave): the deletion is not ended by it, goes on
-					// to the inks after this one, and ends at the end of the walk. Ended here, an ink listed after this one,
-					// the made PDF's, was never walked and stayed live. No leave follows it there: every other ink of the
-					// leaves owed off this path already left it (partnerName), and the leave stays owed off this path for
-					// its own run, as above. Moved here, the leave was saved as owed off the new name at once, before its
-					// run. Where a leave's `was` holds the name, the copy moved back: the move is the copy's own, ends the
-					// deletion, and the leave follows, as on any other name.
 					const late = follows !== undefined && back.length === 0;
 					const held = this.writeWaits(id, pending.store);
 					this.renameGone(id, path, gone, paths, next, late, held);
@@ -2027,102 +1926,63 @@ export class PdfInkStore {
 					claims.set(id, paths.filter((p) => !gone.has(p)).concat(next));
 					moved = true;
 					if (!late) this.followLeaves(pending, id, path, next, followers, claims, { from: path, pending, loaded });
-					// The leave moves with the claim, as at a rename, and its found ink is let go at the end (`loaded`), so
-					// the leave runs now on the name the copy is at, not at the next launch.
 					if (back.length > 0) {
 						pending.leaveMovedBack?.(id, path, next);
 						for (const t of back) loaded.add(t.found);
 					}
-					// Its found ink is let go at the end (`loaded`), so the leave's run tells the name now; before the layout,
-					// at the layout.
 					if (follows) for (const f of follows.found) loaded.add(f);
 					pending.inkPairedOnto?.(next, id);
 					break;
 				}
 			}
 			if (moved) continue;
-			// A failed read cannot rule out a rename; keep this claim pending.
 			if (unknown) { deferred = true; continue; }
 			loaded.add(id);
 			await this.ensureLoaded(id);
 			if (this.pendingDeleted.get(path) !== pending) return;
 			if (!this.inkReady(id)) {
-				// A newer version's file is shown and never written: leave it alone, as before.
 				if (this.byId.get(id)?.futureLocked) continue;
-				// No file, or bytes that do not parse or decode with loss: leave it alone, as before. A read that failed is
-				// a failed look, as the last look's below: the deletion waits and is tried again, the file read in again.
 				const look = await this.unreadClaim(pending.store, id);
 				if (this.pendingDeleted.get(path) !== pending) return;
 				if (look === "failed") deferred = true;
 				continue;
 			}
-			// The last look at the ink file before acting on it. The record can be older than the file: another
-			// device renamed the PDF and the ink file, now claiming the new name, synced in while this session
-			// held the record without taking that revision in.
 			const found = await this.claimOnDisk(pending.store, id);
 			if (this.pendingDeleted.get(path) !== pending) return;
-			// The names a waiting claim move took off this ink are off the file's claims too.
 			const disk = typeof found === "string" ? found : this.offWaiting(id, found)!;
-			// The file is there but its claim cannot be read: leave it alone, as an unreadable record is above.
 			if (disk === "unreadable") continue;
-			// The look failed: what the file claims is not known. Left alone, the ink still claims only the deleted path,
-			// and a deletion that ended here left it for a copy of the same bytes to open on. It waits, as after a read
-			// above that failed, and an open does not take a waiting deletion's ink.
 			if (disk === "failed") {
 				deferred = true;
 				continue;
 			}
-			// Let go during that read (its last pane closed), the record is gone: one made fresh here would write the file
-			// with no strokes. The deletion stays waiting and is tried again, the file read in again first.
 			let rec = this.inkReady(id) ? this.held(id) : undefined;
 			if (rec === undefined) {
 				deferred = true;
 				continue;
 			}
-			// A file that claims no path, still the very bytes this record was read from, while the record claims the
-			// deleted path: the record's own claim never reached it. It is this record's file, not another revision.
 			const own =
 				Array.isArray(found) && found.length === 0 && (rec.claimedPaths ?? paths).some((p) => gone.has(p)) && (await this.isOwnRevision(pending, id));
 			if (this.pendingDeleted.get(path) !== pending) return;
-			// A file of these bytes opened during that read can claim its own name on this record, the deletion still
-			// waiting, so what the record claims is read only now. Its pane can also close during the read and let the
-			// record go, and the next open read it in again: the record is taken again, as after the reads above, so the
-			// one held now is counted and written, never the one let go.
 			rec = this.inkReady(id) ? this.held(id) : undefined;
 			if (rec === undefined) {
 				deferred = true;
 				continue;
 			}
 			const held = rec.claimedPaths ?? paths;
-			// A path only the file claims is still claimed.
 			const left = [...new Set([...(disk === "none" ? [] : disk), ...held])].filter((p) => !gone.has(p));
-			// Any other file that claims no path at all is a legacy one that any copy of these bytes can still adopt.
 			const legacy = Array.isArray(found) && found.length === 0 && !own;
-			// Written over only when the file claims the deleted path and nothing the record does not hold.
 			const writable = own || disk === "none" || (disk.some((p) => gone.has(p)) && disk.every((p) => held.includes(p)));
 			if (left.length === 0 && !legacy) {
-				const removed = await pending.store.remove(id); // never leave [] for legacy adoption
-				// The store's own answer: the move into the trash failed (logged, not thrown), or the page is queued
-				// again to be written where it lived. The file is not gone. The deletion stays waiting, and saved, so
-				// no copy of these bytes adopts it, and is tried again.
+				const removed = await pending.store.remove(id);
 				if (this.pendingDeleted.get(path) === pending && !removed) {
 					deferred = true;
 					continue;
 				}
-				// A file with the same bytes can open during that await and adopt
-				// this record (claimPath, then renamePath, which cancels this
-				// deletion). The record is then an open pane's; deleting it took
-				// the ink off that pane's screen. The sidecar is already gone, so
-				// the kept record is written back now, whole, rather than at its
-				// next edit.
 				if (this.pendingDeleted.get(path) !== pending) {
 					const kept = this.byId.get(id);
 					if (kept) this.persist(id, kept);
 					return;
 				}
-				// Such an open can also take the record and claim its own name while the deletion goes on waiting. The
-				// record is then that pane's: it keeps what it claims outside the names gone, and is written back whole,
-				// as above. It is not dropped here; `loaded` lets go of it at the end unless a pane shows it.
 				const kept = this.byId.get(id);
 				const keptLeft = kept?.claimedPaths?.filter((p) => !gone.has(p)) ?? [];
 				if (kept && keptLeft.length > 0) {
@@ -2140,8 +2000,6 @@ export class PdfInkStore {
 				rec.mutationGeneration++;
 				this.persist(id, rec);
 			} else {
-				// The file is a revision this record has not taken in. The record counts its claims with its own,
-				// less the deleted path, and nothing is written: a save from here would set the newer file aside.
 				rec.claimedPaths = left;
 			}
 		}
@@ -2151,8 +2009,6 @@ export class PdfInkStore {
 			this.cancelPending(path);
 			return;
 		}
-		// Kept pending, it is tried again without a relaunch, each wait twice the last up to a ceiling. What is new for
-		// it is fixed at its first defer: a path created after is not, at a retry or at an open (PdfIdentity.isNewFor).
 		pending.newAtDefer ??= new Set(
 			pending.listPdfPaths().filter((p) => p !== path && isNewFor({ existing: pending.existingPaths }, p))
 		);
@@ -2161,9 +2017,7 @@ export class PdfInkStore {
 		this.savePendingDeletes();
 	}
 
-	/** The deletions heard live this session (markDeletedPath), after the layout. */
 	private readonly heardLive = new WeakSet<PendingPdfDeletion>();
-	/** Per path, the last deletion heard live whose wait ended, as the wait read it less any defer's set; null once a second one ends. Memory only. */
 	private readonly ended = new Map<string, EndedDeletion | null>();
 
 	private noteEnded(path: string, pending: PendingPdfDeletion): void {
@@ -2180,32 +2034,21 @@ export class PdfInkStore {
 		this.ended.set(path, this.ended.has(path) ? null : kept);
 	}
 
-	/** Whether the app's layout has come, asked now. */
 	private layoutReadyNow(): boolean {
 		this.whenLayoutReady(() => {});
 		return !this.waitsForLayout();
 	}
 
-	/** The deletions this session heard whose wait ended, by path (noteEnded). */
 	endedDeletions(): ReadonlyMap<string, WaitingDeletion | null> {
 		return this.ended;
 	}
 
-	/**
-	 * An ink file's claim as it is on disk now: the paths, or what `unreadClaim` makes of a file whose claim was not read.
-	 */
 	private async claimOnDisk(store: PdfClaimStore, id: string): Promise<string[] | "none" | "unreadable" | "failed"> {
 		const paths = await store.readPdfPaths(id);
 		return paths !== null ? paths : this.unreadClaim(store, id);
 	}
 
-	/**
-	 * An ink file whose claim was not read: "none" when there is no file; "unreadable" when the file is there and its
-	 * bytes, read in hand, do not parse or decode with loss; "failed" for any other answer, the look at it failed: the
-	 * read throws, or the bytes parse whole, so the read before failed and what the file claims is not known.
-	 */
 	private async unreadClaim(store: PdfClaimStore, id: string): Promise<"none" | "unreadable" | "failed"> {
-		// Null is no file; a look that failed is not.
 		if ((await store.readPdfClaim(id)) === null) return "none";
 		try {
 			return parsePage(await store.readText(await store.resolvePath(id)), id).damaged ? "unreadable" : "failed";
@@ -2214,11 +2057,6 @@ export class PdfInkStore {
 		}
 	}
 
-	/**
-	 * Whether the ink file for `id` is still the bytes this session last read or wrote for it, or, once a remove let
-	 * go of that stamp, the bytes this deletion found to be so before. False with no such bytes known, or when the
-	 * file cannot be read: then it may be a revision another device synced in.
-	 */
 	private async isOwnRevision(pending: PendingPdfDeletion, id: string): Promise<boolean> {
 		const store = pending.store;
 		const known = store.knownHash.get(id) ?? pending.ownStamps.get(id);
@@ -2234,11 +2072,6 @@ export class PdfInkStore {
 		return true;
 	}
 
-	/**
-	 * Preserve both external-adoption revisions before replacing a settled PDF
-	 * record. Every established-record refusal is a typed hold; initial loading
-	 * is the only unavailable state.
-	 */
 	async adoptExternal(
 		id: string,
 		stillEligible?: () => boolean
@@ -2252,11 +2085,6 @@ export class PdfInkStore {
 		if (!prepare || !accept || !stillEligible) return adoptionHeld("missing-capability");
 		if (rec.load !== "yes" || rec.loadInFlight) return adoptionHeld("unsettled");
 		if (rec.unreadableLocked || rec.futureLocked) return adoptionHeld("existing-lock");
-		// A save of this document asked for and not yet written is this session's ink on its way to the file: parked
-		// behind a read (known here), or queued with the host (the caller's `stillEligible` asks). Preparing now would
-		// find the record holding what the file lacks and write a recovery pair for a fork that is not one, listed by
-		// "fix ink de-sync" on every synced device. Held before anything is written; the save lands, and a later poll
-		// compares again.
 		if (this.parkedById.has(id)) return adoptionHeld("unsettled");
 		try {
 			if (!stillEligible()) return adoptionHeld("unsettled");
@@ -2265,13 +2093,11 @@ export class PdfInkStore {
 		}
 		const outgoing = this.snapshot(id, rec);
 		if (!outgoing) return adoptionHeld("no-snapshot");
-		// Capture both content and the monotonic generation before the first await.
-		// Content proves exact present state; generation catches A -> B -> A.
 		const frozen = freezePage(outgoing);
 		if (!frozen) return adoptionHeld("missing-capability");
 		const capturedJson = JSON.stringify(frozen);
 		const generation = rec.mutationGeneration;
-		const before = JSON.stringify(rec.strokes);
+		const before = JSON.stringify([rec.strokes, rec.links]);
 
 		let prep: ExternalAdoptionPrep;
 		try {
@@ -2282,20 +2108,13 @@ export class PdfInkStore {
 			return adoptionHeld("io-failure");
 		}
 		if (prep.kind === "unavailable") {
-			// A missing live file can be sync mid-replace; a note speaks on it
-			// once it persists, and so does a PDF.
 			if (prep.reason === "no-live-sidecar") this.noteAdoptionFailure(rec, MISSING_INK_FILE);
 			return adoptionHeld("preservation-unavailable");
 		}
-		// Every return below follows a round whose disk read succeeded, so a
-		// quiet period armed by an earlier failure does not survive it.
 		rec.adoptionFailingSince = null;
 		if (prep.kind === "stale") return adoptionHeld("stale");
 		if (prep.prepared.pageId !== id) return adoptionHeld("stale");
 
-		// No await follows these checks. The baseline acknowledgement and record
-		// replacement are one synchronous commit after both store and host state
-		// have been requalified.
 		if (this.byId.get(id) !== rec) return adoptionHeld("unsettled");
 		if (rec.load !== "yes" || rec.loadInFlight) return adoptionHeld("unsettled");
 		if (rec.unreadableLocked || rec.futureLocked) return adoptionHeld("existing-lock");
@@ -2310,35 +2129,35 @@ export class PdfInkStore {
 
 		accept(prep.prepared);
 		rec.adoptionNoticed = false;
+		const adopted = prep.prepared.data.strokes.filter((s) => typeof s.page === "number");
+		if (prep.prepared.data.pageId === id) this.rememberReload(id, rec.strokes, rec.basePage, prep.prepared.data, adopted, new Set());
 		rec.basePage = prep.prepared.data;
 		rec.live = null;
-		rec.strokes = prep.prepared.data.strokes.filter((s) => typeof s.page === "number");
+		noteRead(rec, prep.prepared.data.strokes);
+		rec.strokes = adopted;
+		const removedLinks = resetRemovals(rec, prep.prepared.data.pdfLinks);
+		rec.links = mergePdfLinks([], removedLinks.links, rec.strokes, removedLinks.absent);
 		const incomingPaths = prep.prepared.data.pdfPaths ?? [];
 		rec.claimedPaths = [...new Set([...incomingPaths, ...(rec.claimedPaths ?? [])])];
 		rec.mutationGeneration++;
+		this.finishRelease(id, rec);
 		return {
 			outcome: "adopted",
-			changed: JSON.stringify(rec.strokes) !== before,
+			changed: JSON.stringify([rec.strokes, rec.links]) !== before,
 			outgoingPath: prep.prepared.outgoingPath,
 			incomingPath: prep.prepared.incomingPath,
 		};
 	}
 
 	private persist(id: string, rec: PdfRecord): void {
-		if (!this.host) return; // session-memory mode
+		if (!this.host) return;
 		if (rec.unreadableLocked) {
-			// Already noticed. Saved at the next sound read, or once the file is found gone and still gone.
 			unsavedWhileUnreadable.add(rec);
 			this.armLook(id, rec, false);
 			return;
 		}
-		if (rec.futureLocked) return; // already noticed
+		if (rec.futureLocked) return;
 		if (rec.loadInFlight) {
-			// The sidecar is still being read. A snapshot now would hold only
-			// this session's strokes and, written, replace the persisted ones.
-			// Persist again once the merge has happened; every mutation path
-			// arrives here, so nothing is dropped by waiting. Owed ink is handed off here: parkedInk counts it until
-			// the parked save has scheduled the page.
 			unsavedWhileUnreadable.delete(rec);
 			const parked: Promise<void> = rec.loadInFlight
 				.then(() => this.persist(id, rec))
@@ -2355,21 +2174,15 @@ export class PdfInkStore {
 		}
 		const page = this.snapshot(id, rec);
 		if (!page) return;
-		// Handed to the page store, which carries it until it lands, a failed write included.
 		unsavedWhileUnreadable.delete(rec);
-		this.host.schedule(id, page);
+		const kept = writtenNumbers.get(rec);
+		this.host.schedule(id, kept && kept.base === rec.basePage ? withWrittenFields(page, kept.written) : page);
 	}
 
-	/** One composition function for writes and exact adoption qualification. */
 	private snapshot(id: string, rec: PdfRecord): PageData | null {
 		if (rec.unreadableLocked || rec.futureLocked) return null;
 		materialize(rec);
-		const base = rec.basePage ?? emptyPage(id);
-		// Strokes the read could not place are carried through untouched. They
-		// are filtered out of the session because a stroke with no page cannot be
-		// drawn on one - but filtering is not deleting, and this record already
-		// keeps unknown KEYS for exactly this reason. A stroke we cannot explain
-		// is the last thing to throw away.
+		const base = withLiveLinks(rec, rec.basePage ?? emptyPage(id));
 		const unplaceable = base.strokes.filter((s) => typeof s.page !== "number");
 		return {
 			...base,
@@ -2381,25 +2194,14 @@ export class PdfInkStore {
 		};
 	}
 
-	/**
-	 * Record that the file at `path` belongs to this sidecar. Persisted at
-	 * once when the sidecar already exists on disk (an adoption must be
-	 * durable before the next device resolves), but only REMEMBERED for a
-	 * fresh instance - its sidecar is born with the first stroke, exactly
-	 * as before, so merely opening a PDF still writes nothing. `freed`: names
-	 * at which the open read another document (PdfClaims), no file of this ink.
-	 * `adopted`: the open adopted this ink; a deleted path it claims moves here, `path` claimed or not.
-	 */
 	claimPath(id: string, path: string, freed?: ReadonlySet<string>, adopted = false): void {
 		const rec = this.record(id);
 		const claimed = rec.claimedPaths?.includes(path) === true;
-		// A path a file was renamed onto in its deletion's grace stays that deletion's until the grace ends.
 		const kept = (): void => {
 			if (!this.deletionRenamedOnto(path)) this.cancelPending(path);
 		};
 		if (claimed && !adopted) return kept();
 		if (!claimed) this.noteArrived(path, id);
-		// A blank's first claim while the vault's list is pending (earlyBlank).
 		if (this.listPending && rec.claimedPaths === null && rec.basePage === null && strokeCount(rec) === 0) {
 			this.openedBeforeList.add(id);
 		}
@@ -2408,16 +2210,9 @@ export class PdfInkStore {
 			return old !== path && pending && !pending.existingPaths.has(path);
 		});
 		if (moved) {
-			// The file taking the ink is the deleted file's next name, and this ends that deletion. The names the deletion
-			// takes off this ink besides its path (oldNames: of the family that move read, claimed, with no file there now)
-			// go with it, as the retirement's pairing moves them (renameGone). Left, the ink kept such a name with no
-			// deletion to take it, and another document saved there later took the ink as an older version's. With a file
-			// there, the name goes too only when the open read another document there (`freed`): a file the open did not
-			// read is kept, as it may be the same bytes put back.
 			const deleted = this.pendingDeleted.get(moved);
 			const listed = deleted && deleted.oldNames.length > 0 ? deleted.listPdfPaths() : [];
 			const olds = (deleted?.oldNames ?? []).filter((o) => o.family === familyOf(id) && rec.claimedPaths?.includes(o.path) === true && (!listed.includes(o.path) || freed?.has(o.path) === true));
-			// A leave owed off the deleted path for this ink: its found ink follows, as at the retirement (followLeaves).
 			const found = [...new Set((deleted?.leavesOff?.(moved) ?? []).filter((l) => l.kept === id && l.found !== id).map((l) => l.found))];
 			this.renamePath(id, moved, path);
 			for (const o of olds) this.renamePath(id, o.path, path, true);
@@ -2430,18 +2225,11 @@ export class PdfInkStore {
 		if (rec.basePage !== null || strokeCount(rec) > 0) this.persist(id, rec);
 	}
 
-	/**
-	 * A retirement of `path` paired ink `id` onto `next`: each name in `gone` the ink claims moves there. The deleted path
-	 * first, which ends this deletion as before, unless `missed`: then it moves as a claim a rename passed over, and the
-	 * deletion goes on; then each old name of the deleted file, as a claim its rename passed over (`missed`), which
-	 * leaves a deletion waiting at that name alone.
-	 */
 	private renameGone(id: string, path: string, gone: ReadonlySet<string>, paths: readonly string[], next: string, missed = false, held = false): void {
 		if (paths.includes(path)) this.renamePath(id, path, next, missed, held);
 		for (const old of gone) if (old !== path && paths.includes(old)) this.renamePath(id, old, next, true, held);
 	}
 
-	/** Whether a claim move of `id` made now waits to be written: a sound record with no save out, a file to write, its stamp known. */
 	private writeWaits(id: string, store: PdfClaimStore): boolean {
 		const rec = this.byId.get(id);
 		return (
@@ -2454,7 +2242,6 @@ export class PdfInkStore {
 		);
 	}
 
-	/** The write of the claim move a retirement just made for `id` onto `to` waits CLAIM_WAIT_MS; a second pairing joins the first's wait. */
 	private holdWrite(id: string, from: string, to: string, pending: PendingPdfDeletion, gone: ReadonlySet<string>, loaded: Set<string>): void {
 		loaded.delete(id);
 		let wait = this.claimWaits.get(id);
@@ -2464,14 +2251,12 @@ export class PdfInkStore {
 			wait = { from, stamp, gone: new Set(gone), claims: [], restored: false, store: pending.store, release: pending.release, timer: 0, retryMs: 0 };
 			this.claimWaits.set(id, wait);
 		}
-		// Paired back onto a name the wait took off: that name is the PDF's again.
 		wait.gone.delete(to);
 		wait.retryMs = 0;
 		this.armLateLook(id, wait, CLAIM_WAIT_MS);
 		this.savePendingDeletes();
 	}
 
-	/** Run the late look of `id`'s waiting claim move in `ms`, in turn with every retirement. */
 	private armLateLook(id: string, wait: ClaimWait, ms: number): void {
 		timerHost().clearTimeout(wait.timer);
 		wait.timer = timerHost().setTimeout(() => {
@@ -2481,13 +2266,11 @@ export class PdfInkStore {
 		}, ms);
 	}
 
-	/** The wait's end: the file still the pairing's is written with the claims less the names gone; another is not written. */
 	private async lateLook(id: string, wait: ClaimWait): Promise<void> {
 		if (this.claimWaits.get(id) !== wait) return;
 		const look = await this.fileLook(wait.store, id);
 		if (this.claimWaits.get(id) !== wait) return;
 		if (!this.byId.has(id)) return this.endWait(id, wait);
-		// A restored wait's record not read from the pairing's bytes is read again, and the write waits for that read.
 		if (typeof look !== "string" && look.stamp === wait.stamp) this.unreadRestored(id, wait);
 		if (wait.restored) this.readRestored(id);
 		if (look === "failed" || !this.inkReady(id)) {
@@ -2504,23 +2287,19 @@ export class PdfInkStore {
 		const rec = this.held(id)!;
 		if (look.stamp === wait.stamp) this.writeMove(id, rec, wait);
 		else if (look.stamp === wait.store.knownHash.get(id) && this.savedBeforeMove(look.paths, wait, rec)) {
-			// Another device's save, read into the record: the move is written from it, with that save's claims.
 			rec.claimedPaths = [...new Set([...look.paths, ...(rec.claimedPaths ?? [])])];
 			this.writeMove(id, rec, wait);
 		} else rec.claimedPaths = [...new Set([...look.paths, ...(rec.claimedPaths ?? [])])].filter((p) => !wait.gone.has(p));
 		this.endWait(id, wait);
 	}
 
-	/** Whether an ink file's claims are from before the move: a name it took off, and none of the names it moved to. */
 	private savedBeforeMove(paths: readonly string[], wait: ClaimWait, rec: PdfRecord): boolean {
 		const moved = (rec.claimedPaths ?? []).filter((p) => !wait.gone.has(p));
 		return paths.some((p) => wait.gone.has(p)) && !paths.some((p) => moved.includes(p));
 	}
 
-	/** The waiting claim move is written: the record's claims less the names gone. */
 	private writeMove(id: string, rec: PdfRecord, wait: ClaimWait): void {
 		const to = [...new Set(rec.claimedPaths ?? [])].filter((p) => !wait.gone.has(p));
-		// A wait that knows no name the PDF stands at writes nothing: the ink file keeps the names it has on disk.
 		if (to.length === 0) return;
 		rec.claimedPaths = to;
 		rec.mutationGeneration++;
@@ -2528,29 +2307,24 @@ export class PdfInkStore {
 		this.landing.set(id, { gone: new Set(wait.gone), to: [...rec.claimedPaths], store: wait.store });
 	}
 
-	/** Whether the write of a claim move of `id` that waited at the last quit waits now (restoreWait). */
 	restoredClaimWaits(id: string): boolean {
 		return this.claimWaits.get(id)?.restored === true;
 	}
 
-	/** Whether the write of a claim move of `id` waits, restored at launch or not. */
 	claimWaiting(id: string): boolean {
 		return this.claimWaits.has(id);
 	}
 
-	/** Let `id` go once none of `ids` has a waiting claim move, at once if none has; asked again, it is still let go once. */
 	releaseAfterClaimWaits(id: string, ids: readonly string[], release: (id: string) => void): void {
 		if (!ids.some((i) => this.claimWaits.has(i))) return release(id);
 		this.waitsEnded.set(id, { ids: [...ids], release });
 	}
 
-	/** The wait of `id` ends: the saved list loses its deletion, and the record is let go unless `release` is false. */
 	private endWait(id: string, wait: ClaimWait, release = true): void {
 		if (this.claimWaits.get(id) !== wait) return;
 		timerHost().clearTimeout(wait.timer);
 		this.claimWaits.delete(id);
 		this.savePendingDeletes();
-		// Each ink let go once at this end: this wait's own, then those whose waits are all over now.
 		const letGo = new Map<string, (id: string) => void>();
 		if (release) letGo.set(id, wait.release);
 		for (const [i, w] of this.waitsEnded) {
@@ -2561,7 +2335,6 @@ export class PdfInkStore {
 		for (const [i, r] of letGo) r(i);
 	}
 
-	/** The ink file of `id` as it is now: its stamp and claims, no file, bytes that do not parse, or a look that failed. */
 	private async fileLook(store: PdfClaimStore, id: string): Promise<{ stamp: string; paths: string[] } | "none" | "unreadable" | "failed"> {
 		try {
 			if ((await store.readPdfClaim(id)) === null) return "none";
@@ -2574,17 +2347,10 @@ export class PdfInkStore {
 		}
 	}
 
-	/** The found inks of the leaves owed off the deleted `path` for `kept`, each among `leaving` (PdfIdentity.isLeavingClaim). */
 	private leavingWith(pending: PendingPdfDeletion, kept: string, path: string, leaving: ReadonlySet<string>): string[] {
 		return [...new Set((pending.leavesOff?.(path) ?? []).filter((l) => l.kept === kept && l.found !== kept && leaving.has(l.found)).map((l) => l.found))];
 	}
 
-	/**
-	 * The one name the other ink of each leave owed off the deleted `path` that `id` is a side of claims, once that ink left
-	 * the path, with those other inks and the leaves' found inks. Undefined when no leave is owed off the path for `id`,
-	 * when an other ink's claims were not counted, when one still claims the path or claims nothing outside `gone` (the
-	 * names this deletion takes), or when they claim more than one name. `claims`: the counts of the retirement.
-	 */
 	private partnerName(
 		pending: { leavesOff?: (path: string) => { found: string; kept: string }[] },
 		id: string,
@@ -2610,7 +2376,6 @@ export class PdfInkStore {
 		return names.size === 1 && name !== undefined ? { name, others: [...others], found: [...found] } : undefined;
 	}
 
-	/** Each found ink read in before its kept ink moves, so its claim moves with it (followLeaves); let go at the end. */
 	private async loadFollowers(found: readonly string[], loaded: Set<string>): Promise<void> {
 		for (const f of found) {
 			loaded.add(f);
@@ -2618,14 +2383,6 @@ export class PdfInkStore {
 		}
 	}
 
-	/**
-	 * The ink `kept` moved off the deleted `path` onto `next`, and the leave of each of `found` off `path` for it was owed: the
-	 * found ink's claim on `path` moves to `next` too, as a claim the move passed over, and the leave is owed off `next` (the
-	 * host's leaveFollowed). Left on `path`, the found ink claimed a name no file has and no deletion waits at, and a copy
-	 * of these bytes made anywhere took it as moved there; moved alone, it took the kept ink's place. A found ink not read
-	 * keeps its claim, and the leave's run moves it from the names the copy had (PdfClaims wasName). `claims`: the counts
-	 * of the retirement, moved with the record.
-	 */
 	private followLeaves(
 		pending: { leaveFollowed?: (found: string, kept: string, path: string, next: string) => void },
 		kept: string,
@@ -2633,7 +2390,6 @@ export class PdfInkStore {
 		next: string,
 		found: readonly string[],
 		claims?: Map<string, string[]>,
-		/** At a retirement: each found ink's move waits as the kept ink's would. */
 		hold?: { from: string; pending: PendingPdfDeletion; loaded: Set<string> }
 	): void {
 		for (const f of found) {
@@ -2648,22 +2404,13 @@ export class PdfInkStore {
 		}
 	}
 
-	/**
-	 * The file moved: its old claim is a lie now, the new one replaces it. `missed`: a claim the rename passed over (the
-	 * record's claims could not be read then), moved later. The old name's deletion bookkeeping is the rename's, made when
-	 * the file left it; a deletion waiting there now is a later file's, one that came to the name since and went, and goes
-	 * on to its grace.
-	 */
 	renamePath(id: string, oldPath: string, newPath: string, missed = false, held = false): void {
-		// An id that arrived at a path a file was renamed onto leaves with that file: the deletion there is the
-		// deleted file's, and goes on to its grace.
 		const left = missed ? undefined : this.pendingDeleted.get(oldPath);
 		if (left?.arrived.delete(id)) {
 			left.moved.delete(id);
 			this.savePendingDeletes();
 		} else if (!missed) this.cancelPending(oldPath);
 		this.noteArrived(newPath, id);
-		// The ink the file renamed onto a deleted path came with, from its old name.
 		const onto = this.deletionRenamedOnto(newPath);
 		if (onto && !onto.moved.has(id)) {
 			onto.moved.add(id);
@@ -2673,23 +2420,13 @@ export class PdfInkStore {
 		const kept = (rec.claimedPaths ?? []).filter((p) => p !== oldPath && p !== newPath);
 		rec.claimedPaths = [...kept, newPath];
 		rec.mutationGeneration++;
-		// Under the lock the file still names the old path. It is taken off at the sound read that lifts the lock, and
-		// the move is unsaved as ink drawn there is, so that read is made and its save writes the move, pane or no
-		// pane, with nothing drawn.
 		if (rec.unreadableLocked) {
 			renamedOffUnderLock.set(rec, (renamedOffUnderLock.get(rec) ?? new Set<string>()).add(oldPath));
 		}
-		// `held`: a retirement's move whose write waits (holdWrite).
 		if (!held && (rec.basePage !== null || strokeCount(rec) > 0 || rec.unreadableLocked)) this.persist(id, rec);
 		if (this.claimWaits.has(id)) this.savePendingDeletes();
 	}
 
-	/**
-	 * A missing ink file or failed read, said once per run, after the same
-	 * quiet period a note waits (InlineInkStore.noteAdoptionFailure): one
-	 * failure is usually sync mid-transfer and gone a second later; one that
-	 * persists means this PDF has stopped receiving that device's ink.
-	 */
 	private noteAdoptionFailure(rec: PdfRecord, message = ADOPTION_STILL_FAILING): void {
 		if (rec.adoptionNoticed) return;
 		const now = Date.now();
@@ -2710,7 +2447,6 @@ export class PdfInkStore {
 		this.host?.notice(message);
 	}
 
-	/** One notice per lock kind per record: `flag` names the kind's own latch. */
 	private noteOnce(rec: PdfRecord, flag: "noticed" | "futureNoticed", message: string): void {
 		if (rec[flag] || !this.host) return;
 		rec[flag] = true;
@@ -2718,5 +2454,4 @@ export class PdfInkStore {
 	}
 }
 
-/** A deletion whose wait ended, kept for this session: its sets follow vault renames as a waiting one's do. */
 type EndedDeletion = WaitingDeletion & { existing: Set<string>; held: Set<string> };

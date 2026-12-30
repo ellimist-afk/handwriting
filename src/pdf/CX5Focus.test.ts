@@ -40,7 +40,6 @@ const g = globalThis as unknown as Record<string, unknown>;
 g.ResizeObserver ??= NoopObserver;
 g.MutationObserver ??= NoopObserver;
 
-/** Minimal element: attributes, a parent chain, and a scroll box. */
 class N {
 	attrs = new Map<string, string>();
 	parentElement: N | null = null;
@@ -82,7 +81,6 @@ class N {
 
 const NATIVE_FOCUSABLE = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA"]);
 
-/** Chromium click focus: nearest focusable ancestor-or-self, else none (body). */
 function clickFocus(target: N): N | null {
 	for (let n: N | null = target; n; n = n.parentElement) {
 		if (n.hasAttribute("tabindex") || NATIVE_FOCUSABLE.has(n.tagName)) return n;
@@ -90,7 +88,6 @@ function clickFocus(target: N): N | null {
 	return null;
 }
 
-/** Chromium keyboard scroll: from focused ?? pressed, up to the first user-scrollable box. */
 function keyboardScrolls(focused: N | null, pressed: N): N | null {
 	for (let n: N | null = focused ?? pressed; n; n = n.parentElement) {
 		if (n.overflowY === "auto" && n.scrollHeight > n.clientHeight) return n;
@@ -109,7 +106,7 @@ function buildPdfLeaf() {
 	const pdfViewer = scroller.add(new N("DIV", "pdfViewer"));
 	const page = pdfViewer.add(new N("DIV", "page"));
 	const textLayer = page.add(new N("DIV", "textLayer"));
-	textLayer.setAttribute("tabindex", "0"); // pdf.js TextLayerBuilder: div.tabIndex = 0
+	textLayer.setAttribute("tabindex", "0");
 	return { leafContent, scroller, pdfViewer, textLayer };
 }
 
@@ -137,7 +134,6 @@ function mountOn(root: N): PdfInkController {
 describe("PDF gray-space click in a PDF keeps keyboard scrolling", () => {
 	it("stock tree: gray-space click and page click both leave the keys on the PDF scroller", () => {
 		const t = buildPdfLeaf();
-		// Precondition: stock Obsidian leaf content has no tabindex.
 		expect(t.leafContent.hasAttribute("tabindex")).toBe(false);
 		expect(keyboardScrolls(clickFocus(t.pdfViewer), t.pdfViewer)).toBe(t.scroller);
 		expect(keyboardScrolls(clickFocus(t.textLayer), t.textLayer)).toBe(t.scroller);
@@ -145,8 +141,6 @@ describe("PDF gray-space click in a PDF keeps keyboard scrolling", () => {
 
 	it("plugin on (PdfInkController mounted on the leaf content): gray-space click still scrolls the PDF", () => {
 		setMouseInk(false);
-		// Precondition: a desktop mouse with mouse ink off is not claimed by the
-		// router, so its mousedown is not preventDefaulted and native focus runs.
 		expect(mouseActsAsPen("mouse", false, false)).toBe(false);
 		const t = buildPdfLeaf();
 		const controller = mountOn(t.leafContent);

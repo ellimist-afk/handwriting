@@ -1,23 +1,9 @@
-/**
- * Ink keeps its frame when a contact ends without a lift while the note's ink file loads.
- *
- * A font reference adoption that arrives while a contact owns the frame is held (adoptStoredFontRef) and released
- * only by endPenGesture (releaseHeldFontRef). A contact that ends without a lift - strokeAbandoned (window blur, a
- * second finger turning finger ink into a pinch through cancelFingerInkForPinch) or endLiveGestureForHistory (undo
- * with the pen down) - cancels the frame in resetGestureState and never reaches endPenGesture, so the hold stays.
- * The store has already moved the note's ink into the stored frame when the read landed (loadRecord), so every
- * repaint draws it in the old frame until the next pen lift, and then the whole note jumps (zero-snap contract).
- *
- * Rig: A1-2-ink-during-load-font-ref.test.ts's own rig, unchanged, driving the real loadInk, adoptStoredFontRef,
- * strokeAbandoned and resetGestureState over the real inlineInk store. Stored reference 20, editor font 16.
- *
- * Expected: red until a contact that ends without a lift releases the held adoption.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
 
 import { InkOverlayPlugin, inlineInk } from "../inline/InkOverlay";
+import { RigWin } from "../inline/mountRig.test.util";
 import { WheelZoomRun } from "../inline/WheelZoom";
 import { emptyPage } from "../model/PageData";
 import type { PageData } from "../model/PageData";
@@ -34,9 +20,7 @@ const EDITOR_FONT = 16;
 let releaseRead: (() => void) | null = null;
 const saved = new Map<string, PageData>();
 const savedFor = (id: string): PageData | undefined => saved.get(id);
-/** The font reference stored in each note's sidecar, by page id. */
 const storedRef = new Map<string, number>();
-/** The strokes each note's sidecar holds, by page id (none when absent). */
 const fileStrokes = new Map<string, InkStroke[]>();
 
 const host: InlineInkHost = {
@@ -73,7 +57,6 @@ function el(extra: Fields = {}): Fields {
 	};
 }
 
-/** FontRefPerNote.test.ts's rig, unchanged apart from the open note being fixed. */
 function makeRig() {
 	const o = Object.create(InkOverlayPlugin.prototype) as Fields;
 	const contentHost = { fontSize: "16px" };
@@ -86,9 +69,11 @@ function makeRig() {
 		scrollLeft: 0, scrollTop: 0, clientWidth: 800, clientHeight: 600, scrollWidth: 800, scrollHeight: 600,
 		addEventListener: () => undefined, removeEventListener: () => undefined,
 	});
+	const frames = new RigWin();
 	const win = {
 		devicePixelRatio: 1,
 		getComputedStyle: () => ({ get fontSize() { return contentHost.fontSize; } }),
+		requestAnimationFrame: frames.requestAnimationFrame.bind(frames),
 		cancelAnimationFrame: () => undefined,
 		clearTimeout: () => undefined,
 	};
@@ -154,6 +139,7 @@ function makeRig() {
 		},
 		openNow(path: string) {
 			openPath = path;
+			o.lastPath = path;
 			proto.loadInk.call(o, path);
 		},
 		refFontPx: () => o.refFontPx as number,
@@ -236,7 +222,6 @@ it("control: the read landing with no contact puts the note in its stored frame 
 	expect(rig.fontZoom(), "the note reads in its stored frame").toBeCloseTo(stored, 10);
 });
 
-/** The note's saved stroke, painted against where its stored frame puts it. */
 function expectStoredFrame(rig: ReturnType<typeof makeRig>, note: string): void {
 	const stored = fontZoomFactor(EDITOR_FONT, STORED_REF);
 	const saved = inlineInk.strokes(note).find((s) => s.id === "saved")!;
@@ -283,7 +268,6 @@ it("a note switch with a hold clears it, and the note opened next takes its own 
 	storedRef.set(`pg-${next}`, 24);
 	fileStrokes.set(`pg-${next}`, []);
 	releaseRead = null;
-	// update()'s path-change order: the editor already shows the next note when the gesture is torn down.
 	(o.filePath as unknown) = () => next;
 	(InkOverlayPlugin.prototype as unknown as { resetGestureState: () => void }).resetGestureState.call(o);
 	expect(o.heldFontRef ?? null, "the switch clears the old note's hold").toBeNull();

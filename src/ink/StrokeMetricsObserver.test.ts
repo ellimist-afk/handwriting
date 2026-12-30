@@ -1,12 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-/**
- * The production long-frame observer, driven through a PerformanceObserver stand-in: the regression cells for
- * two defects found in review. A frame that spans the lift is delivered after it, and the report must still
- * show it; the frame's style and layout time is reported.
- */
-
-// Exercise the production BrowserLoafSource, not an injected LoafSource.
 async function rig() {
 	vi.resetModules();
 	let deliver: (entries: unknown[]) => void = () => { throw new Error("observer not started"); };
@@ -50,8 +43,6 @@ describe("production long-frame observer", () => {
 		const r = await rig();
 		r.metrics.begin("ink", 100);
 		const summary = r.metrics.end(180);
-		// The rendering task cannot report its own completed frame before
-		// finishing. Delivery after end models that required API ordering.
 		r.deliver([frame()]);
 		const text = r.StrokeMetrics.summaryText(summary);
 		expect(text, "A completed overlapping frame must appear when the report is read after observer delivery").toContain("long frames 1");

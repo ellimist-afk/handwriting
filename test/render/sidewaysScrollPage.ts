@@ -15,12 +15,10 @@ const sidecars = new Map<string, string>();
 const save = (id: string, page: PageData) => { sidecars.set(id, serializePage(page)); };
 inlineInk.attachHost({readPageId:path=>ids.get(path) ?? null,claimId:async (path,id)=>{ids.set(path,id);return{pageId:id};},loadSidecar:async id=>sidecars.has(id) ? parsePage(sidecars.get(id)!,id) : null,scheduleSidecar:save,scheduleSidecarNow:async(id,page)=>save(id,page),notify:()=>{}});
 const frames = async (count = 5) => { for (let i = 0; i < count; i++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); };
-/** Past the quiet a held shrink waits for after a scroll, and a few frames for its pass. */
 const idle = async () => { await new Promise<void>(resolve => setTimeout(resolve, SHRINK_SCROLL_IDLE_MS + 150)); await frames(4); };
 
-type Scenario = "near-edge-100" | "near-edge-200" | "ic-on-fresh" | "far-ic-on-delete-all" | "far-ic-on-erase" | "far-ic-on-undo-delete" | "far-ic-on-delete-all-then-off" | "edge-off" | "edge-on" | "zoom-out-edge-ink" | "narrowed-pane-edge-ink" | "canvas-off-scrolled" | "far-held-scroll-left" | "canvas-off-far-ink" | "far-delete-all" | "far-band-plant" | "far-erase" | "far-lasso-delete" | "far-undo-delete" | "chunked-growth-on" | "chunked-growth-off";
+type Scenario = "near-edge-100" | "near-edge-200" | "ic-on-fresh" | "far-ic-on-delete-all" | "far-ic-on-erase" | "far-ic-on-undo-delete" | "far-ic-on-delete-all-then-off" | "edge-off" | "edge-past-off" | "edge-on" | "zoom-out-edge-ink" | "narrowed-pane-edge-ink" | "canvas-off-scrolled" | "far-held-scroll-left" | "canvas-off-far-ink" | "far-delete-all" | "far-band-plant" | "far-erase" | "far-lasso-delete" | "far-undo-delete" | "chunked-growth-on" | "chunked-growth-off";
 
-/** One stroke per entry, `[x, y]` in note px, a short diagonal of pen width 2. */
 function seed(path: string, at: readonly (readonly [number, number])[]) {
 	const pageId = `page-${path}`;
 	const data = emptyPage(pageId); data.surface = "inline";
@@ -47,7 +45,6 @@ async function run(scenario: Scenario) {
 	let extentWrites = 0;
 	const watcher = new MutationObserver(records => { extentWrites += records.filter(r => (r.target as Element).classList.contains("handwriting-surface-extent")).length; });
 	watcher.observe(scroller, { subtree: true, attributes: true, attributeFilter: ["style"] });
-	/** Whatever reaches past the pane's right edge in the scroller's content, for the evidence. */
 	const wide = () => { const sr = scroller.getBoundingClientRect(); return [...scroller.querySelectorAll("*")].map(el => ({ el, r: el.getBoundingClientRect() }))
 		.filter(({ r }) => r.right - sr.left + scroller.scrollLeft > scroller.clientWidth + 1)
 		.map(({ el, r }) => `${el.tagName.toLowerCase()}.${(el as HTMLElement).className} right=${(r.right - sr.left + scroller.scrollLeft).toFixed(1)} style=${el.getAttribute("style") ?? ""}`).slice(0, 8); };
@@ -65,16 +62,11 @@ async function run(scenario: Scenario) {
 	};
 	const rect = () => scroller.getBoundingClientRect();
 	const out: ReturnType<typeof snap>[] = [snap("mounted")];
-	/** Every scrollLeft the scroller reports on each frame between two snaps. */
 	const lefts: number[] = [];
 	const onScroll = () => lefts.push(scroller.scrollLeft);
 	scroller.addEventListener("scroll", onScroll);
 	try {
 		if (scenario === "near-edge-100" || scenario === "near-edge-200") {
-			// One short stroke whose bbox ends 100 (or 200) note px inside the pane's right edge, within 10 px. The pen's
-			// own allowance around the stroke is measured from a first stroke, and the stroke is placed from it. The moves
-			// go a frame apart. A placement that lands more than 10 px off is deleted, the note reset, and the stroke
-			// placed again from what that placement showed, five placements at most; every one is logged.
 			setPenInk(true);
 			const inset = scenario === "near-edge-100" ? 100 : 200;
 			out.push(snap("before"));
@@ -113,14 +105,17 @@ async function run(scenario: Scenario) {
 			out.push(snap("still"));
 		} else if (scenario === "edge-off" || scenario === "edge-on") {
 			setPenInk(true);
-			// Near the pane's right edge, still inside it.
 			await draw(rect().left + scroller.clientWidth - 40, rect().top + 200, 24, 18);
 			out.push(snap("drawn near the right edge"));
 			await frames(12);
 			out.push(snap("still"));
+		} else if (scenario === "edge-past-off") {
+			setPenInk(true);
+			await draw(rect().left + scroller.clientWidth - 40, rect().top + 200, 100, 18);
+			out.push(snap("drawn past the right edge"));
+			await frames(12);
+			out.push(snap("still"));
 		} else if (scenario === "zoom-out-edge-ink" || scenario === "narrowed-pane-edge-ink") {
-			// The two ways a device lands ink past the pane's right edge with Infinite Canvas off: a pen can only draw
-			// where the pane shows, so the pane has to show more of the note while it draws, or less of it afterwards.
 			const inkRight = () => {
 				const s = inlineInk.strokes(path)[0];
 				if (!s) return null;
@@ -138,7 +133,6 @@ async function run(scenario: Scenario) {
 				await pinchBy(0.5);
 				out.push({ ...snap("at 50%"), zoom: zoom() } as any);
 				const r = rect();
-				// At the pane's visible right edge, as a pen would.
 				await draw(r.right - 40, r.top + 200, 24, 18);
 				out.push({ ...snap("drawn at the pane's right edge at 50%"), zoom: zoom(), inkRight: inkRight() } as any);
 				await pinchBy(2);
@@ -156,7 +150,6 @@ async function run(scenario: Scenario) {
 			await idle();
 			out.push({ ...snap("scrolled right to the end"), zoom: zoom(), inkRight: inkRight() } as any);
 		} else if (scenario === "far-held-scroll-left") {
-			// Delete all ink scrolled out, then scroll left a frame at a time through what the view held back.
 			scroller.scrollLeft = Math.round((scroller.scrollWidth - scroller.clientWidth) / 2);
 			await frames(8);
 			out.push(snap("scrolled out"));
@@ -177,7 +170,6 @@ async function run(scenario: Scenario) {
 			await idle();
 			out.push(snap("home, still"));
 		} else if (scenario === "canvas-off-scrolled") {
-			// Infinite Canvas on, no ink: the room comes from scrolling into it.
 			out.push(snap("infinite canvas on"));
 			for (let i = 0; i < 3; i++) {
 				scroller.scrollLeft = scroller.scrollWidth - scroller.clientWidth - 40;
@@ -201,7 +193,6 @@ async function run(scenario: Scenario) {
 			await frames(12);
 			out.push(snap("home, still"));
 		} else if (scenario === "canvas-off-far-ink") {
-			// Infinite Canvas on, ink far past the pane: turning it off keeps the ink's own room.
 			scroller.scrollLeft = Math.round((scroller.scrollWidth - scroller.clientWidth) / 2);
 			await frames(8);
 			scroller.scrollLeft = 0;
@@ -214,11 +205,9 @@ async function run(scenario: Scenario) {
 			await frames(8);
 			out.push(snap("scrolled to the far ink"));
 		} else if (scenario === "ic-on-fresh") {
-			// A note Infinite Canvas has just started, no ink: the room a cleared note returns to while it is on.
 			await frames(12);
 			out.push(snap("fresh"));
 		} else if (scenario === "far-ic-on-delete-all-then-off") {
-			// At home: clear the page with Infinite Canvas on, then turn it off.
 			if (deleteAllInkOn(path) !== 2) throw Error("delete all did not remove both strokes");
 			await idle();
 			out.push(snap("cleared, infinite canvas on"));
@@ -235,23 +224,19 @@ async function run(scenario: Scenario) {
 			}
 		} else {
 			out.push(snap("seeded far right"));
-			// Out to the middle of the range: part of the grant is on screen, part is off to the right.
 			scroller.scrollLeft = Math.round((scroller.scrollWidth - scroller.clientWidth) / 2);
 			await frames(8);
 			out.push(snap("scrolled out"));
 			lefts.length = 0;
-			// PLANT: the band keeps its sideways margin after the shrink, as it did before the release existed.
 			if (scenario === "far-band-plant") (overlay as any).releaseBandMargin = () => {};
 			if (scenario.endsWith("delete-all") || scenario === "far-band-plant" || scenario.endsWith("undo-delete")) {
 				const removed = deleteAllInkOn(path);
 				if (removed !== 2) throw Error(`delete all removed ${removed}`);
 			} else if (scenario === "far-lasso-delete") {
-				// The lassoed selection, set directly; the delete is the one the lasso's delete command runs.
 				(overlay as any).selection.selectExactly(["seed-1"]);
 				const outcome = (overlay as any).deleteSelectedInk();
 				if (inlineInk.strokes(path).length !== 1) throw Error(`lasso delete: ${JSON.stringify(outcome)}`);
 			} else {
-				// Erase the far stroke: it is on screen at this scroll.
 				setPenInk(true); setInlineEraserMode(true);
 				const s = inlineInk.strokes(path).find(k => k.bbox.x > 1000)!;
 				const cam = (overlay as any).camera;
@@ -270,7 +255,6 @@ async function run(scenario: Scenario) {
 				await frames(8);
 				out.push(snap("undone"));
 			} else {
-				// Halfway home: the view has left part of what the shrink was holding.
 				const target = Math.round(scroller.scrollLeft / 2);
 				lefts.length = 0;
 				scroller.scrollLeft = target;
@@ -283,7 +267,6 @@ async function run(scenario: Scenario) {
 			await frames(12);
 			out.push(snap("home, still"));
 			if (scenario === "far-ic-on-delete-all" || scenario === "far-ic-on-undo-delete") {
-				// Scroll right as far as it goes, a few times: Infinite Canvas still extends the page.
 				for (let i = 0; i < 3; i++) { scroller.scrollLeft = scroller.scrollWidth; await frames(8); }
 				await idle();
 				out.push(snap("scrolled right again"));
@@ -296,12 +279,6 @@ async function run(scenario: Scenario) {
 	}
 	return { scenario, infinite, snaps: out };
 }
-/**
- * Two panes on one note, Infinite Canvas off, far ink. Pane `home` is made first
- * and stays at the left edge; pane `out` is scrolled into the range. Delete all
- * ink runs in the first editor showing the note, which is `home`, whose own view
- * would let the whole grant go: the grant is the note's, so `out` must keep its view.
- */
 async function twoPanes() {
 	const path = "sideways/two-panes.md";
 	surfaceExtents.handleDelete(path);

@@ -1,18 +1,3 @@
-/**
- * Alan: "yes native obsidian". WITH INFINITE CANVAS OFF, A SECOND
- * FINGER ENDS THE ASSIST PAN AND THE GESTURE IS THE HOST'S.
- *
- * Before: the earlier fix left the second contact unrecorded but kept finger one as an
- * assist pan, so finger one went on writing scroll offsets under the host's
- * two-finger gesture and the guard stayed armed. After: the router ends its
- * pan when the second finger lands - assist pointer released, the guard told
- * the way a lift tells it, no more scroll writes from finger one and no glide -
- * and records neither contact.
- *
- * THE RIG. The real router on the shared element fake (test/routerHarness.ts),
- * with the host answering `pinchZoom` false (canvas off), driven through
- * pointer events the way the device drives it.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
@@ -66,7 +51,6 @@ function rig(canvasOn: boolean) {
 	return { el, fire, writes, r };
 }
 
-/** Finger one down and panning (assist engaged), then finger two lands. */
 function panThenSecondFinger(canvasOn: boolean) {
 	const s = rig(canvasOn);
 	let x = 600;

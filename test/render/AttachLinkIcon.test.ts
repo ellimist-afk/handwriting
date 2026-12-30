@@ -1,17 +1,3 @@
-/**
- * THE LINK ICON ON A REAL CANVAS, AT 100 AND 200 PERCENT.
- *
- * What it looks like: three attached groups down a dark page, the first selected. The two unselected groups each show a
- * small grey link icon (two rings, the theme's --text-muted) just outside their top-left corner; the selected one shows
- * none. At 200 percent the icons are the same size on screen as at 100: only their place moves with the ink.
- *
- * One page, no editor: a real canvas at backing 2, the real attachChromeOf (which keeps the marks) and paintHeldTags
- * (which draws them on the committed layer) over a surface object holding what the overlay holds. Read back from the
- * canvas: the icon's painted pixels near each group's corner, their extent in css px and their colour.
- * Screenshots of both zooms go to HW_ATTACH_ICON_SHOTS when it names a folder.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/AttachLinkIcon.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -39,7 +25,6 @@ window.icon = {
 		canvas.style.cssText = "width:" + CSS_W + "px;height:" + CSS_H + "px;display:block";
 		const ctx = canvas.getContext("2d", { willReadFrequently: true });
 		ctx.setTransform(BACKING, 0, 0, BACKING, 0, 0);
-		// Three groups of two strokes, 100 apart down the page; g0 is selected.
 		const strokes = [], list = [], members = new Map(), memberMap = new Map();
 		for (let g = 0; g < 3; g++) {
 			const ms = [stroke("s" + g + "a", 60, 40 + g * 100), stroke("s" + g + "b", 90, 60 + g * 100)];
@@ -61,7 +46,6 @@ window.icon = {
 		const cam = { x: 0, y: 0, zoom };
 		attachChromeOf(surface, list, strokes, 1);
 		paintHeldTags(surface, ctx, cam, "all", CSS_W, CSS_H);
-		// Each group's box corner on screen, css px, and the painted pixels in the 24 css px square up and left of it.
 		const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
 		const out = [];
 		for (let g = 0; g < 3; g++) {

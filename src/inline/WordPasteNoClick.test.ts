@@ -1,22 +1,3 @@
-/**
- * A word with attached ink cut in note A, then pasted in note B's pane that has had no mouse-down since its overlay was
- * made. The word edit handlers reach the overlay the pane holds at the event, so the cut's own clipboard brings the word,
- * a copy of its stroke and its group in one undo step; a second paste there brings the text only.
- *
- * Premises: note A's pane was double-clicked and its cut took the word, its stroke and its group; note B's pane counts no
- * mouse-down since its overlay was made.
- * Arms: the paste in the pane never clicked; a second paste there; the pane's overlay replaced after a mouse-down.
- * Red when the paste brings the text without the stroke copy and the group, or reaches an overlay the pane no longer holds.
- * Controls: a paste after a mouse-down; cut, Backspace and Delete on a tinted word; another clipboard's paste is the
- * editor's own text paste.
- *
- * Real: InkOverlayPlugin by its real constructor and its destroy, handleEditorPointerDown and handleEditorMouseDown, the
- * word edit handlers attachTargetExtension installs (keydown, cut, paste), deleteTintedWord, cutTintedWord, pasteCutWord,
- * applyInkOp, the store and its save, real CodeMirror states and history.
- * Mirrored (as WordCutOtherNote.test.ts): the element tree and fake view; the double-click's tint as pickTint gives it; the
- * pane's mount (a container set after an inert construction) and the ink half of its update; the editor's own text paste
- * and text delete when no handler takes the event.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -34,7 +15,7 @@ import { instances } from "./InkOverlayRegistry";
 import { isOpaqueAttachment, targetAt, type AttachmentRecord } from "./InkAttachments";
 import { attachTargetExtension } from "./AttachDecoration";
 import { keepWordCut, setTint, wordGroups } from "./AttachSelection";
-import { clearInkClipboard } from "./InkClipboard";
+import { clearInkClipboard, clipboardSize, setInkClipboardStore } from "./InkClipboard";
 import { inkApplied, inkEffect, inkHistorySupport, type InkOp } from "./InkHistory";
 import { emptyPage, serializePage, type PageData, type ParseResult } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
@@ -63,11 +44,9 @@ const B_TEXT = ["# Note B", "Note B starts here and goes on.", "Closing line of 
 const A_FROM = A_TEXT.indexOf(WORD);
 const A_TO = A_FROM + WORD.length;
 const A_CUT = A_TEXT.slice(0, A_FROM) + A_TEXT.slice(A_TO);
-/** Where the caret sits in note B for the paste, and B's text after it. */
 const B_AT = B_TEXT.indexOf("here");
 const B_PASTED = B_TEXT.slice(0, B_AT) + WORD + B_TEXT.slice(B_AT);
 
-/** A character's top-left in the fake layout, note px. */
 function place(doc: string, pos: number): { x: number; y: number } {
 	const start = doc.lastIndexOf("\n", pos - 1) + 1;
 	return { x: (pos - start) * CHAR_PX, y: (doc.slice(0, start).split("\n").length - 1) * LINE_PX };
@@ -83,7 +62,6 @@ function stroke(id: string, x: number, y: number): InkStroke {
 	};
 }
 
-/** Note A's group: one stroke under "echo", its ref read where the word is. */
 function aGroup(): AttachmentRecord {
 	return {
 		v: 1, id: "g-word", strokeIds: ["mark"], target: targetAt(A_TEXT, A_FROM, A_TO, "range"), ref: { ...WORD_AT },
@@ -91,7 +69,6 @@ function aGroup(): AttachmentRecord {
 	};
 }
 
-/** Each note's sidecar as the file holds it. */
 function filePage(path: string): PageData {
 	const page = emptyPage(path === NOTE_A ? PAGE_A : PAGE_B);
 	page.surface = "inline";
@@ -105,7 +82,6 @@ function filePage(path: string): PageData {
 	return page;
 }
 
-/** A small element tree with a real ancestor walk and class list, so the ownership gate decides for itself. */
 class Node {
 	readonly classes: Set<string>;
 	readonly children: Node[] = [];
@@ -155,7 +131,6 @@ class Node {
 
 const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
-/** The clipboard a cut fills and a paste reads. */
 class Clip {
 	private readonly m = new Map<string, string>();
 	getData(t: string): string { return this.m.get(t) ?? ""; }
@@ -163,7 +138,6 @@ class Clip {
 	clearData(): void { this.m.clear(); }
 }
 
-/** The word edit handlers (keydown, cut, paste) as attachTargetExtension installs them on every editor. */
 function wordEditHandler(name: "keydown" | "cut" | "paste"): (event: unknown, view: unknown) => boolean {
 	const ext = attachTargetExtension() as unknown as { inner?: { domEventHandlers?: Record<string, unknown> } }[];
 	return ext[2]?.inner?.domEventHandlers?.[name] as (event: unknown, view: unknown) => boolean;
@@ -171,7 +145,6 @@ function wordEditHandler(name: "keydown" | "cut" | "paste"): (event: unknown, vi
 
 type Saves = Record<string, PageData[]>;
 
-/** Both notes in the store; every save is kept per note. */
 async function loadNotes(): Promise<Saves> {
 	const written: Saves = { [NOTE_A]: [], [NOTE_B]: [] };
 	const pathOf: Record<string, string> = { [PAGE_A]: NOTE_A, [PAGE_B]: NOTE_B };
@@ -189,10 +162,8 @@ async function loadNotes(): Promise<Saves> {
 	return written;
 }
 
-/** The note's sidecar bytes as last saved, or as the file holds them before any save. */
 const savedBytes = (w: Saves, path: string): string => serializePage(w[path]!.at(-1) ?? filePage(path));
 
-/** Lets the store's save work that waits on a promise finish. */
 async function flush(): Promise<void> {
 	await Promise.resolve();
 	await Promise.resolve();
@@ -201,11 +172,6 @@ async function flush(): Promise<void> {
 
 type Overlay = InkOverlayPlugin & Record<string, unknown>;
 
-/**
- * A note pane of `path` holding `doc`, caret at `caret`: its overlay built inert, a container set after, its update the
- * ink half of updateInner. `rebuild` destroys the overlay and makes a new one on the same view, as CodeMirror replaces a
- * plugin. `presses` counts the mouse-downs since the overlay now held was made.
- */
 function editor(path: string, doc: string, caret: number) {
 	const win = {
 		setTimeout: () => 0,
@@ -234,7 +200,6 @@ function editor(path: string, doc: string, caret: number) {
 	});
 	let built = false;
 	const inert = () => ({ field: () => undefined, doc: cm.doc, selection: cm.selection });
-	// The class lists and style setters the overlay's destroy reads on the scroller and the content.
 	const classList = { add: noop, remove: noop, contains: () => false, toggle: () => false };
 	const view: Record<string, unknown> = {
 		dom,
@@ -275,7 +240,6 @@ function editor(path: string, doc: string, caret: number) {
 		dispatch: (input: Transaction | TransactionSpec): void => {
 			const tr = input instanceof Transaction ? input : cm.update(input);
 			cm = tr.state;
-			// The ink half of updateInner, step for step, on the overlay the pane holds now.
 			if (tr.annotation(inkApplied)) return;
 			const call = (name: string, ...a: unknown[]): unknown => (e.ov[name] as (...x: unknown[]) => unknown).apply(e.ov, a);
 			const ops = tr.effects.filter((x) => x.is(inkEffect)).map((x) => x.value as InkOp);
@@ -298,14 +262,12 @@ function editor(path: string, doc: string, caret: number) {
 
 type Editor = ReturnType<typeof editor>;
 
-/** A mouse press into the editor, as the overlay's pointerdown and mousedown handlers see it. */
 function press(e: Editor, clicks: number): void {
 	e.ov.handleEditorPointerDown({ pointerType: "mouse" } as never);
 	e.ov.handleEditorMouseDown({ detail: clicks } as never);
 	e.presses++;
 }
 
-/** A paste of `clip` through the word edit handler at the caret, or the editor's own text paste when it does not take it. */
 function paste(e: Editor, clip: Clip): boolean {
 	const took = wordEditHandler("paste")({ clipboardData: clip, preventDefault: noop }, e.view);
 	if (!took) {
@@ -315,7 +277,6 @@ function paste(e: Editor, clip: Clip): boolean {
 	return took;
 }
 
-/** Backspace or Delete through the word edit handler, or the editor's own one-character delete when it does not take it. */
 function key(e: Editor, name: "Backspace" | "Delete"): boolean {
 	const ev = { key: name, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, preventDefault: noop };
 	const took = wordEditHandler("keydown")(ev, e.view);
@@ -327,13 +288,11 @@ function key(e: Editor, name: "Backspace" | "Delete"): boolean {
 	return took;
 }
 
-/** One undo in the editor. */
 const undoIn = (e: Editor): boolean => undo({ state: e.state(), dispatch: e.dispatch } as never);
 
 const groups = (path: string) => inlineInk.attachments(path).filter((a): a is AttachmentRecord => !isOpaqueAttachment(a));
 const strokeIds = (path: string) => inlineInk.strokes(path).map((s) => s.id);
 
-/** Note A's pane double-clicks the word and tints it, as pickTint gives it. */
 function tintInA(): Editor {
 	const a = editor(NOTE_A, A_TEXT, A_FROM);
 	press(a, 2);
@@ -342,7 +301,6 @@ function tintInA(): Editor {
 	return a;
 }
 
-/** Note A's pane double-clicks the word and cuts it. */
 async function cutInA() {
 	const a = tintInA();
 	const clip = new Clip();
@@ -352,7 +310,6 @@ async function cutInA() {
 	return { a, clip };
 }
 
-/** What note B holds: its text is the pasted one, the stroke copies, the groups with where they sit and what they hold. */
 function bNow(b: Editor) {
 	const doc = b.state().doc.toString();
 	const copies = strokeIds(NOTE_B).filter((id) => id !== "free-b");
@@ -390,6 +347,21 @@ describe("a cut word pasted in a pane with no mouse-down since its overlay was m
 		expect(undoIn(b), "the undo in note B took a step").toBe(true);
 		await flush();
 		expect([b.state().doc.toString() === B_TEXT, strokeIds(NOTE_B), groups(NOTE_B).length], "one undo took the word, the stroke and the group out of note B").toEqual([true, ["free-b"], 0]);
+	});
+
+	it("a cut the device's store will not keep takes nothing out of the note: the word and its ink are copied", async () => {
+		await loadNotes();
+		const a = tintInA();
+		const clip = new Clip();
+		setInkClipboardStore({ load: () => null, save: (_key, value) => { if (value !== null) throw new Error("QuotaExceededError"); } });
+		try {
+			const cut = wordEditHandler("cut")({ clipboardData: clip, preventDefault: noop }, a.view);
+			await flush();
+			expect([a.state().doc.toString() === A_TEXT, strokeIds(NOTE_A), groups(NOTE_A).length], "a cut that is not kept took the word or its ink out").toEqual([true, ["mark", "free-a"], 1]);
+			expect([cut, clip.getData("text/plain"), clipboardSize()], "the word and its ink are not on the clipboards, as a copy leaves them").toEqual([true, WORD, 1]);
+		} finally {
+			setInkClipboardStore(null);
+		}
 	});
 
 	it("a second paste there, still with no mouse-down, brings the text only", async () => {

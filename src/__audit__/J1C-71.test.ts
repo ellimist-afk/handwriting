@@ -1,8 +1,3 @@
-/**
- * J1C-71: palm rejection must hold across panes. Two REAL routers; pen down or
- * hovering in pane A; a palm lands in pane B. Stubbed: callbacks (recorder),
- * window, performance.now. Only scroller-level events are fired.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "../inline/InlinePenRouter";

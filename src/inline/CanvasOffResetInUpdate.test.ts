@@ -1,21 +1,3 @@
-/**
- * The canvas-off reset never starts inside CodeMirror's own update.
- *
- * A note zoomed away from 100 percent sits in a hidden tab when the canvas is turned off: the one reset is refused (no
- * box) and stays pending. While the tab is hidden the text size changes. When the tab shows again, CodeMirror's update
- * can reach the overlay before the pane's resize observer does: the update reads the font as changed and runs the
- * resize inside the update, and that resize retries the pending reset. The reset's zoom-button hold reads the editor's
- * layout (posAtCoords), and its settle dispatches a scroll request; CodeMirror refuses both during an update by throwing,
- * which crashes the plugin. So inside an update the reset must not start at all: no layout read, no dispatch, still
- * pending. It lands at 100 percent outside the update, on the pane observer's resize.
- *
- * Rig: the prototype rig of src/__audit__/InkOverlay-5-2.test.ts (the real commitCameraScale, zoomNoteBy, applyCanvasMode,
- * retryCanvasOffReset, handleResize with its zero-size and fronting branches, and the module's canvas setter), with what
- * the update's font path and the zoom-button hold need: a `.cm-sizer` on the editor host, an editor root the overlay owns,
- * the note already open (lastPath), the cached computed style the font read compares, a real EditorState the dispatch
- * updates, and the settle's first consumer. The editor's layout reads throw CodeMirror's own message while the overlay is
- * inside an update, as CodeMirror does, and every read and dispatch is recorded with the update flag at that moment.
- */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";
 
@@ -30,7 +12,6 @@ import { emptyPage } from "../model/PageData";
 type Fields = Record<string, unknown>;
 
 const PATH = "canvas-off-reset-in-update.md";
-/** CodeMirror's message for a layout read during an update (@codemirror/view, readMeasured). */
 const LAYOUT_READ_IN_UPDATE = "Reading the editor layout isn't allowed during an update";
 
 interface OverlayMethods {
@@ -67,7 +48,6 @@ function canvasStub() {
 interface EditorCall { name: string; inUpdate: boolean }
 
 function makeRig() {
-	// The one computed style the overlay caches and compares on every geometry update.
 	const contentStyle = { fontSize: "16px" };
 	const win = {
 		requestAnimationFrame: vi.fn((): number => 1),
@@ -79,7 +59,6 @@ function makeRig() {
 	};
 	const hostStyles: Record<string, string> = {};
 	const sizer = { style: {} as Record<string, string>, isConnected: true };
-	// The editor host (view.dom). A background tab is display:none: clientWidth/Height read 0.
 	const host: Fields = {
 		clientWidth: 640, clientHeight: 480,
 		ownerDocument: { defaultView: win },
@@ -92,13 +71,11 @@ function makeRig() {
 		},
 		setCssStyles(styles: Record<string, string>): void { Object.assign(hostStyles, styles); },
 		querySelector: (sel: string) => (sel === ".cm-sizer" ? sizer : null),
-		// The note's own editor root: the host is the source view, not inside a table cell, an embed or a popover.
 		closest: (sel: string) => (sel === ".markdown-source-view" ? host : null),
 	};
 	const pane = { clientWidth: 640, clientHeight: 480 };
 	const scrollerRect = { left: 0, top: 0, width: 640, height: 480 };
 	const scroller = { scrollLeft: 0, scrollTop: 0, scrollWidth: 64000, scrollHeight: 48000, getBoundingClientRect: () => ({ ...scrollerRect }) };
-	// The overlay container sits inside the scaled host: its visual rect is its layout box times the zoom.
 	const containerRect = { width: 640, height: 480 };
 
 	const o = Object.create(InkOverlayPlugin.prototype) as Fields;
@@ -193,23 +170,18 @@ function makeRig() {
 	o.applyViewportBox = (next: number) => (host.setCssStyles as (s: Record<string, string>) => void)({ transform: `scale(${next})`, transformOrigin: "0 0" });
 	o.setViewportScroll = (left: number, top: number) => { scroller.scrollLeft = left; scroller.scrollTop = top; };
 	o.syncBand = () => "none";
-	// The pane resized while hidden measures its natural column again: no column to adopt in this rig.
 	o.measureNaturalColumn = () => ({ column: 0, columnLocal: null, columnReserve: 0, columnPad: 0, columnAuto: false });
-	// The zoom-button hold's column and content reads: layout sinks, not under test.
 	o.columnLocalAt = () => null;
 	o.contentTopLocalAt = () => null;
-	// The note is open in this editor already: the update is a geometry update, not a note switch.
 	o.filePath = () => PATH;
 	o.currentFile = () => null;
 	o.lastPath = PATH;
 	o.measureHold = null;
 	o.selection = { isEmpty: true };
-	// The settle-hold branch, as the overlay's scroll handler at the highest precedence makes it.
 	o.firstSettleConsumer = () => true;
 	o.ownScrollRange = () => EditorSelection.cursor(0);
 	o.ownsPanSettle = () => true;
 	o.restingColumnMargin = 0;
-	// A commit's own resize is the real handleResize, as in production.
 	o.handleResize = function (this: Fields) {
 		return proto.handleResize.apply(this);
 	};
@@ -228,7 +200,6 @@ function makeRig() {
 	return {
 		o, commits, reads, dispatches, call, contentStyle, pane,
 		scale: () => o.pinchScaleNow as number,
-		/** Obsidian hides a non-active tab with display:none: every box reads 0 and the ResizeObserver fires. */
 		hideTab() {
 			(host as { clientWidth: number }).clientWidth = 0; (host as { clientHeight: number }).clientHeight = 0;
 			pane.clientWidth = 0; pane.clientHeight = 0;
@@ -236,20 +207,17 @@ function makeRig() {
 			containerRect.width = 0; containerRect.height = 0;
 			call("handleResize");
 		},
-		/** The tab shows again: the boxes are back (the pane at `paneWidth`), before any observer has delivered. */
 		showBoxes(paneWidth = 640) {
 			(host as { clientWidth: number }).clientWidth = 640; (host as { clientHeight: number }).clientHeight = 480;
 			pane.clientWidth = paneWidth; pane.clientHeight = 480;
 			scrollerRect.width = 640; scrollerRect.height = 480;
 			containerRect.width = 640; containerRect.height = 480;
 		},
-		/** The module's canvas setter, then its per-instance loop body for this overlay. */
 		setGlobalCanvas(on: boolean) {
 			setScrollExpansionEnabled(on);
 			if (!on) call("endWheelZoomRun");
 			call("applyCanvasMode");
 		},
-		/** CodeMirror's update for the reflow the tab's return brings: a geometry change, no transaction. */
 		geometryUpdate(): unknown {
 			try {
 				call("update", { transactions: [], docChanged: false, geometryChanged: true, viewportChanged: false });
@@ -263,7 +231,6 @@ function makeRig() {
 
 type Rig = ReturnType<typeof makeRig>;
 
-/** Zoomed, hidden, canvas off (the reset refused and pending), the text size changed while hidden. */
 function pendingWhileHidden(): Rig {
 	const r = makeRig();
 	r.setGlobalCanvas(true);
@@ -283,9 +250,7 @@ function pendingWhileHidden(): Rig {
 	return r;
 }
 
-/** Nothing gated ran inside the update, the update did not throw, and the reset is still pending. */
 function expectNothingStartedInUpdate(r: Rig, thrown: unknown): void {
-	// A red must be the editor's own refusal, never the rig falling over.
 	if (thrown !== undefined) expect((thrown as Error).message, "premise: the only throw is the modelled layout read").toBe(LAYOUT_READ_IN_UPDATE);
 	expect.soft(r.reads.filter((c) => c.inUpdate), "no editor layout read inside the update").toEqual([]);
 	expect.soft(r.dispatches.filter((c) => c.inUpdate).map((c) => c.name), "no dispatch inside the update").toEqual([]);
@@ -294,7 +259,6 @@ function expectNothingStartedInUpdate(r: Rig, thrown: unknown): void {
 	expect.soft(r.o.canvasOffResetPending, "the reset stays pending until it commits").toBe(true);
 }
 
-/** The pane's observer delivers after the update (outside it): the reset lands at 100 percent and sizes for it. */
 function expectLandsOnTheObserver(r: Rig): void {
 	r.call("handleResize");
 	expect.soft(r.scale(), "the note is at 100 percent").toBe(1);
@@ -337,8 +301,6 @@ describe("the canvas-off reset never starts inside the editor's update", () => {
 
 	it("the same with the pane resized while hidden and the geometry already valid again before the update: the update's resize commits at the current zoom, the reset is tried inside that commit, and it still starts nothing", () => {
 		const r = pendingWhileHidden();
-		// The real settle retire: the commit inside the update retires the zoom step's hold, and the overlay's own
-		// retire clears it (the rig's stub would keep it as the live hold).
 		r.o.retirePanSettle = (InkOverlayPlugin.prototype as unknown as { retirePanSettle(reason: string): void }).retirePanSettle;
 		const retries: { depth: number; inUpdate: boolean }[] = [];
 		const retry = (InkOverlayPlugin.prototype as unknown as { retryCanvasOffReset(): boolean }).retryCanvasOffReset;
@@ -346,7 +308,6 @@ describe("the canvas-off reset never starts inside the editor's update", () => {
 			retries.push({ depth: (this.commitDepth as number) || 0, inUpdate: !!this.inUpdate });
 			return retry.apply(this);
 		};
-		// Commits recorded on entry: a refused read inside one throws before the rig's own record.
 		const entered: { next: number; inUpdate: boolean }[] = [];
 		const commit = r.o.commitCameraScale as (...a: unknown[]) => boolean;
 		r.o.commitCameraScale = function (this: Fields, ...a: unknown[]) {
@@ -354,8 +315,6 @@ describe("the canvas-off reset never starts inside the editor's update", () => {
 			return commit.apply(this, a);
 		};
 		r.showBoxes(800);
-		// A camera sync read the restored box before the update (it sets the geometry valid); the layout still holds the
-		// old pane width, so the update's resize takes the new one and commits at the current zoom.
 		r.o.scaleGeometryValid = true;
 		const thrown = r.geometryUpdate();
 		expect(entered.filter((c) => c.inUpdate).map((c) => c.next)[0], "premise: the update's resize committed at the current zoom").toBe(0.5);

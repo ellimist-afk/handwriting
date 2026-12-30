@@ -1,29 +1,3 @@
-/**
- * The pdf surface's pen up and op emit - the pen-up commit, the wet dressing,
- * the op door and the undo ring, the live persist, the history step, the
- * viewer probe, the overlay drop and the throttled sync - live in
- * PdfInkCommit.ts and are installed on PdfInkController.prototype when
- * PdfInkController.ts loads. Four things a type check cannot see are held
- * here, as the install tests of the other split files hold them for theirs.
- *
- * LOAD ORDER. PdfInkController.ts imports the install function, and the commit
- * file imports values back, so the two modules form a cycle. Every other test
- * imports PdfInkController.ts first. This file imports the commit file first,
- * and one cell loads the controller first in a fresh module graph, so a cycle
- * that only works in one order fails here, at load, in either.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it; a pen-up or an undo would
- * then throw instead of committing the stroke.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * commit file declares each once, so a half-finished move cannot pass with the
- * old copy still shadowing the new one.
- *
- * ONE DOOR. The commit file names nothing of the controller file beyond the
- * list below.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installPdfInkCommit } from "./PdfInkCommit";
@@ -52,7 +26,6 @@ const MOVED = [
 	"schedule",
 ] as const;
 
-/** Every name the commit file takes from the controller file, and nothing else. */
 const FROM_CONTROLLER = [
 	"Attached",
 	"INK_OVER_CLASS",
@@ -69,7 +42,6 @@ const FROM_CONTROLLER = [
 const controllerSrc = controllerRaw.replace(/\r\n/g, "\n");
 const fileSrc = fileRaw.replace(/\r\n/g, "\n");
 
-/** A controller built without its constructor: the prototype and the fields a method reads. */
 function bareController(fields: Record<string, unknown> = {}): PdfInkController {
 	const controller = Object.create(PdfInkController.prototype) as PdfInkController;
 	for (const [key, value] of Object.entries(fields)) {
@@ -93,17 +65,39 @@ function expectInstalled(proto: object): void {
 const op = { type: "add", path: "stroke-1" } as unknown as InkOp;
 
 describe("pen up and op emit methods on the pdf controller prototype", () => {
+	it.each(["stroke", "pan", "space", "lasso", "drag", "erase", "abandoned"])(
+		"releases the held pinch once at the end of a %s gesture", kind => {
+			const penLifted = vi.fn(), ended = vi.fn();
+			const noOp = () => {};
+			const c = bareController({
+				pinchBridge: { penLifted }, flushEditFrame: noOp, endMetrics: noOp, syncForTool: noOp,
+				documentId: () => "document", strokePageNumber: 1, frame: {}, frameBox: () => null,
+				panLast: kind === "pan" ? {} : null, endPanDragCursor: ended,
+				spaceLineY: kind === "space" ? 0 : null, spaceTotalDy: 0, hideSpaceCursor: ended,
+				dragFrom: kind === "drag" ? {} : null, dragTotal: { dx: 0, dy: 0 },
+				hideLassoCursor: kind === "drag" ? ended : noOp, persistLive: noOp,
+				lassoPts: kind === "lasso" ? [{}] : [], lassoUp: ended,
+				erasing: kind === "erase", hideEraserCursor: noOp, recordErase: ended,
+				builder: kind === "stroke" ? { finish: () => ({}) } : null, overlays: new Map(),
+				wetOn: () => null, clearSnapPreview: kind === "abandoned" ? ended : noOp,
+				emit: ended, sync: noOp, undressWet: noOp,
+			});
+			c.penUp();
+			expect(ended).toHaveBeenCalledTimes(1);
+			expect(penLifted).toHaveBeenCalledTimes(1);
+			expect(c.frame).toBeNull();
+		}
+	);
+
 	it("load with the commit file imported first, and moved methods run on a bare controller", () => {
 		expect(typeof installPdfInkCommit).toBe("function");
 
-		// The one door: refused while the sources are synthetic, open otherwise.
 		const onOp = vi.fn();
 		expect(bareController({ syntheticSources: () => true, onOp }).emitOp(op)).toBe(false);
 		expect(onOp).not.toHaveBeenCalled();
 		expect(bareController({ syntheticSources: () => false, onOp }).emitOp(op, "live")).toBe(true);
 		expect(onOp).toHaveBeenCalledWith(op, "live");
 
-		// The live persist writes once, and only when a live op ran and the document has an id.
 		const persist = vi.fn();
 		const dirty = bareController({ liveDirty: true, documentId: () => "doc-1", persist });
 		dirty.persistLive();
@@ -117,7 +111,6 @@ describe("pen up and op emit methods on the pdf controller prototype", () => {
 		expect(unidentified.liveDirty).toBe(false);
 		expect(persist).toHaveBeenCalledTimes(1);
 
-		// A sync is asked for once: not before mount, and not while one is queued.
 		const requestAnimationFrame = vi.fn();
 		const win = { requestAnimationFrame } as unknown as Window;
 		bareController({ win, mounted: false, syncQueued: false }).schedule();
@@ -133,7 +126,6 @@ describe("pen up and op emit methods on the pdf controller prototype", () => {
 		expect(ready.syncQueued).toBe(false);
 		expect(sync).toHaveBeenCalledTimes(1);
 
-		// Inside the floor between syncs the sync waits for one trailing call; at the floor it runs now.
 		const schedule = vi.fn();
 		const setTimeout = vi.fn(() => 7);
 		const throttleWin = { setTimeout } as unknown as Window;

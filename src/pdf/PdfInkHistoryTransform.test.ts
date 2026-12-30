@@ -1,7 +1,3 @@
-/**
- * The lasso's resize and rotate step on a PDF: only the note surface transforms ink in this build, so the step leaves a
- * PDF's stroke list exactly as it was, element by element, order included, both ways.
- */
 import { describe, expect, it } from "vitest";
 import { applyOp } from "./PdfInkHistory";
 import { invertInkOp, type InkOp } from "../inline/InkHistory";
@@ -12,7 +8,6 @@ const shape = (x: number) => ({ points: [{ x, y: 20, pressure: 0.5, t: 0 }], wid
 
 describe("transform step on a PDF", () => {
 	it("the step and its inverse return the stroke list unchanged", () => {
-		// Defect: the switch has no transform case and the list comes back undefined, or a stroke is dropped or reordered.
 		const strokes = [stroke("a", 20), stroke("b", 40), stroke("c", 60)];
 		const op: InkOp = { type: "transform", path: "doc.pdf", strokeIds: ["b"], before: [shape(1)], after: [shape(9)] };
 		for (const step of [op, invertInkOp(op)]) {

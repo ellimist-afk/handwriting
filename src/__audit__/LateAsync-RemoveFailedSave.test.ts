@@ -1,19 +1,3 @@
-/**
- * Late async result: a save that is already running when the note is
- * deleted, and then FAILS.
- *
- * PageStore.remove drops the queue, the timers and the per-writer sequence
- * map at once, then recycles the live file on the write queue. The running
- * write fails afterwards; its catch put the payload back in `pending`,
- * because `superseded` reads the sequence map that remove had just deleted,
- * and armed a retry timer. The retry wrote a live sidecar for a note that no
- * longer exists, and the trash held one step older than the ink last drawn.
- *
- * Now the failed payload goes to the trash as the newest generation, with the
- * retries the write had left, and never to a live file or the queue.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
@@ -66,12 +50,6 @@ async function settle(): Promise<void> {
 	for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(2000);
 }
 
-/**
- * The stroke ids each trash generation of a page holds, oldest generation
- * first. Ordered by stamp, then counter, as the store's restore orders them:
- * two generations in one millisecond are `<id>-<stamp>.json` and
- * `<id>-<stamp>-2.json`, and a plain string sort puts the second first.
- */
 function trashLabels(pageId: string): string[] {
 	const prefix = `.handwriting/trash/${pageId}-`;
 	const generation = (p: string): [number, number] => {
@@ -88,13 +66,6 @@ function trashLabels(pageId: string): string[] {
 		.map((p) => labelOf(fake.files.get(p)));
 }
 
-/**
- * The same files, seen through an adapter that can enumerate a folder.
- * `restoreFromTrash` returns nothing without `list`, and FakeAdapter has none
- * (RecoveredAnnouncesTrashRestore.test.ts subclasses it for the same reason).
- * Only the store that reopens the note uses this view; the store under test
- * keeps the plain adapter.
- */
 function listing(adapter: FakeAdapter): FakeAdapter {
 	return Object.assign(Object.create(adapter) as FakeAdapter, {
 		async list(dir: string): Promise<{ files: string[]; folders: string[] }> {
@@ -108,23 +79,18 @@ function labelOf(text: string | undefined): string {
 	return /"id":\s*"(older|newer|reborn)"/.exec(text ?? "")?.[1] ?? "?";
 }
 
-/**
- * The page is on disk as "older"; a save of "newer" is running, held at the
- * adapter, when the note is deleted. `failures` write calls fail from the
- * moment the held save is let go: the save itself, then any recycle.
- */
 async function deleteDuringFailingSave(failures: number, newer: PageData = pageWith("p1", "newer")): Promise<void> {
 	store.schedule("p1", pageWith("p1", "older"));
 	await settle();
 	let release!: () => void;
 	fake.writeGate = new Promise<void>((r) => (release = r));
 	store.schedule("p1", newer);
-	await vi.advanceTimersByTimeAsync(800); // debounce fired; the write waits at the gate
+	await vi.advanceTimersByTimeAsync(800);
 	expect(fake.writeAttempts, "precondition: the newer save reached the adapter").toBeGreaterThan(0);
 	fake.failWriteTimes = failures;
-	const removal = store.remove("p1"); // the note is deleted
+	const removal = store.remove("p1");
 	fake.writeGate = null;
-	release(); // the running write now fails
+	release();
 	await removal;
 }
 
@@ -146,8 +112,7 @@ describe("late async: a running save that fails after the note was deleted", () 
 
 	it("a running save that fails after remove() does not bring the deleted note's sidecar back", async () => {
 		await deleteDuringFailingSave(1);
-		await settle(); // the retry timer, if one was armed
-		// CORRECT: a deleted note has no live sidecar.
+		await settle();
 		expect(
 			fake.files.has(".handwriting/p1.json"),
 			"a live ink file came back for the deleted note"
@@ -169,13 +134,13 @@ describe("late async: a running save that fails after the note was deleted", () 
 		let release!: () => void;
 		fake.writeGate = new Promise<void>((r) => (release = r));
 		store.schedule("p1", pageWith("p1", "newer"));
-		await vi.advanceTimersByTimeAsync(800); // debounce fired; the write waits at the gate
+		await vi.advanceTimersByTimeAsync(800);
 		expect(fake.writeAttempts, "precondition: the newer save reached the adapter").toBeGreaterThan(0);
-		store.schedule("p1", pageWith("p1", "newest")); // drawn while the save waits; still queued
+		store.schedule("p1", pageWith("p1", "newest"));
 		fake.failWriteTimes = 1;
-		const removal = store.remove("p1"); // the note is deleted
+		const removal = store.remove("p1");
 		fake.writeGate = null;
-		release(); // the running write now fails
+		release();
 		await removal;
 		await settle();
 		expect(fake.files.has(".handwriting/p1.json"), "a live ink file came back for the deleted note").toBe(false);
@@ -191,10 +156,9 @@ describe("late async: a running save that fails after the note was deleted", () 
 		let release!: () => void;
 		fake.writeGate = new Promise<void>((r) => (release = r));
 		store.schedule("p1", pageWith("p1", "newer"));
-		await vi.advanceTimersByTimeAsync(800); // debounce fired; the write waits at the gate
-		store.schedule("p1", pageWith("p1", "newest")); // drawn while the save waits; still queued
+		await vi.advanceTimersByTimeAsync(800);
+		store.schedule("p1", pageWith("p1", "newest"));
 		fake.failWriteTimes = 1;
-		// The first write of the kept-aside copy fails; its retry must keep the tag.
 		const write = fake.write.bind(fake);
 		let keptFailures = 1;
 		fake.write = async (path: string, text: string) => {
@@ -204,9 +168,9 @@ describe("late async: a running save that fails after the note was deleted", () 
 			}
 			return write(path, text);
 		};
-		const removal = store.remove("p1"); // the note is deleted
+		const removal = store.remove("p1");
 		fake.writeGate = null;
-		release(); // the running write now fails
+		release();
 		await removal;
 		await settle();
 		expect(keptFailures, "precondition: the kept-aside write failed once").toBe(0);
@@ -235,7 +199,6 @@ describe("late async: a running save that fails after the note was deleted", () 
 	it("the recycle gets the three retries the save had left, 1.5 s apart, and lands on the last one", async () => {
 		const onWriteError = vi.fn();
 		store.onWriteError = onWriteError;
-		// The save, then the recycle and two of its retries, fail.
 		await deleteDuringFailingSave(4);
 		await vi.advanceTimersByTimeAsync(0);
 		const attempts = fake.writeAttempts;
@@ -262,10 +225,8 @@ describe("late async: a running save that fails after the note was deleted", () 
 	});
 
 	it("the page id coming back while a recycle retry waits: the retry writes only the trash, and the live page keeps its new ink", async () => {
-		// The save and the first recycle fail; the retry waits 1.5 s.
 		await deleteDuringFailingSave(2);
 		await vi.advanceTimersByTimeAsync(0);
-		// The note is restored, or the id is reused, and saves before the retry.
 		store.schedule("p1", pageWith("p1", "reborn"));
 		await vi.advanceTimersByTimeAsync(800);
 		expect(labelOf(fake.files.get(".handwriting/p1.json")), "precondition: the returned page saved").toBe("reborn");

@@ -11,13 +11,6 @@ import { PdfInkController } from "./PdfInkController";
 import { applyOp } from "./PdfInkHistory";
 import { PdfInkStore } from "./PdfInkStore";
 
-/**
- * Ink drawn on a PDF while its ink file cannot be read (a sync client mid-write) is shown but not written: the file
- * is not ours to overwrite while we cannot read it. Once a later read is sound, that ink has to be saved, merged with
- * the file's own strokes, or closing the PDF loses it. Every door that changes ink while the file is unreadable is
- * the same case: the pen, and also paste, delete, a dragged selection and undo.
- */
-
 const ID = "pdf-a";
 
 type Answer = "damaged" | "future" | "sound";
@@ -32,12 +25,10 @@ function stroke(id: string, page = 1): InkStroke {
 
 const ids = (page: PageData): string[] => page.strokes.map((s) => s.id);
 
-/** Let queued promise callbacks run: twenty microtask turns, no timer. */
 const drain = async (): Promise<void> => {
 	for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
-/** A store over one ink file. Each read takes the next answer (sound once they run out); a save is what the file holds next. */
 function rig(fileStrokes: InkStroke[], ...answers: Answer[]) {
 	let disk: PageData = { ...emptyPage(ID), surface: "pdf", strokes: fileStrokes };
 	const saved: PageData[] = [];
@@ -66,7 +57,6 @@ function rig(fileStrokes: InkStroke[], ...answers: Answer[]) {
 		store,
 		saved,
 		notices,
-		/** The next read waits until release(). */
 		hold(): void {
 			gate = new Promise<void>((resolve) => {
 				release = (): void => {
@@ -80,7 +70,6 @@ function rig(fileStrokes: InkStroke[], ...answers: Answer[]) {
 	};
 }
 
-/** A pane on the PDF, its op sink the committed path the plugin wires: applyOp over the document, then replaceAll. */
 function pane(store: PdfInkStore) {
 	const boxes: PageBox[] = [{ pageNumber: 1, leftPx: 0, topPx: 0, widthPx: 600, heightPx: 800 }];
 	const scroller = { scrollLeft: 0, scrollTop: 0, classList: { add() {}, remove() {} }, querySelector: () => null };
@@ -264,10 +253,6 @@ describe("ink drawn on a PDF while its ink file could not be read", () => {
 const UNREADABLE = "Handwriting: this PDF's ink file could not be read yet. New ink on it is not saved until it loads.";
 const NEWER = "Handwriting: this PDF's ink was written by a newer version of Handwriting. ink drawn on it is not saved.";
 
-/**
- * Each lock says its own notice, once. The unreadable notice says new ink is not saved "until it loads"; when the file
- * then loads as a newer version's, that ink is still not saved, for a new reason, and the user is told so.
- */
 describe("the lock notices on a PDF, one per kind of lock", () => {
 	it("S1 a damaged read, then a newer version's file: both notices, each once", async () => {
 		const r = rig([stroke("old")], "damaged", "future");

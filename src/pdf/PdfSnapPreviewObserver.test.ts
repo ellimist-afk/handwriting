@@ -1,9 +1,3 @@
-/**
- * The held shape's preview canvas sits on the PDF page div (PdfSnapPreview.test.ts). Its coming and going and its own
- * style writes are this controller's, and the root observer must not read them as the viewer changing: each would drop
- * the probe and ask for a sync, once per shown frame of a drag. A canvas the viewer adds to the same page still does.
- * The observer is the controller's own, fed records as CX5Observer.test.ts feeds them.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const probe = vi.hoisted(() => ({ calls: 0 }));
 vi.mock("./PdfViewerProbe", () => ({ probeViewer: () => { probe.calls++; return null; } }));
@@ -30,7 +24,6 @@ class ElementModel {
 	readonly parentNode = null;
 }
 
-/** The class the preview canvas wears on a PDF page (SnapPreviewCanvas's own, and the PDF overlay class). */
 const PREVIEW = ["handwriting-snap-preview", "handwriting-pdf-ink"];
 
 describe("the PDF root observer and the held shape's preview canvas", () => {

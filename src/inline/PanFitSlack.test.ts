@@ -1,12 +1,3 @@
-/**
- * PAN_FIT_SLACK_PX is the one pixel a page may overhang the pane and still count as fitting it. A page that fits is
- * held to the pane's left edge with room to spare on the right, and a page just past the slack is a page that hangs
- * off the pane and pans like one. Nothing else pinned the number: moving it from 1 to 2 or to 0 changed no other cell.
- *
- * Two of the nine reads of it are pure arithmetic on the overlay prototype and are held here, each at the
- * slack and a half pixel past it: the pan axis window (fits, and the room the page has to move in) and the fit
- * question the column asks. The other reads combine the slack with measured layout and need a laid-out page.
- */
 import { describe, expect, it } from "vitest";
 
 import { InkOverlayPlugin, PAN_MIN_VISIBLE_PX } from "./InkOverlay";

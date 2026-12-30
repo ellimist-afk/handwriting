@@ -1,4 +1,3 @@
-/** The page id write in Source mode moves neither the text nor the ink drawn before it, on screen or in the saved file. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type SelectionRange, type TransactionSpec } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
@@ -22,33 +21,21 @@ import { emptyPage, type PageData, type ParseResult } from "../model/PageData";
 import type { InkStroke, InkTool } from "../ink/Stroke";
 
 const PATH = "page-id-write-keeps-ink.md";
-/** One row of text, px: the id block's three rows are 72.78 px, as the app measured. */
 const ROW = 24.26;
-/** Where the pen drew in its row, px below the row's top, as the app measured. */
 const DRAWN = 23.6;
-/** The scroller's top on screen and its size, px; the text's left edge. */
 const BOX_AT = 100, VIEW_H = 800, VIEW_W = 1000, LEFT = 40;
-/** The scroller's top on screen now, px. */
 let BOX = BOX_AT;
-/** A note of 200 short lines and no frontmatter. */
 const DOC = Array.from({ length: 200 }, (_, i) => `line ${i + 1} of the note`).join("\n");
-/** The scroll before the write: line 41 at the view's top. */
 const SCROLL = 40 * ROW;
-/** The line the first stroke is drawn on. */
 const LINE = 50;
-/** Live Preview's properties block above the text once the note has frontmatter, px: not a whole number of rows. */
 const PROPS = 81.5;
-/** A note's own frontmatter, three rows: the id goes in as one more row at its end. */
 const FRONT = "---\ntags: draft\n---\n";
 
 let claims: { path: string; id: string }[] = [];
 let landing: { resolve: (r: { pageId: string; futureVersion?: number }) => void; reject: (err: Error) => void }[] = [];
-/** Each save handed to the host: every stroke's top as it was handed. */
 let saves: Map<string, number>[] = [];
-/** Run once inside the next claim, as the host takes it. */
 let atClaim: (() => void) | null = null;
 
-/** A pen stroke (or a highlighter one) along world height `y`. */
 function stroke(id: string, y: number, tool: InkTool = "pen"): InkStroke {
 	return {
 		id, tool, color: "#000000", width: 2, createdAt: 0,
@@ -93,7 +80,6 @@ afterEach(() => {
 	BOX = BOX_AT;
 });
 
-/** The editor's DOM as ownsMarkdownEditorRoot reads it: inside a Markdown source view. */
 function editorDom() {
 	const doc = {};
 	const sourceView = { ownerDocument: doc, querySelector: (sel: string) => (sel === ".cm-editor" ? dom : null) };
@@ -106,7 +92,6 @@ function editorDom() {
 	return dom;
 }
 
-/** The last line of a leading frontmatter block (its closing fence), 0 when there is none. */
 function fenceEnd(doc: EditorState["doc"]): number {
 	if (doc.lines < 3 || doc.line(1).text !== "---") return 0;
 	for (let n = 2; n < doc.lines; n++) if (doc.line(n).text === "---") return n;
@@ -114,48 +99,39 @@ function fenceEnd(doc: EditorState["doc"]): number {
 }
 
 interface PaneOptions {
-	/** Source mode shows the frontmatter as rows; Live Preview hides it. */
 	source?: boolean;
 	scroll?: number;
 	fontZoom?: number;
-	/** Live Preview's properties block, px, shown above the text (outside it) once the note has frontmatter: the vault's "Properties in document" set to Visible. */
 	props?: number;
-	/** The furthest the page scrolls, px. */
 	maxScroll?: number;
-	/** The note's own frontmatter, put above its lines. */
 	front?: string;
-	/** Live Preview with the vault's "Properties in document" set to Source: the frontmatter shows as rows of text inside the text, as in Source mode. */
 	propsAsSource?: boolean;
-	/** Ink attached to text followed as the editor's update and measure follow it (the pane's own line anchors). */
 	group?: boolean;
-	/** The editor's measure runs its reads and takes no scroll request: one sent to it is dropped, as when a later scroll in the editor replaces it. */
 	noMeasure?: boolean;
-	/** The editor's measure runs none of its reads: a scroll request is taken before any of them. */
 	noReads?: boolean;
+	title?: number;
+	wholePx?: boolean;
+	guess?: number;
 }
 
-/** One open editor of the note: one row per line, the text's top on screen is the ink layer's top. */
-function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScroll = Infinity, front = "", propsAsSource = false, group = false, noMeasure = false, noReads = false }: PaneOptions = {}) {
+function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScroll = Infinity, front = "", propsAsSource = false, group = false, noMeasure = false, noReads = false, title = 0, wholePx = false, guess = 0 }: PaneOptions = {}) {
 	let state = EditorState.create({ doc: front + DOC });
 	const screen = { scrollTop: scroll, updateState: 0 };
-	/** The rows' height against ROW (a font zoom changes it) and the scroller's size now, px. */
 	let rowScale = 1;
 	const size = { h: VIEW_H, w: VIEW_W };
 	const row = () => ROW * rowScale;
+	const page = { k: 1, pan: 0, from: null as number | null, held: false, guessed: 0 };
+	const waiting: Transaction[] = [];
 	const sent: Transaction[] = [];
-	/** The measure requests waiting for the editor's next measure. */
 	const measures: { read: () => unknown; write?: (measured: unknown) => void }[] = [];
 	const hidden = () => (source || propsAsSource ? 0 : fenceEnd(state.doc));
-	/** The properties block above the text now, px. */
 	const above = () => (!source && !propsAsSource && fenceEnd(state.doc) > 0 ? props : 0);
-	/** The text's top on screen, px: where the ink layer's top is. */
-	const docTop = () => BOX - screen.scrollTop + above();
-	/** Line `n`'s top in the text, layout px. */
-	const lineTop = (n: number) => Math.max(n - 1 - hidden(), 0) * row();
-	const screenTop = (pos: number) => docTop() + lineTop(state.doc.lineAt(pos).number);
-	const rect = (pos: number) => { const top = screenTop(pos); return { top, bottom: top + row(), left: LEFT, right: LEFT + 1, width: 1, height: row() }; };
+	const docTop = () => BOX + page.pan + (title + above() - screen.scrollTop) * page.k;
+	const lineTop = (n: number) => Math.max(n - 1 - hidden(), 0) * row() + (n > 30 ? page.guessed : 0);
+	const screenTop = (pos: number) => docTop() + lineTop(state.doc.lineAt(pos).number) * page.k;
+	const rect = (pos: number) => { const at = screenTop(pos), top = wholePx ? Math.floor(at) : at, height = row() * page.k; return { top, bottom: top + height, left: LEFT, right: LEFT + 1, width: 1, height }; };
 	const posAt = (y: number) => {
-		const n = Math.floor((y - docTop()) / row()) + 1 + hidden();
+		const n = Math.floor((y - docTop()) / (row() * page.k)) + 1 + hidden();
 		return state.doc.line(Math.min(Math.max(n, 1), state.doc.lines)).from;
 	};
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -167,10 +143,12 @@ function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScro
 		get updateState() { return screen.updateState; },
 		get documentTop() { return docTop(); },
 		lineWrapping: true,
+		get scaleY() { return page.k; },
+		lineBlockAt: (pos: number) => { const l = state.doc.lineAt(pos), t = lineTop(l.number) * page.k; return { from: l.from, to: l.to, top: t, bottom: t + ROW * page.k, height: ROW * page.k }; },
 		scrollDOM: {
 			get scrollTop() { return screen.scrollTop; }, set scrollTop(v: number) { screen.scrollTop = Math.min(Math.max(0, v), maxScroll); },
 			scrollLeft: 0,
-			get clientHeight() { return size.h; }, get clientWidth() { return size.w; }, get offsetHeight() { return size.h; }, get offsetWidth() { return size.w; },
+			get clientHeight() { return size.h / page.k; }, get clientWidth() { return size.w / page.k; }, get offsetHeight() { return size.h / page.k; }, get offsetWidth() { return size.w / page.k; },
 			getBoundingClientRect: () => ({ top: BOX, left: 0, width: size.w, height: size.h }),
 		},
 		contentDOM: { getBoundingClientRect: () => ({ top: docTop(), left: LEFT }), contains: () => true },
@@ -187,44 +165,40 @@ function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScro
 			try {
 				const u = { view, state, startState, transactions: [tr], docChanged: tr.docChanged, changes: tr.changes, geometryChanged: false, viewportChanged: false, heightChanged: false } as unknown as ViewUpdate;
 				overlay.update(u);
-				// Attached ink hears the change in the same update (updateLineAnchors' followDocChanged).
 				if (group && tr.docChanged) overlay.followDocChanged(PATH, u);
 			} finally { screen.updateState = 0; }
-			// The editor's measure: its reads run first, as in the editor; then its scroll handlers take a request (the overlay's own takes the write's), else the default scroll.
-			if (!noReads) for (const m of measures.splice(0)) { const measured = m.read(); m.write?.(measured); }
-			if (noMeasure) return;
-			for (const e of tr.effects) {
-				const t = e.value as { range?: SelectionRange; yMargin?: number; isSnapshot?: boolean } | null;
-				if (!t || typeof t !== "object" || !t.range || t.yMargin === undefined || !("isSnapshot" in t)) continue;
-				if (reload.scrollClaimText(view as unknown as EditorView, t.range, t)) continue;
-				view.scrollDOM.scrollTop = above() + lineTop(state.doc.lineAt(t.range.head).number) - t.yMargin;
-			}
+			if (page.held) waiting.push(tr); else measure(tr);
 		},
+	};
+	const measure = (tr: Transaction) => {
+		if (!noReads) for (const m of measures.splice(0)) { const measured = m.read(); m.write?.(measured); }
+		if (noMeasure) return;
+		for (const e of tr.effects) {
+			const t = e.value as { range?: SelectionRange; yMargin?: number; isSnapshot?: boolean } | null;
+			if (!t || typeof t !== "object" || !t.range || t.yMargin === undefined || !("isSnapshot" in t)) continue;
+			if (reload.scrollClaimText(view as unknown as EditorView, t.range, t)) continue;
+			view.scrollDOM.scrollTop = above() + lineTop(state.doc.lineAt(t.range.head).number) - t.yMargin;
+		}
 	};
 	Object.assign(overlay, {
 		view, container: { getBoundingClientRect: () => ({ top: BOX, left: 0, width: size.w, height: size.h }) } as object | null,
 		panAnchorHold: null, bouncedHold: null, lastPath: PATH, lastFile: null, destroyed: false,
 		filePath: () => PATH, currentFile: () => null, selection: new SelectionModel(), router: { isStroking: false },
-		fontZoom, cssScale: 1, scale: fontZoom,
+		fontZoom, pinchScaleNow: 1, cssScale: 1, scale: fontZoom,
 		scheduleRepaint() {}, redrawSelectionUI() {}, clearSpaceFeedback() {}, updateLineAnchors() {},
 		retirePanSettle: vi.fn(),
 		mount() { if (!this.container) this.container = {}; },
 		unmount() { this.container = null; },
 	});
-	/** Line `n`'s number at `pos` now. */
 	const lineAt = (pos: number) => state.doc.lineAt(pos).number;
 	if (group) {
-		// The height map the follow reads (one row per line, exact), and the pane's own line anchors.
 		Object.assign(view, {
-			scaleY: 1,
 			viewport: { from: 0, to: Number.MAX_SAFE_INTEGER },
-			lineBlockAt: (pos: number) => { const l = state.doc.lineAt(pos), t = lineTop(l.number); return { from: l.from, to: l.to, top: t, bottom: t + ROW, height: ROW }; },
 			requestMeasure() {},
 			hasFocus: true,
 		});
 		Object.assign(overlay, { lineAnchorState: new LineAnchors(() => null), followMoved() {}, lineAnchorsMoved() {}, repaintPath() {} });
 	}
-	/** The follow's measure read over this layout: a target's line top, world units. */
 	const followRead: FollowMeasure = {
 		inView: () => true,
 		refAt: (pos: number) => ({ x: LEFT, y: lineTop(lineAt(pos)) / fontZoom }),
@@ -233,9 +207,7 @@ function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScro
 	instances.add(overlay);
 	return {
 		overlay, screen, sent, followRead,
-		/** The pane's font zoom now. */
-		get fontZoom(): number { return overlay.scale as number; },
-		/** The font zoom goes `k` times bigger: rows and ink grow, and the editor keeps the line at its top where it was. */
+		get fontZoom(): number { return overlay.fontZoom as number; },
 		zoom(k: number) {
 			const p = posAt(BOX + 1), was = screenTop(p);
 			rowScale *= k;
@@ -243,27 +215,36 @@ function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScro
 			overlay.scale *= k;
 			view.scrollDOM.scrollTop += screenTop(p) - was;
 		},
-		/** The scroller takes a new size, px; its top stays (one row per line, so no line wraps anew). */
+		beforeFrame() { page.held = true; },
+		fingers(k: number, at: number, by = 0) {
+			const under = (BOX + at - docTop()) / page.k;
+			page.from ??= screen.scrollTop;
+			page.held = true;
+			page.k = k;
+			page.pan += BOX + at + by - (docTop() + under * k);
+			Object.assign(overlay, { pinchPreview: true, pinchScaleNow: k, cssScale: k, scale: k * overlay.fontZoom, viewportPan: { x: 0, y: page.pan } });
+		},
+		lift(left = 0) {
+			overlay.pinchPreview = false;
+			page.held = false;
+			if (page.k !== 1) page.guessed = guess;
+			for (const tr of waiting.splice(0)) measure(tr);
+			view.scrollDOM.scrollTop = page.from! - page.pan / page.k;
+			Object.assign(page, { pan: left, from: null });
+			overlay.viewportPan = { x: 0, y: left };
+		},
 		resize(h: number, w: number) { size.h = h; size.w = w; },
-		/** The text now. */
 		doc: () => state.doc,
-		/** A member of an attached group: its top on screen now as the follow shows it, px; null while it is not painted. */
 		groupShownTop: (id: string) => {
 			const d = (overlay.lineAnchors as LineAnchors).follow.offsetOf(id);
 			if (!d) return null;
 			return docTop() + (top(id) + d.dy) * fontZoom;
 		},
-		/** Line `n`'s top in the text now, layout px. */
 		lineTop,
-		/** The lines as the line anchors read them, laid out now. */
 		layout: (): LineLayout => ({ lines: state.doc.lines, lineText: (n) => state.doc.line(n).text, lineTop, pxPerWorld: fontZoom, bodyFrom: bodyFromOf(state.doc) }),
-		/** The world height under screen height `y` now. */
 		worldAt: (y: number) => (y - docTop()) / fontZoom,
-		/** A stroke's top on screen now, px. */
-		shownTop: (id: string) => docTop() + top(id) * fontZoom,
-		/** The text of the line at the view's top, and its top on screen. */
+		shownTop: (id: string) => docTop() + top(id) * fontZoom * page.k,
 		topText: () => { const p = posAt(BOX + 1); return { text: state.doc.lineAt(p).text, at: screenTop(p) }; },
-		/** Obsidian's reload after our write: one range replaced from the start, holding the written bytes. */
 		writeLands(id: string) {
 			const old = state.doc.toString();
 			view.dispatch({ changes: { from: 0, to: old.length, insert: claimMarkdown(old, id).content }, userEvent: "set" });
@@ -271,20 +252,16 @@ function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScro
 	};
 }
 
-/** A stroke in the store now. */
 function inStore(id: string): InkStroke {
 	const s = inlineInk.strokes(PATH).find((x) => x.id === id);
 	if (!s) throw new Error(`no stroke ${id} in the store`);
 	return s;
 }
 
-/** A stroke's world top in the store now: its first point's height. */
 const top = (id: string): number => inStore(id).points[0]!.y;
 
-/** Everything queued in this task runs; no timer and no frame. */
 async function beforePaint() { for (let i = 0; i < 6; i++) await Promise.resolve(); }
 
-/** The first stroke, drawn `DRAWN` px under line `LINE`'s top: the store claims the note's id. */
 async function firstStroke(e: ReturnType<typeof pane>, id = "s1"): Promise<InkStroke> {
 	await inlineInk.ensureLoaded(PATH);
 	const s = stroke(id, (e.lineTop(LINE) + DRAWN) / e.fontZoom);
@@ -295,20 +272,17 @@ async function firstStroke(e: ReturnType<typeof pane>, id = "s1"): Promise<InkSt
 const firstId = () => claims[0]!.id;
 const land = () => landing[0]!.resolve({ pageId: firstId() });
 
-/** The stroke shows where it did, within 1 px. */
 function expectInkHeld(e: ReturnType<typeof pane>, id: string, before: number) {
 	const now = e.shownTop(id);
 	expect(Math.abs(now - before), `INK MOVED ${Math.round((now - before) * 100) / 100} px on screen`).toBeLessThan(1);
 }
 
-/** The text at the view's top is the same line at the same height, within 1 px. */
 function expectTextHeld(e: ReturnType<typeof pane>, before: { text: string; at: number }) {
 	const now = e.topText();
 	expect(now.text, "TEXT MOVED: another line at the top").toBe(before.text);
 	expect(Math.abs(now.at - before.at), "TEXT MOVED within its row").toBeLessThan(1);
 }
 
-/** The stroke's height on its line, px: its top less the top of the line it was drawn on (three lines down after the write). */
 const offsetOnLine = (e: ReturnType<typeof pane>, y: number, line: number) => y * e.fontZoom - e.lineTop(line);
 
 describe("Source mode, the page id write: the text and the first stroke stay where they are", () => {
@@ -529,7 +503,6 @@ describe("Source mode, the page id write: the text and the first stroke stay whe
 		const pen = penOn(e);
 		await firstStroke(e);
 		const ink = e.shownTop("s1");
-		// Pen down two rows under the first stroke: the pen's rect is read once here and kept till the lift.
 		const y = ink + 2 * ROW;
 		pen.down(60, y);
 		for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
@@ -648,7 +621,6 @@ describe("stays as now", () => {
 
 describe("The editor's box moves, the font zooms or the scroller resizes before the page id write: the first stroke stays on its line, in the store and saved", () => {
 	type Change = { box: number } | { zoom: number } | { resize: [number, number] } | null;
-	/** Where the first stroke sits on its line with the text as 1.5.2 leaves it in Source after a late write, px. */
 	const LATE_SOURCE = DRAWN - 3 * ROW;
 	const cases: [string, boolean, number, Change, number][] = [
 		["Source, the box 40 px down, write at 2900 ms", true, 2900, { box: 40 }, DRAWN],
@@ -674,7 +646,6 @@ describe("The editor's box moves, the font zooms or the scroller resizes before 
 			if (change && "box" in change) BOX = BOX_AT + change.box;
 			else if (change && "zoom" in change) e.zoom(change.zoom);
 			else if (change) e.resize(...change.resize);
-			// After the write the drawn line is LINE + 3 in both modes; Live Preview hides the id rows, so its top is where LINE's was.
 			const line = LINE + 3;
 			e.writeLands(firstId());
 			await beforePaint();
@@ -687,7 +658,84 @@ describe("The editor's box moves, the font zooms or the scroller resizes before 
 	}
 });
 
-/** The real pen down, raw moves and lift on the pane, mapped by the router with the rect read at pen down; the layers that draw are stand-ins. */
+describe("Two fingers zoom or move the page while the first stroke's page id write is on its way: the stroke stays on its line, in the store and saved", () => {
+	type Step = { k: number; at?: number; by?: number } | { left: number } | "lift" | "write" | "before a frame";
+	const TOP = { scroll: 0, title: 80 };
+	const cases: [string, PaneOptions, Step[]][] = [
+		["in to 200 percent, the write while the fingers are down", {}, [{ k: 1.5 }, { k: 2 }, "write", "lift"]],
+		["in to 200 percent, the write in the middle of the zoom", {}, [{ k: 1.3 }, "write", { k: 2 }, "lift"]],
+		["out to 50 percent, the write while the fingers are down", {}, [{ k: 0.5 }, "write", "lift"]],
+		["in to 200 percent at the note's top, the write while the fingers are down", TOP, [{ k: 2 }, "write", "lift"]],
+		["in to 200 percent, the write after the lift, the scroll as it was", {}, [{ k: 2, at: 0 }, "lift", "write"]],
+		["out to 50 percent at the note's top, the write after the lift", TOP, [{ k: 0.5 }, "lift", "write"]],
+		["the page moved up 300 px at 100 percent at the note's top, the write while the fingers are down", TOP, [{ k: 1, by: -300 }, "write", "lift"]],
+		["the page moved up 300 px at 100 percent further down, the write while the fingers are down", {}, [{ k: 1, by: -300 }, "write", "lift"]],
+		["the fingers down and the page not zoomed yet at the write, then in to 200 percent", {}, [{ k: 1 }, "write", { k: 2 }, "lift"]],
+		["the write in the frame before the zoom's first one, then in to 200 percent", {}, ["before a frame", "write", { k: 2 }, "lift"]],
+		["out to 80 percent at the note's top, the write after the lift", TOP, [{ k: 0.8 }, "lift", "write"]],
+		["out to 80 and to 64 percent at the note's top, the write after the lift", TOP, [{ k: 0.8 }, "lift", { k: 0.64 }, "lift", "write"]],
+		["out to 75 percent at the note's top, the write while the page springs back", TOP, [{ k: 0.75 }, { left: 6 }, "write"]],
+		["out to 50 percent at the note's top, the write while the fingers are down", TOP, [{ k: 0.5 }, "write", "lift"]],
+		["the page pulled down 200 px at the note's top, the write while it springs back", TOP, [{ k: 0.99, by: 200 }, { left: 73 }, "write"]],
+		["out to 40 percent at the note's top, the letters painted on whole px, the write after the lift", { scroll: 0, title: 82, wholePx: true }, [{ k: 0.4 }, "lift", "write"]],
+		["out to 80 percent at the note's top with no room to scroll, the write after the lift", { ...TOP, maxScroll: 0 }, [{ k: 0.8 }, "lift", "write"]],
+		["a note with a property, in to 200 percent, the write while the fingers are down", { props: PROPS, front: FRONT }, [{ k: 2 }, "write", "lift"]],
+		["a note with a property, in to 200 percent, the write after the lift, the scroll as it was", { props: PROPS, front: FRONT }, [{ k: 2, at: 0 }, "lift", "write"]],
+		["a note with a property, out to 50 percent, the write while the fingers are down", { props: PROPS, front: FRONT }, [{ k: 0.5 }, "write", "lift"]],
+	];
+	for (const source of [false, true]) for (const [label, options, steps] of cases) {
+		it(`${source ? "Source mode" : "Live Preview"}, ${label}`, async () => {
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+			const e = pane({ source, ...options });
+			await firstStroke(e);
+			land();
+			await vi.advanceTimersByTimeAsync(400);
+			expect(reload.claimAnchorHeldForTest(e.overlay), "precondition: the editor waits for the write").toBe(true);
+			const lines = e.doc().lines;
+			let waits = false;
+			for (const step of steps) {
+				const shown = e.shownTop("s1");
+				if (step === "write") e.writeLands(firstId());
+				else if (step === "lift") e.lift();
+				else if (step === "before a frame") e.beforeFrame();
+				else if ("left" in step) e.lift(step.left);
+				else e.fingers(step.k, step.at ?? 400, step.by);
+				if (step !== "write") waits = step === "before a frame" || (typeof step === "object" && "k" in step);
+				await beforePaint();
+				if (step === "write" && !waits && options.maxScroll === undefined) expectInkHeld(e, "s1", shown);
+			}
+			await vi.advanceTimersByTimeAsync(10_000);
+			const line = LINE + e.doc().lines - lines;
+			const off = offsetOnLine(e, top("s1"), line) - DRAWN, saved = offsetOnLine(e, saves[saves.length - 1]!.get("s1")!, line) - DRAWN;
+			expect(Math.abs(off), `OFF ITS LINE by ${off.toFixed(1)} px`).toBeLessThan(1);
+			expect(Math.abs(saved), `SAVED OFF ITS LINE by ${saved.toFixed(1)} px`).toBeLessThan(1);
+		});
+	}
+
+	for (const source of [false, true]) it(`${source ? "Source mode" : "Live Preview"}, in to 200 percent, the lines out of sight above 300 px taller by the editor's new guess at the lift, the write while the fingers are down: the stroke moves in the note by the rows the write put above the text and no more`, async () => {
+		const e = pane({ source, guess: 300 }), drawn = (await firstStroke(e)).points[0]!.y;
+		e.fingers(2, 400);
+		e.writeLands(firstId());
+		e.lift();
+		await beforePaint();
+		expect(e.lineTop(LINE) - (LINE - 1 - (source ? 0 : 3)) * ROW, "precondition: the lines above stand taller").toBeCloseTo(300, 1);
+		expect(top("s1") - drawn, "MOVED IN THE NOTE by").toBeCloseTo(source ? 3 * ROW : 0, 1);
+	});
+
+	it("Source mode, in to 200 percent and back to 100 before the write: the text and the stroke stay where they are, as with no zoom", async () => {
+		const e = pane();
+		const text = e.topText();
+		await firstStroke(e);
+		const ink = e.shownTop("s1");
+		for (const k of [2, 1]) { e.fingers(k, 0); e.lift(); }
+		e.writeLands(firstId());
+		await beforePaint();
+		expectTextHeld(e, text);
+		expectInkHeld(e, "s1", ink);
+		expect(e.screen.scrollTop, "the scroll did not move by three rows").toBeCloseTo(SCROLL + 3 * ROW, 1);
+	});
+});
+
 function penOn(e: ReturnType<typeof pane>) {
 	setShapeSnap(false);
 	const o = e.overlay;
@@ -697,9 +745,7 @@ function penOn(e: ReturnType<typeof pane>) {
 	const router = Object.create(InlinePenRouter.prototype) as InlinePenRouter;
 	Object.assign(router, { rectEl: o.container, scaleProvider: () => o.scale, activePenId: null });
 	router.refreshRect();
-	// The editor already has focus, so the pen down asks it for none.
 	Object.defineProperty(o.view, "hasFocus", { value: true });
-	/** The camera each committed stroke paint was drawn at, and the camera at each whole-layer repaint. */
 	const paintCams: CameraState[] = [], repaintCams: CameraState[] = [];
 	Object.assign(o, {
 		committedCtxFor(this: typeof o) { paintCams.push({ ...this.camera.snapshot }); return ctx; },
@@ -723,28 +769,22 @@ function penOn(e: ReturnType<typeof pane>) {
 		({ type, clientX: x, clientY: y, pointerType: "pen", pointerId, pressure: 0.5, buttons: 1, button: 0, timeStamp: t, tiltX: 0, tiltY: 0 }) as unknown as PointerEvent;
 	return {
 		paintCams, repaintCams,
-		/** The live stroke's points so far, the pen's rect and the camera it maps with. */
 		held() {
 			const points = (o.builder?.snapshotReleaseFiltered() ?? []).flatMap((s: InkStroke) => s.points.map((p) => ({ x: p.x, y: p.y })));
 			return { points, rect: { top: router.rect.top, left: router.rect.left }, camera: { ...o.camera.snapshot } };
 		},
-		/** The camera the pane maps with now, from the editor's layout now. */
 		freshCamY: () => (BOX - o.view.documentTop) / o.fontZoom,
-		/** The contact ends with no lift: a window blur. */
 		cancel() {
 			o.strokeAbandoned();
 			(router as unknown as { activePenId: number | null }).activePenId = null;
 		},
-		/** The pen touches down at screen (x, y): the router claims it and reads the rect once. */
 		down(x: number, y: number) {
 			(router as unknown as { activePenId: number | null }).activePenId = pointerId;
 			router.refreshRect();
 			const ev = at(x, y, 0, "pointerdown");
 			o.penDown(router.sampleFrom(ev), ev);
 		},
-		/** The pen moves to screen (x, y). */
 		move(x: number, y: number, t: number) { const ev = at(x, y, t); o.penRaw([router.sampleFrom(ev)], ev); },
-		/** The pen lifts: the commit. */
 		up() {
 			paintCams.length = 0;
 			repaintCams.length = 0;
@@ -754,7 +794,6 @@ function penOn(e: ReturnType<typeof pane>) {
 	};
 }
 
-/** The pen draws left to right along screen height `y`; `write` runs halfway, then the rest of the stroke. */
 async function drawThrough(pen: ReturnType<typeof penOn>, y: number, write: () => void) {
 	pen.down(60, y);
 	for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
@@ -763,14 +802,12 @@ async function drawThrough(pen: ReturnType<typeof penOn>, y: number, write: () =
 	for (let i = 4; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
 }
 
-/** The one stroke in the store but the first. */
 function liveStroke(): InkStroke {
 	const live = inlineInk.strokes(PATH).filter((s) => s.id !== "s1");
 	expect(live, "precondition: the lift committed one stroke").toHaveLength(1);
 	return live[0]!;
 }
 
-/** A stroke's height on line `line` less where the pen drew in its row, px, as last saved. */
 function savedOffLine(e: ReturnType<typeof pane>, id: string, line: number): number {
 	expect(saves.length, "nothing saved").toBeGreaterThan(0);
 	const y = saves[saves.length - 1]!.get(id);
@@ -785,7 +822,6 @@ describe("a stroke the pen is still drawing when the page id write lands", () =>
 		const pen = penOn(e);
 		await firstStroke(e);
 		const ink = e.shownTop("s1");
-		// Two rows under the first stroke, drawn left to right; the write lands halfway.
 		const y = ink + 2 * ROW;
 		pen.down(60, y);
 		for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
@@ -797,7 +833,6 @@ describe("a stroke the pen is still drawing when the page id write lands", () =>
 		pen.up();
 		const live = inlineInk.strokes(PATH).find((s) => s.id !== "s1");
 		expect(live, "precondition: the lift committed the stroke").toBeDefined();
-		// What the lift's own task painted, and the camera the editor's layout gives now.
 		const paintCam = pen.paintCams.at(-1), repaintCam = pen.repaintCams.at(-1), freshY = pen.freshCamY();
 		const liftY = inStore(live!.id).points[0]!.y;
 		land();
@@ -811,7 +846,6 @@ describe("a stroke the pen is still drawing when the page id write lands", () =>
 		expect(spread, `LIVE STROKE BROKEN: its points span ${Math.round(spread * 100) / 100} px`).toBeLessThan(1);
 		const off = offsetOnLine(e, saved.get(live!.id)!, LINE + 2 + 3) - DRAWN;
 		expect(Math.abs(off), `LIVE STROKE SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
-		// The lift's own paint showed the stroke on the pen's path, and it repainted the layer at the camera of now.
 		expect(paintCam, "precondition: the lift painted the stroke").toBeDefined();
 		const painted = worldToScreen(paintCam!, 0, liftY).y + BOX;
 		expect(Math.abs(painted - y), `LIFT PAINTED OFF THE PEN'S PATH by ${Math.round((painted - y) * 100) / 100} px`).toBeLessThan(1);
@@ -930,11 +964,9 @@ describe("a stroke the pen is still drawing when the page id write lands", () =>
 		await firstStroke(a);
 		const ia = a.shownTop("s1");
 		expect(reload.claimAnchorHeldForTest(b.overlay), "precondition: the second editor waits for the write").toBe(true);
-		// The second editor scrolls before the write reaches it, so it does not keep its text.
 		b.screen.scrollTop += 10;
 		b.writeLands(firstId());
 		await beforePaint();
-		// Five rows under the first stroke's line, laid out after the write: the line two under it before the write.
 		const y = b.shownTop("s1") + 5 * ROW;
 		pen.down(60, y);
 		for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
@@ -988,9 +1020,7 @@ describe("a stroke the pen is still drawing when the page id write lands", () =>
 		await firstStroke(e);
 		const y = e.shownTop("s1") + 2 * ROW;
 		await drawThrough(pen, y, () => e.writeLands(firstId()));
-		// The fit needs eight points: one more along the line.
 		pen.move(130, y, 56);
-		// The pen holds still until the shape shows, then lifts.
 		vi.advanceTimersByTime(350);
 		pen.up();
 		expect(ops.map((op) => op.type), "precondition: the lift recorded the landing and the snap").toEqual(["add", "replace"]);
@@ -1012,7 +1042,6 @@ describe("a stroke the pen is still drawing when the page id write lands", () =>
 		await drawThrough(pen, e.shownTop("s1") + 2 * ROW, () => e.writeLands(firstId()));
 		pen.cancel();
 		expect(inlineInk.strokes(PATH).map((s) => s.id), "precondition: the cancelled contact stored nothing").toEqual(["s1"]);
-		// After the write: four rows under the first stroke as it shows now.
 		const y = e.shownTop("s1") + 4 * ROW;
 		pen.down(60, y);
 		for (let i = 1; i <= 6; i++) pen.move(60 + i * 10, y, 100 + i * 8);
@@ -1111,7 +1140,6 @@ describe("a pen put down after the page id write reaches its editor and before t
 		a.writeLands(firstId());
 		await beforePaint();
 		await vi.advanceTimersByTimeAsync(3001);
-		// The second editor still shows the note as it was, and the first stroke three rows lower in it: two rows under that stroke.
 		const y = b.shownTop("s1") + 2 * ROW;
 		pen.down(60, y);
 		for (let i = 1; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
@@ -1138,7 +1166,6 @@ describe("how long an editor waits for the page id write, and then for its text 
 		pen.down(60, y);
 		for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
 		e.writeLands(firstId());
-		// The editor's measure runs a frame after the update.
 		vi.advanceTimersByTime(20);
 		await beforePaint();
 		expectTextHeld(e, text);
@@ -1166,7 +1193,6 @@ describe("how long an editor waits for the page id write, and then for its text 
 		await beforePaint();
 		expect(b.screen.scrollTop, "precondition: the second editor did not put its text back").toBe(before);
 		vi.advanceTimersByTime(100);
-		// The second editor's text sits three rows lower and the first stroke with it: two rows under that stroke.
 		const y = b.shownTop("s1") + 2 * ROW;
 		pen.down(60, y);
 		for (let i = 1; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
@@ -1204,7 +1230,6 @@ describe("how long an editor waits for the page id write, and then for its text 
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
 		const e = pane();
 		const pen = penOn(e);
-		// The editor is inside an update when the claim is made, and for 5 ms after.
 		e.screen.updateState = 2;
 		atClaim = () => { vi.advanceTimersByTime(5); e.screen.updateState = 0; };
 		await firstStroke(e);
@@ -1234,7 +1259,6 @@ describe("an editor whose request to put its text back is dropped: only the stro
 		a.writeLands(firstId());
 		await beforePaint();
 		const before = b.screen.scrollTop;
-		// Two rows under the first stroke as the second editor shows it: the first editor's hold has moved the stored ink, and the second's text comes down to it at its write.
 		const y = b.shownTop("s1") + 2 * ROW;
 		b.writeLands(firstId());
 		pen.down(60, y);

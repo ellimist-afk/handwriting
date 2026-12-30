@@ -1,5 +1,3 @@
-
-/** Extend the existing cursor fixture with its owned clipping parent. */
 function cursorChildren(createCursor: () => any): (options?: { cls?: string }) => any {
 	return (options) => {
 		const cursor = createCursor();
@@ -103,7 +101,6 @@ describe("PdfInkController pen reticle - mode-specific looks", () => {
 		priv.showCursor(sample(10, 10), "pen");
 		expect(cursorClasses.has("handwriting-pdf-cursor-ring")).toBe(true);
 		expect(cursorClasses.has("handwriting-pdf-cursor-pan")).toBe(false);
-		// 9px radius -> 18px square, whatever the nib width setting is.
 		expect(cursorStyle.width).toBe("18px");
 		expect(cursorStyle.height).toBe("18px");
 	});
@@ -112,7 +109,6 @@ describe("PdfInkController pen reticle - mode-specific looks", () => {
 		setTipMode("pan");
 		priv.showCursor(sample(10, 10), "pen");
 		expect(cursorClasses.has("handwriting-pdf-cursor-pan")).toBe(true);
-		// Solid, not dashed: must not also carry the eraser/lasso ring class.
 		expect(cursorClasses.has("handwriting-pdf-cursor-ring")).toBe(false);
 		expect(cursorStyle.width).toBe("22px");
 		expect(cursorStyle.height).toBe("22px");
@@ -131,10 +127,6 @@ describe("PdfInkController pen reticle - mode-specific looks", () => {
 	it("nib: the dot grows with the zoom, because the ink it promises does", () => {
 		setTipMode("nib");
 		setInlineTool("pen");
-		// Zoomed past this fixture's own scale, and well past the 1.5px floor,
-		// so the number can only come from the live scale. Under the old law
-		// the dot was the same size at every zoom (width / scale * scale) and
-		// small enough to be floored to 3px at the default nib.
 		(probe.current as { scaleFactor: number }).scaleFactor = 4;
 		priv.showCursor(sample(10, 10), "pen");
 		const ink = pdfPenWidth(DEFAULT_PEN.baseWidth, getInkSizeMult("pen")) * 4;

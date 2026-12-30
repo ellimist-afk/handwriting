@@ -1,24 +1,3 @@
-/**
- * The page for OFlickerProbe.test.ts: the real CodeMirror editor with the real ink overlay, a new note with no frontmatter,
- * and a Properties block that only Obsidian's own CSS shows and only the plugin's id-only class hides.
- *
- * frontmatterInkPage.ts hides its block with an inline style, so it can never paint the block for a frame. Here the block is
- * shown by the host rules (obsidianMetadataHost.css: `.markdown-source-view.is-live-preview.show-properties
- * .metadata-container`) and hidden only by `handwriting-metadata-id-only` from the shipped styles.css, which the plugin's
- * MutationObserver adds on the frame after it sees the block (InkOverlayLifecycle.ts updateHandwritingPageClass).
- *
- * The first stroke's claim writes the page-id frontmatter into the editor and draws the block in one of several orders. Which
- * order Obsidian uses is not known; this page only shows which orders paint a dropped frame. Only a run in real Obsidian
- * says which order is real.
- *
- * A sampler reads once per frame, from a message posted inside the frame's animation callback, so the read lands after the
- * frame's callbacks (the plugin's class callback included) and after its paint. Per frame it keeps the block's computed
- * display and height, the id-only class, the row count, `.cm-content` top, CodeMirror's document top, the camera's last
- * synced document top, and the O's top on screen as the camera draws it (synced document top plus the stroke's page y and
- * line correction, editor px). That last number is the model the canvas is drawn from, not a pixel read.
- *
- * It changes nothing in src/.
- */
 import { EditorState, RangeSetBuilder, StateField } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import { Platform } from "obsidian";
@@ -40,23 +19,10 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
-/**
- * How the claim's frontmatter and the Properties block arrive, after the first stroke.
- *  - textThenBlock: editor text, then the block with its id row, one task.
- *  - blockThenText: the block with its id row, then the editor text, one task.
- *  - rowsNextFrame: editor text and a rowless block in one task; the id row one frame later.
- *  - blockInFrame: editor text in the task; the block with its id row from inside the next animation callback.
- *  - blockBeforeText: a rowless block first (the file write seen before the editor syncs); the editor text two frames later;
- *    the id row two frames after that.
- *  - inlineHidden (control): the block drawn with an inline display none, as frontmatterInkPage.ts does. Must drop nothing.
- *  - userRow (plant): the block with a user row (`title`), which the plugin must not hide. Must drop and stay dropped,
- *    so a read that sees nothing here is a blind instrument.
- */
 export type Order = "textThenBlock" | "blockThenText" | "rowsNextFrame" | "blockInFrame" | "blockBeforeText" | "inlineHidden" | "userRow";
 
 let ORDER: Order = "textThenBlock";
 let EV: EditorView | null = null;
-/** The body line ofMount scrolled to the view's top; 0 for none. */
 let TOP_LINE = 0;
 let SIZER: HTMLElement | null = null;
 let CONTAINER: HTMLElement | null = null;
@@ -65,14 +31,12 @@ let claimAt = -1, claimDoneAt = -1, textAt = -1, blockAt = -1, rowAt = -1;
 const ids = new Map<string, string>();
 const sidecars = new Map<string, string>();
 
-/** The frontmatter's last line, 1-based (its closing fence), or 0 when the note does not open with a closed block. */
 function frontmatterEnd(doc: { lines: number; line(n: number): { text: string } }): number {
 	if (doc.lines < 2 || doc.line(1).text !== "---") return 0;
 	for (let n = 2; n <= doc.lines; n++) if (doc.line(n).text === "---") return n;
 	return 0;
 }
 
-/** The frontmatter lines hidden, as in Visible: a block replace with no widget, so they take no height. */
 const hideField = StateField.define<DecorationSet>({
 	create: (state) => hideOf(state),
 	update: (d, tr) => (tr.docChanged ? hideOf(tr.state) : d),
@@ -109,7 +73,6 @@ function addRow(el: HTMLElement, key: string, value: string): void {
 	rowAt = performance.now();
 }
 
-/** The claim: page id into the editor text and a Properties block into the sizer, in the chosen order. */
 function claimInOrder(id: string): void {
 	switch (ORDER) {
 		case "textThenBlock": writeText(id); addRow(addBlock(), "handwriting-page-id", id); break;
@@ -144,8 +107,6 @@ inlineInk.attachHost({
 const pen = (type: string, x: number, y: number, buttons: number) =>
 	document.elementFromPoint(x, y)?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "pen", pointerId: 903, isPrimary: true, clientX: x, clientY: y, buttons, pressure: buttons ? 0.5 : 0 }));
 
-// ---- the per-frame sampler --------------------------------------------------
-
 type Sample = {
 	f: number; t: number; mark: string;
 	block: boolean; display: string; height: number; idOnly: boolean; rows: number;
@@ -178,7 +139,6 @@ function read(): Sample {
 		topLineTop: TOP_LINE ? lineTop(view, TOP_LINE + frontmatterEnd(view.state.doc)) : null,
 	};
 }
-/** The screen top of doc line `n`'s own box; null when that line is not drawn. */
 function lineTop(view: EditorView, n: number): number | null {
 	const at = view.domAtPos(view.state.doc.line(n).from);
 	const el = (at.node.nodeType === 1 ? at.node as Element : at.node.parentElement)?.closest(".cm-line");
@@ -191,9 +151,6 @@ function tick(): void {
 	requestAnimationFrame(tick);
 }
 
-// ---- the page's calls -------------------------------------------------------
-
-/** Mount; with `topLine`, the scroller is scrolled so that doc line's box top sits at the view's top edge. */
 w.ofMount = async (o: { text: string; paneW: number; paneH: number; order: Order; topLine?: number }) => {
 	ORDER = o.order;
 	TOP_LINE = o.topLine ?? 0;
@@ -202,7 +159,6 @@ w.ofMount = async (o: { text: string; paneW: number; paneH: number; order: Order
 	setInlineTool("pen");
 	setInkColorHex("pen", "#ff00ff");
 	setInkSizeMult("pen", 2);
-	// .view-content is the plugin observer's root; show-properties is the host class that shows the block in Visible.
 	const viewContent = document.body.appendChild(document.createElement("div"));
 	viewContent.className = "view-content";
 	const pane = viewContent.appendChild(document.createElement("div"));
@@ -216,7 +172,6 @@ w.ofMount = async (o: { text: string; paneW: number; paneH: number; order: Order
 		EditorView.theme({ "&": { width: `${o.paneW}px`, height: `${o.paneH}px` }, ".cm-scroller": { overflowY: "auto", overflowX: "hidden" },
 			".cm-content": { fontSize: `${FONT_PX}px`, lineHeight: `${LINE_PX}px`, fontFamily: "sans-serif", paddingTop: `${CONTENT_PAD}px` } }),
 	] }) });
-	// Obsidian's .cm-sizer wrapper; the Properties block goes in it above .cm-contentContainer when the claim draws it.
 	const content = view.contentDOM, sizer = document.createElement("div"), container = document.createElement("div");
 	sizer.className = "cm-sizer";
 	container.className = "cm-contentContainer";
@@ -238,10 +193,6 @@ w.ofMount = async (o: { text: string; paneW: number; paneH: number; order: Order
 	return { mounted: true, order: ORDER, lines: view.state.doc.lines, frontmatterEnd: frontmatterEnd(view.state.doc), top };
 };
 
-/**
- * Alan's steps: an O drawn on body line `onBody`, lift, wait `gapMs`, pen down again beside it for `holdMs`, lift, then
- * `tailMs` more. Sampled every frame from just before the first pen down to the end.
- */
 w.ofRun = async (o: { onBody: number; gapMs: number; holdMs: number; tailMs: number }) => {
 	const view = EV!, cr = view.contentDOM.getBoundingClientRect();
 	const line = view.state.doc.line(1 + o.onBody), c = view.coordsAtPos(line.from);

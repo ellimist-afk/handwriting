@@ -1,37 +1,3 @@
-/**
- * PDF zoom painted gap: through the viewer's re-renders, every frame that shows a page's own picture shows its saved ink
- * and highlights.
- *
- * The page (test/render/pdfPaintedGapPage.ts) is a stand-in for pdf.js's page list under the real controller, with a
- * reader that reads at the paint point of every frame (a ResizeObserver callback: after every animation frame callback,
- * before paint) the backing alpha of our canvases at one point of each saved stroke. A frame is bad for a page that
- * shows its picture when either point is on screen and none of our canvases has alpha there.
- *
- * The cells are the break read's rows (1.5.2/painted-gap/BREAK-READ-R3.md): G1 a page canvas shown inside the sync floor,
- * G2 a viewer write inside an animation frame after ours, G3 the viewer letting go of a page and coming back, G4 the
- * viewer taking our pen canvas or sweeping the page, G5 the viewer taking only the highlight group, G6 the arm's
- * button-scroll in the stand-in, G7 in every cell (pen and highlight read apart), C1 and C3 in every cell (no more pen
- * canvases than inked pages the viewer holds, never two of a kind on one page), C4 a pinch restyle storm that must not
- * sync more than the floor allows. A1 and A2 are a pair from the device: a page with ink and a highlight, and a page
- * with no ink, which must never hold a canvas of ours. R1 hashes our canvases at rest, to compare across builds. Each
- * cell first checks that it measured something: the action ran, the page showed its picture, and for "sync just
- * before" cells the action landed inside the floor.
- *
- * PG4: a zoom in whose reset takes everything off an inked page, then the new canvas lands finished, so it
- * takes the at-once path. That sync reads no pixels of the page (on the device, one read there cost about 80 ms in the
- * frame the zoom lands in), it is the only one for the new canvas, and the canvas is still read once, at a later sync.
- * On a page the file draws dark, no frame shows the page under a multiply highlight group while the read waits. G6
- * holds the button-scroll's syncs at the painted-gap fix's count (PG-1).
- *
- * BR3 and W1 (break read 1.5.2/audit/BREAKREAD-br3-6bf99882.md): a page read dark gets a new canvas that shows before
- * it can be read. BR3-a: a zoom in's canvas lands shown while the page is still drawing (the at-once path). BR3-b: the
- * sweep's new canvas shows, the zoom layer gone, while the page is still drawing (the put-back path). W1: a second zoom
- * step right after the first one's at-once sync, the first step's canvas kept as the zoom layer while the second draws.
- * No frame may show that page under a multiply highlight group. Each has a Lighten control and a light-page control.
- * OF: another file in the same pane takes no dark answer from the first file's page.
- *
- * PAINTED_GAP_EVIDENCE names a folder for each cell's full frame log (JSON).
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { writeFileSync } from "node:fs";
@@ -64,20 +30,14 @@ interface Doc {
 	rendered: number;
 	scale: number;
 	height: number;
-	/** Pages with no saved ink at all. */
 	bare?: number[];
-	/** Pages the PDF file draws dark. */
 	dark?: number[];
-	/** The "dark pages" setting; "darken" unless named. */
 	assume?: "darken" | "lighten";
 }
 const FOUR: Doc = { pages: 4, rendered: 2, scale: 0.5, height: 1300 };
 const TEN: Doc = { pages: 10, rendered: 4, scale: 0.5, height: 1300 };
-/** Addendum 1's pair (Alan's page 11 and page 20): page 1 has a pen stroke and a highlight, page 2 has no ink. */
 const MIXED: Doc = { pages: 4, rendered: 2, scale: 0.5, height: 1300, bare: [2] };
-/** FOUR with page 1 drawn dark by the file. */
 const DARK1: Doc = { pages: 4, rendered: 2, scale: 0.5, height: 1300, dark: [1] };
-/** DARK1 under "Lighten for dark pages": no page is read, no page has a multiply group. */
 const DARK1_LIGHTEN: Doc = { ...DARK1, assume: "lighten" };
 
 async function open(doc: Doc): Promise<Page> {
@@ -96,7 +56,6 @@ interface Summary {
 	endBad: number;
 	maxPens: number;
 	maxGroups: number;
-	/** Frames in which a page with no saved ink held a canvas or group of ours (addendum 1's control). */
 	bareOurs: number;
 	c1: number;
 	shownAfter: number;
@@ -135,15 +94,10 @@ function record(name: string, r: Result, s: Summary, extra: object = {}): void {
 	console.log(`PAINTED_GAP ${name} ${JSON.stringify({ ...s, badFrames: s.badFrames.slice(0, 8), ...extra })}`);
 }
 
-/** What the syncs did from the new canvas on, and the dark pages' multiply frames over the whole log. */
 interface AtOnce {
-	/** Syncs outside every frame callback (the root observer's at-once sync) from the new canvas on. */
 	atOnce: number;
-	/** Page reads inside those. */
 	atOnceReads: number;
-	/** Page reads in every sync from the new canvas on. */
 	reads: number;
-	/** Frames in which a page the file draws dark showed its picture under a multiply highlight group. */
 	mulDark: number;
 }
 
@@ -161,7 +115,6 @@ function atOnceOf(r: Result, dark: number[]): AtOnce {
 	};
 }
 
-/** PG4: a zoom in's new canvas on an inked page with none of ours, read at a later sync, never in the at-once one. */
 async function zoomInCell(name: string, doc: Doc, spec: Spec): Promise<void> {
 	const dark = doc.dark ?? [];
 	const isDark = dark.includes(spec.page);
@@ -186,20 +139,11 @@ async function zoomInCell(name: string, doc: Doc, spec: Spec): Promise<void> {
 	}
 }
 
-/**
- * Frames, from the new canvas on, in which page `n` showed its picture, holding saved ink, with no multiply highlight
- * group: on a light page that is a dark answer where none belongs (or a group missing).
- */
 function plainOnLight(r: Result, n: number): number {
 	const from = r.newCanvasAt ?? Infinity;
 	return r.log.filter((fr) => fr.t >= from && fr.pages[n]?.s === 1 && fr.pages[n]?.ink === 1 && fr.pages[n]?.mul === 0).length;
 }
 
-/**
- * BR3 and W1: a re-render of a page read dark, where the new canvas is shown before it can be read. No frame may show
- * that page under a multiply highlight group. Controls: the same action under Lighten (never a group) and on a light
- * page (its multiply group in every frame from the new canvas on).
- */
 async function br3Cell(name: string, doc: Doc, spec: Spec): Promise<void> {
 	const dark = doc.dark ?? [];
 	const lighten = doc.assume === "lighten";
@@ -229,11 +173,6 @@ async function br3Cell(name: string, doc: Doc, spec: Spec): Promise<void> {
 	}
 }
 
-/**
- * Another file in the same pane: page 1 of the first file was read dark; the other file's page 1 is light. Its new
- * div has no answer, so no dark answer of the first file's may reach it: from its new canvas on, every frame that
- * shows it shows its highlight under the multiply group.
- */
 async function otherFileCell(name: string): Promise<void> {
 	const page = await open(DARK1);
 	try {
@@ -251,14 +190,12 @@ async function otherFileCell(name: string): Promise<void> {
 	}
 }
 
-/** The cell measured something: the action ran and finished, the page showed its picture after it. */
 function measured(s: Summary, r: Result): void {
 	expect(s.notes, "the stand-in reported a problem").toEqual([]);
 	expect(r.actionAt, "the action ran").not.toBeNull();
 	expect(s.shownAfter, "a watched page showed its picture after the action").toBeGreaterThan(0);
 }
 
-/** The contract and the bound, read soft so every cell reports every line in one run. */
 function held(s: Summary): void {
 	expect.soft(s.bad, `frames that show a page's picture without its ink or highlights: ${s.badFrames.slice(0, 4).join("; ")}`).toBe(0);
 	expect.soft(s.endBad, "pages left without ink or highlights at the last frame").toBe(0);
@@ -301,7 +238,6 @@ const CELLS: Array<[string, Doc, Spec]> = [
 	["G3-swap-1", FOUR, pg("swap", 2, "none", 1)],
 	["G3-swap-60", FOUR, pg("swap", 2, "none", 60)],
 	["G3-zoomlayer-1", FOUR, pg("swapZoomLayer", 2, "none", 1)],
-	// A guard (C1/C2): a page the viewer lets go of for good, its canvas with it, gets none of ours back.
 	["G3-destroy-sync-1", FOUR, pg("destroy", 1, "sync", 1, { pages: [1, 2] })],
 	["G4-take-sync-1", FOUR, pg("takePen", 1, "sync", 1)],
 	["G4-take-sync-60", FOUR, pg("takePen", 1, "sync", 60)],
@@ -311,8 +247,6 @@ const CELLS: Array<[string, Doc, Spec]> = [
 	["G4-sweep-nosync", FOUR, pg("sweep", 1, "none")],
 	["G5-highlights-sync-1", FOUR, pg("takeHighlights", 1, "sync", 1)],
 	["G5-highlights-nosync", FOUR, pg("takeHighlights", 1, "none")],
-	// Addendum 1's pair, the zoom's sweep with a sync just before: the inked page must be red at the base, the page
-	// with no ink green at the base and at the fix, and never given a canvas of ours.
 	["A1-ink-page-sweep-sync-1", MIXED, pg("sweep", 1, "sync", 1, { pages: [1, 2] })],
 	["A2-noink-page-sweep-sync-1", MIXED, pg("sweep", 2, "sync", 1, { pages: [1, 2] })],
 ];

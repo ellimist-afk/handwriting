@@ -1,4 +1,3 @@
-// A theme switch with the readable-ink switch on repaints Reading view and embed ink; with it off, they are left alone.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "./PluginOnload";
 import { HandwritingPlugin } from "./main";
@@ -20,7 +19,6 @@ function switchTo(on: boolean): void {
 const BLACK = "#000000";
 const LIGHT_INK = "#E6E6E6";
 
-/** The body's theme, flipped in place the way Obsidian flips the body class. */
 let dark = false;
 function stubBody(): void {
 	vi.stubGlobal("document", {
@@ -52,7 +50,6 @@ function page(id: string, ...strokes: InkStroke[]): PageData {
 	return p;
 }
 
-/** A laid-out root (an embed's content box, or a Reading view's) whose canvas keeps the colour of every fill and stroke. */
 function inkRoot(embed: boolean) {
 	const attrs = new Map<string, string>();
 	const style = { position: "relative", minHeight: "", removeProperty(k: string): void {
@@ -110,7 +107,6 @@ function inkRoot(embed: boolean) {
 	return root;
 }
 
-/** The plugin's workspace phase run for real against a recording workspace; returns its css-change handler. */
 function workspacePhase(): () => void {
 	const on = new Map<string, Array<(...a: unknown[]) => void>>();
 	const listen = (name: string, cb: (...a: unknown[]) => void) => {

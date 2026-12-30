@@ -1,18 +1,3 @@
-/**
- * Cell for audit 171 (lane C1): clicking the Snap chip takes keyboard focus off the note, so Ctrl+Z
- * cannot undo the snap.
- *
- * Root cause read: the chip has tabindex -1, so a mouse press on it focuses it (a browser's default action of
- * mousedown), and the chip's guard only stops the pointerdown from reaching the pen router: it never cancels the
- * mousedown default. take() and dismiss() then remove the focused chip and focus falls to the body.
- *
- * The real SnapChip runs over a small fake element tree with a focus model of the browser's rule: a mousedown
- * whose default is not cancelled focuses the chip (it is focusable); removing the focused element puts focus on
- * the body. The editor holds focus when the chip is offered. Asserted: after a full press (pointerdown, mousedown,
- * mouseup, click) the editor still holds focus. It goes green when the chip cancels the mousedown default, on its
- * own element or on the guard root. A fix that instead hands focus back to the editor from the take callback is
- * not seen by this cell, which reads the chip alone.
- */
 import { describe, expect, it } from "vitest";
 import { SNAP_CHIP_CLASS, SnapChip, type ChipEvent } from "./SnapChip";
 
@@ -47,7 +32,6 @@ class Node {
 		if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
 		this.parent = null;
 	}
-	/** Run this node's own handlers; returns whether any of them cancelled the default. */
 	dispatch(type: string, target: unknown): boolean {
 		let prevented = false;
 		const ev = { type, target, stopPropagation: () => {}, preventDefault: () => (prevented = true) };
@@ -76,15 +60,14 @@ describe("audit 171: the Snap chip keeps focus on the note", () => {
 		expect(el, "the offer put a chip in the overlay").toBeDefined();
 		expect(el!.attrs.get("tabindex"), "the chip is focusable, which is the precondition of the bug").toBe("-1");
 
-		// The press, in the browser's order. Capture-phase guard on the root first, then the chip.
 		guardRoot.dispatch("pointerdown", el);
 		el!.dispatch("pointerdown", el);
 		const cancelledOnRoot = guardRoot.dispatch("mousedown", el);
 		const cancelledOnChip = el!.dispatch("mousedown", el);
-		if (!cancelledOnRoot && !cancelledOnChip) focus = el; // the default action: focus the pressed, focusable element
+		if (!cancelledOnRoot && !cancelledOnChip) focus = el;
 		el!.dispatch("mouseup", el);
 		el!.dispatch("click", el);
-		if (focus === el) focus = body; // the chip was taken down while focused
+		if (focus === el) focus = body;
 
 		expect(taken, "the click took the snap").toBe(1);
 		expect(chip.showing, "the offer is gone after the click").toBe(false);

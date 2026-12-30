@@ -1,22 +1,3 @@
-/**
- * The pen probe, the pan readers, the bounce cancel and settle retire, the
- * frame ticker, the empty-page notice, the pan drag and the strip and tail
- * dressing live in InkOverlayPenSupport.ts and are installed on
- * InkOverlayPlugin.prototype when InkOverlay.ts loads. Two things a type check
- * cannot see are held here, as the install tests of the other split files hold
- * them for theirs.
- *
- * LOAD ORDER. InkOverlay.ts imports the install function, and the pen support
- * file imports values back, so the two modules form a cycle. Every other test
- * imports InkOverlay.ts first. This file imports the pen support file first, so
- * a cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has, and none may be declared in the class
- * body as well. A name left out of the install still type-checks, because the
- * interface declares it; a camera sync, a pen sample or a pen-down would then
- * throw instead of reading the pan or dressing the tail.
- */
 import { describe, expect, it } from "vitest";
 
 import { installPenSupport } from "./InkOverlayPenSupport";
@@ -51,7 +32,6 @@ describe("pen probe, pan, settle, frame ticker and strip methods on the overlay 
 		expect(typeof installPenSupport).toBe("function");
 		const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
 		overlay.tailWashed = false;
-		// No tail canvas on a bare overlay: the wash is recorded and nothing throws.
 		expect(() => overlay.dressTail(true)).not.toThrow();
 		expect(overlay.tailWashed).toBe(true);
 	});

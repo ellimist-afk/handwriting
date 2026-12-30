@@ -1,10 +1,3 @@
-/**
- * S3 STATIC DRAFT ONLY. NOT EXECUTED, TYPECHECKED OR ADMITTED.
- * Observed base 984a5a40484a504ea9163661f77120a34365bfab,
- * tree f6580aaa06641589b41afa1544c878531c6e62d8.
- * Proposed imports are relative to the destination under src/inline, not this artifact directory.
- * See CELL-CONTRACTS.json for route limitations, future commands, plants and holds.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -151,9 +144,6 @@ function seedSlides(r: Rig) {
     return page;
 }
 async function repairThroughMetadataHandler(r: Rig) {
-    // Public trigger: duplicate the Markdown deck after the original is known, then metadata "changed".
-    // Unit boundary: call that callback's real checkPageIdentity, not a fake repair or clone.
-    // This fixture does not run plugin.onload or emit an Obsidian event; event integration remains unproved.
     r.plugin.pageIds.register(A, SHARED);
     await inlineInk.ensureLoaded(A);
     await inlineInk.ensureLoaded(B);
@@ -169,7 +159,6 @@ async function repairThroughMetadataHandler(r: Rig) {
     return id!;
 }
 async function reopened(r: Rig, id: string) {
-    // A fresh PageStore over the same adapter proves persisted data, not the prior instance's cache.
     const fresh = new PageStore({ vault: { adapter: r.fake } } as never);
     return fresh.load(id);
 }

@@ -1,30 +1,3 @@
-/**
- * AUDIT PROBE CSS-2 (1.4.21, tag 1a05f62c). Read-only probe, lens EXECUTION.
- *
- * Claim: the note zoom bar is placed by one fixed rule (styles.css:3126,
- * top:52px right:8px z-index:30) in the same parent as the pen strip and the
- * collapsed pill (z-index 12). On Android the strip is moved to top 48 and
- * the pill to top 55 / right 15, so the bar sits over the strip's right end
- * and completely over the pill, and a tap on the pill lands on Fit.
- *
- * Part A runs the REAL MobileTools on the shared fake DOM
- * (src/testUtils/fakeDom.ts): one parent holds bar, pill and strip; with
- * Infinite Canvas on and the default "auto" mode the bar shows while the
- * strip is collapsed to the pill (InkOverlay.ts:3210 collapses it on every
- * note switch); nothing gives the bar a corner class or inline placement;
- * the bar's 4th button runs fitHandwriting.
- * Part B reads the REAL styles.css with postcss and resolves, per element and
- * body class set, the declarations that place these boxes (class/tag
- * compounds and descendant combinators only; anything else that names the
- * element and sets a placing property is reported and must be empty). The
- * suite has no layout engine, so box extents are summed from the declared px
- * values, using only LOWER bounds for the bar (min-width, fixed height).
- * env() insets are 0 (the stylesheet's own comment: android tablets and
- * non-notched ipads report none). Host (Obsidian app.css) rules are not
- * loaded; the one known host rule on buttons only widens the bar.
- * Controls: desktop and iPad must come out clear, so a red on Android is a
- * red on the geometry, not on the arithmetic.
- */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import css from "../../styles.css?raw";
 import postcss from "postcss";
@@ -41,7 +14,6 @@ import { clearToolPicked } from "../inline/MouseInk";
 import { penInkEnabled } from "../inline/PenInk";
 import { DEFAULT_TOOLBAR_CORNER } from "../inline/ToolbarCorner";
 
-// Copied from src/inline/MobileTools.test.ts's fakeHost, phone arm (hasTouch).
 const fakeHost = (over: Partial<MobileToolsHost> = {}): MobileToolsHost => ({
 	exec: () => {},
 	activeTool: () => "pen",
@@ -78,7 +50,6 @@ const fakeHost = (over: Partial<MobileToolsHost> = {}): MobileToolsHost => ({
 	...over,
 });
 
-// ------------------------------------------------------------ CSS resolver
 interface N {
 	tag: string;
 	classes: Set<string>;
@@ -103,7 +74,6 @@ function compound(s: string): { tag: string | null; classes: string[] } | null {
 function hits(c: { tag: string | null; classes: string[] }, n: N): boolean {
 	return (!c.tag || c.tag === n.tag) && c.classes.every((k) => n.classes.has(k));
 }
-/** chain = [element, parent, ..., body]; descendant combinators only. */
 function match(sel: string, chain: N[]): "hit" | "miss" | "unmodelled" {
 	const parts = sel.trim().split(/\s+/).map(compound);
 	if (parts.some((p) => p === null)) return "unmodelled";
@@ -160,7 +130,6 @@ function resolve(chain: N[], props: string[]) {
 	});
 	return { won, inAtRule, unmodelled };
 }
-/** px value of "Npx" or "calc(env(..., 0px) + Npx)" with env() = inset. */
 function px(v: string | undefined, inset = 0): number {
 	if (v === undefined) return NaN;
 	const s = v.replace(/env\([^()]*\)/g, `${inset}px`).replace(/calc\(/g, "").replace(/\)/g, "");
@@ -168,12 +137,11 @@ function px(v: string | undefined, inset = 0): number {
 }
 const firstPx = (v: string | undefined): number => parseFloat((v ?? "").trim().split(/\s+/)[0]!);
 
-/** Box measured from the shared parent's top edge and RIGHT edge. */
 interface Box {
 	top: number;
 	bottom: number;
-	rNear: number; // right edge's distance from the parent's right edge
-	rFar: number; // left edge's distance from the parent's right edge
+	rNear: number;
+	rFar: number;
 	z: number;
 }
 const pane: N = { tag: "div", classes: new Set(["markdown-source-view"]) };
@@ -195,10 +163,9 @@ function zoomBar(bodyCls: string[]) {
 		top,
 		bottom: top + 2 * border + 2 * pad + bh,
 		rNear: right,
-		rFar: right + 2 * border + 2 * pad + 4 * bw + 3 * gap, // lower bound: four buttons at min-width
+		rFar: right + 2 * border + 2 * pad + 4 * bw + 3 * gap,
 		z: Number(w["z-index"]?.value),
 	};
-	// The 4th (last) button, Fit: lower-bound extent from the bar's right edge.
 	const fit: Box = { top: top + border + pad, bottom: top + border + pad + bh, rNear: right + border + pad, rFar: right + border + pad + bw, z: box.z };
 	return { box, fit, r, b };
 }
@@ -211,10 +178,8 @@ function pill(bodyCls: string[], inset = 0) {
 	const box: Box = { top, bottom: top + px(w.height?.value), rNear: right, rFar: right + px(w.width?.value), z: Number(w["z-index"]?.value) };
 	return { box, r };
 }
-/** Rightmost strip button (flex-end row: the last shown button sits at the right end). */
 function stripRightButton(bodyCls: string[], inset = 0) {
 	const chain = [{ tag: "div", classes: new Set(["handwriting-mobile-tools", "handwriting-corner-top-right"]) }, pane, body(bodyCls)];
-	// The padding and border are the face's: the row and its look live there, inside the root.
 	const faceChain = [{ tag: "div", classes: new Set(["handwriting-mobile-tools-face"]) }, ...chain];
 	const r = resolve(chain, ["top", "right", "z-index", "position"]);
 	const f = resolve(faceChain, ["padding", "border"]);
@@ -230,12 +195,10 @@ function stripRightButton(bodyCls: string[], inset = 0) {
 }
 const centre = (b: Box) => ({ y: (b.top + b.bottom) / 2, r: (b.rNear + b.rFar) / 2 });
 const inside = (p: { y: number; r: number }, b: Box) => p.y > b.top && p.y < b.bottom && p.r > b.rNear && p.r < b.rFar;
-/** Would a tap at the centre of `under` land on `over` instead (same parent, both positioned)? */
 const tapStolen = (under: Box, over: Box) => over.z > under.z && inside(centre(under), over);
 const show = (o: Record<string, Hit | undefined>) =>
 	Object.fromEntries(Object.entries(o).map(([k, h]) => [k, h ? `${h.value}  <- ${h.sel} (styles.css:${h.line})` : "none"]));
 
-// ------------------------------------------------------------------ probe
 describe("CSS-2: note zoom bar over the Android pen strip and pill", () => {
 	beforeEach(() => {
 		clearToolPicked();
@@ -246,7 +209,7 @@ describe("CSS-2: note zoom bar over the Android pen strip and pill", () => {
 	afterEach(() => setCanvasNoteOverrideForTest(null));
 
 	it("A. precondition (real MobileTools): bar, pill and strip share one parent; bar shows over a collapsed strip; nothing places the bar", () => {
-		setZoomBarCanvasEnabled(true); // Infinite Canvas on (opt-in global)
+		setZoomBarCanvasEnabled(true);
 		const fits: string[] = [];
 		const parent = new FakeEl("div", new FakeDoc());
 		const tools = new MobileTools(parent as unknown as HTMLElement, fakeHost({
@@ -262,7 +225,7 @@ describe("CSS-2: note zoom bar over the Android pen strip and pill", () => {
 			},
 		}));
 		tools.setCorner(DEFAULT_TOOLBAR_CORNER);
-		tools.setCollapsed(true); // what InkOverlay.ts:3210 does on every note switch
+		tools.setCollapsed(true);
 		const kids = parent.children;
 		const bar = kids.find((c) => c.classes.has("handwriting-note-viewport-controls"));
 		const pillEl = kids.find((c) => c.classes.has("handwriting-pen-pill"));
@@ -281,7 +244,6 @@ describe("CSS-2: note zoom bar over the Android pen strip and pill", () => {
 		expect([...bar!.classes].filter((c) => c.startsWith("handwriting-corner-")), "bar has no corner class").toEqual([]);
 		const inline = Object.keys(bar!.style).filter((k) => /^(top|right|bottom|left|inset|transform|translate)$/.test(k));
 		expect(inline, "no inline placement on the bar").toEqual([]);
-		// The bar's 4th button is Fit and runs fitHandwriting.
 		const buttons = bar!.children.filter((c) => c.tagName === "button");
 		expect(buttons.map((b) => b.textContent)).toEqual(["−", "100%", "+", "Fit"]);
 		buttons[3]!.fire("click");
@@ -300,15 +262,12 @@ describe("CSS-2: note zoom bar over the Android pen strip and pill", () => {
 		for (const x of [bar.r, bar.b, p.r, s.r, s.b]) {
 			if (x.inAtRule.length || x.unmodelled.length) console.log("[CSS-2] at-rule/unmodelled:", JSON.stringify({ at: x.inAtRule, un: x.unmodelled }));
 		}
-		// Nothing in an at-rule or an unmodelled selector sets a placing property on these.
 		const placingUnmodelled = [bar.r, p.r, s.r].flatMap((x) => x.unmodelled.filter((u) => !/:(active|hover|focus|focus-visible)\b/.test(u)));
 		expect(placingUnmodelled).toEqual([]);
 		expect([bar.r, p.r, s.r].flatMap((x) => x.inAtRule.filter((a) => /\{ (top|right|bottom|left|inset|z-index|position): /.test(a)))).toEqual([]);
-		// Precondition values the claim rests on.
 		expect(bar.r.won.position?.value).toBe("absolute");
 		expect(p.r.won.position?.value).toBe("absolute");
 		expect(s.r.won.position?.value).toBe("absolute");
-		// The fixed geometry: on Android the bar sits below the strip and the pill (was top 52, over both).
 		expect([bar.box.top, bar.box.rNear, bar.box.z]).toEqual([100, 8, 30]);
 		expect([p.box.top, p.box.rNear, p.box.z]).toEqual([55, 15, 12]);
 		expect(p.r.won.display?.value).toBe("flex");

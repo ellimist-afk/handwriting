@@ -1,4 +1,3 @@
-// The pen only toolbar button: a fold list row like the rest, on no toolbar while it is the bottom row; real strips, sliced command and load text.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { transformSync } from "esbuild";
 import commandsSource from "../commands/RegisterCommands.ts?raw";
@@ -35,7 +34,6 @@ const ID = "handwriting:pen-only-toggle";
 const NAME = "Pen only mode (touch off)";
 const KEYBOARD = "Keyboard mode (pen input off)";
 
-/** The toolbar at base 3d22c819 on a device that has held a pen, button for button, in build order. */
 const BASE_BUTTONS = [
 	"handwriting:inline-tool-pen",
 	"handwriting:inline-tool-highlighter",
@@ -63,38 +61,25 @@ const PASTE = "handwriting:paste-ink";
 const UNDO = "editor:undo";
 const REDO = "editor:redo";
 
-// The toolbars below are its PLACES, in the order they are built: this suite's fake runs no layout pass, and the
-// layout (unchanged) fills the movable places from the saved order. The render test reads the laid-out row.
-/** 1.5.4's toolbar on a pen device: three movable places after Lasso, two after Delete, one after Undo. */
-const ROW_154 = [PEN, HIGHLIGHTER, ERASER, LASSO, SPACE, PAN, PEN_INK_TOGGLE, DELETE, COPY, PASTE, UNDO, REDO];
-/** Alan's picture, state 2, as a fold order (first leaves first): the list reads Space, Copy, Paste, Keyboard, pen only, Redo, Pan. */
+const ROW_154 = [PEN, HIGHLIGHTER, ERASER, LASSO, SPACE, COPY, PASTE, DELETE, PEN_INK_TOGGLE, PAN, UNDO, REDO];
 const STATE_2 = [PAN, REDO, ID, PEN_INK_TOGGLE, PASTE, COPY, SPACE];
-/** State 2's toolbar: pen only built in Pan's place, the same length. */
-const ROW_STATE_2 = [PEN, HIGHLIGHTER, ERASER, LASSO, SPACE, ID, PEN_INK_TOGGLE, DELETE, COPY, PASTE, UNDO, REDO];
-/** Pen only dragged from the bottom to row 5 and nothing else: Redo becomes the bottom row. */
+const ROW_STATE_2 = [PEN, HIGHLIGHTER, ERASER, LASSO, SPACE, COPY, PASTE, DELETE, PEN_INK_TOGGLE, ID, UNDO, REDO];
 const UP = [REDO, PAN, ID, PEN_INK_TOGGLE, PASTE, COPY, SPACE];
-/** Its toolbar: Redo off and pen only in its place, so still three after Lasso, two after Delete, one after Undo. */
-const ROW_UP = [PEN, HIGHLIGHTER, ERASER, LASSO, SPACE, PAN, PEN_INK_TOGGLE, DELETE, COPY, PASTE, UNDO, ID];
-/** A 1.5.4 saved order, the user's own, with no pen only in it. */
+const ROW_UP = [PEN, HIGHLIGHTER, ERASER, LASSO, SPACE, COPY, PASTE, DELETE, PEN_INK_TOGGLE, ID, UNDO, PAN];
 const SAVED_154 = [SPACE, REDO, PEN_INK_TOGGLE, COPY, PASTE, PAN];
-/** 1.5.4's toolbar for that order: the same places. */
-const ROW_SAVED_154 = ROW_154;
-/** The device key df112e49 saved for its switch: never read now. */
+const ROW_SAVED_154 = [PEN, HIGHLIGHTER, ERASER, LASSO, PAN, PASTE, COPY, DELETE, PEN_INK_TOGGLE, REDO, UNDO, SPACE];
 const OLD_SWITCH_KEY = "handwriting-device-pen-only-button";
 
-/** This device's local store, kept in a map so a reload can read back what was saved. */
 function deviceStore(seed: Record<string, string> = {}): { saved: Map<string, string>; store: PenOnlyStore } {
 	const saved = new Map(Object.entries(seed));
 	return { saved, store: { load: (key) => saved.get(key) ?? null, save: (key, value) => void saved.set(key, value) } };
 }
 
-/** The strips' listener for a new fold order, looked up by name so a build without it reads as absent. */
 function foldHook(): ((fn: (() => void) | null) => void) | null {
 	const hook = (mobileTools as unknown as Record<string, unknown>).onStripFoldOrderChange;
 	return typeof hook === "function" ? (hook as (fn: (() => void) | null) => void) : null;
 }
 
-/** The load's listener for a new fold order, sliced out of PluginOnload.ts and run with the given surfaces. */
 function wireFoldLikeLoad(rebuildNotes: () => void, pdfs: Array<{ ensureTools(): void }>): void {
 	const src = onloadSource.replace(/\r\n/g, "\n");
 	const at = src.indexOf("onStripFoldOrderChange(");
@@ -107,7 +92,6 @@ function wireFoldLikeLoad(rebuildNotes: () => void, pdfs: Array<{ ensureTools():
 	new Function("onStripFoldOrderChange", "refreshPenToolsAll", js).call(plugin, foldHook(), rebuildNotes);
 }
 
-/** The registered pen only command's callback, sliced out of RegisterCommands.ts and run against the real module. */
 function penOnlyCommand(): () => void {
 	const src = commandsSource.replace(/\r\n/g, "\n");
 	const at = src.indexOf('id: "pen-only-toggle",');
@@ -120,7 +104,6 @@ function penOnlyCommand(): () => void {
 	return spec.callback;
 }
 
-/** What the plugin's load wires between the pen only switch and the open toolbars. */
 function wireLikeLoad(): void {
 	const src = onloadSource.replace(/\r\n/g, "\n");
 	const hook = (penOnly as unknown as Record<string, unknown>).onPenOnlyChange;
@@ -174,7 +157,6 @@ interface Built {
 
 const open: Array<() => void> = [];
 
-/** One open toolbar, registered for the all-strips repaint the way a surface registers its own. */
 function build(over: Partial<MobileToolsHost> = {}): Built {
 	const doc = new FakeDoc();
 	const pane = new FakeEl("div", doc);
@@ -203,7 +185,6 @@ function build(over: Partial<MobileToolsHost> = {}): Built {
 	return { doc, pane, execs, button: pane.findByTipLabel(NAME), strip, close };
 }
 
-/** An open toolbar and its surface's rebuild: a strip whose buttons no longer match is dropped and built again. */
 function surface(over: Partial<MobileToolsHost> = {}): { now(): Built; ensure(): void } {
 	let b = build(over);
 	return {
@@ -218,7 +199,6 @@ function surface(over: Partial<MobileToolsHost> = {}): { now(): Built; ensure():
 
 const ids = (b: Built): string[] => b.strip.buttons.map((x) => x.spec.commandId);
 
-/** The toolbar's first row in DOM order, left to right, by command id (with no layout pass: its places). */
 function laidOut(b: Built): string[] {
 	const out: string[] = [];
 	for (const el of (b.strip.face as unknown as FakeEl).children) {
@@ -259,7 +239,7 @@ describe("pen only button, dragged up the Settings list", () => {
 		clearToolPicked();
 	});
 
-	it("cell 1: on a device that has held a pen it is built in Pan's place, just before Keyboard; with no pen it is not built", () => {
+	it("cell 1: on a device that has held a pen it is built in Pan's place, just after Keyboard as on screen; with no pen it is not built", () => {
 		const noPen = deviceHasNeverSeenAPen();
 		const mouseOnly = build({ hasTouch: () => false });
 		const touch = build({ hasTouch: () => true });
@@ -279,7 +259,7 @@ describe("pen only button, dragged up the Settings list", () => {
 				fingerInkKeyboard,
 				penSeen: penHardwareEverSeen(),
 				built: pen.button !== null,
-				inPansPlace: pen.button !== null && keyboard !== null && row.indexOf(pen.button) === row.indexOf(keyboard) - 1,
+				inPansPlace: pen.button !== null && keyboard !== null && row.indexOf(pen.button) === row.indexOf(keyboard) + 1,
 				face: face && { label: face.label, icon: face.icon },
 			},
 			"absent with no pen, built in Pan's place once a pen has been held, named like the Settings row"
@@ -417,7 +397,6 @@ describe("pen only, a normal row: the list's bottom row is on no toolbar", () =>
 		const pdf = surface({ hasTouch: () => false });
 		wireFoldLikeLoad(() => note.ensure(), [{ ensureTools: () => pdf.ensure() }]);
 		const both = (): string[][] => [laidOut(note.now()), laidOut(pdf.now())];
-		/** A plugin load: the saved order read back off disk, then fresh toolbars. */
 		const reload = (): string[][] => {
 			setStripFoldOrder(normalizeFoldOrder(JSON.parse(JSON.stringify(foldOrder))));
 			return [laidOut(build()), laidOut(build({ hasTouch: () => false }))];
@@ -462,15 +441,15 @@ describe("pen only, a normal row: the list's bottom row is on no toolbar", () =>
 			return strip.buttons.map((x) => x.spec.commandId);
 		});
 		const touchOnly = BASE_BUTTONS.filter((id) => id !== PEN_INK_TOGGLE);
+		const ordered = (move: string[]): string[] => [PEN, HIGHLIGHTER, ERASER, LASSO, ...move];
+		const plain = [ordered([SPACE, COPY, DELETE, PASTE, PAN, UNDO, REDO]), ordered([SPACE, COPY, PASTE, DELETE, PEN_INK_TOGGLE, PAN, UNDO, REDO])];
+		const state2 = [ordered([SPACE, COPY, DELETE, PASTE, REDO, UNDO, PAN]), ordered([SPACE, COPY, PASTE, DELETE, PEN_INK_TOGGLE, REDO, UNDO, PAN])];
 		expect(
-			{ noPen, slides },
+			{ noPen, sets: noPen.map((pair) => pair.map((list) => [...list].sort())), slides },
 			"with no pen every order builds the whole set; the slides toolbar keeps every button it supports"
 		).toEqual({
-			noPen: [
-				[touchOnly, BASE_BUTTONS],
-				[touchOnly, BASE_BUTTONS],
-				[touchOnly, BASE_BUTTONS],
-			],
+			noPen: [plain, state2, plain],
+			sets: [0, 1, 2].map(() => [[...touchOnly].sort(), [...BASE_BUTTONS].sort()]),
 			slides: [
 				[PEN, HIGHLIGHTER, ERASER, UNDO, REDO],
 				[PEN, HIGHLIGHTER, ERASER, UNDO, REDO],

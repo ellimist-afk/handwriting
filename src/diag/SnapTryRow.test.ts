@@ -1,4 +1,3 @@
-/** While recording, each snap try writes one row: the shape or why it stayed, where, and the drawn stroke; none while off. */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -10,11 +9,9 @@ import { lastSnapMiss } from "../ink/ShapeSnap";
 import type { InkStroke } from "../ink/Stroke";
 import { StrokeBuilder } from "../ink/StrokeBuilder";
 
-/** A near-straight line the recognizer fits, and a zigzag it turns down. */
 const LINE = (i: number): [number, number] => [i * 8, i % 2];
 const ZIGZAG = (i: number): [number, number] => [i * 8, i % 2 === 0 ? -10 : 10];
 
-/** A pen hold on a note through the app's own preview, its fit left as the app builds it. */
 function hold(shape: (i: number) => [number, number]) {
 	const builder = new StrokeBuilder("pen", "#112233", 2);
 	builder.start(0);
@@ -83,7 +80,6 @@ it("with recording off a snap try writes nothing; the next try with it on writes
 	expect(snapRows()[0]).toMatch(/^snap: line; via note pen; /);
 });
 
-/** App source files under src, tests and rigs left out. */
 function appFiles(dir: string): string[] {
 	const out: string[] = [];
 	for (const e of readdirSync(dir, { withFileTypes: true })) {

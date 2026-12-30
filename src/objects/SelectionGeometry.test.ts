@@ -43,7 +43,6 @@ const box = (x: number, y: number, width: number, height: number) => ({ x, y, wi
 const p = (x: number, y: number) => ({ x, y });
 
 describe("pointInPolygon, in the places a hit test and a boundary can disagree", () => {
-	// A triangle with a vertex that sits on the row of the point.
 	const tri = [p(0, 0), p(100, 50), p(0, 100)];
 
 	it("counts a point on the row of a vertex the same as a point just off it", () => {
@@ -165,7 +164,6 @@ describe("segmentsIntersect", () => {
 
 describe("strokeInLasso weighs ink by length against a half", () => {
 	it("selects a stroke with just over half its length inside, and leaves one with just under", () => {
-		// A 100-long horizontal run from x = -49 to 51 has 51 inside; from -51 to 49 has 49.
 		expect(strokeInLasso(stroke([[-49, 50], [51, 50]]), square, squareBounds)).toBe(true);
 		expect(strokeInLasso(stroke([[-51, 50], [49, 50]]), square, squareBounds)).toBe(false);
 	});
@@ -177,9 +175,7 @@ describe("strokeInLasso weighs ink by length against a half", () => {
 	it("finds the inside part of a segment that leaves and re-enters", () => {
 		const notch = [p(0, 0), p(100, 0), p(100, 100), p(60, 100), p(60, 40), p(40, 40), p(40, 100), p(0, 100)];
 		const nb = polygonBounds(notch);
-		// A run along y = 70 from x = 0 to 100 loses the 20 inside the notch.
 		expect(strokeInLasso(stroke([[0, 70], [100, 70]]), notch, nb)).toBe(true);
-		// From 30 to 70: 10 + 10 on the walls, 20 across the notch: exactly half.
 		expect(strokeInLasso(stroke([[30, 70], [70, 70]]), notch, nb)).toBe(false);
 		expect(strokeInLasso(stroke([[28, 70], [72, 70]]), notch, nb)).toBe(true);
 	});
@@ -221,7 +217,6 @@ describe("strokeInLasso weighs ink by length against a half", () => {
 	it("counts the ink of a diagonal segment cut by a slanted lasso edge", () => {
 		const d = [p(0, 0), p(100, 0), p(0, 100)];
 		const db = polygonBounds(d);
-		// The diagonal leaves the lasso where x + y = 100, at (50, 50).
 		expect(strokeInLasso(stroke([[10, 10], [90, 90]]), d, db)).toBe(false);
 		expect(strokeInLasso(stroke([[10, 10], [95, 95]]), d, db)).toBe(false);
 		expect(strokeInLasso(stroke([[10, 10], [45, 45]]), d, db)).toBe(true);
@@ -260,8 +255,6 @@ describe("rectInLasso", () => {
 	});
 
 	it("is false when a lasso vertex lines up with the box on one axis only", () => {
-		// The vertex (100, 0) has an x inside the box's x range and a y outside its y range, and the other way round for a
-		// vertex of a lasso placed beside the box: neither is inside the box.
 		const d = [p(0, 0), p(100, 0), p(0, 100)];
 		expect(rectInLasso(box(70, 40, 40, 20), d, polygonBounds(d))).toBe(false);
 		expect(rectInLasso(box(40, 70, 20, 40), d, polygonBounds(d))).toBe(false);

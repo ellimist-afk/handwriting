@@ -1,46 +1,3 @@
-/**
- * WHAT A SCROLL EVENT COSTS ON ALAN'S INKED NOTE, AND WHICH STATE MAKES IT COST.
- *
- * What it looks like: on Orion (package-ba6957e8, vault test 2's Untitled 1, 1527 strokes) the scroll probe read 4 to 8 ms
- * on every scroll repaint with ink in view and about 2 ms with none, where the same build and note read 0.4 to 1.8 ms
- * between band moves the run before. An empty note scrolls smooth. The scale sat at 1.1176426850344592 for the whole slow
- * run; the clean value is 19/17 = 1.1176470588235294 (font 19 over the note's fontRefPx 17).
- *
- * It mounts the note's real sidecar (fixtures/alan-ink-75d1627a.json, a copy of
- * the vault file), canvas on as its frontmatter says, a desktop platform with diagnostics recording as on the device, and
- * drives one horizontal touch fling from the top-left corner, where the ink is. For every repaint in the fling it reads:
- *   - probeWait: the scroll probe's own number, from the first repaint request to the probe's repaint record. The probe
- *     writes that record after the committed paint, so it includes the paint;
- *   - the time inside syncBand, syncCamera, paintCommittedWork and updateExtent, the stroke index rebuilds, the
- *     getImageData readbacks, the wet canvas size writes;
- *   - the probe's performance mark ("hw:repaint work=<all | n rect> band=<moved | still>"), which names the work kind;
- *   - the camera the frame painted against, against the one it last painted;
- *   - whether a band move carried its pixels (the overlay's diagnostic flag, set at the syncBand carry site).
- *
- * THE CLAIMS. Every arm, with ink in view: a repaint that does not move the band paints no "all" (the camera is still
- * while the band is still, so only damage is drawn; the readback arm is exempt, its heal frame paints "all" by design),
- * its camera equals the last painted camera, and the median paint of those repaints is under 1 ms.
- * The clean arm and both host-zoom arms, the carry: every band move carries its pixels and keeps them (the flag set and
- * the work a rect count, not "all"), and paints in under 3 ms, the first move included (its strip can meet many strokes). At the device's build a band move loses its carry on some
- * moves at the clean scale and on every move under the host zoom, so these two are red there; they are what a carry fix
- * has to turn green. The frame-time bounds belong to ScrollCost.test.ts, not here.
- *
- * Arms, one condition each against the clean state:
- *   clean        scale 19/17, wet canvas released when idle (arm W), purge readback unarmed (desktop), extent pass on;
- *   epsilon      the overlay's believed css scale set to 0.9999960866097792, so the scale is 1.1176426850344592 as on the device;
- *   wet-held     window.HW_ARM_W_OFF: the wet canvas keeps its backing through the scroll;
- *   readback     Platform.isMobileApp after mount: the purge probe is armed and reads back on scroll-only frames;
- *   no-extent    epsilon, with updateExtent and the stroke index rebuild stubbed out of the frame (the extent/index pass);
- *   zoom-clean   the plugin's zoom host engaged at 1 (commitCameraScale(1)): a real transform host, clean scale;
- *   hostzoom-f17 css zoom 19/17 on the host pane (not the plugin's zoom), font 17: the scale 19/17 arrives through the
- *                measured rect path (band rect width over offsetWidth), as on the device;
- *   hostzoom-f19 the same css zoom with Alan's font 19: the measured path at (19/17)^2.
- * A still frame is also red when its camera differs from the last painted camera (full precision) with no band move.
- * HW_SCROLLINK_ARMS=<a,b,...> runs the named arms only.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/ScrollCostInk.test.ts
- * HW_SCROLLINK_OUT=<file> writes every arm's rows as JSON.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -53,7 +10,6 @@ import { timingBound } from "../ciBounds";
 declare const process: { env: Record<string, string | undefined>; platform: string };
 
 const MINIMAL_CSS = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
-/** Alan's note's sidecar, copied from vault test 2/.handwriting/75d1627a-c4d7-4a11-947d-bc26b7f83c20.json (sha256 2a9d3992...). */
 const SIDECAR = readFileSync(fileURLToPath(new URL("./fixtures/alan-ink-75d1627a.json", import.meta.url)), "utf8");
 const PAGE_ID = "75d1627a-c4d7-4a11-947d-bc26b7f83c20";
 
@@ -70,14 +26,11 @@ import { editorInfoField } from "./iphoneObsidianStub";
 import { parsePage, serializePage } from "../../src/model/PageData";
 
 installObsidianDom();
-// Orion runs the desktop app.
 Object.assign(Platform, { isMobile: false, isDesktop: true, isIosApp: false, isAndroidApp: false, isDesktopApp: true, isMobileApp: false, isPhone: false, isTablet: false, isWin: true });
 
-// getImageData, timed: the purge readback is one.
 const img = { n: 0, ms: 0 };
 const origGID = CanvasRenderingContext2D.prototype.getImageData;
 CanvasRenderingContext2D.prototype.getImageData = function (...a) { const t0 = performance.now(); try { return origGID.apply(this, a); } finally { img.n++; img.ms += performance.now() - t0; } };
-// Canvas size writes, by canvas.
 const sizes = new Map();
 for (const dim of ["width", "height"]) {
 	const d = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, dim);
@@ -104,7 +57,6 @@ function installSizer(view) {
 	void view.scrollDOM.clientWidth; return sizer;
 }
 
-/** Painted pixels of the committed canvas inside the scroller's viewport: the "ink in view" premise. */
 function inkInView() {
 	const { overlay, view } = rig, c = overlay.committedCanvas, sd = view.scrollDOM;
 	const cr = c.getBoundingClientRect(), vr = sd.getBoundingClientRect();
@@ -143,13 +95,10 @@ window.scrollInk = {
 		overlay.updateExtent(true);
 		await settle(12);
 		if (arm === "epsilon" || arm === "no-extent") {
-			// The device's state: the believed css scale sits a hair under 1, inside SCALE_EPSILON of every later measure,
-			// so syncCamera keeps it. The scale is that times the font zoom 19/17.
 			overlay.cssScale = 0.9999960866097792;
 			overlay.scheduleRepaint("other");
 			await settle(8);
 		}
-		// The plugin's own zoom transaction, at 1.
 		if (arm === "zoom-clean") {
 			if (!overlay.commitCameraScale(1, { left: 0, top: 0 })) throw new Error("zoom refused");
 			await settle(12);
@@ -163,7 +112,6 @@ window.scrollInk = {
 			clientHeight: view.scrollDOM.clientHeight, dpr: window.devicePixelRatio, wetW: overlay.wetCanvas.width, wetReleaseOff: !!overlay.wetReleaseOff,
 			inkPx: inkInView(), committed: [overlay.committedCanvas.width, overlay.committedCanvas.height] };
 	},
-	/** One finger from the corner: sixteen moves of 18.75 px to the left (scrollLeft rises), 16 ms apart, a lift at speed, every frame until the fling ends plus four. */
 	async fling(arm) {
 		const { view, overlay } = rig, router = overlay.router, sd = view.scrollDOM;
 		setPenInk(false);
@@ -219,7 +167,6 @@ window.scrollInk = {
 				rows.push(row); cur = null;
 			}
 		};
-		// The scroll handler's own pre-repaint work (releaseWetIfIdle) lands in a pseudo-row per event.
 		const onScroll = () => scrolls.push({ phase, t: performance.now(), left: sd.scrollLeft, top: sd.scrollTop });
 		sd.addEventListener("scroll", onScroll);
 		const read = () => { const b = overlay.overscrollBounceReadout(); return { active: b.active, fling: router.flingRaf !== 0 }; };
@@ -244,7 +191,6 @@ window.scrollInk = {
 		sd.removeEventListener("scroll", onScroll);
 		overlay.repaint = origRepaint; overlay.scheduleRepaint = origSchedule; idx.rebuild = origRebuild;
 		for (const [o, n, f] of wraps.reverse()) o[n] = f;
-		// The probe's marks, matched to the repaint they were written inside.
 		const marks = performance.getEntriesByType("mark").filter(m => m.name.startsWith("hw:")).map(m => ({ name: m.name, t: m.startTime }));
 		for (const row of rows) {
 			const m = marks.find(k => k.name.startsWith("hw:repaint") && k.t >= row.t && k.t <= row.end);
@@ -263,7 +209,6 @@ window.scrollInk = {
 };
 `;
 
-/** The lag rig's flags (LazyHighlightPairTrace.test.ts): a GPU canvas, the kind the device draws with. */
 const GPU_ARGS = process.platform === "win32" ? ["--ignore-gpu-blocklist", "--enable-gpu-rasterization", "--use-angle=d3d11"] : [];
 let browser: Browser, script: string;
 const record: unknown[] = [];
@@ -295,7 +240,6 @@ function table(rows: Row[]) {
 const SCROLL_PHASES = ["down", "drag", "coast", "tail"];
 
 const ALL_ARMS = ["clean", "epsilon", "wet-held", "readback", "no-extent", "zoom-clean", "hostzoom-f17", "hostzoom-f19"] as const;
-/** The arms whose band moves must carry: the clean scale, and the scale the host zoom produces by itself. */
 const CARRY_ARMS: readonly string[] = ["clean", "hostzoom-f17", "hostzoom-f19"];
 const PICK = process.env.HW_SCROLLINK_ARMS ? process.env.HW_SCROLLINK_ARMS.split(",") : null;
 if (PICK) for (const a of PICK) if (!(ALL_ARMS as readonly string[]).includes(a)) throw new Error("unknown arm " + a);
@@ -331,7 +275,6 @@ for (const arm of ARMS) {
 			const brief = `\nSUMMARY ${JSON.stringify(summary)}\nMOUNTED ${JSON.stringify(mounted)}\n${table(r.rows as Row[])}`;
 			console.log(brief);
 			expect(errors).toEqual([]);
-			// PREMISES: the note's 1527 strokes; canvas on; the arm's scale; the fling moved the scroller; repaints ran with marks; ink in view.
 			expect(mounted.strokes, "premise: 1527 strokes").toBe(1527);
 			expect(mounted.canvasMode, "premise: canvas on").toBe(true);
 			expect(mounted.refFontPx, "premise: the note's reference font").toBe(17);
@@ -345,7 +288,6 @@ for (const arm of ARMS) {
 			expect(rows.length, `premise: the fling repainted${brief}`).toBeGreaterThanOrEqual(5);
 			expect(rows.every(x => x.mark !== null), `premise: every repaint wrote its probe mark${brief}`).toBe(true);
 			expect(Math.min(r.inkPxStart, r.inkPxEnd), `premise: ink in view at both ends of the fling${brief}`).toBeGreaterThan(1000);
-			// THE CLAIMS. A still band paints damage only, at the camera it last painted, and cheaply.
 			if (arm !== "readback") expect(allStill.map(x => `t ${f2(x.t)} x=${Math.round(x.scrollLeft)} probeWait ${f2(x.probeWait)} paint ${f2(x.paintMs)} ${camDelta(x)}`),
 				`still-band repaints that painted "all"${brief}`).toEqual([]);
 			expect(movedStill.map(x => `t ${f2(x.t)} x=${x.scrollLeft} y=${x.scrollTop} last ${JSON.stringify(x.last)} cam ${JSON.stringify(x.cam)}`),
@@ -353,7 +295,6 @@ for (const arm of ARMS) {
 			expect(med(still.map(x => x.paintMs)), `median paint of the still-band repaints, ms${brief}`).toBeLessThan(1);
 			if (CARRY_ARMS.includes(arm)) {
 				expect(moves.length, `premise: the fling moved the band at least three times${brief}`).toBeGreaterThanOrEqual(3);
-				// THE CARRY: every band move carries its pixels and keeps them, and so paints only the strips it uncovers.
 				expect(bare.map(x => `t ${f2(x.t)} x=${Math.round(x.scrollLeft)} ${x.carried ? "carried, then painted" : "bare move, painted"} ${x.work} in ${f2(x.paintMs)} ms ${camDelta(x)}`),
 					`band moves that lost the carry${brief}`).toEqual([]);
 				expect(slowMoves.map(x => `t ${f2(x.t)} x=${Math.round(x.scrollLeft)} work=${x.work} paint ${f2(x.paintMs)} ms`),

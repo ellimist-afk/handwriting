@@ -1,15 +1,6 @@
-/**
- * Audit probe InlineStore-2: clearDuplicateLock re-enables saving but never
- * schedules the ink drawn while the note was duplicate-locked.
- *
- * Real InlineInkStore. The host models PageStore as a queue (scheduleSidecar)
- * that flush() writes to a fake disk, which is what finishPersistence does at
- * unload: inlineInk.settle() then store.flush(). A fresh store on the same
- * disk is the restart.
- *
- * Asserts the CORRECT behaviour: after the lock clears (the notice says
- * "saves again") and the app quits, the lock-era stroke is on disk.
- */
+import { copySaveHold } from "../persistence/PageIdentity";
+import { PageIdIndex } from "../model/PageIdIndex";
+import HandwritingPlugin from "../main";
 
 import { describe, expect, it } from "vitest";
 import type { InkStroke } from "../ink/Stroke";
@@ -41,7 +32,6 @@ function inlinePage(pageId: string, strokeIds: string[]): PageData {
 	return p;
 }
 
-/** Fake vault + PageStore: scheduled pages queue; flush writes them to disk. */
 function makeWorld(disk: Record<string, PageData>) {
 	const queued = new Map<string, PageData>();
 	const notices: string[] = [];
@@ -69,6 +59,33 @@ async function ticks(): Promise<void> {
 	await new Promise((r) => setTimeout(r, 0));
 }
 
+function beforeCensus(host: InlineInkHost) {
+	const file = { path: "a.md", extension: "md" };
+	const plugin = Object.assign(Object.create(HandwritingPlugin.prototype) as HandwritingPlugin, {
+		pageIdWatchReady: false, pageIds: new PageIdIndex(), settings: { pageOwners: {} },
+		app: { vault: { getFileByPath: (path: string) => path === file.path ? file : null } },
+	});
+	host.copySaveHold = (path, id, waiting) => copySaveHold(plugin, path, id, waiting);
+}
+
+function lockAfterEdit(store: InlineInkStore, w: ReturnType<typeof makeWorld>, disk: Record<string, PageData>) {
+	expect(store.isDuplicateLocked("a.md")).toBe(false);
+	expect(w.queued.size).toBe(0);
+	expect(disk.shared).toEqual(inlinePage("shared", ["orig"]));
+	const rec = store.byPath.get("a.md")!;
+	const before = structuredClone(rec.strokes), generation = rec.mutationGeneration, history = rec.historyIdentity;
+	store.markDuplicateLocked("a.md", "copy.md");
+	delete w.host.copySaveHold;
+	expect(store.isDuplicateLocked("a.md")).toBe(true);
+	store.commit("a.md", stroke("refused"));
+	expect(store.applyRemove("a.md", ["orig"])).toEqual([]);
+	expect(rec.strokes).toEqual(before);
+	expect(rec.historyIdentity).toBe(history);
+	expect(rec.mutationGeneration).toBe(generation);
+	expect(w.queued.size).toBe(0);
+	expect(disk.shared).toEqual(inlinePage("shared", ["orig"]));
+}
+
 describe("InlineStore-2: ink drawn during a duplicate lock survives the unlock and a restart", () => {
 	it("clearDuplicateLock leads to the lock-era stroke being saved", async () => {
 		const disk: Record<string, PageData> = { shared: inlinePage("shared", ["orig"]) };
@@ -76,37 +93,30 @@ describe("InlineStore-2: ink drawn during a duplicate lock survives the unlock a
 		const store = new InlineInkStore();
 		store.attachHost(w.host);
 
-		// Startup census: ambiguous duplicate, both carriers locked.
-		store.markDuplicateLocked("a.md", "copy.md");
+		beforeCensus(w.host);
 		await store.ensureLoaded("a.md");
 		expect(store.strokes("a.md").map((s) => s.id)).toEqual(["orig"]);
 
-		// User draws on A while locked: stroke renders, nothing queued.
 		store.commit("a.md", stroke("drawn-while-locked"));
+		lockAfterEdit(store, w, disk);
 		await ticks();
-		// Precondition: the lock is real and blocked the save.
 		expect(store.isDuplicateLocked("a.md")).toBe(true);
 		expect(store.strokes("a.md").map((s) => s.id)).toContain("drawn-while-locked");
 		expect(w.queued.size).toBe(0);
 
-		// User deletes the copy (or its id line): main.ts calls clearDuplicateLock(A).
 		store.clearDuplicateLock("a.md");
 		expect(store.isDuplicateLocked("a.md")).toBe(false);
 
-		// Quit without drawing again: finishPersistence = settle, then flush.
 		const drained = await store.settle();
 		expect(drained).toBe(true);
-		// Told once the clear has read the file again.
 		expect(w.notices.some((n) => n.includes("saves again"))).toBe(true);
 		w.flush();
 
-		// CORRECT: the lock-era stroke is on disk.
 		expect(
 			disk.shared!.strokes.map((s) => s.id),
 			"lock-era stroke not written after clearDuplicateLock + unload flush"
 		).toContain("drawn-while-locked");
 
-		// Restart: a fresh store reads the same disk.
 		const w2 = makeWorld(disk);
 		const store2 = new InlineInkStore();
 		store2.attachHost(w2.host);
@@ -119,9 +129,10 @@ describe("InlineStore-2: ink drawn during a duplicate lock survives the unlock a
 		const w = makeWorld(disk);
 		const store = new InlineInkStore();
 		store.attachHost(w.host);
-		store.markDuplicateLocked("a.md", "copy.md");
+		beforeCensus(w.host);
 		await store.ensureLoaded("a.md");
 		store.commit("a.md", stroke("drawn-while-locked"));
+		lockAfterEdit(store, w, disk);
 		await ticks();
 		store.clearDuplicateLock("a.md");
 		store.commit("a.md", stroke("after-unlock"));

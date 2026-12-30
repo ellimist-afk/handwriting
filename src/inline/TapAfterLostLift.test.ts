@@ -1,12 +1,3 @@
-/**
- * A TAP AFTER A LOST LIFT IS STILL A TAP (issue 51).
- *
- * When a primary touch lands while the router still holds a contact whose lift never arrived, that stale contact is
- * retired before anything reads the touch maps (InlinePenRouterInput.ts). noteTapStart records a lone finger's landing
- * only while touchPos is empty, so the retire has to run before it: run after it, the new finger's landing is not
- * recorded and its lift is no tap. The rig is the PDF surface's own router, built the way ManipulationGuardIssue51.test.ts
- * builds it, with an onTapLift counter.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { setDiagnosticsEnabled } from "../diag/DiagSwitch";

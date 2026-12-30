@@ -1,20 +1,3 @@
-// A paste back onto a PDF whose bytes changed between the copy and the paste.
-//
-// Copy ink on A.pdf; A's bytes change, so its next opening chooses a fresh ink id; paste back. The clipboard knew its
-// source by the old id alone, so the first paste was stepped by 0 and landed on the originals: after the carry, on top
-// of them; in the opening's wait, the carry then added the originals under it. Ink twice, and saved.
-//
-// Want: the first paste back is stepped 16 off its original, by the command or by Ctrl+V, before or after the carry.
-// Pastes across a change keep stepping, into the source and into any other PDF that changed between two pastes: none
-// lands on an earlier paste of the same copy. Pins: a first paste into another PDF lands where the ink was copied from,
-// and the next steps 16; pastes into an unchanged PDF step as before; a rename between copy and paste is still the same
-// file; note pastes step as before, with no file on either side; the clipboard module imports no vault and no file.
-//
-// Not covered: a PDF changed AND renamed between copy and paste.
-//
-// The rig is PdfOpeningCarryRefusesEraser.test.ts's, its lines 20-301 and 303-365 copied unchanged (itself
-// PdfChangedWhileOpening.test.ts's): panes opened the way the plugin opens one, syncPdfControllers building the real
-// controller, the real carry, the old record's load held by a queue.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Platform } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -25,7 +8,6 @@ import { parsePage } from "../model/PageData";
 import { sha256 } from "./Sha256";
 import type { InkStroke } from "../ink/Stroke";
 
-// What the plugin told the user through Obsidian's Notice. The stub's Notice is an empty class, so it is replaced here.
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -39,15 +21,10 @@ vi.mock("obsidian", async (importOriginal) => {
 
 const CARRIED_NOTICE = "Handwriting: this PDF changed on disk. Your ink was carried over to its new version.";
 
-/** One queued vault op, ms on the fake clock. */
 const OP_MS = 5;
-/** One head digest, off the queue, ms on the fake clock. */
 const DIGEST_MS = 1;
-/** Mobile: the whole read of the big changed PDF, one queued op. */
 const WHOLE_A_MS = 80;
-/** Desktop: the changed PDF's ranged head read, outside the queue. */
 const SLOW_HEAD_MS = 300;
-/** Desktop: any other ranged head read. */
 const FAST_HEAD_MS = 1;
 
 const after = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -80,19 +57,16 @@ function stroke(id: string): InkStroke {
 }
 const ids = (strokes: readonly InkStroke[]) => strokes.map((s) => s.id);
 
-/** Run the fake clock far past every op and digest the work can start, then hand back its result. */
 async function drive<T>(work: Promise<T>, ms = 10_000): Promise<T> {
 	work.catch(() => {});
 	await vi.advanceTimersByTimeAsync(ms);
 	return work;
 }
 
-/** Step the fake clock 1 ms at a time until `done` holds, at most `ms`. */
 async function until(done: () => boolean, ms = 2_000): Promise<void> {
 	for (let n = 0; n < ms && !done(); n++) await vi.advanceTimersByTimeAsync(1);
 }
 
-/** Every op waits for the one before it to settle, then takes its time: CapacitorAdapter's `this.promise.then(t, t)`. */
 function oneQueue(opMs: (label: string) => number) {
 	let tail: Promise<unknown> = Promise.resolve();
 	function run<T>(label: string, op: () => Promise<T>): Promise<T> {
@@ -124,7 +98,6 @@ function session(platform: "desktop" | "mobile") {
 		files: [...adapter.files.keys()].filter((p) => p.startsWith(folder + "/") && !p.slice(folder.length + 1).includes("/")),
 		folders: [],
 	});
-	// A is the inked PDF that changes (more than 64 KiB, so its head is a part of it); B is a small un-inked PDF.
 	const pdfs = new Map([["A.pdf", pdf("a", 70000)], ["B.pdf", pdf("b", 3000)]]);
 	const queue = oneQueue((label) => (label === "readBinary A.pdf" ? WHOLE_A_MS : OP_MS));
 	for (const name of ["exists", "read", "write", "rename", "remove", "mkdir", "stat", "list"] as const) {
@@ -132,12 +105,10 @@ function session(platform: "desktop" | "mobile") {
 		(adapter as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => queue.run(`${name} ${String(args[0])}`, () => own(...args));
 	}
 	const readBinary = (file: { path: string }) => queue.run(`readBinary ${file.path}`, async () => pdfs.get(file.path)!.slice().buffer);
-	/** What happened, in order: head reads ended, ink files loaded, identifications ended, switches. */
 	const events: string[] = [];
 	let slowHead: string | null = null;
 	Platform.isDesktopApp = platform === "desktop";
 	if (platform === "desktop") {
-		// The ranged read's node fs, as openRangedFile reaches it through the renderer's require.
 		adapter.getFullPath = (path) => `/vault/${path}`;
 		vi.stubGlobal("require", (mod: string) => {
 			if (mod !== "fs") throw new Error(`no ${mod} here`);
@@ -145,7 +116,6 @@ function session(platform: "desktop" | "mobile") {
 				promises: {
 					open: async (full: string) => {
 						const path = full.slice("/vault/".length);
-						// An open handle reads the file it opened, also after a rename.
 						const file = pdfs.get(path)!;
 						return {
 							read: async (buffer: Uint8Array, offset: number, length: number, position: number) => {
@@ -188,7 +158,6 @@ function session(platform: "desktop" | "mobile") {
 		},
 		store, pdfStore, pdfInk: new Map(), pdfIds: new Map(), pdfFiles: new Map(),
 	});
-	// Every identification, the one the in-place switch starts included, so a cell can wait for each to end.
 	const resolutions: Promise<void>[] = [];
 	const resolve = plugin.resolvePdfId as (...args: unknown[]) => Promise<void>;
 	plugin.resolvePdfId = function (this: unknown, ...args: unknown[]) {
@@ -198,7 +167,6 @@ function session(platform: "desktop" | "mobile") {
 		done.then(() => events.push(`identified ${path}`), () => {});
 		return done;
 	};
-	// Every change check, the one a held pane's settle starts included, with the panes it was asked for.
 	const passes: { panes: ReadonlySet<HTMLElement> | null | undefined; done: Promise<void> }[] = [];
 	const check = plugin.onPdfModified as (...args: unknown[]) => Promise<void>;
 	plugin.onPdfModified = function (this: unknown, ...args: unknown[]) {
@@ -206,7 +174,6 @@ function session(platform: "desktop" | "mobile") {
 		passes.push({ panes: args[1] as ReadonlySet<HTMLElement> | null | undefined, done });
 		return done;
 	};
-	/** A tab opens the file: the plugin's sync mounts a controller and starts the pane's identification (an opening). */
 	function startOpen(path: string): Opening {
 		const root = { isConnected: true } as unknown as HTMLElement;
 		const controller = { refresh() {}, refreshStrip() {}, forgetHistory() {}, idle: true };
@@ -223,7 +190,6 @@ function session(platform: "desktop" | "mobile") {
 		expect(id, "production resolution must bind a PDF identity").toMatch(/^pdf-[0-9a-f]+(?:-\d+)?$/);
 		return { root, leaf, id };
 	}
-	/** The tab closes: syncPdfControllers' sweep of a pane whose view is gone (PdfClaims.ts:329-337). */
 	async function close(pane: Pane) {
 		leaves.splice(leaves.indexOf(pane.leaf), 1);
 		plugin.pdfInk.delete(pane.root);
@@ -232,20 +198,16 @@ function session(platform: "desktop" | "mobile") {
 		plugin.releasePdfId(pane.id);
 		await drive(Promise.resolve());
 	}
-	/** The user opens another file in the same tab: the leaf's file changes, and the plugin's own sync sees it. */
 	function switchTo(pane: { leaf: Leaf }, path: string) {
 		events.push(`switch to ${path}`);
 		pane.leaf.view.file = { path };
 		plugin.syncPdfControllers();
 	}
-	/** The view's file is back at its path: the leaf's file is set again, and the plugin's sync runs, as at the next layout
-	 * change or leaf activation (PluginOnload.ts:398-400). */
 	function fileBack(pane: { leaf: Leaf }, path: string) {
 		events.push(`file back ${path}`);
 		pane.leaf.view.file = { path };
 		plugin.syncPdfControllers();
 	}
-	/** Hold the next load of `id`'s ink file until released: the record waits with its load in flight. */
 	function holdLoad(id: string) {
 		let release: () => void = () => {};
 		const gate = new Promise<void>((r) => (release = r));
@@ -268,14 +230,12 @@ function session(platform: "desktop" | "mobile") {
 }
 type Session = ReturnType<typeof session>;
 
-/** Give A's bytes version `n`: a head byte, so each version is its own ink id, and no two versions here are equal. */
 function version(s: Session, n: number) {
 	const changed = s.pdfs.get("A.pdf")!.slice();
 	changed[100] = 110 + n;
 	s.pdfs.set("A.pdf", changed);
 }
 
-/** A open in one pane with one stroke saved; its id and its ink file's bytes. */
 async function inkedA(s: Session) {
 	const pane = await s.open("A.pdf");
 	s.pdfStore.commit(pane.id, stroke("a-ink"));
@@ -283,7 +243,6 @@ async function inkedA(s: Session) {
 	return { pane, oldId: pane.id, oldFile: s.saved(pane.id) };
 }
 
-/** As inkedA, then the tab closed and its record forgotten: the next open reads A's ink file from disk, as at launch. */
 async function inkedAThenClosed(s: Session) {
 	const { pane, oldId, oldFile } = await inkedA(s);
 	await s.close(pane);
@@ -292,19 +251,15 @@ async function inkedAThenClosed(s: Session) {
 	return { oldId, oldFile };
 }
 
-/** Every check, the held ones' retries included, and every identification, to their ends; then every write. */
 async function settleAll(s: Session) {
 	for (let n = 0; n < 3; n++) await drive(Promise.all([...s.passes.map((p) => p.done), ...s.resolutions]));
 	await drive(s.store.flush());
 }
 
-// ---- the pen on a real controller ------------------------------------------------------------------------------------
-
 import { PdfInkController } from "./PdfInkController";
 import type { PenSample } from "../input/PointerRouter";
 import { resetTipModeForTest, setTipMode } from "../inline/TipMode";
 
-/** The pen's sync can build observers; node has none, and none needs to be real here. */
 class NoopObserver {
 	observe(): void {}
 	unobserve(): void {}
@@ -317,9 +272,7 @@ g.MutationObserver ??= NoopObserver;
 const probe = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("./PdfViewerProbe", () => ({ probeViewer: () => probe.current, viewerCanvasOf: () => null, wholePageCanvasOf: () => null }));
 
-/** The words the pen already says for a PDF whose ink is not ready (PdfInkPenPath.ts). */
 const NOT_READY = "Handwriting: this PDF's ink is not ready - try again in a moment";
-/** css px per point. */
 const SCALE = 2;
 
 beforeEach(() => {
@@ -334,7 +287,6 @@ beforeEach(() => {
 
 type PenPane = { root: HTMLElement; leaf: Leaf; controller: PdfInkController; done: Promise<void> };
 
-/** A tab opens `path` the way the plugin opens one: its sync builds the real controller and starts the identification. */
 function openPen(s: Session, path = "A.pdf"): PenPane {
 	s.plugin.pdfCalibration = false;
 	s.plugin.settings ??= { inkPdfColorMode: "auto" };
@@ -354,7 +306,6 @@ const at = (x: number, y: number): PenSample => ({ x, y, pressure: 0.5, timestam
 const penEv = (buttons: number) => ({ pointerType: "pen", buttons, button: -1 }) as unknown as PointerEvent;
 type PenApi = { penDown(s: PenSample, ev?: PointerEvent): void; penRaw(s: PenSample[], ev?: PointerEvent): void; penUp(ev?: PointerEvent): void };
 
-/** One pen contact through the controller's own callbacks: down at the first point, moved through the rest, lifted. */
 function contact(c: PdfInkController, buttons: number, points: readonly (readonly [number, number])[]) {
 	const pen = c as unknown as PenApi;
 	pen.penDown(at(points[0]![0], points[0]![1]), penEv(buttons));
@@ -362,19 +313,15 @@ function contact(c: PdfInkController, buttons: number, points: readonly (readonl
 	pen.penUp(penEv(buttons));
 }
 
-// ---- the paste ---------------------------------------------------------------------------------------------------
-
 import { clearInkClipboard, clipboardSize, copyInk, inkClipboardMarker, pasteInk } from "../inline/InkClipboard";
 import clipboardSource from "../inline/InkClipboard.ts?raw";
 
 beforeEach(() => clearInkClipboard());
 afterEach(() => clearInkClipboard());
 
-/** Where every stroke here starts: stroke()'s first point. */
 const ORIGIN = 10;
 const PASTED = "Handwriting: pasted 1 stroke";
 
-/** Each stroke's step off the original, from its first point, sorted; a stroke moved off the diagonal says so. */
 function stepsOf(strokes: readonly InkStroke[]): (number | string)[] {
 	return strokes
 		.map((x) => {
@@ -392,7 +339,6 @@ const savedSteps = (s: Session, id: string) => {
 
 type Ready = PenPane & { id: string };
 
-/** A pen tab on `path`, its opening run to its end (a carry included). */
 async function openReady(s: Session, path = "A.pdf"): Promise<Ready> {
 	const p = openPen(s, path);
 	await settleAll(s);
@@ -401,7 +347,6 @@ async function openReady(s: Session, path = "A.pdf"): Promise<Ready> {
 	return { ...p, id: id! };
 }
 
-/** The tab closes, every write first; its record is forgotten, so the next opening reads its ink file from disk. */
 async function closeReady(s: Session, p: Ready) {
 	await settleAll(s);
 	await s.close({ root: p.root, leaf: p.leaf, id: p.id });
@@ -409,14 +354,12 @@ async function closeReady(s: Session, p: Ready) {
 	expect(s.saved(p.id), "precondition: the closed tab's ink file is on disk").not.toBeNull();
 }
 
-/** `path`'s bytes changed while no tab showed it: a head byte, so its next opening chooses a new id. */
 function changeBytes(s: Session, path: string, n: number) {
 	const changed = s.pdfs.get(path)!.slice();
 	changed[100] = 110 + n;
 	s.pdfs.set(path, changed);
 }
 
-/** A open in a pen tab with stroke "a-ink" saved. */
 async function inkedAOpen(s: Session): Promise<Ready> {
 	const a = await openReady(s);
 	s.pdfStore.commit(a.id, stroke("a-ink"));
@@ -424,7 +367,6 @@ async function inkedAOpen(s: Session): Promise<Ready> {
 	return a;
 }
 
-/** Lasso the stroke on page 1 and copy, as the copy command does. */
 function copyOn(p: Ready, strokeId: string) {
 	const lasso = p.controller as unknown as { selected: string[]; selectionPage: number };
 	lasso.selected = [strokeId];
@@ -435,7 +377,6 @@ function copyOn(p: Ready, strokeId: string) {
 
 type Route = "command" | "ctrl+v";
 
-/** Paste by the palette command (RegisterExportCommands.ts, paste-ink) on this tab, or by Ctrl+V on its root. */
 function paste(s: Session, p: PenPane, route: Route) {
 	shown.length = 0;
 	if (route === "ctrl+v") {
@@ -457,7 +398,6 @@ function paste(s: Session, p: PenPane, route: Route) {
 	expect(shown, "precondition: the paste said it pasted").toEqual([PASTED]);
 }
 
-/** A vault rename while the tab shows the PDF, as PluginOnload.ts wires it (as PdfChangedTwiceKeepsInk.test.ts does). */
 function rename(s: Session, p: PenPane, from: string, to: string) {
 	s.pdfs.set(to, s.pdfs.get(from)!);
 	s.pdfs.delete(from);
@@ -471,8 +411,6 @@ function rename(s: Session, p: PenPane, from: string, to: string) {
 	}
 }
 
-/** The opening of `path`'s new bytes, its carry held on the load of the old ink file `oldId`: on its new id, holding
- * nothing yet. */
 async function openingInCarry(s: Session, path: string, oldId: string) {
 	const hold = s.holdLoad(oldId);
 	const p = openPen(s, path);
@@ -484,8 +422,6 @@ async function openingInCarry(s: Session, path: string, oldId: string) {
 	expect(s.pdfStore.hasInk(fresh!), "precondition: nothing carried yet").toBe(false);
 	return { p, fresh: fresh!, hold };
 }
-
-// ---- red at the base: a paste back across a change ---------------------------------------------------------------
 
 for (const route of ["command", "ctrl+v"] as const) {
 	it(`after the carry, ${route}: copy on A, A's bytes change, the carry lands, paste back: stepped 16 off the original, not on it`, async () => {
@@ -588,8 +524,6 @@ it("another PDF that changes between pastes keeps stepping, in the wait: paste i
 	expect(steps(s, w.fresh), "the paste into B in the wait, after the carry landed").toEqual([0, 16]);
 	expect(savedSteps(s, w.fresh), "saved").toEqual([0, 16]);
 });
-
-// ---- pins: green at the base and after ----------------------------------------------------------------------------
 
 it("pin P1: copy on A, two pastes into another PDF B: the first where the ink was copied from, the second 16 off", async () => {
 	const s = session("desktop");

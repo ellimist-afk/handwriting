@@ -1,18 +1,3 @@
-/**
- * The page for PdfHoverLoop.test.ts: the real PdfInkController over a stand-in viewer, `.pdf-container` holding the
- * `.pdf-viewer-container` scroller, `.pdfViewer` and two pages smaller than the pane. The cell sets the pane's size,
- * the page fill and the theme classes. It is not pdf.js.
- *
- * The reader: an animation frame callback changes a 1 px sentinel's width every frame, and a ResizeObserver on the
- * sentinel reads after every animation frame callback of the frame and before paint. Per frame: the scroller's scroll
- * offsets, client size and scroll size, the first page's box, and running counts of resumed rows, syncs, the
- * scroller's observer deliveries, reticle shows and reticle hides by caller.
- *
- * Callers are told apart here only, by wrapping what calls in: the observer callbacks, the timers set while the reticle
- * is shown (its watchdog), and the router's leave, hand and foreign pointer callbacks. Anything else is "other", with
- * the top of its stack kept. A resumed row is counted where showCursor turns its trace flag from hidden to shown,
- * which is where the row is written when diagnostics are on.
- */
 import { PdfInkController } from "../../src/pdf/PdfInkController";
 import { applyOp } from "../../src/pdf/PdfInkHistory";
 import { setInlineTool } from "../../src/inline/InkOverlay";
@@ -22,22 +7,20 @@ import type { InkStroke } from "../../src/ink/Stroke";
 import { frames, installHostDom } from "./penMarks";
 
 installHostDom();
+Object.defineProperty(Document.prototype, "win", {
+	configurable: true, get(this: Document) { return this.defaultView; },
+});
 
-/** A page at pdf scale 1, css px. */
 export const PAGE = { w: 600, h: 800 };
 const PAGES = 2;
 const GAP = 10;
 
-/** White pages; the app's dark pages ("Adapt to theme" under a dark theme); a file whose own pages are dark. */
 export type Arm = "white" | "app-dark" | "file-dark";
 export interface OpenOptions {
 	arm: Arm;
-	/** The pane's size in css px; fractional on purpose in the red cell. */
 	paneW: number;
 	paneH: number;
-	/** The viewer's zoom. */
 	scale: number;
-	/** Obsidian's `styled-scrollbars` on the body: its 12 px bars, which take room. */
 	styledBars: boolean;
 }
 
@@ -84,7 +67,6 @@ let log: FrameRead[] | null = null;
 let sentinel: HTMLElement | null = null;
 let ticking = false;
 
-/** Who is calling in right now: the innermost wrapped entry point. */
 const ctx: Caller[] = [];
 let inShow = false;
 
@@ -95,8 +77,6 @@ function boxOf(el: HTMLElement): Box {
 	return { x: r.left, y: r.top, w: r.width, h: r.height };
 }
 
-// Every observer callback says whether it carried the scroller. Installed before any controller exists, so the
-// controller's own observers are built from this class.
 const NativeRO = window.ResizeObserver;
 class CountingRO extends NativeRO {
 	constructor(cb: ResizeObserverCallback) {
@@ -115,7 +95,6 @@ class CountingRO extends NativeRO {
 }
 window.ResizeObserver = CountingRO;
 
-// A timer set while the reticle is being shown is its watchdog.
 const nativeSetTimeout = window.setTimeout.bind(window);
 (window as unknown as { setTimeout: unknown }).setTimeout = (fn: unknown, ms?: number, ...rest: unknown[]): number => {
 	if (inShow && typeof fn === "function") {
@@ -160,7 +139,6 @@ proto.hideCursor = function (this: CursorProto, ...a: unknown[]): unknown {
 
 type RouterCb = Record<"onPenLeave" | "onHandOnGlass" | "onForeignPointer", ((...a: unknown[]) => unknown) | undefined>;
 let wrappedCb: RouterCb | null = null;
-/** The router's leave, hand and foreign pointer callbacks, wrapped once per router. */
 function wrapRouter(): boolean {
 	const cb = (controller as unknown as { router: { cb: RouterCb } | null }).router?.cb ?? null;
 	if (!cb) return false;
@@ -242,8 +220,6 @@ async function open(o: OpenOptions): Promise<{ wrapped: boolean; pane: Box; clie
 	resetTipModeForTest();
 	setInlineTool("pen");
 	const dark = o.arm !== "white";
-	// The app's dark pages are drawn dark by the viewer and marked on the container and the body; a dark file is
-	// drawn dark with neither mark.
 	document.body.className = `${o.arm === "app-dark" ? "theme-dark" : "theme-light"}${o.styledBars ? " styled-scrollbars" : ""}`;
 	root = document.body.createDiv({ cls: "pdf-container" });
 	if (o.arm === "app-dark") root.addClass("mod-themed");
@@ -298,7 +274,6 @@ async function open(o: OpenOptions): Promise<{ wrapped: boolean; pane: Box; clie
 
 const api = {
 	open,
-	/** Client points: the first page's centre, and a point on the pane beside the page, right of it. */
 	points: (): { onPage: { x: number; y: number }; beside: { x: number; y: number } } => {
 		const p = boxOf(pageEl(1));
 		const s = boxOf(scroller!);

@@ -1,12 +1,3 @@
-/**
- * Scribble to erase at the lift, through the real penUp and the real store.
- *
- * A bare overlay (the same shape as MouseStrokeReachesRelease.test.ts's) holds
- * a real StrokeBuilder fed the scribble's points, and penUp is called the way
- * the router calls it. Asserted: what the note holds after the lift, what the
- * history was handed, and that one undo of that step puts the note back
- * byte-equal.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { InkOverlayPlugin, inlineInk, setScribbleErase } from "./InkOverlay";
 import { invertInkOp, type InkOp } from "./InkHistory";
@@ -80,10 +71,8 @@ function makeOverlay(ops: InkOp[]): Record<string, unknown> {
 			scrollDOM: { addEventListener: () => undefined, removeEventListener: () => undefined },
 		},
 		filePath: () => PATH,
-		// The note's strokes as this pane shows them; no line anchors in this rig, so the store's own.
 		noteStrokes: (path: string) => inlineInk.strokes(path),
 		frontierCache: { invalidate: () => undefined },
-		// The empty-page notice is a getter over this field.
 		emptyNoticeGate: { claim: () => undefined },
 		updateHandwritingPageClass: () => undefined,
 		repaintPath: () => undefined,
@@ -97,7 +86,6 @@ function makeOverlay(ops: InkOp[]): Record<string, unknown> {
 	return view;
 }
 
-/** Lift a stroke with these points through the real penUp. */
 function lift(view: Record<string, unknown>, stroke: InkStroke, tool: "pen" | "highlighter" = "pen"): void {
 	const builder = new StrokeBuilder(tool, "#222222", PEN_WIDTH);
 	builder.start(0);

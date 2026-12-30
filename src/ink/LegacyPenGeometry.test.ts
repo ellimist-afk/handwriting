@@ -6,8 +6,6 @@ import { setPressureSensitivity, shapeFor, widthForPressure } from "./PenStyle";
 import { flattenStroke, type RibbonPt } from "./Ribbon";
 import { ribbonOf } from "./StrokeOutline";
 
-// Frozen by executing refs/tags/1.4.12, not by calling today's shapeFor.
-// The fixture records source hashes and every sample, including both tips.
 function expectRibbon(actual: RibbonPt[], expected: RibbonPt[]): void {
 	expect(actual).toHaveLength(expected.length);
 	for (const [i, point] of expected.entries()) {

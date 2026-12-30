@@ -1,10 +1,3 @@
-/**
- * The mouse can be armed for this session only ("quietly"): Toggle eraser or
- * a strip tool clicked with the mouse, on a device that has seen a pen before
- * but not this session. That arm is never stored. A settings sync from another
- * device re-applies the stored mouse setting and turns the arm off: the eraser
- * stays lit, and mouse drags stop erasing.
- */
 import { describe, expect, it } from "vitest";
 import HandwritingPlugin from "./main";
 import { PageIdIndex } from "./model/PageIdIndex";
@@ -18,7 +11,6 @@ type Proto = {
 };
 const proto = HandwritingPlugin.prototype as unknown as Proto;
 
-/** The plugin's own settings methods over a fake data.json. */
 function plugin(disk: Record<string, unknown>) {
 	const g = globalThis as unknown as { document?: unknown; window?: unknown };
 	g.document ??= { body: { classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } } };
@@ -59,12 +51,10 @@ describe("a settings sync from another device", () => {
 		setMouseInk(false);
 		const p = plugin({ mouseInk: false, pageOwners: {} });
 		await proto.loadSettings.call(p);
-		// No pen this session: Toggle eraser arms the mouse for the session only.
 		setInlineEraserMode(true);
 		armMouseInkQuietly();
 		expect(mouseInkEnabled(), "precondition: the mouse is armed").toBe(true);
 
-		// Another device claims a note; its data.json (pageOwners) syncs in.
 		p.disk = { ...(p.disk as object), pageOwners: { abc: "phone note.md" } };
 		await proto.onExternalSettingsChange.call(p);
 
@@ -80,9 +70,7 @@ describe("a settings save that takes in another device's mouse setting", () => {
 		await proto.loadSettings.call(p);
 		expect(mouseInkEnabled(), "precondition: the mouse does not draw").toBe(false);
 
-		// Another device turns mouse drawing on; its data.json syncs in.
 		p.disk = { ...(p.disk as object), mouseInk: true };
-		// This device saves another setting before the change is reported.
 		(p.settings as Record<string, unknown>).toolbarCorner = "top-left";
 		await proto.persistSettings.call(p);
 

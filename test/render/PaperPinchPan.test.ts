@@ -1,29 +1,3 @@
-/**
- * The paper rides the pinch's focal pan, as the text and the ink do.
- *
- * A pinch holds the note under the fingers with a translate on the scroller's
- * children (`.cm-sizer` for the text, the ink layer for the ink), never on the
- * scroller: moving the scroller takes the pen's hit surface off the pane. The
- * lined, grid and dotted paper is the scroller's OWN local background, which a
- * transform on a child does not move. So while the fingers are down the text
- * and ink slide over a paper that stays put, and the two line up again only
- * when the settle spends the pan into native scroll: on the device, the rules
- * visibly moved behind the letters for as long as the fingers were down.
- *
- * The invariant read here is the one the AT REST cell in PaperZoomHost reads,
- * taken on more frames: a rule's bottom edge sits on the note origin modulo the
- * pitch. The origin is the first `.cm-line`'s top on screen, which includes the
- * pan; the rules are read from real compositor pixels (DSF 2 via the launch
- * flag, see PaperZoomHost's header), in device rows, never collapsed.
- *
- * Tolerance: 2 device rows. Premise for every preview reading: the pan, in
- * device rows, sits at least 4 rows away from a whole pitch, so a pan-less paper
- * cannot pass by landing on the next rule.
- *
- * The pitch is one plain body row's height. Every reading takes it from the page, the
- * `--handwriting-paper-pitch` the overlay wrote on the editor (layout px), never from a constant here, so
- * each lattice filter, circular mean and modulo below runs at the period actually painted.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -37,27 +11,18 @@ import { MAX_PINCH_SCALE } from "../../src/inline/PinchScale";
 let realBrowser: Browser, script: string;
 const OBSIDIAN_CAMERA_CSS = readFileSync(fileURLToPath(new URL("./noteViewportCamera.css", import.meta.url)), "utf8");
 const DSF = 2, TOL_DEV = 2, PAN_CLEAR_DEV = 4;
-/** On a preview frame the paper is the preview element, whose rules land on whole device px: half a device px more. */
 const TOL_PREVIEW_DEV = TOL_DEV + 0.5;
 const PAGE_GREY = 255, RULE_GREY = 0x77;
 
 declare const process: { env: Record<string, string | undefined> };
 
-/**
- * Plants, each built into the page by an exact source substitution in the named file, the count applied asserted:
- *   HW_PAPER_PAN_PLANT_OLD_ORIGIN=1  the paper's origin reads CodeMirror's documentTop again (the empty-note settles go red);
- *   HW_PAPER_PAN_PLANT_NO_PAN=1      the pan writer never hands the pan to the paper (every live reading goes red);
- *   HW_PAPER_PAN_PLANT_NO_WRAP=1     the pan properties are written unfolded (the fold assertions go red; the painted paper does not change, a repeating pattern wraps both ways);
- *   HW_PAPER_PAN_PLANT_NO_DRIFT=1    the paper never takes the column's re-centring (the zoom-in readable-width arms go red);
- *   HW_PAPER_PAN_PLANT_SNAP_TWICE=1  the snap's residual is applied a second time at rest (the off-grid note's paper at rest goes red).
- * A plant whose anchor is not in the source throws rather than passing unplanted.
- */
 const PLANTS: { env: string; file: RegExp; from: string; to: string }[] = [
 	{ env: "HW_PAPER_PAN_PLANT_OLD_ORIGIN", file: /src[\\/]inline[\\/]InkOverlayPinch\.ts$/, from: "return anchorTop(this.view, this.contentStyle?.paddingTop, this.cssScale) - this.panY();", to: "return this.view.documentTop - this.panY();" },
 	{ env: "HW_PAPER_PAN_PLANT_NO_PAN", file: /src[\\/]inline[\\/]InkOverlayPaperPinch\.ts$/, from: "const x = (this.panX() + this.paperColumnDrift) * s - (carry?.x ?? 0), y = this.panY() * s + this.paperRewrapY - (carry?.y ?? 0);", to: "const x = this.paperColumnDrift * s - (carry?.x ?? 0), y = this.paperRewrapY - (carry?.y ?? 0);" },
 	{ env: "HW_PAPER_PAN_PLANT_NO_WRAP", file: /src[\\/]inline[\\/]PaperPan\.ts$/, from: "\tif (!Number.isFinite(pitch) || pitch <= 0) return Math.round(v * 64) / 64;", to: "\treturn Math.round(v * 64) / 64;" },
 	{ env: "HW_PAPER_PAN_PLANT_NO_DRIFT", file: /src[\\/]inline[\\/]InkOverlayPanSettle\.ts$/, from: "const drift = columnLocal === null || a.columnLocal === null ? 0 : (columnLocal - a.columnLocal + (nativeLeft - a.scrollLeft) * outer) * next;", to: "const drift = 0;" },
 	{ env: "HW_PAPER_PAN_PLANT_SNAP_TWICE", file: /src[\\/]inline[\\/]InkOverlayPaperPinch\.ts$/, from: "\t\tconst carry = this.pinchPreview ? this.paperSnapResidual : null;\n", to: "\t\tconst carry = this.pinchPreview ? this.paperSnapResidual : { x: -this.paperSnapResidual.x, y: -this.paperSnapResidual.y };\n" },
+	{ env: "HW_PAPER_PAN_PLANT_PAN_LEFT", file: /src[\\/]inline[\\/]InkOverlayZoomApi\.ts$/, from: "this.setViewportScroll(target.left, target.top);", to: "this.setViewportScroll(target.left, Math.max(0, target.top - 3));" },
 ];
 
 beforeAll(async () => {
@@ -66,9 +31,9 @@ beforeAll(async () => {
 	const b = await build({
 		entryPoints: [fileURLToPath(new URL("./noteViewportCameraPage.ts", import.meta.url))],
 		bundle: true, write: false, format: "iife", platform: "browser",
-		alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) },
+		alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) },
 		plugins: active.length ? [{ name: "paper-pan-plants", setup(builder) {
-			builder.onLoad({ filter: /src[\\/]inline[\\/](InkOverlay|InkOverlayPaperPinch|InkOverlayPanSettle|InkOverlayPinch|PaperPan)\.ts$/ }, args => {
+			builder.onLoad({ filter: /src[\\/]inline[\\/](InkOverlay|InkOverlayPaperPinch|InkOverlayPanSettle|InkOverlayPinch|InkOverlayZoomApi|PaperPan)\.ts$/ }, args => {
 				let text = readFileSync(args.path, "utf8").replace(/\r\n/g, "\n");
 				for (const pl of active.filter(x => x.file.test(args.path))) {
 					if (text.split(pl.from).length !== 2) throw new Error(`${pl.env}: anchor not found once`);
@@ -91,20 +56,11 @@ async function realPage(): Promise<Page> {
 	return ctx.newPage();
 }
 
-/**
- * One glyph, scrolled far out of every pixel read, one far ink stroke, white page and a mid-grey rule. The pan lands on
- * `.cm-sizer`, which Obsidian wraps around CodeMirror's content and bare CodeMirror does not create, so it is
- * installed the way ZoomOutStandingPan installs it: without it the text would never take the pan here at all.
- */
 async function mountPaper(p: Page, kind: "lines" | "grid" | "dots" = "lines", doc = "x", readable = false, ink = "far", note: "lines" | "grid" | "dots" | "" = "") {
 	await p.setContent(`<!doctype html><body class="handwriting-paper-${kind}" style="margin:0; background:#ffffff; --background-modifier-border:#777777"></body>`);
 	await p.addStyleTag({ content: pageCss() + OBSIDIAN_CAMERA_CSS });
-	// This file reads the paper alone. The page guides draw a dashed line down the text column's left edge, where the
-	// dots' first column also sits, and the reader would take the dashes for dots: the guides are hidden here.
 	await p.addStyleTag({ content: ".handwriting-page-guides { visibility: hidden !important; }" });
 	if (readable) {
-		// Obsidian's readable-width rules (verbatim, obsidianReadableWidth.ts) with a 320 px line width, so the 640 px editor
-		// shows a centred column that re-centres under a zoom-in. The classes go on the fixture's host as it is inserted.
 		await p.addStyleTag({ content: `${REAL_OBSIDIAN_CSS}\nbody { --file-line-width: 320px; }` });
 		await p.evaluate(() => {
 			new MutationObserver(recs => { for (const r of recs) r.addedNodes.forEach(n => { if (n instanceof HTMLElement && n.classList.contains("camera-proof")) n.classList.add("mod-cm6", "is-readable-line-width"); }); })
@@ -113,8 +69,6 @@ async function mountPaper(p: Page, kind: "lines" | "grid" | "dots" = "lines", do
 	}
 	await p.addScriptTag({ content: script });
 	await p.evaluate(async ({ doc, ink }) => {
-		// One glyph, not an empty doc: the pan holds x only with a text column to measure (an empty line has none), and at
-		// scrollTop 1200 the glyph is far above every pixel read.
 		await (window as any).viewportFixture.setup("paper", ink, 1, 1, doc);
 		const content = document.querySelector(".cm-content") as HTMLElement;
 		const sizer = document.createElement("div"); sizer.className = "cm-sizer";
@@ -122,7 +76,6 @@ async function mountPaper(p: Page, kind: "lines" | "grid" | "dots" = "lines", do
 		content.parentElement!.insertBefore(sizer, content); sizer.appendChild(container); container.appendChild(content);
 		await (window as any).viewportFixture.settle();
 	}, { doc, ink });
-	// A note's own paper setting sits on an ancestor of the view: the rig's host is wrapped in one.
 	if (note) await p.evaluate(async note => {
 		const host = document.querySelector('[data-rig="paper"]')!;
 		const wrap = document.createElement("div"); wrap.dataset.handwritingPaper = note;
@@ -131,7 +84,6 @@ async function mountPaper(p: Page, kind: "lines" | "grid" | "dots" = "lines", do
 	}, note);
 }
 
-/** Average grey per DEVICE row of a narrow strip, from a real screenshot. */
 async function deviceRowGreys(p: Page, clip: { x: number; y: number; width: number; height: number }): Promise<number[]> {
 	const d = decodePng(await p.screenshot({ clip }));
 	const rows: number[] = [];
@@ -146,7 +98,6 @@ async function deviceRowGreys(p: Page, clip: { x: number; y: number; width: numb
 	return rows;
 }
 
-/** Rule bands in device rows: runs whose rule fraction exceeds one half; `end` is the band's bottom edge. */
 function ruleEnds(greys: number[]): number[] {
 	const frac = greys.map(g => Math.max(0, Math.min(1, (PAGE_GREY - g) / (PAGE_GREY - RULE_GREY))));
 	const ends: number[] = [];
@@ -161,14 +112,6 @@ function ruleEnds(greys: number[]): number[] {
 }
 
 const circ = (a: number, p: number) => { const r = ((a % p) + p) % p; return Math.min(r, p - r); };
-/**
- * THE FOCAL Y for a pinch to k at the page's pitch (layout px). The live y pan is cy x (1 - 1/k) layout px (measured:
- * translate -191.667 px at cy 230, k 6), so the focal point decides how far the pan sits from a whole number of pitches,
- * which the arms' premise needs clear of PAN_CLEAR_DEV. The fixture's 230 was picked at a 28 px pitch; at the text's row
- * height (24 px here) its pan at 600% lands 3.996 device px from a whole pitch. The 230 stays while its pan clears twice
- * the premise's band; else the first y below it whose pan sits at least a quarter pitch from a whole one. The premise
- * itself still reads the measured pan.
- */
 function focalY(k: number, pitch: number, cy0 = 230): number {
 	const pDev = pitch * k * DSF, off = (cy: number) => circ(cy * (k - 1) * DSF, pDev);
 	if (!(pDev > 0) || off(cy0) >= 2 * PAN_CLEAR_DEV) return cy0;
@@ -176,7 +119,6 @@ function focalY(k: number, pitch: number, cy0 = 230): number {
 	return cy0;
 }
 
-/** `pitch`: the paper's pitch the overlay wrote on the editor, layout px (NaN when it is not a px length, which reds every reading). */
 type Geo = { scrollerTop: number; scrollerLeft: number; scrollerHeight: number; lineTop: number; zoom: number; sizer: string; scrollTop: number; scrollLeft: number; vars: string; hostZoom: string; padTop: number; preview: boolean; pitch: number };
 
 const readGeo = (p: Page): Promise<Geo> => p.evaluate(() => {
@@ -194,10 +136,6 @@ const readGeo = (p: Page): Promise<Geo> => p.evaluate(() => {
 type PreviewPaperState = { present: boolean; all: number; previewing: boolean; tx: number; ty: number; marginX: number; marginY: number; pitch: number; panX: number; panY: number };
 const previewPaper = (p: Page): Promise<PreviewPaperState> => p.evaluate(() => (window as any).viewportFixture.previewPaper("paper"));
 
-/**
- * THE FOLD on a live frame: the preview element carries the pan as a translate, folded into one pitch and put on whole
- * device px, so it lies in [-1 device px, margin]; and a live frame has exactly one element, with the scroller's paper off.
- */
 async function expectFoldedPreview(p: Page, axis: "x" | "y", zoom: number) {
 	const e = await previewPaper(p);
 	expect(e.present && e.all === 1 && e.previewing, `premise: the live frame's paper is the one preview element ${JSON.stringify(e)}`).toBe(true);
@@ -205,15 +143,12 @@ async function expectFoldedPreview(p: Page, axis: "x" | "y", zoom: number) {
 	expect(t >= -dev - 1e-9 && t <= margin + 1e-9, `THE FOLD: the preview paper's ${axis} translate lies in [-1 device px, margin]: ${t} (margin ${margin}, pitch ${e.pitch})`).toBe(true);
 }
 
-/** The sizer's translate in layout px, 0 when there is none. */
 const panY = (sizer: string) => { const m = /translate\(\s*(-?[\d.e+-]+)px\s*,\s*(-?[\d.e+-]+)px\s*\)/.exec(sizer); return m ? Number(m[2]) : 0; };
 
-/** One reading: where the rules' bottom edges sit against the note origin, in device rows. */
 async function readLines(p: Page, label: string) {
 	const before = await readGeo(p);
 	const clip = { x: Math.round(before.scrollerLeft + 4), y: Math.round(before.scrollerTop), width: 8, height: Math.min(420, Math.max(80, Math.floor(before.scrollerHeight - 10))) };
 	const pDev = before.pitch * before.zoom * DSF;
-	// Only bands on the pitch lattice count: a band with another band one pitch away.
 	const allEnds = ruleEnds(await deviceRowGreys(p, clip));
 	const ends = allEnds.filter(e => allEnds.some(f => f !== e && Math.abs(Math.abs(f - e) - pDev) <= 2));
 	const after = await readGeo(p);
@@ -225,13 +160,6 @@ async function readLines(p: Page, label: string) {
 	return { label, geo: before, stable: JSON.stringify(before) === JSON.stringify(after), pDev, measuredPitch, originDev, ends: ends.slice(0, 6), off: offs.length ? Math.max(...offs.slice(0, 6)) : Number.NaN, panDev, panOffPitch: circ(panDev, pDev) };
 }
 
-/**
- * Two touch pointers pinching about (cx, cy) from spread `spread0` to `spread0` x ratio, one
- * animation frame per step. `spread0` defaults to 300 (every caller before MAXZOOM-6 got exactly
- * that): a 6x zoom-IN target from a 300 px starting spread needs an 1800 px spread at the peak,
- * which walks both touch points off a 900 px window - passing a smaller starting spread keeps the
- * whole gesture on-screen while reaching the same ratio (and so the same zoom).
- */
 async function pinchTo(p: Page, ratio: number, cx: number, cy: number, steps = 24, spread0 = 300) {
 	await p.evaluate(async ({ ratio, cx, cy, steps, spread0 }) => {
 		const send = (type: string, pid: number, x: number, y: number) => {
@@ -262,11 +190,6 @@ async function release(p: Page) {
 	});
 }
 
-/**
- * LINES, PREVIEW FRAME: 100 -> 60 percent about a focal point 230 px down the
- * pane, fingers still down. The text has moved by the focal pan; the rules must
- * have moved with it. Also read at rest before the gesture and once it settles.
- */
 it("LINES: on a live pinch frame the rules keep their place under the text, and again once the pinch settles", async () => {
 	const p = await realPage();
 	try {
@@ -303,21 +226,7 @@ it("LINES: on a live pinch frame the rules keep their place under the text, and 
 	}
 });
 
-/**
- * MAXZOOM-6 (Fleet 3 c3, candidate 5): the ceiling moved from 4 to 6 tonight (PinchScale.ts's
- * MAX_PINCH_SCALE) - this is the LINES invariant above, proven zooming IN to the new ceiling
- * instead of out to 60 percent, on the same focal point. The x-anchor (the paper riding the
- * pinch's focal pan the same way the text does) is the whole claim; nothing here scales the
- * tolerance or the pan-clearance premise, both of which are already in device rows, independent
- * of which direction or how far the pinch goes.
- */
 it("LINES AT 600%: on a live pinch frame the rules keep their place under the text, and again once the pinch settles", async () => {
-	// A literal target, not the imported constant: the gesture below asks for 600% on its own
-	// terms, so a regression that left MAX_PINCH_SCALE itself at 4 (not only a stray call site)
-	// still reddens the "reached the target" premise a few lines down, rather than the test
-	// silently retargeting itself to whatever the constant currently says. 600% was the ceiling
-	// when this was written; the ceiling is now 800% (pinned by the zoom ceiling cells), so 600%
-	// is a zoom inside it and the premise reads the constant instead of naming it.
 	expect(MAX_PINCH_SCALE, "premise: 600% is inside the real ceiling").toBeGreaterThanOrEqual(6);
 	const p = await realPage();
 	try {
@@ -333,14 +242,10 @@ it("LINES AT 600%: on a live pinch frame the rules keep their place under the te
 		expect(rest.ends.length, `premise: rules found at rest ${JSON.stringify(rest)}`).toBeGreaterThanOrEqual(4);
 		expect(rest.off, `control, at rest: rule bottom edges vs the note origin, device rows ${JSON.stringify(rest)}`).toBeLessThanOrEqual(TOL_DEV);
 
-		// A smaller starting spread (see pinchTo): 300 x 6 would walk both touch points off a
-		// 900 px window; 60 keeps the whole gesture on-screen at the same ratio.
 		await pinchTo(p, 6, 300, focalY(6, rest.geo.pitch), 24, 60);
 		const live = await readLines(p, "live pinch frame");
 		expect(live.geo.preview, "frame identity: the pinch preview is still live for this reading").toBe(true);
 		expect(live.stable, `premise: the preview did not move while it was read ${JSON.stringify(live)}`).toBe(true);
-		// THE PLANT CATCHES HERE FIRST (leave the ceiling at 4 anywhere): the pinch settles at
-		// 400%, not 600%, and this premise reddens on its own.
 		expect(live.geo.zoom, `premise: the preview reached the new ceiling, not the old one ${JSON.stringify(live.geo)}`).toBeCloseTo(6, 2);
 		expect(Math.abs(live.measuredPitch - live.pDev), `premise: the rules read at the page's pitch x z x dsf device rows ${JSON.stringify(live)}`).toBeLessThanOrEqual(1);
 		expect(live.panOffPitch, `premise: the focal pan is not a whole number of pitches ${JSON.stringify(live)}`).toBeGreaterThanOrEqual(PAN_CLEAR_DEV);
@@ -349,9 +254,6 @@ it("LINES AT 600%: on a live pinch frame the rules keep their place under the te
 		await release(p);
 		const settled = await readLines(p, "after the settle");
 		expect(settled.geo.preview, "frame identity: the preview has ended for the settled reading").toBe(false);
-		// A refused commit (e.g. a stray literal ceiling below 600%) would leave the scale short of
-		// the target while the rule-vs-origin geometry stays self-consistent against whatever zoom
-		// actually landed - so the commit's own target is pinned explicitly, not only the preview's.
 		expect(settled.geo.zoom, "premise: the settle actually committed the new ceiling").toBeCloseTo(6, 2);
 		expect.soft(settled.off, `SETTLED AT 600%: rule bottom edges vs the note origin, device rows (standing pan ${settled.panDev.toFixed(1)} rows) ${JSON.stringify(settled)}`).toBeLessThanOrEqual(TOL_DEV);
 		// eslint-disable-next-line no-console
@@ -361,28 +263,11 @@ it("LINES AT 600%: on a live pinch frame the rules keep their place under the te
 	}
 });
 
-/**
- * THE SAME INVARIANT ON BOTH AXES, for grid and dots. A patch of the pane is
- * read in device pixels, projected onto rows (horizontal rules, dot rows) and
- * onto columns (vertical rules, dot columns), and each band's weighted centre is
- * one lattice position. What must hold on every frame is the lattice's place
- * relative to the text's own box, in layout px: (position - `.cm-sizer` edge) / k
- * modulo the pitch. The sizer's box carries the pan and the scroll exactly as the
- * text does, so this keeps its at-rest value on every frame when the paper rides
- * with the text, and moves by the pan when it does not. Compared against the
- * reading taken at rest before the gesture, converted to device px at the frame's
- * own zoom; tolerance 2 device px.
- */
 type Axis = "x" | "y";
 const AXES: readonly Axis[] = ["x", "y"];
 const PATCH = { dx: 20, dy: 20, w: 200, h: 200 };
-/** HW_PAPER_PAN_SHOTS=<path prefix>: every patch screenshot is also written there, numbered, for a look. */
 let shotCount = 0;
 
-/**
- * Weighted band centres (device px) along one projection: runs above a quarter of the projection's own range. A quarter,
- * not a half: a rule that falls across two device rows paints each at about half contrast, and a half-way cut drops it.
- */
 function bandCentres(profile: number[]): number[] {
 	const lo = Math.min(...profile), hi = Math.max(...profile);
 	if (hi - lo < 0.03) return [];
@@ -399,11 +284,6 @@ function bandCentres(profile: number[]): number[] {
 
 const panXY = (sizer: string) => { const m = /translate\(\s*(-?[\d.e+-]+)px\s*,\s*(-?[\d.e+-]+)px\s*\)/.exec(sizer); return m ? { x: Number(m[1]), y: Number(m[2]) } : { x: 0, y: 0 }; };
 
-/**
- * `patch` defaults to the module-level PATCH (every caller before MAXZOOM-6 got exactly that): a
- * higher zoom needs a wider window to still catch several pitches in one read (the 200x200 default
- * holds about 7 pitches at 100% but only about 1 at 600%, too few for the lattice-fit below).
- */
 async function readPatch(p: Page, dots = false, patch = PATCH) {
 	const g = () => p.evaluate(() => {
 		const sc = document.querySelector(".cm-scroller") as HTMLElement, sizer = document.querySelector(".cm-sizer") as HTMLElement;
@@ -430,8 +310,6 @@ async function readPatch(p: Page, dots = false, patch = PATCH) {
 	const k = before.zoom, pitch = before.pitch;
 	const centres: Record<Axis, number[]> = { x: bandCentres(cols), y: bandCentres(rows) };
 	if (dots) {
-		// A dot is too small a share of a row for a projection: each dot is its own blob, and its weighted centre is one
-		// lattice position on both axes. Blobs larger than a dot (anything that is not paper) are dropped.
 		const f = new Float32Array(d.width * d.height);
 		for (let y = 0; y < d.height; y++) for (let x = 0; x < d.width; x++) {
 			const i = (y * d.width + x) * d.channels;
@@ -457,14 +335,12 @@ async function readPatch(p: Page, dots = false, patch = PATCH) {
 			centres.x.push(mx / w); centres.y.push(my / w);
 		}
 	}
-	// Only positions on the pitch lattice count: one with another position a whole number of pitches away along the axis.
 	const pLattice = pitch * k * DSF;
 	for (const a of ["x", "y"] as const) {
 		const all = centres[a];
 		centres[a] = all.filter(c => all.some(o => { const d = Math.abs(o - c); const n = Math.round(d / pLattice); return n >= 1 && Math.abs(d - n * pLattice) <= 2; }));
 	}
 	const edge: Record<Axis, number> = { x: (before.sizerLeft - clip.x) * DSF, y: (before.sizerTop - clip.y) * DSF };
-	/** Circular mean of (centre - sizer edge) / (k dsf) modulo the pitch, layout px. */
 	const rel = (a: Axis) => {
 		const c = centres[a];
 		if (!c.length) return Number.NaN;
@@ -472,7 +348,6 @@ async function readPatch(p: Page, dots = false, patch = PATCH) {
 		const m = Math.atan2(ang.reduce((s, v) => s + Math.sin(v), 0), ang.reduce((s, v) => s + Math.cos(v), 0));
 		return (((m / (2 * Math.PI)) * pitch) + pitch) % pitch;
 	};
-	/** How tightly the positions agree modulo the pitch (1 = one lattice exactly, 0 = no lattice at this pitch). */
 	const tight = (a: Axis) => {
 		const c = centres[a];
 		if (!c.length) return 0;
@@ -481,9 +356,6 @@ async function readPatch(p: Page, dots = false, patch = PATCH) {
 	};
 	const medianGap = (xs: number[]) => { const gs = xs.slice(1).map((v, i) => v - xs[i]!).sort((a, b) => a - b); return gs.length ? gs[Math.floor(gs.length / 2)]! : Number.NaN; };
 	const pan = panXY(before.sizer);
-	// THE CONTRACT, absolutely: the vertical rules' right edges and the dot columns' centres on the text column's left edge
-	// (plus half a pitch for a dot), the horizontal rules' bottom edges and the dot rows' centres on the note's top, modulo
-	// the pitch. The largest distance over the marks read, in device px.
 	const pDevHere = pitch * k * DSF, ruleDev = before.rule * k * DSF;
 	const anchor: Record<Axis, number> = { x: (before.lineLeft - clip.x) * DSF, y: (before.lineTop - clip.y) * DSF };
 	const markOffset = dots ? pDevHere / 2 : -ruleDev / 2;
@@ -494,16 +366,8 @@ async function readPatch(p: Page, dots = false, patch = PATCH) {
 		pan: { x: pan.x * k * DSF, y: pan.y * k * DSF } as Record<Axis, number> };
 }
 
-/** Distance in device px, at zoom k, between two layout-px places modulo the pitch (layout px, as read from the page). */
 const relOffDev = (a: number, b: number, k: number, pitch: number) => circ(a - b, pitch) * k * DSF;
 
-/**
- * `scale`/`spread0` default to the original 150%/300 (every caller before MAXZOOM-6 got exactly
- * that); a higher scale needs a smaller starting spread to keep the gesture on-screen (see
- * `pinchTo`) and a wider read patch to still catch several pitches at once (see `readPatch`'s
- * `patch` argument - the default 200x200 CSS px window holds about 7 pitches at 100% but only
- * about 1 at 600%, too few for the lattice-fit to read at all).
- */
 async function bothAxesArm(kind: "grid" | "dots", scale = 1.5, spread0 = 300, patch = PATCH) {
 	const p = await realPage();
 	try {
@@ -522,15 +386,11 @@ async function bothAxesArm(kind: "grid" | "dots", scale = 1.5, spread0 = 300, pa
 			expect(rest.tight[a], `premise: the ${kind} ${a} positions form one lattice at the page's pitch x dsf at rest ${JSON.stringify(rest)}`).toBeGreaterThanOrEqual(0.9);
 		}
 
-		// A pinch IN: zooming out spends the x pan into the column and the scroll on this fixture (measured: translate(0px, 155px)
-		// at 60 percent), so only a zoom-in carries a pan on both axes here.
 		await pinchTo(p, scale, 320, focalY(scale, rest.pitch), 24, spread0);
 		const live = await readPatch(p, kind === "dots", patch);
 		const k = live.geo.zoom, pDev = live.pitch * k * DSF;
 		expect(live.geo.preview, "frame identity: the pinch preview is still live for this reading").toBe(true);
 		expect(live.stable, `premise: the preview did not move while it was read ${JSON.stringify(live.geo)}`).toBe(true);
-		// THE PLANT CATCHES HERE FIRST (leave the ceiling at 4 anywhere): the pinch settles at
-		// 400%, not 600%, and this premise reddens on its own.
 		expect(k, `premise: the preview reached the target scale, not a lower ceiling ${JSON.stringify(live.geo)}`).toBeCloseTo(scale, 2);
 		for (const a of AXES) {
 			expect(live.count[a], `premise: the ${kind} lattice is found on ${a} on the live frame ${JSON.stringify(live)}`).toBeGreaterThanOrEqual(3);
@@ -542,9 +402,6 @@ async function bothAxesArm(kind: "grid" | "dots", scale = 1.5, spread0 = 300, pa
 		await release(p);
 		const settled = await readPatch(p, kind === "dots", patch);
 		expect(settled.geo.preview, "frame identity: the preview has ended for this reading").toBe(false);
-		// A refused commit (e.g. a stray literal ceiling below the target) would leave the scale
-		// short of what was asked for while the geometry checks below stay self-consistent against
-		// WHATEVER zoom actually landed - so the commit's own target is pinned explicitly here too.
 		expect(settled.geo.zoom, "premise: the settle actually committed the target scale").toBeCloseTo(scale, 2);
 		for (const a of AXES) {
 			expect.soft(relOffDev(settled.rel[a], rest.rel[a], settled.geo.zoom, settled.pitch), `SETTLED ${kind} ${a}: the lattice against the text's box, device px from its at-rest place (standing pan ${settled.pan[a].toFixed(1)} px); rest ${rest.rel[a].toFixed(3)} settled ${settled.rel[a].toFixed(3)} ${JSON.stringify(settled)}`).toBeLessThanOrEqual(TOL_DEV);
@@ -560,24 +417,11 @@ it("GRID: on a live pinch frame both rule directions keep their place under the 
 
 it("DOTS: on a live pinch frame the dots keep their place under the text on both axes, and again once the pinch settles", () => bothAxesArm("dots"));
 
-/**
- * MAXZOOM-6 (Fleet 3 c3, candidate 5): the ceiling moved from 4 to 6 tonight (PinchScale.ts's
- * MAX_PINCH_SCALE) - the GRID both-axes invariant above, proven at the new ceiling instead of
- * 150%. This is the x-anchor holding at 6x: both rule directions keep their place under the text
- * on a live 600% frame and again once it settles, same tolerance, same pan-clearance premise.
- */
 it("GRID AT 600%: on a live pinch frame both rule directions keep their place under the text, and again once the pinch settles", () => {
-	// A literal 6, not the imported constant - see the LINES AT 600% arm's own note above.
 	expect(MAX_PINCH_SCALE, "premise: 600% is inside the real ceiling").toBeGreaterThanOrEqual(6);
 	return bothAxesArm("grid", 6, 60, { dx: 20, dy: 20, w: 600, h: 600 });
 });
 
-/**
- * AN EMPTY NOTE, SETTLED: the same lined pinch on a note with no text at all. On 27cc50dd this settle re-plans the
- * paper phase (4px -> 6.65625px) while the text origin stays at 4 layout px, so the rules land about 1.6 screen px off
- * the text at release; with one glyph in the note the same settle keeps the phase (the LINES arm). The live frame is
- * read too, with the same premises; no x pan exists here (an empty line has no column to hold).
- */
 it("EMPTY NOTE: after a pinch settles the rules are still on the note origin, as on a note with text", async () => {
 	const p = await realPage();
 	try {
@@ -599,7 +443,7 @@ it("EMPTY NOTE: after a pinch settles the rules are still on the note origin, as
 		await release(p);
 		const settled = await readLines(p, "empty note after the settle");
 		expect(settled.geo.preview, "frame identity: the preview has ended for this reading").toBe(false);
-		expect(settled.panDev, `premise: the settle spent the pan ${JSON.stringify(settled)}`).toBeCloseTo(0, 3);
+		expect(Math.abs(settled.panDev), `premise: the settle spent the pan ${JSON.stringify(settled)}`).toBeLessThan(PAN_LEFT_DEV);
 		expect.soft(settled.off, `EMPTY NOTE SETTLED: rule bottom edges vs the note origin, device rows (phase ${settled.geo.vars}) ${JSON.stringify(settled)}`).toBeLessThanOrEqual(TOL_DEV);
 		// eslint-disable-next-line no-console
 		console.log("PAPER-PAN EMPTY", JSON.stringify({ rest, live, settled }));
@@ -608,12 +452,64 @@ it("EMPTY NOTE: after a pinch settles the rules are still on the note origin, as
 	}
 });
 
-/**
- * THE SETTLE PLANS THE PHASE FROM THE TEXT'S TOP, AT EVERY ZOOM (defect 2's discriminator). An empty note with lined
- * paper, a pinch from 100 percent to k and a release: the note origin is the content's 4 px top padding, so the phase
- * is 4px after every settle. On 27cc50dd CodeMirror's unscaled padding planned 4 / k instead: 8px at 0.5, 5px at 0.8,
- * and 40 mod 28 = 12px at 0.1.
- */
+const PAN_LEFT_DEV = DSF / 64;
+const PAN_ROUND_DEV = 0.5 + PAN_LEFT_DEV;
+
+const atRest = (p: Page) => p.evaluate(dsf => {
+	const f = (window as any).viewportFixture, o = f.overlay("paper"), line = (document.querySelector(".cm-line") as HTMLElement).getBoundingClientRect().top;
+	const c = o.committedCanvas as HTMLCanvasElement, r = c.getBoundingClientRect(), cam = o.lastPaintCam, zoom = f.snap("paper").state.zoom as number;
+	const ink = r.top - cam.y * cam.zoom * o.committedBacking * r.height / c.height, paper = f.paperOrigin("paper");
+	const pitch = paper.pitch * paper.k, gap = ((paper.y - line) % pitch + pitch) % pitch, sc = document.querySelector(".cm-scroller") as HTMLElement;
+	return { zoom, pan: o.panY() * dsf, panX: o.panX() * dsf, ink: (ink - line) / zoom * dsf, paper: Math.min(gap, pitch - gap) * dsf, scrollTop: sc.scrollTop, line: line * dsf, rules: paper.y * dsf, pitch: pitch * dsf };
+}, DSF);
+
+const openedAnew = (p: Page) => p.evaluate(async () => {
+	const f = (window as any).viewportFixture;
+	f.overlay("paper").view.destroy();
+	document.querySelector('[data-rig="paper"]')!.remove();
+	await f.setup("paper", "far", 1, 1, "");
+	const content = document.querySelector(".cm-content") as HTMLElement;
+	const sizer = document.createElement("div"); sizer.className = "cm-sizer";
+	const container = document.createElement("div"); container.className = "cm-contentContainer";
+	content.parentElement!.insertBefore(sizer, content); sizer.appendChild(container); container.appendChild(content);
+	await f.rest();
+});
+
+it("EMPTY NOTE, TEN PINCHES: the pan a lift leaves does not add up, and ink and rules stay on the note's top", async () => {
+	const p = await realPage();
+	try {
+		await mountPaper(p, "lines", "");
+		await p.evaluate(async () => {
+			await (window as any).edgeAudit.commit("paper", 1);
+			(document.querySelector(".cm-scroller") as HTMLElement).scrollTop = 1200;
+			await (window as any).viewportFixture.settle();
+		});
+		const before = await atRest(p), rows: (Awaited<ReturnType<typeof atRest>> & { off: number })[] = [];
+		for (let i = 0; i < 10; i++) {
+			await pinchTo(p, i % 2 ? 1.5 : 0.6, 300, 230);
+			expect((await readGeo(p)).preview, `frame identity: pinch ${i + 1} is live`).toBe(true);
+			await release(p);
+			await p.evaluate(() => (window as any).viewportFixture.rest());
+			rows.push({ ...await atRest(p), off: (await readLines(p, `pinch ${i + 1}`)).off });
+		}
+		const tenth = rows[9]!, tenthEnds = (await readLines(p, "after the tenth")).ends;
+		await openedAnew(p);
+		const anew = await atRest(p), read = await readLines(p, "opened anew");
+		// eslint-disable-next-line no-console
+		console.log("PAPER-PAN TEN", JSON.stringify({ before, rows, anew: { ...anew, off: read.off, ends: read.ends, tenthEnds } }));
+		expect(new Set(rows.map(r => r.zoom.toFixed(3))).size, "premise: the pinches rest at different zooms").toBeGreaterThanOrEqual(5);
+		expect(rows.filter(r => !(Math.abs(r.pan) <= PAN_ROUND_DEV)).map(r => [r.zoom, r.pan]), "the pan left at rest, device px").toEqual([]);
+		expect(rows.filter(r => !(r.off <= TOL_DEV)).map(r => [r.zoom, r.off]), "the rules against the note's top, device rows").toEqual([]);
+		expect(rows.filter(r => !(Math.abs(r.ink - before.ink) * r.zoom < 0.5)).map(r => [r.zoom, r.ink, before.ink]), "the ink against the first line, half a device px").toEqual([]);
+		expect(anew.zoom, "premise: opened anew at the same zoom").toBeCloseTo(tenth.zoom, 6);
+		expect(anew.scrollTop, "premise: opened anew at the same place").toBeCloseTo(tenth.scrollTop, 2);
+		expect(circ(anew.rules - tenth.rules, tenth.pitch), "opened anew: the rules on the screen against where they were, device px").toBeLessThanOrEqual(PAN_ROUND_DEV);
+		expect(read.off, "opened anew: the rules against the note's top, device rows").toBeLessThanOrEqual(TOL_DEV);
+	} finally {
+		await p.close();
+	}
+});
+
 it.each([0.5, 0.8, 0.1])("EMPTY NOTE, SETTLE AT %s: the paper's phase is planned from the text's top", async k => {
 	const p = await realPage();
 	try {
@@ -631,7 +527,6 @@ it.each([0.5, 0.8, 0.1])("EMPTY NOTE, SETTLE AT %s: the paper's phase is planned
 		expect((await readGeo(p)).zoom, "premise: the pinch reached k").toBeCloseTo(k, 2);
 		await release(p);
 		expect((await readGeo(p)).zoom, "premise: the settle kept k").toBeCloseTo(k, 2);
-		// The text's top on the settled zoom's device px grid (DSF 2): 4 px itself where 4 x k x 2 is whole.
 		const onGrid = Math.round(4 * k * DSF) / (k * DSF);
 		expect(await phase(), `SETTLED AT ${k}: the phase after the settle, the text's top on the device px grid (27cc50dd planned ${(4 / k) % 28}px)`).toBe(`${Math.round(onGrid * 64) / 64}px`);
 	} finally {
@@ -639,7 +534,6 @@ it.each([0.5, 0.8, 0.1])("EMPTY NOTE, SETTLE AT %s: the paper's phase is planned
 	}
 });
 
-/** A staged two-finger pinch: start about (cx, cy) at `spread`, move the spread through ratios, release. */
 async function pinchStart(p: Page, cx: number, cy: number, spread = 300) {
 	await p.evaluate(({ cx, cy, spread }) => {
 		const send = (type: string, pid: number, x: number, y: number) => {
@@ -673,20 +567,13 @@ async function stagedRelease(p: Page) {
 		const st = (window as any).__staged, half = st.half0 * st.ratio;
 		st.send("pointerup", 701, st.cx - half, st.cy);
 		st.send("pointerup", 702, st.cx + half, st.cy);
-		await (window as any).viewportFixture.rest(); // The reading after a release is the page at rest; the patch reader pairs a screenshot with a later rect, which a playing ease skews
+		await (window as any).viewportFixture.rest();
 	});
 }
 
-/** The re-centring of the text column against the scroller since `rest`, device px: the sizer's box less its own pan. */
 const recentring = (now: Awaited<ReturnType<typeof readPatch>>, rest: Awaited<ReturnType<typeof readPatch>>) =>
 	((now.geo.sizerLeft - now.geo.scrollerLeft) - panXY(now.geo.sizer).x * now.geo.zoom - ((rest.geo.sizerLeft - rest.geo.scrollerLeft) - panXY(rest.geo.sizer).x * rest.geo.zoom)) * DSF;
 
-/**
- * AT REST, THE CONTRACT: grid's vertical rules and the dots sit on the text column's left edge, and the dots and the
- * horizontal rules on the note's top, Readable line length on and off. On 27cc50dd the vertical rules and the dots
- * sit on the scroller's edge and the dots on the scroller's top instead; the premise requires the column to be clear of
- * a whole pitch from the scroller's edge, or the arm could not tell the two apart.
- */
 it.each([["grid", true], ["grid", false], ["dots", true], ["dots", false]] as const)("AT REST %s, readable line length %s: the paper sits on the text column's left edge and the note's top", async (kind, readable) => {
 	const p = await realPage();
 	try {
@@ -711,12 +598,6 @@ it.each([["grid", true], ["grid", false], ["dots", true], ["dots", false]] as co
 	}
 });
 
-/**
- * READABLE LINE LENGTH, ZOOM IN, the x contract through a gesture: 100 -> 180 percent in three stages about a focal
- * point low and to the right, the column re-centring as the zoom grows. Read at each stage with the fingers down and
- * once the pinch settles: the lattice against the text's box and against the column's left edge, both axes. Premise at
- * the last stage: the column really re-centred (RLL on), or really did not (RLL off, the control).
- */
 it.each([["grid", true], ["dots", true], ["grid", false]] as const)("ZOOM IN %s, readable line length %s: the paper stays on the text column through a re-centring pinch and its settle", async (kind, readable) => {
 	const p = await realPage();
 	try {
@@ -746,10 +627,6 @@ it.each([["grid", true], ["dots", true], ["grid", false]] as const)("ZOOM IN %s,
 		await stagedRelease(p);
 		readings.push({ label: "settled", r: await readPatch(p, kind === "dots") });
 		expect(readings.at(-1)!.r.geo.preview, "frame identity: the preview has ended for this reading").toBe(false);
-		// Grid's horizontal layer is not read above 100 percent: headless Chromium paints it soft and drops every other
-		// rule there, on 27cc50dd as on this tree (patch screenshots kept with the evidence), so a y reading of it
-		// measures the raster, not the position. The x contract is this arm's claim; y above 100 percent is read on the
-		// dots arm and on the lined paper of PaperTitleRewrap.
 		const axesRead: readonly Axis[] = kind === "grid" ? ["x"] : AXES;
 		for (const { label, r } of readings) {
 			expect(r.stable, `premise: ${label} did not move while it was read`).toBe(true);
@@ -765,10 +642,6 @@ it.each([["grid", true], ["dots", true], ["grid", false]] as const)("ZOOM IN %s,
 	}
 });
 
-/**
- * READABLE LINE LENGTH, ZOOM OUT: the column's margin holds in host units below 100 percent, so there is no
- * re-centring to follow; the paper still keeps the column and the note's top through the pan and the settle.
- */
 it("ZOOM OUT grid, readable line length on: no re-centring, and the paper stays on the column and the note's top", async () => {
 	const p = await realPage();
 	try {
@@ -800,21 +673,6 @@ it("ZOOM OUT grid, readable line length on: no re-centring, and the paper stays 
 	}
 });
 
-/*
- * A STANDING PAN AT REST is not read in this file: this fixture's note always has scroll range (scroll expansion is on
- * in its setup), so every settle measured here spent its whole pan into the scroll (an in-then-out pinch about two
- * points settled at translate(-0.05px, 0px) with scrollLeft 106.5). The pan writer is the same call at rest as in a
- * preview (writeViewportPan); a paper reading of the fitting-page settle belongs on ZoomOutStandingPan's page.
- */
-
-/**
- * THE SETTLE FRAME AND THE FRAMES AFTER IT: nothing a screenshot can time. The paper's lattice origin is computed from
- * what the stylesheet reads, on every rendered frame from the last preview frame through twelve after the release:
- * the scroller's box and scroll, the host's phases and pitch and the scroller's pan properties, against the first
- * line's box. The same computation is checked against the pixels at rest first, so it cannot be a model of something
- * else. A frame where the paper moves against the text for even one frame (a pan cleared before the origin is
- * re-planned, or re-planned before the pan is cleared) reads above the tolerance.
- */
 it("SETTLE FRAMES: the paper does not move against the text on the settle frame or any frame after it", async () => {
 	const p = await realPage();
 	try {
@@ -824,8 +682,6 @@ it("SETTLE FRAMES: the paper does not move against the text on the settle frame 
 			(document.querySelector(".cm-scroller") as HTMLElement).scrollTop = 1200;
 			await (window as any).viewportFixture.settle();
 		});
-		// The paper's lattice origin from whichever element draws it this frame (the scroller's background at rest, the
-		// preview element during a preview and a bounce), against the first line.
 		await p.evaluate(() => {
 			(window as any).__paperModel = () => {
 				const line = (document.querySelector(".cm-line") as HTMLElement).getBoundingClientRect(), sc = document.querySelector(".cm-scroller") as HTMLElement;
@@ -866,14 +722,6 @@ it("SETTLE FRAMES: the paper does not move against the text on the settle frame 
 	}
 });
 
-/**
- * REGISTERED, NOT INHERITED, AND READ BY THE PAPER. Before any other reading leans on the pan properties: unset, the
- * scroller resolves the registered initial value (an unregistered property resolves to nothing); set on the scroller,
- * a child of the scroller still resolves the initial value (it is not inherited, so a write restyles no descendant);
- * and a write on the scroller moves the painted rules by exactly that much, removing it puts them back. The pixels
- * are the receipt, not a computed background-image string, which need not change its serialization when a registered
- * value inside it does.
- */
 it("REGISTERED: a pan written on the scroller moves the painted rules by its value, and nothing inside the scroller inherits it", async () => {
 	const p = await realPage();
 	try {
@@ -907,31 +755,6 @@ it("REGISTERED: a pan written on the scroller moves the painted rules by its val
 	}
 });
 
-/**
- * A GESTURE WITH NO PAN, the control: a pinch in and back to its starting scale about one point, fingers down, leaves
- * no pan, so the fix has nothing to add and the paper reads as it does without the fix. (A focal point on the note's
- * own top-left corner cannot be reached with two fingers inside this editor; a pinch that returns to its scale about
- * one point is the same no-pan case.)
- *
- * KNOWN, DISCLOSED, NOT FIXED - `it.fails` under the ruling, which PARKED the router fix
- * post-1.4.20. The defect: InlinePenRouter emits the pinch "start" from inside the pointermove
- * that crosses the slop, and Chromium delivers one pointermove PER CONTACT for a single
- * two-finger sample, so that centroid is made of one contact's new position and the other's
- * previous one. Measured here: the sizer holds `translate(1.34999px, -5.3e-05px)` where a no-pan
- * gesture must leave zero, and the premise assertion reads 2.69998 (twice 1.34999) against its
- * bound of 2. User effect: the focal point sits about 1.35 css px off at pinch start. Nobody has
- * reported that screen; it costs two bounds to close, so 1.4.20 ships it disclosed.
- *
- * THE ONE ASSERTION THIS CELL IS EXPECTED TO FAIL ON is the x-pan premise ("premise: no x pan is
- * left, device px"). `it.fails` passes on ANY error, a broken fixture included, so if this cell
- * ever fails somewhere else it is passing for the wrong reason and the disclosure is stale.
- *
- * The fix exists and is parked on its own branch at 4e44534a
- * (`pinch-start-coherent-1420`): the start is held until every live contact has reported for the
- * sample. Restoring this cell to a plain `it` belongs to that branch's landing commit, not here.
- * Its remaining reds are about the render fixtures' single-pointer-id model of two contacts, not
- * about the product.
- */
 it.fails("NO-PAN CONTROL: a pinch in and back about one point, fingers down, carries no pan and the paper reads as at rest", async () => {
 	const p = await realPage();
 	try {
@@ -958,14 +781,6 @@ it.fails("NO-PAN CONTROL: a pinch in and back about one point, fingers down, car
 	}
 });
 
-/**
- * A NOTE'S OWN PAPER UNDER A DIFFERENT GLOBAL PAPER. The dots position their tile on the text's origin plus the pan;
- * lined and grid paper carry both in their stops instead. A note set to lines or grid under global dots takes its
- * background image from its own rule, and must take its position from it too, or the dots' tile position moves its
- * rules a second time. Read at rest and on a live pinch frame; the reverse (a note set to dots under global lines)
- * is the control.
- * Plant: HW_PAPER_PAN_PLANT_NO_POSITION_RESET=1 loads the stylesheet without the lined and grid rules' own position.
- */
 function pageCss(): string {
 	if (!process.env.HW_PAPER_PAN_PLANT_NO_POSITION_RESET) return css;
 	const decl = "\tbackground-position: 0 0;\n", text = css.replace(/\r\n/g, "\n");
@@ -1006,17 +821,6 @@ it.each([["lines", "dots"], ["grid", "dots"], ["dots", "lines"]] as const)("A NO
 	}
 });
 
-/**
- * LIFT JUMP: the at-rest phase sits on the device px grid, and a preview carries that snap's residual back out so the
- * paper tracks the text through the gesture; at the settle the paper lands on the new grid. So the settle may move the
- * paper against the text by at most half a device px at the settled scale, and by nothing where the note's origin is on
- * the device grid at both scales. Two notes: the origin at 4 layout px (on the grid at 100 and 150 percent, DSF 2), and
- * at 4 + 10/64 (off it: its residual at 150 percent is -15/32 device px). A pinch from 100 to 150 percent about the
- * middle, read with the fingers still down and again after the settle. The paper's place against the text is the
- * validated model (PaperTitleRewrap.test.ts): the text's top in the scroller's layout px, from the rects, against the
- * paper's phase plus its pan, modulo the pitch.
- * HW_PAPER_PAN_PLANT_SNAP_TWICE applies the residual a second time at rest: the off-grid note's settle goes red.
- */
 it.each([[0, "on the device grid"], [10 / 64, "off the device grid"]] as const)("LIFT JUMP, origin +%s layout px (%s): the settle moves the paper against the text by at most half a device px", async (margin, _label) => {
 	const p = await realPage();
 	try {
@@ -1030,8 +834,6 @@ it.each([[0, "on the device grid"], [10 / 64, "off the device grid"]] as const)(
 		const read = () => p.evaluate(() => {
 			const content = document.querySelector(".cm-content") as HTMLElement;
 			const k = (window as any).viewportFixture.snap("paper").state.zoom as number;
-			// The paper's lattice origin from whichever element draws it this frame, against the text's top on screen: the
-			// content's padding edge, the pan included.
 			const o = (window as any).viewportFixture.paperOrigin("paper") as { source: string; y: number; pitch: number; phase: number };
 			const textY = content.getBoundingClientRect().top + Number.parseFloat(getComputedStyle(content).paddingTop) * k;
 			return { k, pitch: o.pitch, phase: o.phase, source: o.source, paperY: o.y, textY, preview: (window as any).viewportFixture.preview("paper") as boolean };
@@ -1059,8 +861,6 @@ it.each([[0, "on the device grid"], [10 / 64, "off the device grid"]] as const)(
 		console.log("PAPER-LIFT-JUMP", JSON.stringify({ margin, rest: { ...rest, offDev: offDev(rest) }, live: { ...live, offDev: offDev(live) }, settled: { ...settled, offDev: offDev(settled) }, jump }));
 		expect.soft(Math.abs(offDev(live)), `LIFT JUMP +${margin}: mid-gesture the paper lands on the whole device px nearest the text, device px`).toBeLessThanOrEqual(0.55);
 		expect.soft(Math.abs(jump), `LIFT JUMP +${margin}: the paper's move against the text at the settle, device px at 150 percent`).toBeLessThanOrEqual(margin === 0 ? 0.05 : 0.5);
-		// A doubled residual adds at most half a device px to the jump, which the bound above admits; at rest it puts the
-		// paper a whole residual past the device px nearest the text, which this reads.
 		expect.soft(Math.abs(offDev(settled)), `LIFT JUMP +${margin}: at rest the paper lands on the whole device px nearest the text, device px`).toBeLessThanOrEqual(0.55);
 	} finally {
 		await p.close();

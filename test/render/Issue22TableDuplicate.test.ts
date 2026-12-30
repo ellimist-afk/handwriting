@@ -1,22 +1,3 @@
-/**
- * Issue #22: a stroke near the note start appears as non-editable raster over
- * a newly inserted table. Synthetic Chromium reproduction, not an Obsidian
- * 1.13.7 / XP-PEN / Windows acceptance claim. Table rendering uses a real CM
- * block widget with host-shaped DOM; the proprietary table renderer is absent.
- *
- * HW_ISSUE22_PLANT=duplicate-raster copies real committed ink into the table
- * canvas region after insertion. Store/selection assertions must stay green;
- * "no second ink component over table" must turn red. Table-first control is
- * never planted. An early premise failure is not a successful falsification.
- *
- * The nested-cell cases model the detached HJ -> UJ lifecycle found in the
- * installed 1.13.7 host source. Ordinary reproduction adds NO raster plant.
- * Surface ownership and composite duplication are separate assertions: a red
- * surface census alone is not proof of the reporter's exact visible symptom.
- * Set HW_ISSUE22_EVIDENCE to a fresh absolute directory outside the repository
- * to save PNGs, canvas backings, owner census and independent no-ink references.
- * When unset, all product assertions run without writing artifacts.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -82,7 +63,7 @@ async function capture(page: Page, dpr: number, test: string, phase: string) {
 		writeFileSync(join(dir, "backing-index.json"), JSON.stringify(backing.map(({ png, ...entry }) => ({ ...entry, hasPNG: png !== null })), null, 2), { flag: "wx" });
 	}
 	for (const image of backing) {
-		if (image.png === null) continue; // Zero-size layer is recorded, never passed off as a saved PNG.
+		if (image.png === null) continue;
 		if (!image.png.startsWith("data:image/png;base64,")) throw Error("unreadable canvas backing");
 		if (dir !== null) writeFileSync(join(dir, `${image.editor}-surface-${image.surface}-layer-${image.layer}.png`), Uint8Array.from(atob(image.png.split(",")[1]!), char => char.charCodeAt(0)), { flag: "wx" });
 	}
@@ -97,6 +78,7 @@ async function capture(page: Page, dpr: number, test: string, phase: string) {
 	}
 	return { state, table, originalPixels };
 }
+const ITS_ROW = { line: 3, top: 48, y: 51 };
 function assertOriginal(state: Census, before: Census["original"]) {
 	expect.soft(withoutLineAnchor(state.original.strokes), "store contains exactly unchanged original stroke").toEqual(withoutLineAnchor(before.strokes));
 	expect.soft(state.original.selectable, "original remains selectable by real lasso geometry").toEqual(["issue22-original"]);
@@ -205,7 +187,6 @@ for (const dpr of [1, 2]) {
 			expect(actual.state.editors.find(e => e.id === id)?.file).toBe("synthetic-issue22.md");
 			const surfaces = actual.state.surfaces.filter(s => s.editor === id);
 			expect(surfaces, "legitimate same-file pane retains its own ink surface").toHaveLength(1);
-			// The pane's committed canvas, by identity: the ink layer's DOM order changes as layers are added.
 			const committed = surfaces[0]!.canvases.find((c) => c.committed);
 			expect(committed?.raster.count ?? 0, "legitimate second pane paints shared note ink").toBeGreaterThan(100);
 			const crop = committed!.raster.screen!;
@@ -293,11 +274,18 @@ for (const dpr of [1, 2]) {
 				expect.soft(actual.staticCanvases).toBe(0);
 				expect.soft(afterChange, "notification cannot revive own block").toBe(0);
 				expect.soft(actual.rect).toEqual(clean.rect);
-				expect.soft(actual.original.strokes).toEqual(before.strokes);
+				expect.soft(withoutLineAnchor(actual.original.strokes), "store contains exactly unchanged original stroke").toEqual(withoutLineAnchor(before.strokes));
+				for (const s of actual.original.strokes) if (s.lineAnchor) expect.soft(s.lineAnchor, "the line the stroke has by now is the one it lies on").toMatchObject(ITS_ROW);
 				expect.soft(actual.original.selectable).toEqual(["issue22-original"]);
 				expect.soft(visible.largest, "original ink stays visible").toBeGreaterThan(100);
 				expect.soft(pixels.largest, "own block has no extra ink component").toBeLessThan(24 * dpr * dpr);
 				expect.soft(pixels.addedDark, "own block has no extra dark ink").toBeLessThan(48 * dpr * dpr);
+				if (kind === "delayed") {
+					await subject.page.waitForFunction(() => window.issue22.snapshot().strokes.every(s => s.lineAnchor), undefined, { polling: 100 });
+					const tied = (await subject.page.evaluate(() => window.issue22.snapshot())).strokes;
+					expect.soft(tied.map(s => s.lineAnchor), "the line the stroke gets is the one it lies on").toEqual([expect.objectContaining(ITS_ROW)]);
+					expect.soft(withoutLineAnchor(tied), "and nothing else of it has changed").toEqual(withoutLineAnchor(before.strokes));
+				}
 				expect.soft(subject.errors).toEqual([]); expect.soft(reference.errors).toEqual([]);
 			} finally { await subject.page.close(); await reference.page.close(); }
 		});
@@ -448,12 +436,8 @@ for (const dpr of [1, 2]) for (const order of ["ink-first", "table-first"] as co
 	it(`${order}: table insertion preserves one editable stroke without a raster duplicate, DPR ${dpr}`, async () => {
 		const reference = await open(dpr, true);
 		try {
-			// Separate no-ink page supplies actual DOM text/border pixels. Never
-			// derive the oracle by erasing the suspect raster in the subject.
 			const clean = await tableShot(reference.page);
 			const cleanPixels = await reference.page.evaluate(bytes => window.issue22.pixels(bytes), clean.bytes);
-			// A blank reference or disappearing table is not a successful
-			// duplicate-stroke check. Require visible table paint independently.
 			expect(cleanPixels.dark, "reference table has visible borders and text").toBeGreaterThan(200 * dpr * dpr);
 			expect(reference.initial.strokes).toEqual([]);
 			const subject = await open(dpr, order === "table-first");
@@ -485,8 +469,6 @@ for (const dpr of [1, 2]) for (const order of ["ink-first", "table-first"] as co
 				const retainedPNG = [...await subject.page.screenshot({ clip: originalRect })];
 				const retained = await subject.page.evaluate(bytes => window.issue22.pixels(bytes), retainedPNG);
 				console.log("ISSUE22", JSON.stringify({ order, dpr, plant: plant ?? null, before, after, final, pixels, cleanPixels, originalPixels, retained }));
-				// Soft checks ensure store/selection failures cannot hide the visual
-				// assertion. The plant must fail the visual assertion specifically.
 				expect.soft(withoutLineAnchor(final.strokes), "store contains exactly unchanged original stroke").toEqual(withoutLineAnchor(before.strokes));
 				expect.soft(final.selectable, "original remains selectable by real lasso geometry").toEqual(["issue22-original"]);
 				expect.soft(retained.largest, "original remains visibly painted").toBeGreaterThan(100);

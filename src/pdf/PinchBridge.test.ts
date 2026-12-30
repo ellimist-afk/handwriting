@@ -1,10 +1,3 @@
-/**
- * The bridge's numbers, and below them the one-wheel road: a fake pane whose
- * viewer moves on no small wheel and zooms big ones with its own
- * direction-split gain over a page that floats in centering margins, driven
- * finger-down to commit. The small-wheel landing is in PinchLanding.test.ts.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PinchBridge, centroidOf, spreadOf } from "./PinchBridge";
 
@@ -17,9 +10,6 @@ describe("the pinch bridge's numbers", () => {
 	});
 });
 
-// Node has neither WheelEvent nor HTMLElement; the bridge constructs the
-// former, and the fakes below are typed as the latter, so both get shims -
-// stubs are hung off the HTMLElement prototype so they read as elements.
 class FakeWheelEvent {
 	constructor(type: string, init: Record<string, unknown>) {
 		Object.assign(this, { type }, init);
@@ -36,21 +26,10 @@ const PANE_H = 600;
 const PAGE_W = 1000;
 const PAGE_H = 1500;
 
-/**
- * A pane whose viewer behaves like the real one where it hurt on glass:
- * one page, CENTERED in the scroller while smaller than it (the margins do
- * not scale with zoom - the far-out big-zoom miss), scroll clamped to the
- * extent, and every trusted-looking ctrl wheel multiplying the scale by
- * exp(-deltaY * gain) with the gain split by direction and deliberately
- * different from the bridge's seed - so a landing can only be exact if the
- * bridge measured rather than assumed. Synthesized wheels anchor nothing,
- * which is the whole reason settle() exists.
- */
 class FakePane {
 	scale = 1;
 	trueKIn = 0.004;
 	trueKOut = 0.002;
-	/** false = the viewer refuses to zoom, as it does at min/max scale. */
 	responds = true;
 	wheels: { deltaY: number; clientX: number; clientY: number }[] = [];
 	styles: Record<string, string> = {};
@@ -65,7 +44,6 @@ class FakePane {
 		},
 	});
 
-	/** Where the page sits in the viewport right now. */
 	pageRect(): { left: number; top: number; right: number; bottom: number } {
 		const w = PAGE_W * this.scale;
 		const h = PAGE_H * this.scale;
@@ -106,7 +84,6 @@ class FakePane {
 				if (e.ctrlKey && typeof e.deltaY === "number") {
 					self.wheels.push({ deltaY: e.deltaY, clientX: e.clientX ?? 0, clientY: e.clientY ?? 0 });
 					const gain = e.deltaY < 0 ? self.trueKIn : self.trueKOut;
-					// Small wheels move nothing here, so every landing goes the one-wheel road.
 					if (self.responds && Math.abs(e.deltaY) > 5) self.scale *= Math.exp(-e.deltaY * gain);
 				}
 				return true;
@@ -156,7 +133,6 @@ class FakePane {
 }
 let pane: FakePane;
 
-/** Fingers down at spread 100, apart to spread 100*ratio, and off the glass. */
 function pinch(ratio: number): void {
 	pane.fingersDown();
 	pane.fingersApart(ratio);
@@ -193,7 +169,6 @@ describe("the pinch loop against a simulated viewer", () => {
 		pane.fingersOff();
 		expect(pane.wheels.map((w) => Math.abs(w.deltaY) > 5)).toEqual([false, false, true]);
 		expect(pane.wheels.every((w) => w.clientX === 400)).toBe(true);
-		// The commit clears the preview so only the real zoom remains.
 		expect(pane.styles["transform"]).toBe("");
 		pinch(2);
 		expect(pane.wheels).toHaveLength(6);
@@ -228,10 +203,6 @@ describe("the pinch loop against a simulated viewer", () => {
 	});
 
 	it("a big zoom in from far out puts the pinched point back under the fingers", () => {
-		// Seed-exact gain, so the landing itself is deterministic and the
-		// test isolates the ANCHOR: zoomed out to 0.5 the page is centered
-		// in margins that do not scale, which is exactly where a formula on
-		// scroll position missed (glass, 2026-08-31).
 		pane.trueKIn = 0.0035;
 		pane.scale = 0.5;
 		pane.el.scrollTop = 100;
@@ -239,7 +210,6 @@ describe("the pinch loop against a simulated viewer", () => {
 		pane.fingersDown();
 		pane.fingersApart(4);
 		const held = pane.scale;
-		// Under the pinch centre (400,300) sat page point (500,800) at touchdown.
 		const r0 = pane.pageRect();
 		const px = (400 - r0.left) / pane.scale;
 		const py = (300 - r0.top) / pane.scale;
@@ -253,13 +223,11 @@ describe("the pinch loop against a simulated viewer", () => {
 	it("a zoom-out pinch does not poison the next zoom-in", () => {
 		bind();
 		pinch(2);
-		vi.advanceTimersByTime(200); // kIn learned from the landing
+		vi.advanceTimersByTime(200);
 		pinch(0.5);
-		vi.advanceTimersByTime(200); // kOut learned - and only kOut
+		vi.advanceTimersByTime(200);
 		const before = pane.scale;
 		pinch(2);
-		// With a single shared gain this flew on the out-gain and doubled
-		// the doubling - the "snap zooms in further" bug (glass, 2026-08-31).
 		expect(pane.scale).toBeCloseTo(before * 2, 6);
 	});
 
@@ -270,7 +238,7 @@ describe("the pinch loop against a simulated viewer", () => {
 		pane.fingersApart(2);
 		pane.fingersOff();
 		vi.advanceTimersByTime(200);
-		expect(pane.wheels).toHaveLength(3); // two small, one learned, all refused
+		expect(pane.wheels).toHaveLength(3);
 		expect(pane.scale).toBe(1);
 	});
 
@@ -278,13 +246,12 @@ describe("the pinch loop against a simulated viewer", () => {
 		const bridge = bind();
 		pinch(2);
 		const second = new FakePane();
-		bridge.attach(second.el); // viewer rebuilt before the landing was read
-		pane = second; // the scale oracle follows the pane, as the controller's does
+		bridge.attach(second.el);
+		pane = second;
 		pane.scale = 3;
 		vi.advanceTimersByTime(400);
 		pane.scale = 1;
 		pinch(2);
-		// Still the seed gain: 2 ^ (true 0.004 / seed 0.0035).
 		expect(pane.scale).toBeCloseTo(2 ** (0.004 / 0.0035), 6);
 	});
 

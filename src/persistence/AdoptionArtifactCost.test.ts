@@ -1,34 +1,11 @@
-/**
- * WHAT AN EXTERNAL ADOPTION COSTS ON DISK, measured by executing the shipped
- * `PageStore.prepareExternalAdoption` rather than replicating it.
- *
- * The claim under test was a ship-blocker: that the outgoing recovery artifact
- * is several times the size of the sidecar it preserves, that a pair was
- * written on EVERY adoption rather than only on divergence, and that nothing
- * ever removes one. A pair is now written only when the incoming revision
- * would lose something the outgoing one holds, so the size cells below adopt
- * a revision that lacks one stroke. All three are asserted here against the real store with a
- * capturing adapter, so the numbers come from the real serializer and the real
- * write path, not from a reconstruction of them.
- *
- * WHY THE ARTIFACT IS BIGGER, and it is not a doubling. `serializePage` PACKS
- * strokes: each point becomes four numbers in a flat `pts` array.
- * `serializeExactOutgoing` nests the whole `PageData` under an unknown
- * top-level key, and unknown keys are written as raw JSON - so the nested copy
- * keeps `points` as an array of `{x, y, pressure, t}` OBJECTS. The artifact is
- * therefore one packed page plus one unpacked page, and the unpacked form is
- * the expensive half.
- */
-
 import { describe, expect, it } from "vitest";
 import { EXACT_OUTGOING_KEY, PageStore, PageAdapterLike } from "./PageStore";
-import { PageData, serializePage } from "../model/PageData";
+import { PageData, parsePage, serializePage } from "../model/PageData";
 
 const PAGE = "504fdb34-aed8-42a0-8df8-66f7db7a02de";
 const FOLDER = ".handwriting";
 const LIVE = `${FOLDER}/${PAGE}.json`;
 
-/** A page of `n` strokes, each with `pts` points - the shape a note really has. */
 function pageOf(n: number, pts = 40, seed = 0): PageData {
 	return {
 		schemaVersion: 1,
@@ -101,12 +78,10 @@ function artifacts(c: Captured): { outgoing: string; incoming: string } {
 	return { outgoing: c.files.get(out!)!, incoming: c.files.get(inc!)! };
 }
 
-/** `page` with its last stroke gone: the other device erased one, so a pair is due. */
 function lessLast(page: PageData): PageData {
 	return { ...page, strokes: page.strokes.slice(0, -1) };
 }
 
-/** Drive the real store through one adoption and hand back what it wrote. */
 async function adopt(outgoing: PageData, incoming: PageData) {
 	const liveText = serializePage(incoming);
 	const c = capturing({ [LIVE]: liveText });
@@ -122,26 +97,12 @@ describe("the outgoing recovery artifact costs several times the sidecar it pres
 		const r = await adopt(page, lessLast(page));
 
 		const parsed = JSON.parse(r.outgoing) as Record<string, unknown>;
-		// The nested capture is there, and it is the unpacked form: `points`
-		// objects, not the packed `pts` array the live sidecar uses.
 		expect(Object.keys(parsed)).toContain(EXACT_OUTGOING_KEY);
 		const nested = parsed[EXACT_OUTGOING_KEY] as { strokes: { points?: unknown; pts?: unknown }[] };
 		expect(nested.strokes[0]!.points, "the nested copy is not unpacked").toBeInstanceOf(Array);
 		expect(r.liveText).toContain('"pts"');
 	});
 
-	/**
-	 * THE NUMBER THE RELEASE DECISION RESTS ON, and it is smaller than the
-	 * figure in circulation. MEASURED here across 8 to 400 points per stroke:
-	 *
-	 *      8 pts  2.88x    20 pts  3.13x    40 pts  3.23x
-	 *    120 pts  3.38x   400 pts  3.47x
-	 *
-	 * So the OUTGOING artifact is ~2.9x-3.5x the sidecar, and the PAIR (both
-	 * legs together) is ~3.9x-4.5x. Bounds rather than one number, because it
-	 * drifts with points per stroke - but it is nowhere near a doubling and
-	 * nowhere near nine times either.
-	 */
 	it("is about three times the sidecar, across every realistic geometry", async () => {
 		for (const pts of [8, 40, 400]) {
 			const page = pageOf(300, pts);
@@ -167,16 +128,9 @@ describe("the outgoing recovery artifact costs several times the sidecar it pres
 		const page = pageOf(500);
 		const r = await adopt(page, lessLast(page));
 
-		// The incoming leg is verbatim, so it is the cheap half. The pair's
-		// total cost is dominated by the outgoing artifact.
 		expect(r.incoming.length).toBe(r.liveText.length);
 	});
 
-	/**
-	 * The multiplier does NOT amortise. It is set by the shape of a stroke,
-	 * not by how many there are, so a big note pays proportionally - which is
-	 * what makes the absolute numbers on a real page large.
-	 */
 	it("the multiplier is independent of how many strokes the page has", async () => {
 		const small = await adopt(pageOf(100), lessLast(pageOf(100)));
 		const large = await adopt(pageOf(1000), lessLast(pageOf(1000)));
@@ -188,12 +142,6 @@ describe("the outgoing recovery artifact costs several times the sidecar it pres
 });
 
 describe("a pair is written only when the incoming revision would lose something", () => {
-	/**
-	 * A receive-only device - one that never edited the note - used to pay the
-	 * full artifact cost on every revision, because nothing compared the two
-	 * revisions before writing. Now nothing is written unless the outgoing
-	 * revision holds something the incoming one lacks.
-	 */
 	async function pairsAfter(mine: PageData, theirs: PageData): Promise<string[]> {
 		const c = capturing({ [LIVE]: serializePage(theirs) });
 		const store = new PageStore({ vault: { adapter: c.adapter } }, FOLDER);
@@ -235,8 +183,6 @@ describe("nothing removes an artifact", () => {
 		const store = new PageStore({ vault: { adapter: c.adapter } }, FOLDER);
 
 		await store.prepareExternalAdoption(PAGE, pageOf(100, 40, 1));
-		// A different outgoing revision means a different dedup key, so the
-		// store allocates a fresh pair rather than reusing the last one.
 		c.files.set(LIVE, serializePage(pageOf(120)));
 		await store.prepareExternalAdoption(PAGE, pageOf(100, 40, 2));
 
@@ -246,15 +192,6 @@ describe("nothing removes an artifact", () => {
 	});
 });
 
-// ---- what the adoption actually costs the CPU -------------------------------
-
-/**
- * COUNTED, NOT TIMED. A millisecond figure measures the machine that produced
- * it; the number of JSON operations and the bytes each one chews are properties
- * of the code and are identical on a tablet and a desktop. So the CPU claim is
- * settled here by counting work, and the timings in the handback are reported
- * as ratios and labelled machine-dependent rather than asserted.
- */
 function countingJson() {
 	const parses: number[] = [];
 	const stringifies: number[] = [];
@@ -300,14 +237,8 @@ describe("what one adoption costs the CPU, counted rather than timed", () => {
 		const biggestStringify = Math.max(...j.stringifies);
 		const note = `sidecar ${sidecar}B | parsed ${parsed}B in ${j.parses.length} calls (max ${biggestParse}B) | stringified ${stringified}B in ${j.stringifies.length} calls (max ${biggestStringify}B)`;
 
-		// The artifact is parsed at least once at full size - that is
-		// `writeVerified` reopening what it just wrote.
 		expect(biggestParse, note).toBeGreaterThan(sidecar * 2);
-		// And the unpacked capture is stringified TWICE, for the semantic
-		// equality check against the frozen capture.
 		expect(biggestStringify, note).toBeGreaterThan(sidecar * 2);
-		// Total JSON work is several sidecars' worth, on a path that in a
-		// synced vault runs whenever another device's edits land.
 		expect(parsed + stringified, note).toBeGreaterThan(sidecar * 6);
 	});
 
@@ -327,11 +258,52 @@ describe("what one adoption costs the CPU, counted rather than timed", () => {
 			j.restore();
 		}
 
-		// No second pair: the dedup key matched and the artifacts were re-proved.
 		expect(c.written.length, "a retry wrote new artifacts").toBe(afterFirst);
-		// But it still serialised the inflated outgoing text to compute the key
-		// and to compare against what is on disk.
 		const stringified = j.stringifies.reduce((a, b) => a + b, 0);
 		expect(stringified, `retry stringified ${stringified}B`).toBeGreaterThan(liveText.length * 2);
+	});
+});
+
+describe("PDF recovery cost", () => {
+	const a = { id: "a", page: 1, strokeIds: ["stroke-0-0"], target: { path: "A.md", extra: { n: 1 } } };
+	const b = { id: "b", page: 1, strokeIds: ["stroke-0-1"], target: { path: "B.md" } };
+	const opaque = { future: [true, 3] };
+	const rows: [string, unknown, unknown, number][] = [
+		["remove", [a, b], [b], 2],
+		["path", [a], [{ ...a, target: { ...a.target, path: "C.md" } }], 2],
+		["page", [a], [{ ...a, page: 2 }], 2],
+		["membership", [a], [{ ...a, strokeIds: b.strokeIds }], 2],
+		["nested", [a], [{ ...a, target: { ...a.target, extra: { n: 2 } } }], 2],
+		["opaque removed", opaque, undefined, 2],
+		["opaque changed", opaque, { future: [false, 3] }, 2],
+		["null removed", null, undefined, 2],
+		["opaque to decoded", null, [a], 2],
+		["decoded to opaque", [a], opaque, 2],
+		["new id", [a], [a, b], 0],
+		["reorder", [a, b], [b, a], 0],
+		["empty to absent", [], undefined, 0],
+		["absent to empty", undefined, [], 0],
+		["opaque unchanged", opaque, opaque, 0],
+		["first opaque", undefined, null, 0],
+		["unrelated metadata", [a], [a], 0],
+		["inline", opaque, undefined, 0],
+	];
+	it.each(rows)("%s", async (name, before, after, count) => {
+		const base = pageOf(2);
+		const pdf = name !== "inline";
+		if (pdf) {
+			base.surface = "pdf";
+			base.coordSpace = "page-css@1";
+			for (const s of base.strokes) s.page = 1;
+		}
+		const file = (links: unknown) => JSON.stringify({ ...JSON.parse(serializePage(base)), pdfLinks: links });
+		const mine = parsePage(file(before), PAGE).data;
+		if (name === "unrelated metadata") mine.unknownTop.future = { keep: true };
+		const c = capturing({ [LIVE]: file(after) });
+		const store = new PageStore({ vault: { adapter: c.adapter } }, FOLDER);
+		const prep = await store.prepareExternalAdoption(PAGE, mine, pdf ? "pdf" : "inline");
+		expect(prep.kind).toBe("prepared");
+		expect(c.written.filter((p) => p.includes(".conflict-external-")), name).toHaveLength(count);
+		if (count) expect(artifacts(c).incoming).toBe(file(after));
 	});
 });

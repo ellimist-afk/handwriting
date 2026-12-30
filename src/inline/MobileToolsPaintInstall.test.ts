@@ -1,30 +1,3 @@
-/**
- * The strip's refresh and paint live in MobileToolsPaint.ts and are installed on
- * MobileTools.prototype when MobileTools.ts loads. Four things a type check
- * cannot see are held here, as the install tests of the other split files hold
- * them for theirs.
- *
- * LOAD ORDER. MobileTools.ts imports the install function, and the paint file
- * imports values back (eraserEdge, multToPx, paintValue), so the two modules
- * form a cycle. Most tests import MobileTools.ts first. This file imports the
- * paint file first, and one cell loads the two in each order from a clean
- * module graph, so a cycle that only works in one order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when a
- * pen contact refreshed the strip on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * paint file declares each once, so a half-finished move cannot pass with the
- * old copy still shadowing the new one.
- *
- * ONE DOOR. The paint file names nothing of the strip beyond the list below.
- *
- * The refresh cell is the pen contact path: the microtask after every contact
- * asks for one frame, a second ask while it waits adds none, and the frame
- * clears the flag and paints once.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installMobileToolsPaint } from "./MobileToolsPaint";
@@ -34,13 +7,11 @@ import paintRaw from "./MobileToolsPaint.ts?raw";
 
 const MOVED = ["refresh", "refreshNow", "paintPresets", "paintSwatches"] as const;
 
-/** Every name the paint file takes from the strip, and nothing else. */
 const FROM_STRIP = ["MobileTools", "SliderParts", "eraserEdge", "multToPx", "paintValue"];
 
 const stripSrc = stripRaw.replace(/\r\n/g, "\n");
 const paintSrc = paintRaw.replace(/\r\n/g, "\n");
 
-/** A strip with no host, as the other install tests build theirs: the prototype and the fields a call reads. */
 function bareStrip(fields: Record<string, unknown>): MobileTools {
 	const strip = Object.create(MobileTools.prototype) as MobileTools;
 	for (const [key, value] of Object.entries(fields)) {

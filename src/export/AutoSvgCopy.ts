@@ -1,45 +1,29 @@
-/** Keeps an svg copy of each changed note's ink beside the note, as "Export ink as SVG" writes it. */
 import { createFreshFile } from "./CreateFreshFile";
 import type { InkStroke } from "../ink/Stroke";
 import { emptyCopySvg, inkToSvgSliced, readSvgCopyMarker, type SvgCopyMarker } from "../ink/SvgExport";
 import { stripMarkdownExtension } from "../util/MarkdownPath";
 
-/** A note whose ink keeps changing gets a copy this long after the first change since its last copy. */
 export const COPY_EVERY_MS = 5 * 60 * 1000;
-/** This device's list of pages owed a copy, in the app's local storage. */
 export const SVG_COPY_OWED_KEY = "handwriting-svg-copy-owed";
-/** How long a copy waits for its page's queued save to land before it is built from what is shown. */
 export const QUEUED_SAVE_WAIT_MS = 10_000;
-/** How long an opening waits for the note's ink to be read before it looks at the copy. */
 export const OPEN_READ_WAIT_MS = 10_000;
-/** Work between two yields of the build. */
 export const COPY_SLICE_MS = 4;
 const LOOK_AGAIN_MS = 250;
-/** Names looked at beside a note before the search gives up. */
 const MAX_NAMES = 999;
-/** Free names in a row the search looks past for the page's own copy; a search looks at most this many past the last taken name. */
 const FREE_RUN = 16;
 
 export interface AutoSvgCopyHost {
-	/** The setting, read at every decision. */
 	enabled(): boolean;
-	/** The first note this session holds the page under, or null. */
 	pathForPageId(pageId: string): string | null;
 	pageIdForPath(path: string): string | null;
 	noteExists(path: string): boolean;
-	/** The strokes the export command writes for the note, or null while the note's ink is not read. */
 	strokes(path: string): readonly InkStroke[] | null;
-	/** The note's ink as its page holds it (what a save writes), or null while the note's ink is not read. */
 	noteInk(path: string): readonly InkStroke[] | null;
-	/** True while the note's ink is held read-only; absent reads as false. */
 	readOnly?(path: string): boolean;
-	/** The content stamp of the page's last landed save, or of the file as last read; undefined when neither. */
 	landedStamp(pageId: string): string | undefined;
 	hasQueuedWrite(pageId: string): boolean;
-	/** Starts the pen watch pensDown reads, when it is not running. */
 	watchPens(): void;
 	pensDown(): boolean;
-	/** Settles at the next lift, or a little later; the caller looks at the pen again. */
 	untilPensUp(): Promise<void>;
 	exists(path: string): Promise<boolean>;
 	read(path: string): Promise<string>;
@@ -62,7 +46,6 @@ const nextTask = (): Promise<void> => sleep(0);
 
 const at = (n: number): number => Math.round(n * 100);
 
-/** Every point's place, in order, folded into one number (FNV-1a): a turn or a flip inside the same box changes it. */
 function pointsKey(s: InkStroke): number {
 	let h = 0x811c9dc5;
 	for (const p of s.points) {
@@ -72,7 +55,6 @@ function pointsKey(s: InkStroke): number {
 	return h >>> 0;
 }
 
-/** What a stroke looks like, without its times or the file's layout: two lists with the same key draw the same ink. */
 export function inkKey(strokes: readonly InkStroke[]): string {
 	let key = "";
 	for (const s of strokes) {
@@ -94,24 +76,16 @@ function readOwed(host: AutoSvgCopyHost): string[] {
 
 export class AutoSvgCopy {
 	private readonly owed: Set<string>;
-	/** Marks per page this session: a copy clears its page's debt only when no mark came while it was made. */
 	private readonly marks = new Map<string, number>();
 	private readonly timers = new Map<string, number>();
 	private readonly running = new Map<string, Promise<void>>();
 	private readonly again = new Set<string>();
-	/** Pages whose copy goes now, without waiting for a queued save: the app is being left. */
 	private readonly hurried = new Set<string>();
-	/** Each svg file looked at, by its stat, so an unchanged file is not read again. */
 	private readonly seen = new Map<string, Seen>();
-	/** The ink each page held when this device last read it with nothing owed, or last wrote its copy (inkKey). */
 	private readonly lastInk = new Map<string, string>();
-	/** Reads of each page's ink while its copy was owed. */
 	private readonly owedReads = new Map<string, number>();
-	/** Pages owed because the opening found their copy stale: written whatever the ink. */
 	private readonly stale = new Set<string>();
-	/** Pages that held a stroke on this device this session: read, saved or copied with ink. */
 	private readonly inked = new Set<string>();
-	/** Pages with a look at their ink queued after a save. */
 	private readonly looking = new Set<string>();
 	private active: string | null = null;
 	private disposed = false;
@@ -120,7 +94,6 @@ export class AutoSvgCopy {
 		this.owed = new Set(readOwed(host));
 	}
 
-	/** This device handed the page's ink to a save. */
 	markOwed(pageId: string): void {
 		if (this.disposed) return;
 		this.lookForInk(pageId);
@@ -134,13 +107,11 @@ export class AutoSvgCopy {
 		this.arm(pageId);
 	}
 
-	/** This device read the page's ink; with nothing owed, an owed copy later is written only if the ink differs from it. */
 	inkRead(pageId: string, strokes: readonly InkStroke[]): void {
 		if (this.disposed) return;
 		if (strokes.length > 0) this.inked.add(pageId);
 		if (!this.host.enabled()) return;
 		if (this.owed.has(pageId)) {
-			// Read while owed: the next copy is written whatever the ink.
 			this.lastInk.delete(pageId);
 			this.owedReads.set(pageId, (this.owedReads.get(pageId) ?? 0) + 1);
 			return;
@@ -156,7 +127,6 @@ export class AutoSvgCopy {
 		return this.owed.size > 0;
 	}
 
-	/** The active note changed: every owed copy but the new note's is written. */
 	activeChanged(path: string | null): void {
 		const left = this.active;
 		this.active = path;
@@ -167,16 +137,13 @@ export class AutoSvgCopy {
 		}
 	}
 
-	/** A note opened: its owed copy, or a copy whose stamp is not the loaded ink's, is written once its ink is read. */
 	opened(path: string | null): void {
 		this.activeChanged(path);
 		if (path === null || this.disposed || !this.host.enabled()) return;
-		// Watched from the opening, so a stroke begun before the note's first save holds the copy.
 		this.host.watchPens();
 		void this.checkAtOpening(path).catch((err) => console.error("[handwriting] the svg copy at opening failed", err));
 	}
 
-	/** The app is being hidden: every owed copy is started now and none is awaited. */
 	hidden(): void {
 		for (const pageId of [...this.owed]) {
 			this.hurried.add(pageId);
@@ -184,7 +151,6 @@ export class AutoSvgCopy {
 		}
 	}
 
-	/** The app is closing: every owed copy, started now; settles when each has been tried. */
 	async quit(): Promise<void> {
 		const all = [...this.owed].map((pageId) => {
 			this.hurried.add(pageId);
@@ -193,7 +159,6 @@ export class AutoSvgCopy {
 		await Promise.all(all);
 	}
 
-	/** The setting turned off: nothing is owed and no copy is written; the copies on disk stay as they are. */
 	turnedOff(): void {
 		for (const t of this.timers.values()) window.clearTimeout(t);
 		this.timers.clear();
@@ -217,7 +182,6 @@ export class AutoSvgCopy {
 		return this.host.readOnly?.(path) === true;
 	}
 
-	/** A task after the save call, off the pen's path: notes the page as inked when it holds a stroke. */
 	private lookForInk(pageId: string): void {
 		if (this.inked.has(pageId) || this.looking.has(pageId)) return;
 		this.looking.add(pageId);
@@ -233,7 +197,7 @@ export class AutoSvgCopy {
 		try {
 			this.host.saveOwed([...this.owed]);
 		} catch {
-			/* the list is a convenience: the stamp at the next opening still finds a stale copy */
+			/* empty */
 		}
 	}
 
@@ -248,7 +212,6 @@ export class AutoSvgCopy {
 		);
 	}
 
-	/** One copy run per page at a time; a request during a run gets one more run after it. Never rejects. */
 	private request(pageId: string, path?: string): Promise<void> {
 		const live = this.running.get(pageId);
 		if (live) {
@@ -279,13 +242,11 @@ export class AutoSvgCopy {
 		}
 	}
 
-	/** Between two slices of the build: a turn of the event loop, then false when a pen is down. */
 	private async pause(): Promise<boolean> {
 		await nextTask();
 		return !this.host.pensDown() && !this.disposed;
 	}
 
-	/** The note to write beside: the one asked for while it still holds the page, else the first that does. */
 	private noteFor(pageId: string, path?: string): string | null {
 		if (path !== undefined && this.host.pageIdForPath(path) === pageId) return path;
 		return this.host.pathForPageId(pageId);
@@ -300,33 +261,26 @@ export class AutoSvgCopy {
 				await this.untilPensUp();
 				if (this.disposed || !this.host.enabled() || !this.owed.has(pageId)) return;
 				const note = this.noteFor(pageId, path);
-				// Not open this session: written at its next opening.
 				if (note === null) return;
 				if (!this.host.noteExists(note)) {
-					// The note is gone; its copy stays as it was.
 					this.owed.delete(pageId);
 					this.persist();
 					return;
 				}
-				// Ink held read-only: its copy is left as it is.
 				if (this.readOnly(note)) return;
 				const reads = this.owedReads.get(pageId) ?? 0;
 				const strokes = this.host.strokes(note);
 				const held = this.host.noteInk(note);
 				if (strokes === null || held === null) return;
 				if (held.length > 0) this.inked.add(pageId);
-				// A page that never held a stroke on this device leaves the copy as it is.
 				else if (!this.inked.has(pageId)) break;
 				const ink = inkKey(held);
-				// The same ink as last read or copied: a save of it owes no copy.
 				if (!this.stale.has(pageId) && this.lastInk.get(pageId) === ink) break;
-				// The stamp is taken with the strokes, before the build: it is never newer than what the copy shows.
 				const stamp = this.host.landedStamp(pageId);
 				const marker: SvgCopyMarker = stamp !== undefined ? { pageId, stamp } : { pageId };
 				const svg = await inkToSvgSliced(strokes, marker, () => this.pause(), COPY_SLICE_MS, () => this.now());
 				if (svg === null) continue;
 				if (!(await this.write(note, pageId, svg === "" ? null : svg, marker))) continue;
-				// A read while this copy was made leaves the next copy written whatever the ink.
 				if ((this.owedReads.get(pageId) ?? 0) === reads) this.lastInk.set(pageId, ink);
 				break;
 			}
@@ -345,9 +299,7 @@ export class AutoSvgCopy {
 		}
 	}
 
-	/** Writes over the page's own copy or makes one at the first free name; null `svg` empties an own copy; false if a pen came down. */
 	private async write(note: string, pageId: string, svg: string | null, marker: SvgCopyMarker): Promise<boolean> {
-		// In the export commands' turn (createFreshFile), so no export takes the name between the look and the write.
 		const pick = { own: false, empty: false };
 		const { path: at, result } = await createFreshFile(
 			async () => {
@@ -357,7 +309,6 @@ export class AutoSvgCopy {
 				return found.own ?? found.free;
 			},
 			async (path): Promise<"held" | "written" | "none"> => {
-				// An empty file is written over only while it is still empty; else it is left and the name chosen again.
 				if (pick.empty && svg !== null && !(await this.isEmpty(path))) throw new Error(`${path} is no longer empty`);
 				if (this.host.pensDown() || this.readOnly(note)) return "held";
 				if (pick.own) await this.host.modify(path, svg ?? emptyCopySvg(marker));
@@ -374,7 +325,6 @@ export class AutoSvgCopy {
 		return result !== "held";
 	}
 
-	/** The page's own copy beside the note, looked for past free names; else the first name that is free or an empty file (`empty`). */
 	private async findCopy(note: string, pageId: string): Promise<{ own: string | null; free: string; empty: boolean }> {
 		const base = stripMarkdownExtension(note) + ".ink";
 		let free: string | null = null;
@@ -390,7 +340,6 @@ export class AutoSvgCopy {
 			run = 0;
 			const marker = await this.markerAt(name);
 			if (marker?.pageId === pageId) return { own: name, free: name, empty: false };
-			// An empty file is taken like a free name.
 			if (free === null && marker === null && (await this.isEmpty(name))) {
 				free = name;
 				empty = true;

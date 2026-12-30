@@ -1,29 +1,13 @@
-/**
- * The Attach button is one tap: with free ink (or part of a group with free ink) selected a tap attaches it, with one
- * whole attached group selected a tap detaches it. No menu opens, for the pen, the mouse and the finger alike. A finger
- * tap on the button is the overlay's: it is kept from the text, so the cursor does not move. Hovering a pen or an armed
- * mouse over the button shows "Attach".
- *
- * The overlay cells drive the real lasso contact (lassoDown, lassoUp) and the real finger tap (tapReleasesSelection, the
- * router's onTapLift) on the bare overlay of attachTapRig.test.util.ts, with a view that answers the line reads Attach
- * makes. The router cells drive the real InlinePenRouter's pointer handlers.
- */
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import * as obsidian from "obsidian";
-
-/** Every displayTooltip call, in order: the hover cells read what the overlay asked Obsidian to show. */
-const tooltips = vi.hoisted(() => [] as { el: unknown; text: unknown; opts: unknown }[]);
-vi.mock("obsidian", async (importOriginal) => ({
-	...(await importOriginal<object>()),
-	displayTooltip: (el: unknown, text: unknown, opts: unknown) => void tooltips.push({ el, text, opts }),
-}));
 import { InlinePenRouter } from "./InlinePenRouter";
 import { inlineInk } from "./InkOverlayRegistry";
-import { attachButtonPoint, HANDLE_TOUCH_PX } from "./LassoTransform";
+import { ATTACH_BUTTON_DRAW_PX, attachButtonPoint, HANDLE_TOUCH_PX } from "./LassoTransform";
 import { ATTACH_STRINGS } from "./AttachDecoration";
 import { doc, tapRig, type RigOpts } from "./attachTapRig.test.util";
 import { fakeEl, installFakeWindow, penEvent, recorder } from "../../test/routerHarness";
 import type { AttachmentRecord } from "./InkAttachments";
+import { invertInkOp, type InkOp } from "./InkHistory";
 import { mountOverlay } from "./mountRig.test.util";
 import css from "../../styles.css?raw";
 
@@ -37,7 +21,6 @@ const G1 = ["c1", "c2"];
 type Menuish = { last: unknown };
 const menu = () => (obsidian as unknown as { Menu: Menuish }).Menu;
 
-/** The tap rig with a view that answers Attach's line reads: lines 40 world units tall from 0, read at once. */
 function toggleRig(path: string, opts: RigOpts = {}) {
 	const r = tapRig(path, opts);
 	Object.assign((r.overlay as unknown as { view: object }).view, {
@@ -72,10 +55,8 @@ function toggleRig(path: string, opts: RigOpts = {}) {
 		r.selection.selectExactly(ids);
 		r.redraw();
 	};
-	/** The button's centre, world units (zoom 1 in this rig). */
 	const button = () => attachButtonPoint(o.selectionBounds()!, 1, 1);
 	const sample = (x: number, y: number) => ({ x, y, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 });
-	/** A pen, mouse or finger contact through the lasso: down, a 2 px wobble, up. */
 	const press = (x: number, y: number, input: "pen" | "mouse" | "touch") => {
 		o.lassoDown(sample(x, y), input);
 		o.lassoMove([sample(x + 2, y + 1)]);
@@ -85,12 +66,10 @@ function toggleRig(path: string, opts: RigOpts = {}) {
 	return { ...r, o, select, button, sample, press, groups };
 }
 
-/** Let the measure's write and its microtask run. */
 const settle = () => Promise.resolve();
 
 describe("the Attach button is one tap: no menu", () => {
 	it("a finger tap on the button with free ink selected attaches it, and the tap is kept from the text", async () => {
-		// Defect (1.5.0): a finger tap on the button answers false, so it falls through to the text and nothing attaches.
 		const r = toggleRig("toggle-finger-free.md");
 		r.select(["free"]);
 		menu().last = null;
@@ -107,7 +86,6 @@ describe("the Attach button is one tap: no menu", () => {
 	});
 
 	it("a finger tap on the button with one whole attached group selected detaches it, and the tap is kept", () => {
-		// Defect (1.5.0): the tap falls through to the text and the group stays attached.
 		const r = toggleRig("toggle-finger-group.md");
 		r.select(G1);
 		menu().last = null;
@@ -119,7 +97,6 @@ describe("the Attach button is one tap: no menu", () => {
 	});
 
 	it("a pen tap on the button with free ink selected attaches it; no menu opens", async () => {
-		// Defect (1.5.0): the lift opens a menu and attaches nothing until an item is picked.
 		const r = toggleRig("toggle-pen-free.md");
 		r.select(["free"]);
 		menu().last = null;
@@ -132,7 +109,6 @@ describe("the Attach button is one tap: no menu", () => {
 	});
 
 	it("a pen tap on the button with one whole attached group selected detaches it; no menu opens", () => {
-		// Defect (1.5.0): the lift opens a menu with Attach and Detach.
 		const r = toggleRig("toggle-pen-group.md");
 		r.select(G1);
 		menu().last = null;
@@ -144,7 +120,6 @@ describe("the Attach button is one tap: no menu", () => {
 	});
 
 	it("a mouse tap on the button with a group and free ink selected attaches the free ink to that group", async () => {
-		// Defect (1.5.0): the lift opens a menu.
 		const r = toggleRig("toggle-mouse-mixed.md");
 		r.select([...G1, "free"]);
 		menu().last = null;
@@ -156,7 +131,6 @@ describe("the Attach button is one tap: no menu", () => {
 	});
 
 	it("two taps: attach, then detach; each tap acts once", async () => {
-		// Defect: one tap runs the toggle twice (attach then detach), so nothing seems to happen.
 		const r = toggleRig("toggle-twice.md");
 		r.select(["free"]);
 		const b = r.button();
@@ -210,8 +184,6 @@ describe("guards: what does not toggle", () => {
 	});
 
 	it("iPhone with finger ink: a finger tap on the button is held for the selection, never inked, so the button acts once", () => {
-		// The router holds a lone finger that lands on the selection (claimTouch) instead of claiming it as ink;
-		// a lift inside the tap limit is a tap, so onTapLift runs the overlay's tap once and penDown never runs.
 		const r = toggleRig("toggle-guard-iphone.md");
 		r.select(G1);
 		const h = routerOn(r, { fingerInk: true });
@@ -235,92 +207,260 @@ describe("guards: what does not toggle", () => {
 });
 
 describe("hovering the button shows its words", () => {
-	/** A body that records each element made on it and each event sent from one. */
-	function body() {
-		type Made = { opts: { cls?: string; attr?: Record<string, string> }; style: Record<string, string>; sent: string[]; dispatchEvent(e: Event): boolean };
-		const made: Made[] = [];
-		const b = {
-			createDiv: (opts: Made["opts"]) => {
-				const el: Made = { opts, style: {}, sent: [], dispatchEvent: (e: Event) => (el.sent.push(e.type), true) };
-				made.push(el);
-				return el;
-			},
+	type Made = {
+		opts: { cls?: string | string[]; text?: string; attr?: Record<string, string> };
+		style: Record<string, string>;
+		classes: string[];
+		kids: Made[];
+		isConnected: boolean;
+		createDiv(opts: Made["opts"]): Made;
+		addClass(...c: string[]): void;
+		removeClass(...c: string[]): void;
+		remove(): void;
+		getBoundingClientRect(): { width: number; height: number };
+	};
+	function body(size = { width: 1400, height: 1200 }) {
+		const made: Made[] = [], top: Made[] = [];
+		const make = (opts: Made["opts"], parent: Made[]): Made => {
+			const el: Made = {
+				opts,
+				style: Object.defineProperty({} as Record<string, string>, "removeProperty", {
+					value(this: Record<string, string>, p: string) {
+						delete this[p];
+					},
+				}),
+				classes: typeof opts.cls === "string" ? opts.cls.split(" ") : [...(opts.cls ?? [])],
+				kids: [],
+				isConnected: true,
+				createDiv: (o) => make(o, el.kids),
+				addClass: (...c) => {
+					for (const x of c) if (!el.classes.includes(x)) el.classes.push(x);
+				},
+				removeClass: (...c) => {
+					el.classes = el.classes.filter((x) => !c.includes(x));
+				},
+				remove: () => {
+					el.isConnected = false;
+					parent.splice(parent.indexOf(el), 1);
+				},
+				getBoundingClientRect: () => ({ width: 46, height: 26 }),
+			};
+			parent.push(el);
+			made.push(el);
+			return el;
 		};
-		return { b, made };
+		const b = { clientWidth: size.width, clientHeight: size.height, createDiv: (opts: Made["opts"]) => make(opts, top) };
+		const shown = () => top.filter((e) => e.classes.includes("tooltip"));
+		return { b, made, shown };
 	}
+	const rule = (sel: string): Record<string, string> => {
+		const blocks = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1]!.trim() === sel);
+		expect(blocks.length, `one styles.css rule for ${sel}`).toBe(1);
+		const decls = blocks[0]![2]!.split(";").map((d) => d.trim()).filter(Boolean);
+		return Object.fromEntries(decls.map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()]));
+	};
 	const hoverOf = (r: ReturnType<typeof toggleRig>) => (r.overlay as unknown as { attachHover?: (s: object, pointerType: string) => void }).attachHover;
 	const px = (v: string | undefined) => Number(String(v).replace("px", ""));
 
-	it("a pen hovering on the button shows Attach through displayTooltip on an anchor at the button; moving off it hides it", () => {
-		// Defect (1.5.0): the button has no hover words. They come from Obsidian's displayTooltip, anchored at the button's rect.
+	it("a pen hovering on the button shows Attach in the plugin's own label under the button; moving off takes the label off", () => {
 		const r = toggleRig("toggle-hover.md");
-		const { b, made } = body();
+		const { b, shown } = body();
 		Object.assign(r.overlay, { container: { ownerDocument: { body: b } } });
 		r.select(["free"]);
 		const p = r.button();
 		const hover = hoverOf(r);
 		expect(typeof hover, "attachHover is wired").toBe("function");
-		tooltips.length = 0;
 		hover!.call(r.overlay, r.sample(p.x, p.y), "pen");
 		expect((ATTACH_STRINGS as Record<string, string>)["button"]).toBe("Attach");
-		expect(tooltips.map((t) => t.text), "displayTooltip asked for Attach").toEqual([(ATTACH_STRINGS as Record<string, string>)["button"]]);
-		expect(made, "one anchor").toHaveLength(1);
-		const anchor = made[0]!;
-		expect(tooltips[0]!.el, "the tooltip hangs from the anchor").toBe(anchor);
-		expect(anchor.opts.attr?.["aria-label"], "the anchor carries the words, so Obsidian's own leave hides it").toBe("Attach");
-		expect(anchor.opts.cls, "the anchor's class").toBe("hw-attach-tip-anchor");
-		const rule = /\.hw-attach-tip-anchor\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
-		expect(rule, "the anchor takes no pointer events (styles.css)").toMatch(/pointer-events:\s*none;/);
-		expect(rule, "the anchor is placed by its left and top (styles.css)").toMatch(/position:\s*absolute;/);
-		const w = px(anchor.style.width);
-		expect(w, "the anchor has the button's size").toBeGreaterThan(0);
-		expect(px(anchor.style.left) + w / 2, "centred on the button, client px").toBeCloseTo(300 + p.x, 6);
-		expect(px(anchor.style.top) + px(anchor.style.height) / 2, "centred on the button, client px").toBeCloseTo(50 + p.y, 6);
+		expect(shown(), "one label on the page").toHaveLength(1);
+		const tip = shown()[0]!;
+		expect(tip.opts.text, "it reads Attach").toBe("Attach");
+		expect(tip.classes, "Obsidian's tooltip class, and the plugin's name for its label").toEqual(["tooltip", "hw-attach-tip"]);
+		expect(tip.opts.attr, "no aria-label for Obsidian to hang its own tooltip from").toBeUndefined();
+		expect(tip.kids.map((k) => k.classes), "Obsidian's tooltip arrow").toEqual([["tooltip-arrow"]]);
+		expect(tip.style.pointerEvents, "no pointer events written on it: its rule in styles.css takes them").toBeUndefined();
+		expect(rule(".tooltip.hw-attach-tip"), "its rule: no pointer events, and at 0, 0 when the overlay's writes are off").toEqual({ "pointer-events": "none", top: "0", left: "0" });
+		expect(px(tip.style.left), "on the button's middle, client px").toBeCloseTo(300 + p.x, 6);
+		expect(px(tip.style.top), "8 px under the button, client px").toBeCloseTo(50 + p.y + ATTACH_BUTTON_DRAW_PX / 2 + 8, 6);
+		expect([tip.style.width, tip.style.height], "held at its measured size").toEqual(["46px", "26px"]);
+		const placed = { ...tip.style };
+		hover!.call(r.overlay, r.sample(p.x + 1, p.y), "pen");
+		expect(shown(), "a move on the button keeps the one label").toEqual([tip]);
+		expect(tip.style, "and writes nothing").toEqual(placed);
+		r.redraw();
+		expect(shown(), "a repaint with the button keeps it").toEqual([tip]);
 		hover!.call(r.overlay, r.sample(p.x, p.y + 40), "pen");
-		expect(anchor.sent, "moving off sends the leave that hides Obsidian's tooltip").toEqual(["pointerout"]);
+		expect(shown(), "moving off takes the label off the page").toEqual([]);
+		expect(tip.isConnected).toBe(false);
 		hover!.call(r.overlay, r.sample(p.x, p.y + 41), "pen");
-		expect(anchor.sent, "one leave, not one per move").toEqual(["pointerout"]);
+		expect(shown(), "still none").toEqual([]);
 		hover!.call(r.overlay, r.sample(p.x, p.y), "pen");
-		expect(made, "the same anchor shown again, not a second one").toHaveLength(1);
-		expect(tooltips, "shown again").toHaveLength(2);
-		expect(tooltips[1]!.el).toBe(anchor);
+		expect(shown(), "back on the button: one label again").toHaveLength(1);
 	});
 
-	/**
-	 * A real mounted overlay (mountRig.test.util.ts) with the button's hit test and the selection's bounds stood in, so
-	 * the hover is on the button; the anchor lands in the rig document's body. `sent` records the anchor's events.
-	 */
+	it("the words say what the press will do: Detach over one whole attached group, Attach over anything else, and the press does what they said", async () => {
+		const r = toggleRig("toggle-hover-word.md");
+		const { b, shown } = body();
+		const own = (r.overlay as unknown as { container?: unknown }).container;
+		const words = (ids: string[]) => {
+			r.select(ids);
+			const p = r.button();
+			Object.assign(r.overlay, { container: { ownerDocument: { body: b } } });
+			hoverOf(r)!.call(r.overlay, r.sample(p.x, p.y), "pen");
+			Object.assign(r.overlay, { container: own });
+			return shown().map((t) => t.opts.text);
+		};
+		expect(words(G1), "one whole attached group").toEqual(["Detach"]);
+		expect(words(["free"]), "free ink").toEqual(["Attach"]);
+		expect(words([...G1, "free"]), "a group and free ink").toEqual(["Attach"]);
+		expect(words([...G1, "d1", "d2"]), "two whole groups").toEqual(["Attach"]);
+		expect(words(["c1"]), "part of a group").toEqual(["Detach"]);
+		expect(words(["free"]), "free ink before the press").toEqual(["Attach"]);
+		const p = r.button();
+		r.press(p.x, p.y, "pen");
+		await settle();
+		expect(r.groups().map((g) => g.strokeIds), "the press attached").toContainEqual(["free"]);
+		r.redraw();
+		expect(words(["free"]), "the same ink, now one whole group").toEqual(["Detach"]);
+		const q = r.button();
+		r.press(q.x, q.y, "pen");
+		await settle();
+		expect(r.groups().map((g) => g.strokeIds), "the press detached").not.toContainEqual(["free"]);
+		r.redraw();
+		expect(words(["free"]), "free again").toEqual(["Attach"]);
+	});
+
+	async function attachedByTap(path: string) {
+		const r = toggleRig(path);
+		const { b, shown } = body();
+		const own = (r.overlay as unknown as { container?: unknown }).container;
+		r.select(["free"]);
+		const p = r.button();
+		r.press(p.x, p.y, "pen");
+		await settle();
+		expect(r.groups().map((g) => g.strokeIds), "precondition: the tap attached").toContainEqual(["free"]);
+		const steps = r.sent.flatMap((spec) => [spec.effects ?? []].flat().map((e) => (e as { value: InkOp }).value)).filter((op) => op?.type === "attach");
+		expect(steps, "precondition: the Attach is one history step").toHaveLength(1);
+		r.redraw();
+		const hover = () => {
+			const q = r.button();
+			Object.assign(r.overlay, { container: { ownerDocument: { body: b } } });
+			hoverOf(r)!.call(r.overlay, r.sample(q.x, q.y), "pen");
+			Object.assign(r.overlay, { container: own });
+		};
+		const step = (op: InkOp) => {
+			const asked = r.repaints();
+			expect((r.overlay as unknown as { applyInkOp(op: InkOp): boolean }).applyInkOp(op), "the step applied").toBe(true);
+			expect(r.repaints(), "the step asked for a repaint").toBeGreaterThan(asked);
+			return r.redraw().filter((c) => c.startsWith("button"));
+		};
+		const said = () => shown().map((t) => ({ text: t.opts.text, style: { ...t.style } }));
+		return { r, hover, step, said, undo: invertInkOp(steps[0]!) };
+	}
+
+	it("the pen not moved: Undo of the Attach turns the words Detach into Attach, as the button is drawn and the tap", async () => {
+		const { r, hover, step, said, undo } = await attachedByTap("toggle-hover-undo.md");
+		hover();
+		const before = said();
+		expect(before.map((t) => t.text), "precondition: the hover says Detach").toEqual(["Detach"]);
+		expect(step(undo), "Undo: the button is drawn loose").toEqual(["button loose"]);
+		expect(r.selected(), "the selection stays").toEqual(["free"]);
+		expect(said(), "after Undo, the pen not moved: Attach, in the same place").toEqual([{ text: "Attach", style: before[0]!.style }]);
+		const p = r.button();
+		r.press(p.x, p.y, "pen");
+		await settle();
+		expect(r.groups().map((g) => g.strokeIds), "the tap did what the words said: it attached").toContainEqual(["free"]);
+	});
+
+	it("the pen not moved: Redo of the Attach turns the words Attach into Detach, as the button is drawn and the tap", async () => {
+		const { r, hover, step, said, undo } = await attachedByTap("toggle-hover-redo.md");
+		expect(step(undo), "precondition: Undo, the button is drawn loose").toEqual(["button loose"]);
+		expect(said(), "Undo with no label up makes none").toEqual([]);
+		hover();
+		const before = said();
+		expect(before.map((t) => t.text), "precondition: the hover says Attach").toEqual(["Attach"]);
+		expect(step(invertInkOp(undo)), "Redo: the button is drawn attached").toEqual(["button attached"]);
+		expect(r.selected(), "the selection stays").toEqual(["free"]);
+		expect(said(), "after Redo, the pen not moved: Detach, in the same place").toEqual([{ text: "Detach", style: before[0]!.style }]);
+		const p = r.button();
+		r.press(p.x, p.y, "pen");
+		await settle();
+		expect(r.groups().map((g) => g.strokeIds), "the tap did what the words said: it detached").not.toContainEqual(["free"]);
+	});
+
+	it("near the window's bottom right edge the label stays inside, its arrow still over the button", () => {
+		const r = toggleRig("toggle-hover-edge.md");
+		r.select(["free"]);
+		const p = r.button(), cx = 300 + p.x, foot = 50 + p.y + ATTACH_BUTTON_DRAW_PX / 2;
+		const { b, shown } = body({ width: cx + 20, height: foot + 10 });
+		Object.assign(r.overlay, { container: { ownerDocument: { body: b } } });
+		hoverOf(r)!.call(r.overlay, r.sample(p.x, p.y), "pen");
+		const tip = shown()[0];
+		expect(tip, "one label").toBeDefined();
+		expect(px(tip!.style.top), "8 px up from the bottom edge").toBeCloseTo(foot + 10 - 26 - 8, 6);
+		expect(px(tip!.style.left), "moved in from the right").toBeCloseTo(cx - 11, 6);
+		const arrow = tip!.kids[0]!;
+		expect([arrow.style.left, arrow.style.right], "the arrow moved right by as much, to stay on the button").toEqual([undefined, `${23 - 11 - 4}px`]);
+		expect(arrow.classes, "placed from the right").toEqual(["tooltip-arrow", "hw-attach-tip-arrow-from-right"]);
+		expect(rule(".tooltip.hw-attach-tip > .tooltip-arrow.hw-attach-tip-arrow-from-right"), "whose rule drops Obsidian's left").toEqual({ left: "initial" });
+		expect(rule(".tooltip.hw-attach-tip > .tooltip-arrow.hw-attach-tip-arrow-from-left"), "and the left side's twin drops its right").toEqual({ right: "initial" });
+	});
+
+	it("two overlays on one page never show two labels", () => {
+		const a = toggleRig("toggle-hover-two-a.md"), c = toggleRig("toggle-hover-two-b.md");
+		const { b, shown } = body();
+		for (const r of [a, c]) {
+			Object.assign(r.overlay, { container: { ownerDocument: { body: b } } });
+			r.select(["free"]);
+		}
+		const onButton = (r: typeof a) => {
+			const p = r.button();
+			hoverOf(r)!.call(r.overlay, r.sample(p.x, p.y), "pen");
+		};
+		const off = (r: typeof a) => (r.overlay as unknown as { attachHoverOff(): void }).attachHoverOff();
+		onButton(a);
+		const first = shown();
+		expect(first, "A shows the label").toHaveLength(1);
+		onButton(c);
+		expect(shown(), "B takes the same label over: still one").toEqual(first);
+		off(a);
+		expect(shown(), "A's hide leaves B's label").toEqual(first);
+		off(c);
+		expect(shown(), "B's hide takes it off").toEqual([]);
+	});
+
 	function mountedHover(path: string) {
 		const m = mountOverlay(path);
 		Object.assign(m.o, { attachButtonAt: () => true, selectionBounds: () => ({ x: 40, y: 40, width: 100, height: 60 }) });
-		const sent: string[] = [];
-		tooltips.length = 0;
 		(m.o.attachHover as (s: object, pt: string) => void).call(m.o, { x: 90, y: 110, pressure: 0, timestamp: 0, tiltX: 0, tiltY: 0 }, "pen");
-		const anchor = m.doc.body.find("hw-attach-tip-anchor") as unknown as { dispatchEvent(e: Event): boolean } | null;
-		if (anchor) anchor.dispatchEvent = (e: Event) => (sent.push(e.type), true);
-		return { m, anchor, sent };
+		return { m, label: () => m.doc.body.find("tooltip") };
 	}
 
-	it("the pen leaving hover range over the button hides Attach at once", () => {
-		const { m, anchor, sent } = mountedHover("toggle-hover-leave.md");
-		try {
-			expect(anchor, "the hover made its anchor").not.toBeNull();
-			expect(tooltips, "Attach shown").toHaveLength(1);
-			const router = m.o.router as { cb: { onPenLeave(): void } };
-			router.cb.onPenLeave();
-			expect(sent, "the leave that hides Obsidian's tooltip, once").toEqual(["pointerout"]);
-			router.cb.onPenLeave();
-			expect(sent, "not again with nothing shown").toEqual(["pointerout"]);
-		} finally {
-			m.destroy();
-		}
+	it("the pen leaving hover range over the button takes Attach off at once", () => {
+		const { m, label } = mountedHover("toggle-hover-leave.md");
+		onTestFinished(() => m.destroy());
+		expect(label(), "the hover showed the label").not.toBeNull();
+		const router = m.o.router as { cb: { onPenLeave(): void } };
+		router.cb.onPenLeave();
+		expect(label(), "the leave took it off the page").toBeNull();
+		router.cb.onPenLeave();
+		expect(label(), "a second leave finds none").toBeNull();
 	});
 
-	it("the hover anchor goes when its overlay closes", () => {
-		const { m, anchor } = mountedHover("toggle-hover-close.md");
-		expect(anchor, "the hover made its anchor").not.toBeNull();
+	it("the label goes with the selection, the pen not moved", () => {
+		const { m, label } = mountedHover("toggle-hover-unselect.md");
+		onTestFinished(() => m.destroy());
+		expect(label(), "the hover showed the label").not.toBeNull();
+		Object.assign(m.o, { selectionBounds: () => null });
+		(m.o.redrawSelectionUI as () => void).call(m.o);
+		expect(label(), "the repaint with no button took it off").toBeNull();
+	});
+
+	it("the label goes when its overlay closes", () => {
+		const { m, label } = mountedHover("toggle-hover-close.md");
+		expect(label(), "the hover showed the label").not.toBeNull();
 		m.destroy();
-		expect(m.doc.body.find("hw-attach-tip-anchor"), "no anchor left in the body").toBeNull();
+		expect(label(), "no label left in the body").toBeNull();
 	});
 
 	it("CONTROL: a finger over the button gets no hover words", () => {
@@ -329,26 +469,21 @@ describe("hovering the button shows its words", () => {
 		Object.assign(r.overlay, { container: { ownerDocument: { body: b } } });
 		r.select(["free"]);
 		const p = r.button();
-		tooltips.length = 0;
 		hoverOf(r)!.call(r.overlay, r.sample(p.x, p.y), "touch");
-		expect(tooltips).toEqual([]);
 		expect(made).toEqual([]);
 	});
 
-	it("CONTROL: with nothing selected there is no button and no tooltip", () => {
+	it("CONTROL: with nothing selected there is no button and no label", () => {
 		const r = toggleRig("toggle-hover-none.md");
 		const { b, made } = body();
 		Object.assign(r.overlay, { container: { ownerDocument: { body: b } } });
 		const hover = hoverOf(r);
 		expect(typeof hover, "attachHover is wired").toBe("function");
-		tooltips.length = 0;
 		hover!.call(r.overlay, r.sample(100, 100), "pen");
-		expect(tooltips).toEqual([]);
 		expect(made).toEqual([]);
 	});
 });
 
-/** The real router on a fake scroller, its onTapLift the rig's overlay tap; `fingerInk` arms finger ink. */
 function routerOn(r: ReturnType<typeof tapRig>, opts: { fingerInk?: boolean } = {}) {
 	const win = {
 		devicePixelRatio: 1,

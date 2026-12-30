@@ -1,7 +1,3 @@
-/**
- * Real Chromium: at rest the text under the ink takes the hit test; a pen press hands it to the ink layer until
- * the lift; a plain mouse never does, and a mouse click at rest lands on the text. Page: scrollColumnAnchorPage.ts.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -36,7 +32,6 @@ async function open(): Promise<{ page: Page; cdp: CDPSession; x: number; y: numb
 	await page.addScriptTag({ content: bundle });
 	await page.evaluate((pane) => (window as never as { scrollColumnAnchor: { runTearMount(a: unknown, b: unknown, c: unknown, d: unknown, e: unknown): Promise<unknown> } }).scrollColumnAnchor.runTearMount(1, 0, pane, true, { fx: 0.5, fy: 0.5 }), { w: PANE.w, h: PANE.h });
 	const at = await page.evaluate(() => {
-		// A text line near the middle of the viewport, wholly on screen.
 		const lines = [...document.querySelectorAll(".cm-content .cm-line")].filter((l) => {
 			const b = l.getBoundingClientRect();
 			return (l.textContent ?? "").trim() !== "" && b.width > 20 && b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight;

@@ -1,8 +1,3 @@
-/**
- * A lone touch on a note that moves like a swipe pans, however wide the glass reads it; one that rests stays a palm.
- * Replays: his flick rows from two Helios reports, as touch radii (a pointer's width and height are twice that).
- * Real routers. Stubbed: callbacks, window, performance.now, and navigator for the Android and iPad cells.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
@@ -33,12 +28,9 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** One sample: ms since the down, x, y, radius x, radius y. */
 type Row = [number, number, number, number, number];
-/** A flick: its rows, its lift (ms since the down), and the pen before it: lift, last hover sample and leave, ms before the down. */
 type Flick = { id: number; rows: Row[]; liftAt: number; penUp: number; penMove: number; penLeave: number };
 
-/** His seven refused flicks, report a1062278 (Helios, build 1.5.5.7fc31dc9): each the only touch, the pen away. */
 const FLICKS: Flick[] = [
 	{ id: 187, liftAt: 299, penUp: 274, penMove: 263, penLeave: 194, rows: [[0,385.0,551.5,41.8,42.3],[8,376.5,536.0,41.0,42.3],[16,367.0,521.5,41.0,41.5],[32,357.5,507.5,41.3,41.8],[49,349.0,494.0,41.3,41.3],[66,341.0,481.5,41.3,40.8],[74,333.5,470.5,41.3,40.3],[91,327.5,461.0,40.8,40.0],[108,321.5,453.0,41.0,39.5],[124,315.0,446.0,40.5,38.5],[141,308.5,438.5,40.0,38.3],[149,301.0,432.0,40.3,38.0],[199,272.0,409.5,40.0,36.5],[216,259.0,401.0,40.3,36.5],[224,247.0,393.0,40.0,36.0]] },
 	{ id: 188, liftAt: 204, penUp: 950, penMove: 938, penLeave: 869, rows: [[0,407.5,563.5,42.3,53.5],[7,398.5,536.0,42.3,52.8],[15,385.0,506.0,42.0,52.3],[32,368.5,477.0,42.0,51.8],[48,350.5,451.5,42.0,50.8],[57,328.5,417.5,42.3,50.3],[65,325.5,419.0,42.0,49.5],[73,320.5,417.0,42.8,48.8],[82,314.5,413.0,42.5,47.8],[90,307.0,407.5,42.5,47.0],[98,298.0,401.5,42.5,46.5],[107,288.5,394.5,42.5,46.0],[115,277.5,387.5,43.0,44.8],[123,267.5,380.0,43.0,44.3],[132,257.0,373.5,43.0,43.5],[140,248.0,367.5,43.0,43.0],[148,240.0,362.5,43.0,42.5],[157,232.5,358.0,42.8,42.0],[165,226.5,354.0,42.8,40.8],[173,220.5,351.0,42.8,40.5],[182,214.0,348.0,43.0,40.0],[190,207.5,345.0,42.3,39.0],[198,201.0,342.0,41.8,38.3]] },
@@ -49,10 +41,8 @@ const FLICKS: Flick[] = [
 	{ id: 195, liftAt: 341, penUp: 5437, penMove: 5426, penLeave: 5357, rows: [[0,342.5,299.0,41.8,32.0],[11,345.0,300.5,41.0,32.0],[19,349.0,304.5,41.3,32.5],[28,355.5,310.0,40.8,32.5],[36,362.0,316.5,41.0,32.5],[44,369.0,323.5,40.8,33.0],[53,376.5,331.5,40.5,33.0],[61,384.5,340.0,40.5,33.0],[69,393.0,349.5,40.5,33.3],[78,402.0,359.5,40.8,33.3],[86,411.0,370.0,40.3,33.8],[94,420.5,381.0,40.3,34.3],[111,438.5,404.5,40.0,34.5],[136,461.5,439.5,40.0,35.3],[294,499.0,519.5,37.0,40.0],[303,499.5,521.0,37.5,40.0],[311,499.5,522.0,37.8,40.3],[319,500.0,523.0,38.0,40.5],[328,500.0,523.5,37.0,40.0]] },
 ];
 
-/** His finger 244 ms after a pen lift, report c5dc8b1b (Helios, build 1.5.5.7fc31dc9): 63.5 x 64 px across, held by the lift tail. */
 const TAIL_FINGER: Flick = { id: 139, liftAt: 360, penUp: 243, penMove: 209, penLeave: 168, rows: [[0,448.5,590.0,31.8,32.0],[6,446.0,587.5,32.3,32.5],[14,439.5,578.5,32.3,32.5],[31,430.5,568.0,32.5,32.3],[47,421.5,556.5,32.5,32.3],[64,411.0,546.5,33.0,32.5],[81,401.5,537.0,33.0,32.0],[89,393.5,529.5,33.0,32.0],[106,386.5,523.0,32.8,31.8],[122,380.0,518.5,33.3,31.8],[139,375.5,515.0,33.3,31.3],[156,372.0,511.5,33.3,31.0],[164,368.0,508.5,33.0,30.8],[181,362.0,504.0,33.0,30.5],[197,356.0,499.0,33.5,30.0],[214,347.0,493.0,33.3,30.3],[231,337.5,486.0,33.3,29.8],[247,325.0,478.5,33.3,29.3],[256,312.0,470.5,33.0,29.3],[272,299.5,463.5,33.0,29.0],[289,289.0,458.0,33.5,28.5],[306,279.0,453.0,33.5,28.8],[322,270.0,448.5,33.5,28.3],[331,263.0,445.0,33.3,28.5],[347,257.0,442.5,33.0,28.8]] };
 
-/** Straight-line moves every 8 ms from `a` to `b` (ms since the down, then x, y), at one size. */
 function line(a: [number, number, number], b: [number, number, number], rx: number, ry: number): Row[] {
 	const out: Row[] = [];
 	for (let t = a[0] + 8; t < b[0]; t += 8) {
@@ -62,24 +52,18 @@ function line(a: [number, number, number], b: [number, number, number], rx: numb
 	return out;
 }
 
-/** Row `i` of `rows`; a missing one is a bug in the cell. */
 function row(rows: Row[], i: number): Row {
 	const r = rows[i];
 	if (r === undefined) throw new Error(`no row ${i}`);
 	return r;
 }
 
-/** His flick `i`; a missing one is a bug in the cell. */
 function flick(i: number): Flick {
 	const f = FLICKS[i];
 	if (f === undefined) throw new Error(`no flick ${i}`);
 	return f;
 }
 
-/**
- * His finger id 192, report a1062278: lands at 31.5 x 21.25, pans, reads radius 40 at 411 ms and his pan stopped there;
- * it lifted at 741 ms. The trace keeps no finger points before 411 ms or after 420 ms: those moves are straight lines.
- */
 const GROWN: Flick = {
 	id: 192,
 	liftAt: 741,
@@ -98,7 +82,6 @@ const GROWN: Flick = {
 const TOP = 5000;
 const LEFT = 5000;
 
-/** A note pane's router on a page that scrolls both ways. */
 function pane() {
 	const el = fakeEl() as ReturnType<typeof fakeEl> & Record<string, unknown>;
 	Object.assign(el, {
@@ -143,13 +126,11 @@ function pane() {
 		} as unknown as Event);
 	};
 	const NATIVE: Record<string, string> = { pointerdown: "touchstart", pointermove: "touchmove", pointerup: "touchend" };
-	/** One touch sample at the clock as it stands; `isPrimary` as the browser sets it: no other touch on the glass. */
 	const touch = (type: string, id: number, x: number, y: number, rx: number, ry: number) => {
 		const isPrimary = type === "pointerdown" ? live.size === 0 : live.size === 1 && live.has(id);
 		send(type, "touch", id, x, y, type === "pointerup" ? 0 : 1, { width: rx * 2, height: ry * 2, isPrimary });
 		native(NATIVE[type] ?? type, id, rx, ry);
 	};
-	/** Plays `rows` from the clock as it stands: the down at the first row, a move per row after; lifts at `liftAt` if given. */
 	const play = (id: number, rows: Row[], liftAt?: number) => {
 		const t0 = clock;
 		rows.forEach((r, i) => {
@@ -162,7 +143,6 @@ function pane() {
 			touch("pointerup", id, last[1], last[2], last[3], last[4]);
 		}
 	};
-	/** One pen stroke that lifts at the clock as it stands plus 32 ms; returns the lift. */
 	const write = (): number => {
 		send("pointerdown", "pen", 9, 200, 200, 1);
 		clock += 16;
@@ -174,7 +154,6 @@ function pane() {
 	};
 	const hover = () => send("pointermove", "pen", 9, 230, 215, 0);
 	const leave = () => send("pointerleave", "pen", 9, 240, 220, 0, { relatedTarget: null });
-	/** His pen before a flick: the lift, the last hover sample, the leave; the clock then stands at the flick's down. */
 	const penBefore = (f: Flick) => {
 		const lift = write();
 		clock = lift + f.penUp - f.penMove;
@@ -189,7 +168,6 @@ function pane() {
 const notes = (type: string): string[] => captureInlinePenTrace({}).events.filter((r) => r.type === type).map((r) => r.note);
 const earnedRows = (): string[] => captureInlinePenTrace({}).events.map((r) => r.note).filter((n) => /earned its pan alone/.test(n));
 
-/** The page moved with the finger from its down to `rows[upTo]`, one to one, both ways. */
 function expectFollowed(p: ReturnType<typeof pane>, rows: Row[], upTo = rows.length - 1) {
 	const [, x0, y0] = row(rows, 0);
 	const [, x1, y1] = row(rows, upTo);
@@ -197,7 +175,6 @@ function expectFollowed(p: ReturnType<typeof pane>, rows: Row[], upTo = rows.len
 	expect(p.left() - LEFT, "the page moved with the finger, side to side").toBeCloseTo(x0 - x1, 0);
 }
 
-/** Rows that rest under `restPx` of travel to `restMs`, then move 150 px up in 8 ms steps. */
 function restThenSweep(rx: number, ry: number, restMs: number, restPx: number): Row[] {
 	const rows: Row[] = [[0, 400, 500, rx, ry]];
 	for (let t = 16; t <= restMs; t += 16) rows.push([t, 400, 500 - (restPx * t) / restMs, rx, ry]);
@@ -231,7 +208,6 @@ describe("his finger 192: a lone pan with the pen away goes on when the touch gr
 			clock = t0 + r[0];
 			p.touch("pointermove", GROWN.id, r[1], r[2], r[3], r[4]);
 		}
-		// From the grow to the last move the page moves with the finger, one to one, both ways.
 		const g = row(GROWN.rows, grew);
 		const end = row(GROWN.rows, GROWN.rows.length - 1);
 		expect(p.top() - at.top, "the page moved with the finger after it grew, up and down").toBeCloseTo(g[2] - end[2], 0);

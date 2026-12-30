@@ -1,11 +1,3 @@
-/**
- * An overlay that never mounted (a hover pop-up's editor, a Canvas card's) sits in the overlay set beside the note's own,
- * so a theme or snippet switch and the Infinite Canvas toggle reach it too. It holds no column on that editor's pane (no
- * plugin class and no width written there) and asks no line signature. The note's own mounted pane takes the held width as
- * before.
- * Rig: a bare overlay on a pane that records its classes and variables; readable line length off, so the hold reads no
- * layout.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
@@ -15,7 +7,6 @@ const HELD_CLASS = "handwriting-note-column-held";
 const HOLD_VAR = "--handwriting-note-column-hold";
 const WIDTH = 500.3;
 
-/** container: the overlay's own element once mounted, null for one that never mounted. */
 function rig(container: object | null, canvas: boolean) {
 	const classes = new Set<string>(), vars = new Map<string, string>();
 	let asks = 0;

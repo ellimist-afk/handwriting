@@ -1,30 +1,3 @@
-/**
- * The pdf pan trace: the pure summary line, and the structural claim that
- * none of it runs with diagnostics off.
- *
- * The second half is the one that matters more, and it is not behaviour this
- * repo can execute: `penRaw` needs a mounted pdf viewer, and the cost being
- * asserted is a cost that shows up as NOTHING happening. So it is pinned as
- * source shape, the house technique (CommandPaletteSplit.test.ts,
- * InkSurfaceRules.test.ts), with comments blanked through `codeOnly` first -
- * a guard a comment can satisfy is a guard a comment can defeat, and this
- * file's own prose in the controller talks about `performance.now()` and
- * `recordPdfPanMove` at length.
- *
- * What the structural half asserts, in the order the cost is incurred:
- *
- *   - the pan branch reads NO switch of its own. `diagOn` comes from the one
- *     `diagnosticsEnabled()` call `penRaw` already made for its eight trace
- *     branches, so the instrument added zero boolean reads, not one.
- *   - the only clock read outside the gate is the `diagOn ? ... : 0` ternary
- *     that starts the measurement, which reads a local and calls nothing.
- *   - the recording call's innermost enclosing block is `if (diagOn)`, and
- *     the coalesced probe - the one genuinely expensive argument, since
- *     `getCoalescedEvents()` allocates - is inside it too.
- *
- * What it cannot answer: whether the numbers are RIGHT on a Surface. Nothing
- * here can. That is what the instrument is for.
- */
 import { describe, expect, it } from "vitest";
 import traceSrc from "./PdfPanTrace.ts?raw";
 import mainSrc from "../main.ts?raw";
@@ -34,7 +7,6 @@ import { codeOnly } from "../CodeOnly";
 import { surfaceCode } from "../inline/surfaceFiles.testutil";
 import { type PdfPanEntry, summarizePdfPanMoves } from "./PdfPanTrace";
 
-// The pdf surface's code across every file the ink-surface ledger lists for it (surfaceCode). The glob literal stays per module.
 const ALL_TS = import.meta.glob("/src/**/*.ts", {
 	query: "?raw",
 	eager: true,
@@ -43,10 +15,8 @@ const ALL_TS = import.meta.glob("/src/**/*.ts", {
 
 const CONTROLLER = surfaceCode("pdf", ALL_TS);
 const TRACE = codeOnly(traceSrc.replace(/\r\n/g, "\n"));
-// The command registrations live in commands/RegisterCommands.ts and RegisterDiagCommands.ts, read here with main.ts.
 const MAIN = codeOnly([mainSrc, commandsSrc, diagCommandsSrc].join("\n").replace(/\r\n/g, "\n"));
 
-/** A recorded pan move, healthy by default; override the column under test. */
 function move(over: Partial<PdfPanEntry> = {}): PdfPanEntry {
 	return {
 		kind: "pan",
@@ -64,7 +34,6 @@ function move(over: Partial<PdfPanEntry> = {}): PdfPanEntry {
 	};
 }
 
-/** A recorded native scroll event, with the columns a scroll row does not have. */
 function scroll(over: Partial<PdfPanEntry> = {}): PdfPanEntry {
 	return move({
 		kind: "scroll",
@@ -85,14 +54,6 @@ describe("summarizePdfPanMoves: the one line worth pasting", () => {
 	});
 
 	it("reports count, pointerType, coalesced share, handler, gap and slow frames", () => {
-		// Quarters and whole milliseconds so every mean and p95 below is
-		// exact in binary and the expected string is arithmetic, not a
-		// recording of whatever the code happened to print.
-		//
-		//   handler  0.25 .. 5.00 step 0.25  -> mean 2.625, p95 (rank 19) 4.75
-		//   frame    5 .. 24 step 1          -> mean 14.5,  p95 (rank 19) 23
-		//   frames over 20ms: 21, 22, 23, 24 -> 4
-		//   coalesced on all but the last two -> 18/20
 		const entries = Array.from({ length: 20 }, (_, i) =>
 			move({
 				handlerMs: (i + 1) / 4,
@@ -128,8 +89,6 @@ describe("summarizePdfPanMoves: the one line worth pasting", () => {
 	});
 
 	it("counts a move with no coalesced list as not coalesced", () => {
-		// The shape the Surface investigation is looking for: pen-rate moves
-		// arriving one event per sample instead of one batch per frame.
 		const raw = [move({ coalesced: 0 }), move({ coalesced: 0 }), move({ coalesced: 3 })];
 		expect(summarizePdfPanMoves(raw)).toContain("coalesced 1/3");
 	});
@@ -156,17 +115,10 @@ describe("summarizePdfPanMoves: the one line worth pasting", () => {
 
 describe("summarizePdfPanMoves: the two kinds are summarised apart", () => {
 	it("prints nothing about scrolls when the capture holds none", () => {
-		// The line a pan-only capture produced before scroll rows existed, to
-		// the character: a reader who ran the pan command and panned should
-		// not have to skip past a row of zeroes about something else.
 		expect(summarizePdfPanMoves([move()]).split("\n")).toHaveLength(1);
 	});
 
 	it("gives each kind its own count, and never averages one into the other", () => {
-		// The handler numbers are two orders apart on purpose - that is the
-		// real shape, a pan branch of microseconds beside a scroll handler
-		// that can schedule a repaint - and a single mean over the six would
-		// be a number describing neither.
 		const entries = [
 			move({ handlerMs: 0.02, frameMs: 8 }),
 			scroll({ handlerMs: 1, frameMs: 8, repaint: true }),
@@ -186,9 +138,6 @@ describe("summarizePdfPanMoves: the two kinds are summarised apart", () => {
 	});
 
 	it("still says so on the pan line when only scrolls were recorded", () => {
-		// A finger scroll never touches the Pan tool, so this is the ordinary
-		// shape of a capture taken to answer the scroll question - and the
-		// reader still ran a command with "pan" in its name.
 		const [panLine, scrollLine] = summarizePdfPanMoves([
 			scroll({ repaint: true }),
 			scroll(),
@@ -205,15 +154,12 @@ describe("summarizePdfPanMoves: the two kinds are summarised apart", () => {
 	});
 
 	it("leaves the pan line's pointerType free of the scrolls, which have none", () => {
-		// The bug this refuses: `ptr=pen(3)+?(40)` on a capture where forty
-		// finger scrolls landed between three pan moves.
 		const line = summarizePdfPanMoves([move({ ptr: "mouse" }), scroll(), scroll()]);
 		expect(line.split("\n")[0]).toContain("ptr=mouse");
 		expect(line.split("\n")[0]).not.toContain("?");
 	});
 });
 
-/** The `{ ... }` block opened by the first brace at or after `from`. */
 function blockFrom(src: string, from: number): string {
 	const open = src.indexOf("{", from);
 	if (open < 0) return "";
@@ -229,7 +175,6 @@ function blockFrom(src: string, from: number): string {
 	return "";
 }
 
-/** The line that opened the innermost block enclosing `index`, trimmed. */
 function enclosingBlockHeader(src: string, index: number): string {
 	let depth = 0;
 	for (let i = index; i >= 0; i--) {
@@ -251,8 +196,6 @@ function occurrences(haystack: string, needle: string): number {
 }
 
 describe("the recording sits behind the diagnostics read", () => {
-	// Asserted non-trivial: a slice that silently became empty, or the whole
-	// file, would satisfy every `not.toContain` below for free.
 	const branchAt = CONTROLLER.indexOf("if (this.panLast !== null)");
 	const PAN_BRANCH = blockFrom(CONTROLLER, branchAt);
 	const GATED = blockFrom(PAN_BRANCH, PAN_BRANCH.indexOf("if (diagOn) {"));
@@ -260,15 +203,7 @@ describe("the recording sits behind the diagnostics read", () => {
 
 	it("found the pan branch and the gate inside it", () => {
 		expect(branchAt, "the pan branch in PdfInkController.ts").toBeGreaterThan(-1);
-		// The write, which is what the branch is FOR. It read to be `-=` per
-		// sample; PanScroll.test.ts owns the rule that it is now one write per
-		// axis and no read at all, and this line only has to prove the slice
-		// really is the pan branch.
 		expect(PAN_BRANCH).toContain("scroller.scrollLeft = to.x;");
-		// A ceiling, not a measurement: it says the slice is a branch and not
-		// the 150KB file. `codeOnly` blanks comments in place rather than
-		// deleting them, so this number tracks the branch's prose as well as
-		// its code, and the prose here earned its keep twice over.
 		expect(PAN_BRANCH.length).toBeLessThan(6000);
 		expect(GATED.length).toBeGreaterThan(100);
 		expect(GATED.length).toBeLessThan(PAN_BRANCH.length);
@@ -300,8 +235,6 @@ describe("the recording sits behind the diagnostics read", () => {
 	});
 
 	it("requests no animation frame from the pan branch itself", () => {
-		// The one rAF per move is inside recordPdfPanMove, which returns
-		// before it on the switch, so an off capture schedules none.
 		expect(PAN_BRANCH).not.toContain("requestAnimationFrame");
 		expect(TRACE).toContain("win?.requestAnimationFrame(");
 	});
@@ -313,15 +246,6 @@ describe("the recording sits behind the diagnostics read", () => {
 	});
 });
 
-/**
- * The scroll instrument, same rules, one listener along.
- *
- * The gate cannot be reused here and that is the difference worth pinning:
- * `penRaw` had a `diagnosticsEnabled()` read for the pan branch to borrow,
- * `onScroll` had none, so this one takes its own - and takes exactly one,
- * ahead of the clock read that would otherwise be paid on every scroll event
- * of every pdf pane whether anybody was recording or not.
- */
 describe("the scroll instrument is gated the same way, on its own read", () => {
 	const at = CONTROLLER.indexOf("readonly onScroll = (): void => {");
 	const HANDLER = blockFrom(CONTROLLER, at);
@@ -338,9 +262,6 @@ describe("the scroll instrument is gated the same way, on its own read", () => {
 	it("takes exactly one boolean read, and it is not penRaw's", () => {
 		expect(occurrences(HANDLER, "diagnosticsEnabled()")).toBe(1);
 		expect(HANDLER).toContain("const scrollDiagOn = diagnosticsEnabled();");
-		// The pan branch's own claim, unchanged by a second instrument
-		// arriving in the same file: penRaw still makes ONE read for its
-		// eight trace branches and the pan branch still borrows it.
 		expect(occurrences(CONTROLLER, "const diagOn = diagnosticsEnabled();")).toBe(1);
 	});
 
@@ -359,9 +280,6 @@ describe("the scroll instrument is gated the same way, on its own read", () => {
 	});
 
 	it("measures the repaint decision rather than guessing at it", () => {
-		// `repaint` is the column that tells a cheap scroll event from an
-		// expensive one, so it has to be what `syncBand` actually answered -
-		// and the schedule it triggers has to be inside the timed span.
 		expect(OUT).toContain("const repaint = this.syncBand(scroller);");
 		expect(OUT).toContain("if (repaint) this.schedule();");
 		expect(GATE).toContain("repaint }");
@@ -370,10 +288,6 @@ describe("the scroll instrument is gated the same way, on its own read", () => {
 	it("keeps the second line of defence inside the recorder", () => {
 		const fn = TRACE.indexOf("export function recordPdfScrollEvent(");
 		expect(fn, "recordPdfScrollEvent in PdfPanTrace.ts").toBeGreaterThan(-1);
-		// From the signature's END, not from `fn`: this one's parameter is an
-		// inline object type, so the first `{` after the name is the type
-		// literal and `blockFrom` would hand back `{ t: number; ... }` - a
-		// non-empty slice that fails the assertion for the wrong reason.
 		const body = blockFrom(TRACE, TRACE.indexOf("): void {", fn));
 		expect(body).toContain("if (!diagnosticsEnabled()) return;");
 	});
@@ -384,7 +298,6 @@ describe("the scroll instrument is gated the same way, on its own read", () => {
 });
 
 describe("the palette entries are gated exactly like the scroll trace", () => {
-	/** True when this id's `addCommand` sits directly inside the setting's `if`. */
 	function gatedByDevDiagnostics(id: string): boolean {
 		const at = MAIN.indexOf(`id: "${id}"`);
 		if (at < 0) return false;

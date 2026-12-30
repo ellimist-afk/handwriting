@@ -1,19 +1,3 @@
-/**
- * A FORK CHOICE WHILE A DUPLICATE LOCK STANDS ON THE PAGE.
- *
- * Two notes carry one page id, and a duplicate lock stands on one of them or on both. A restore then cannot reach the
- * notes' records: one of them keeps the page the choice replaced and writes it back later, when the open note's next
- * stroke saves it (only the copy locked) or when the lock clears (both locked). The chosen ink would be left only in
- * the renamed fork files. So a choice that would write is refused before anything is copied, written or renamed, the
- * fork stays listed, and the page is the one the note had. That holds for a locked note that was never opened too,
- * and for the note's Slides page, which carries the note's id with ".slides" after it.
- *
- * Once the lock is gone the same choice applies and survives the next stroke, and a lock on another page id refuses
- * nothing.
- *
- * Every cell runs the fork host the plugin builds, sliced out of RegisterCommands.ts and run with stand-ins for the
- * plugin, over the real PageStore and InlineInkStore on an in-memory adapter with fake timers. No Obsidian, no sync tool.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -32,21 +16,16 @@ import { applyForkDecision, forkHostFor, resetForks, type ForkHost, type ForkRec
 const DEBOUNCE_MS = 700;
 const FOLDER = ".handwriting";
 const ID = "p1";
-/** The live page both notes point at. */
 const PAGE = `${FOLDER}/p1.json`;
-/** The original note and its copy: one page id. */
 const ORIGINAL = "note.md";
 const COPY = "note copy.md";
-/** Two other notes sharing another page id. */
 const OTHER_ID = "p9";
 const OTHER = "other.md";
 const OTHER_COPY = "other copy.md";
 const IDS: Record<string, string> = { [ORIGINAL]: ID, [COPY]: ID, [OTHER]: OTHER_ID, [OTHER_COPY]: OTHER_ID };
-/** The page before the choice, and the side "keep mine" chooses. */
 const BEFORE = ["s1", "s2"];
 const CHOSEN = ["s1", "s3"];
 
-/** A stroke whose geometry follows its id, so the same id is the same stroke in every page that holds it. */
 function stroke(id: string): InkStroke {
 	const x = 1 + (id.charCodeAt(id.length - 1) % 10) * 20;
 	return {
@@ -70,7 +49,6 @@ function bytes(ids: string[]): string {
 	return serializePage(p);
 }
 
-/** The original note's Slides page: the note's id with ".slides" after it, beside the note's own page. */
 const SLIDES_ID = `${ID}.slides`;
 const SLIDES = `${FOLDER}/${SLIDES_ID}.json`;
 
@@ -81,7 +59,6 @@ function slidesBytes(ids: string[]): string {
 	return serializePage(p);
 }
 
-/** A copy of the Slides page the save guard kept beside it: "take the other" chooses the copy. */
 function keptSlidesCopyOnDisk(): ForkRecord {
 	const copy = `${FOLDER}/${SLIDES_ID}.conflict-1701.json`;
 	put(SLIDES, slidesBytes(["s1"]));
@@ -96,10 +73,9 @@ function put(path: string, text: string): void {
 	fake.mtimes.set(path, ++fake.clock);
 }
 
-/** The plugin's fork host: the forkHostFor call in RegisterCommands.ts, run with `this` and the ink store stood in. */
 function pluginHost(self: unknown, ink: InlineInkStore, reloaded: string[]): ForkHost {
 	const from = "const host: ForkHost = forkHostFor({";
-	const to = "// Every folder a page can be served from";
+	const to = "runDetached(\n\t\t\t\t\t(async () => {\n\t\t\t\t\t\tfor (const folder of this.store.inkFolders()) await refreshForks(host, folder);";
 	const source = commandsSource.replace(/\r\n/g, "\n");
 	expect(source.split(from), "the fork host is built once in RegisterCommands.ts").toHaveLength(2);
 	const at = source.indexOf(from);
@@ -115,20 +91,16 @@ function pluginHost(self: unknown, ink: InlineInkStore, reloaded: string[]): For
 	) as ForkHost;
 }
 
-/** The Slides surface's answer to "does an open presentation hold this page?", as the plugin's fork host asks it. */
 let deckAnswer: (pageId: string) => boolean = () => false;
 
 interface Device {
 	store: PageStore;
 	ink: InlineInkStore;
 	host: ForkHost;
-	/** Notes the plugin told to repaint after a restore went through them. */
 	reloaded: string[];
-	/** Page ids the store was asked to copy aside: a restore does that before it writes. */
 	preserved: string[];
 }
 
-/** One device: its PageStore and InlineInkStore over the fake adapter, and the plugin's fork host over them. */
 function device(): Device {
 	const store = new PageStore({ vault: { adapter: fake } } as never, FOLDER, () => 5_000_000);
 	const ink = new InlineInkStore();
@@ -163,7 +135,6 @@ async function drain(): Promise<void> {
 	for (let i = 0; i < 80; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** A preserved pair beside the page, as an adoption would have left it: "keep mine" chooses CHOSEN. */
 function pairOnDisk(): ForkRecord {
 	const o = `${FOLDER}/p1.conflict-external-00000000000000a1-outgoing.json`;
 	const i = `${FOLDER}/p1.conflict-external-00000000000000a1-incoming.json`;
@@ -172,7 +143,6 @@ function pairOnDisk(): ForkRecord {
 	return { pageId: ID, path: ORIGINAL, outgoingPath: o, incomingPath: i, at: 1 };
 }
 
-/** Every ink file on the adapter with the ids of the strokes it holds, by path. */
 function strokeIdsByFile(): Record<string, string[]> {
 	const out: Record<string, string[]> = {};
 	for (const [path, text] of fake.files) {
@@ -190,7 +160,6 @@ function shown(d: Device, path: string): string[] {
 	return d.ink.strokes(path).map((s) => s.id);
 }
 
-/** The decision ("keep mine" unless named) on the fork, and everything a refusal must leave as it was. */
 async function refusedWithNothingTouched(
 	d: Device,
 	rec: ForkRecord,

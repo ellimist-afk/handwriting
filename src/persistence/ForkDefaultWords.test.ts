@@ -1,15 +1,3 @@
-/**
- * The fork screen's words where Alan's ten cannot be true or do not fit.
- *
- * A pair this device cannot place - no writer recorded on it, or no device id
- * on this install - cannot say which side is this device's, so it names its
- * sides Version A and Version B. A refused "take the other" says so instead of
- * borrowing the keep-mine words. Everything else keeps his ten.
- *
- * The real scan, the real decision and the real modal run over synthetic disk
- * bytes. A decision is refused by a restore that throws, the way a copy that
- * cannot be made refuses one on a device.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const notices = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", () => ({
@@ -45,11 +33,6 @@ const outgoing = `${FOLDER}/${PAGE}.conflict-external-t1-outgoing.json`;
 const incoming = `${FOLDER}/${PAGE}.conflict-external-t1-incoming.json`;
 const live = `${FOLDER}/${PAGE}.json`;
 
-/**
- * A vault holding one fork for PAGE. `writer` is what the outgoing leg records
- * (undefined: nothing recorded); `kept` lays it out as a copy the save guard
- * kept instead of an adoption pair.
- */
 function vault(opts: { writer?: string; kept?: boolean; deviceId?: string | null }) {
 	const disk = new FakeAdapter();
 	if (opts.kept) {
@@ -66,14 +49,12 @@ function vault(opts: { writer?: string; kept?: boolean; deviceId?: string | null
 		stat: (p) => disk.stat(p),
 		list: async () => [...disk.files.keys()].map((p) => p.slice(p.lastIndexOf("/") + 1)),
 		saveNow: async (id: string, data: PageData) => { await disk.write(`${FOLDER}/${id}.json`, serializePage(data)); },
-		// Every decision that would change the live page is refused here.
 		restore: async () => { throw new Error("the copy of the current page could not be made"); },
 		rename: (a, b) => disk.rename(a, b),
 	};
 	return { disk, host };
 }
 
-/** Scan as the command does, register what it found, and open the screen. */
 async function openScreen(host: ForkHost, records?: ForkRecord[]) {
 	for (const rec of records ?? (await scanForForks(host, FOLDER))) recordFork(rec);
 	const modal = new ForkResolutionModal({} as never, host);
@@ -89,7 +70,6 @@ async function openScreen(host: ForkHost, records?: ForkRecord[]) {
 
 async function settle() { for (let i = 0; i < 80; i++) await Promise.resolve(); }
 
-/** Press one button and return the notice it left. */
 async function press(button: FakeEl): Promise<string[]> {
 	notices.length = 0;
 	button.fire("click");
@@ -138,7 +118,7 @@ describe("a pair this device cannot place names its sides Version A and Version 
 				"Version B:",
 			]);
 			expect(s.lines.some((l) => l.startsWith(`${COPY.mine}:`) || l.startsWith(`${COPY.theirs}:`)), "a side still names a device").toBe(false);
-			expect(s.texts, "the buttons still claim a device").toEqual(["Keep Version A", "Keep Version B", "Keep both"]);
+			expect(s.texts, "the buttons still claim a device").toEqual(["Keep Version A", "Keep Version B", "Do nothing"]);
 		});
 
 		it(`${name}: a refused keep names the version`, async () => {
@@ -179,6 +159,6 @@ describe("a copy the save guard kept cannot be placed either", () => {
 		const v = vault({ kept: true });
 		const s = await openScreen(v.host);
 		expect(s.lines.some((l) => l.startsWith(`${COPY.mine}:`) || l.startsWith(`${COPY.theirs}:`)), "a kept copy's side still names a device").toBe(false);
-		expect(s.texts).toEqual(["Keep Version A", "Keep Version B", "Keep both"]);
+		expect(s.texts).toEqual(["Keep Version A", "Keep Version B", "Do nothing"]);
 	});
 });

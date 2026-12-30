@@ -1,9 +1,3 @@
-/**
- * J1C-70: a contact whose pointerDown sent onViewportInput (cancels the ease)
- * and that owned nothing must, by the time it ends, have been followed by
- * onAllContactsLifted (resumes the stranded pan). Finger tap = control.
- * Real code: InlinePenRouter. Stubbed: callbacks (logged), window, performance.now.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "../inline/InlinePenRouter";

@@ -1,19 +1,3 @@
-/**
- * The lasso, selection and insert-space methods live in
- * InkOverlayLassoSpace.ts and are installed on InkOverlayPlugin.prototype when
- * InkOverlay.ts loads. Two things a type check cannot see are held here, as
- * InkOverlayCursorsInstall.test.ts holds them for the cursor file.
- *
- * LOAD ORDER. InkOverlay.ts imports the install function, and the lasso file
- * imports values back, so the two modules form a cycle. Every other test
- * imports InkOverlay.ts first. This file imports the lasso file first, so a
- * cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when
- * that lasso or insert-space path ran on a device.
- */
 import { describe, expect, it } from "vitest";
 
 import { installLassoSpace } from "./InkOverlayLassoSpace";

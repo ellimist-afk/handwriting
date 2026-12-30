@@ -1,8 +1,3 @@
-/**
- * Re-attaching a group tagged "Needs reattachment" takes effect at once: the group follows its new text from the Attach
- * on, its tag goes, and a line typed above the new text moves it, with no reopen or later status in between. The real
- * attachAt on a bare overlay over a fake view whose line tops follow its document; no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text, type TransactionSpec } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -69,8 +64,6 @@ function rig(path: string) {
 
 describe("re-attaching a group tagged Needs reattachment takes effect at once", () => {
 	it("Attach to new text: the tag goes, and a line typed above the new text moves the group by that line", () => {
-		// Defect: the group stays held as needing reattachment after the Attach: it shows the tag and typing does not move it,
-		// until a later load or status hands the follow a new state.
 		const path = "attach-reattach-now.md";
 		const { overlay, anchors, old, type, doc } = rig(path);
 		anchors.follow.setList([old], new Map<string, AttachmentStatus>([["att-1", "needs-reattachment"]]));

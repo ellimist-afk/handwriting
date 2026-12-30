@@ -7,7 +7,6 @@ vi.mock("obsidian", async (importOriginal) => {
 		normalizePath: (p: string) => p.replace(/\\/g, "/").replace(/\/+/g, "/"),
 		Notice: class {
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -16,7 +15,6 @@ vi.mock("obsidian", async (importOriginal) => {
 import HandwritingPlugin from "../main";
 import { claimMarkdown } from "./InlineClaim";
 
-// The first claim on a note whose whole frontmatter block is indented and has no id key.
 const NEW = "a1b2c3d4-0000-4000-8000-0000000000d9";
 const EOLS: [label: string, eol: string][] = [
 	["LF", "\n"],
@@ -24,17 +22,14 @@ const EOLS: [label: string, eol: string][] = [
 ];
 const block = (eol: string, lines: string[]): string => ["---", ...lines, "---", "body text", ""].join(eol);
 const INDENTED = ["  title: A", "  tags: [a, b]"];
-// What Obsidian's YAML reads from INDENTED: the block is valid, so the claim is not refused as unreadable.
 const OBSIDIAN_READS = { title: "A", tags: ["a", "b"] };
 
-/** The frontmatter lines of a note, between its two fences. */
 function frontmatterLines(text: string, eol: string): string[] {
 	const lines = text.split(eol);
 	const close = lines.indexOf("---", 1);
 	return lines.slice(1, close);
 }
 
-/** claimNotePageId on one note, with Obsidian's read of its frontmatter given. */
 async function claimThroughPlugin(text: string, obsidianReads: Record<string, unknown>) {
 	const path = "c/note.md";
 	const notes = new Map([[path, text]]);
@@ -71,7 +66,6 @@ describe("the first claim on a note whose whole frontmatter block is indented an
 		it(`claimMarkdown writes the id line at the block's own indent (${label})`, () => {
 			const r = claimMarkdown(block(eol, INDENTED), NEW);
 			console.log(`[claim-indented ${label}] written frontmatter: ${JSON.stringify(frontmatterLines(r.content, eol))}`);
-			// Top-level keys of a YAML block mapping share one indent; a key at column 0 after "  title: A" is a parse error.
 			expect(frontmatterLines(r.content, eol).filter((l) => l.trim() !== "" && !l.startsWith("  "))).toEqual([]);
 			expect(frontmatterLines(r.content, eol)).toContain(`  handwriting-page-id: ${NEW}`);
 		});

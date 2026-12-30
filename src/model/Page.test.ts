@@ -51,7 +51,6 @@ describe("PageData serialization", () => {
 		page.strokes.push(stroke("s1"));
 		const back = parsePage(serializePage(page), "p").data;
 		const b = back.strokes[0]!.bbox;
-		// Points span (10,20)–(30,40) padded by width*2.
 		expect(b.x).toBeLessThan(10);
 		expect(b.width).toBeGreaterThan(20);
 	});
@@ -75,7 +74,7 @@ describe("PageData serialization", () => {
 		};
 		const data = migratePageData(raw, "p");
 		expect(data.textBoxes.map((b) => b.id)).toEqual(["ok"]);
-		expect(data.textBoxes[0]!.width).toBe(320); // defaulted
+		expect(data.textBoxes[0]!.width).toBe(320);
 		expect(data.strokes.map((s) => s.id)).toEqual(["s-ok"]);
 	});
 
@@ -155,8 +154,6 @@ describe("MarkdownPage", () => {
 			],
 		});
 		const parsed = parseMarkdownPage(md);
-		// Composing does not invent the marker: it is a view preference the user
-		// sets, not a stamp Handwriting applies to files it writes.
 		expect(parsed.isHandwritingPage).toBe(false);
 		expect(parsed.pageId).toBe("pid");
 		expect(parsed.blocks).toEqual([
@@ -244,7 +241,6 @@ describe("images in the sidecar", () => {
 		const page = emptyPage("p1");
 		page.images.push({ id: "im-1", x: 10.5, y: 20.25, width: 400, height: 300, z: 2 });
 		const json = serializePage(page);
-		// The bytes belong to the vault. Nothing image-shaped should be inlined.
 		expect(json).not.toMatch(/base64|data:image/);
 		expect(json).not.toContain("cat.png");
 
@@ -270,9 +266,6 @@ describe("images in the sidecar", () => {
 
 describe("forward compatibility", () => {
 	it("preserves top-level fields written by a newer Handwriting", () => {
-		// Two plugin versions can be live in one synced vault. An older build
-		// that drops what it doesn't understand silently destroys the newer
-		// build's data on its first save.
 		const raw = JSON.stringify({
 			schemaVersion: 1,
 			pageId: "p1",
@@ -302,7 +295,6 @@ describe("forward compatibility", () => {
 		expect(back.textBoxes[0]!.locked).toBe(true);
 		expect(back.strokes[0]!.recognizedText).toBe("hello");
 		expect(back.strokes[0]!.layer).toBe(3);
-		// ...without disturbing the fields we do own.
 		expect(back.strokes[0]!.id).toBe("s1");
 		expect(back.textBoxes[0]!.x).toBe(1);
 	});
@@ -323,7 +315,6 @@ describe("forward compatibility", () => {
 		const raw = JSON.stringify({ schemaVersion: 7, pageId: "p1", textBoxes: [], strokes: [] });
 		const parsed = parsePage(raw, "p1");
 		expect(parsed.futureVersion).toBe(7);
-		// It still loads what it recognises — read-only, not blank.
 		expect(parsed.recovered).toBe(false);
 	});
 
@@ -340,9 +331,6 @@ describe("duplicate block ids (content preservation)", () => {
 		["---", "handwriting: page", "handwriting-page-id: p1", "---", "", ...body].join("\n");
 
 	it("keeps BOTH images when two blocks share an id", () => {
-		// Before this was fixed, the later embed won and was written back into
-		// both blocks: the user's link to cat.png was destroyed in their own
-		// file. Copying a block is the ordinary way to hit this.
 		const parsed = parseMarkdownPage(
 			wrap([
 				"<!-- handwriting:image id=im-1 -->",
@@ -441,15 +429,11 @@ describe("duplicate block ids (content preservation)", () => {
 			})
 		);
 		expect(again.images.map((i) => i.target)).toEqual(["cat.png", "dog.png"]);
-		// The renamed id is now settled in the file, so it is stable from here.
 		expect(again.images.map((i) => i.id)).toEqual(parsed.images.map((i) => i.id));
 	});
 });
 
 describe("the pdf surface round-trips", () => {
-	// A persistence change that does not survive save-and-load is silent data
-	// loss: the ink is drawn, the file is written, and the page number is gone
-	// by the time anyone reopens it.
 	function pdfPage() {
 		const page = emptyPage("pdf-abc123");
 		page.surface = "pdf";
@@ -467,8 +451,6 @@ describe("the pdf surface round-trips", () => {
 	});
 
 	it("leaves note strokes without a page, rather than inventing one", () => {
-		// The note surface has no pages. A default of 1 would make every note
-		// stroke look like a pdf stroke to anything that switches on it.
 		const page = emptyPage("note");
 		page.strokes = [stroke("s1")];
 		const back = parsePage(serializePage(page), "note").data;
@@ -477,9 +459,6 @@ describe("the pdf surface round-trips", () => {
 	});
 
 	it("records which coordinate convention it was written in", () => {
-		// Both conventions produce plausible numbers, so a file that does not
-		// say cannot be told apart later. The stamp is what would make a future
-		// migration safe rather than a guess.
 		const page = pdfPage();
 		page.coordSpace = "page-css@1";
 		const back = parsePage(serializePage(page), "pdf-abc123").data;

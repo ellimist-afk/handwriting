@@ -1,6 +1,6 @@
-// The Recover ink list on screen: the line under the title, the day headings, and each row's name, time, line, buttons and Show file.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("obsidian", () => ({
+	FuzzySuggestModal: class {},
 	Modal: class {
 		title = "";
 		constructor(_app: unknown) {}
@@ -24,7 +24,6 @@ const MAC: ShowFileHost = { ...PHONE, isDesktopApp: true, isMacOS: true };
 
 const at = (y: number, m: number, d: number, h: number, min: number, s = 0): number => new Date(y, m, d, h, min, s).getTime();
 
-/** Tue, Dec 1 2026, mid-afternoon: the drawing's day. */
 const NOW = new Date(2026, 11, 1, 15, 0);
 
 beforeEach(() => {
@@ -79,12 +78,12 @@ interface DrawnRow {
 	stop: string | null;
 	buttons: string[];
 	does: string[];
+	bold: string[];
 	show: string;
 }
 
 interface Drawn {
 	title: string;
-	/** The lines above the first day, in order. */
 	top: string[];
 	days: { day: string; date: string | null; rows: DrawnRow[] }[];
 	click(row: number, text: string): void;
@@ -94,9 +93,9 @@ interface Drawn {
 
 const all = (el: FakeEl): FakeEl[] => [...el.children].flatMap((c) => [c, ...all(c)]);
 const byClass = (el: FakeEl, cls: string): FakeEl[] => all(el).filter((e) => e.classes.has(`handwriting-recover-ink-${cls}`));
+const said = (el: FakeEl): string => el.textContent + el.children.map(said).join("");
 const textOf = (el: FakeEl, cls: string): string | null => byClass(el, cls)[0]?.textContent ?? null;
 
-/** Opens the list on the rows and reads back what it drew. */
 function draw(rows: FoundRow[], opts: { host?: ShowFileHost; looks?: Map<FoundRow, RowLook>; unchecked?: boolean; recover?: (row: FoundRow) => Promise<boolean>; noButtons?: boolean } = {}): Drawn {
 	const replaced: FoundRow[] = [];
 	const replace = async (row: FoundRow): Promise<boolean> => {
@@ -128,7 +127,8 @@ function draw(rows: FoundRow[], opts: { host?: ShowFileHost; looks?: Map<FoundRo
 				line: textOf(el, "line"),
 				stop: textOf(el, "stop"),
 				buttons: buttons.filter((b) => !b.classes.has("handwriting-recover-ink-show")).map((b) => b.textContent),
-				does: byClass(el, "does").map((e) => e.textContent),
+				does: byClass(el, "does").map(said),
+				bold: all(el).filter((e) => e.tagName === "strong").map((e) => e.textContent),
 				show: buttons.find((b) => b.classes.has("handwriting-recover-ink-show"))?.textContent ?? "",
 			});
 		} else if (el.tagName === "p") top.push(el.textContent);
@@ -146,7 +146,6 @@ function draw(rows: FoundRow[], opts: { host?: ShowFileHost; looks?: Map<FoundRo
 	};
 }
 
-/** Lets the click's work run to its end. */
 async function settle(): Promise<void> {
 	for (let i = 0; i < 5; i++) await Promise.resolve();
 }
@@ -208,6 +207,29 @@ describe("a row on screen", () => {
 		expect(draw([NOTE], { noButtons: true }).days[0]?.rows[0]?.buttons, "with no Restore or New note function given, neither").toEqual([]);
 	});
 
+	it("a handwriting block's page in the ink trash: New note alone, its count as its line, and the press hands the row to the new-note function", async () => {
+		const block: FoundRow = { ...NOTE, path: ".handwriting/trash/X.block3-5000.json", pageId: "X.block3", canPutBack: false, strokes: 1, blockPage: true };
+		const got: FoundRow[] = [];
+		const looks = new Map<FoundRow, RowLook>([[block, { hasInk: null, target: "Lecture notes", newNote: "Lecture notes.recover" }]]);
+		const d = draw([block], {
+			looks,
+			recover: async (row) => {
+				got.push(row);
+				return true;
+			},
+		});
+		const row = d.days[0]?.rows[0];
+		expect([row?.line, row?.stop, row?.buttons, row?.does]).toEqual(['1 stroke · from a handwriting block in the note "Lecture notes"', null, ["New note"], ["Opens this ink in a new note: Lecture notes.recover"]]);
+		d.click(0, "New note");
+		await settle();
+		expect(got).toEqual([block]);
+		expect(d.replaced, "Restore never ran").toEqual([]);
+		expect(d.closed()).toBe(1);
+		const others = [{ ...block, kind: "trash-tmp" as const }, { ...block, readable: false, strokes: null }, { ...block, where: "kept" as const, kind: "conflict" as const }];
+		for (const other of others) expect(draw([other]).days[0]?.rows[0]?.buttons, other.kind).toEqual([]);
+		expect(draw([block], { noButtons: true }).days[0]?.rows[0]?.buttons, "with no New note function given, none").toEqual([]);
+	});
+
 	it("the line beside each button: Restore names the note or PDF it goes back to, or says what to open first; New note names the new note, or says a new note", () => {
 		const looks = new Map<FoundRow, RowLook>([
 			[NOTE, { hasInk: null, target: "Lecture notes", newNote: "Lecture notes.recover-2" }],
@@ -216,10 +238,11 @@ describe("a row on screen", () => {
 		]);
 		const rows = draw([NOTE, GONE, MISSING], { looks }).days.flatMap((g) => g.rows);
 		expect(rows.map((r) => r.does)).toEqual([
-			["Puts this ink back on Lecture notes.", "Opens this ink in a new note, Lecture notes.recover-2."],
+			["Puts this ink back on Lecture notes.", "Opens this ink in a new note: Lecture notes.recover-2"],
 			["Open the PDF first. Then this puts the ink back on it."],
 			["Open a note first. Then this puts the ink on it.", "Opens this ink in a new note."],
 		]);
+		expect(rows.map((r) => r.bold), "the new note's name alone is in bold").toEqual([["Lecture notes.recover-2"], [], []]);
 	});
 
 	it("a row whose own note or PDF has ink now: no Restore, the has-ink line, New note under it on a note row", () => {
@@ -230,7 +253,7 @@ describe("a row on screen", () => {
 		]);
 		const rows = draw([NOTE, pdfRow], { looks }).days.flatMap((g) => g.rows);
 		expect(rows.map((r) => [r.stop, r.buttons, r.does])).toEqual([
-			["Lecture notes already has ink.", ["New note"], ["Opens this ink in a new note, Lecture notes.recover."]],
+			["Lecture notes already has ink.", ["New note"], ["Opens this ink in a new note: Lecture notes.recover"]],
 			["Kinetics.pdf already has ink.", [], []],
 		]);
 		const control = draw([NOTE]).days[0]?.rows[0];

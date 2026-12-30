@@ -3,7 +3,6 @@ import { PageStore } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
 import { PageData, emptyPage, parsePage, serializePage } from "../model/PageData";
 
-// A refused rename re-queues the save, which arms the retry timer.
 (globalThis as { window?: unknown }).window = globalThis;
 
 function pageOf(id: string, ...labels: string[]): PageData {
@@ -22,19 +21,6 @@ function pageOf(id: string, ...labels: string[]): PageData {
 	return p;
 }
 
-/**
- * Lands `armed` just before adapter call number `at`, counted from when it is
- * armed, and refuses a rename onto an existing destination as Obsidian's
- * adapters do ("Destination file already exists!", obsidian-1.13.7.asar).
- * Replaces a hook on the guard's read of the live path, which the
- * move-then-judge guard (R5) no longer makes: this
- * lands the sync write at EVERY point of the save sequence instead of one.
- *
- * The save sequence ends when the .tmp is renamed into place. A write landing
- * after that replaces a finished save, as any later sync does; keeping the
- * revision it replaced is the next save's guard, not this sequence. Such a
- * slot is not landed (`late`), and the loop below stops there.
- */
 class Interleave extends FakeAdapter {
 	armed: { path: string; data: string } | null = null;
 	at = -1;
@@ -84,7 +70,6 @@ class Interleave extends FakeAdapter {
 	}
 }
 
-/** Lands `armed` on the first `exists(path)` after `path` was renamed aside. */
 class SyncLandsAfterAside extends FakeAdapter {
 	armed: { path: string; data: string } | null = null;
 	private movedAside = false;
@@ -122,7 +107,6 @@ describe("a sync write landing inside the save sequence is never deleted", () =>
 			await store.saveNow("X", pageOf("X", "base", "mine"));
 			const landed = fake.armed === null && !fake.late;
 			fake.armed = null;
-			// A refused rename re-queues the save; the next flush is its retry.
 			await store.flush();
 			return { landed, files: strokeIdsEverywhere(fake) };
 		};
@@ -130,7 +114,7 @@ describe("a sync write landing inside the save sequence is never deleted", () =>
 		let slots = 0;
 		for (let at = 0; at < 64; at++) {
 			const { landed, files } = await run(at);
-			if (!landed) break; // past the save's last adapter call
+			if (!landed) break;
 			slots++;
 			const mine = files.some((f) => f.ids.includes("mine"));
 			const theirs = files.some((f) => f.ids.includes("other-device"));

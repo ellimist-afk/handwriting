@@ -1,27 +1,3 @@
-/**
- * AUDIT PROBE issue-16-1 (read-only audit of 1.4.21, tag 1a05f62c).
- *
- * Claim: styles.css:2355 `body.handwriting-active-page .status-bar
- * { display: none }` plus main.ts:3567-3573 `updateStatusBarClass` hide
- * Obsidian's app-wide status bar whenever the ACTIVE note is a Handwriting
- * page (any ink, or a handwriting-page-id in frontmatter), with Infinite
- * Canvas off, with no setting to keep it, and on the MAIN window's body even
- * when the active note lives in a popout.
- *
- * Production code driven:
- *  - updateStatusBarClass, sliced verbatim out of main.ts and executed with
- *    `this` = a plugin stand-in (a Proxy that logs which members it reads);
- *  - notePageId, sliced verbatim out of persistence/PageIdentity.ts (the
- *    inline host's readPageId) with the real isSafePageId;
- *  - the real InlineInkStore (isHandwritingPage, commit);
- *  - the real styles.css, parsed with postcss, every rule that targets the
- *    `.status-bar` element evaluated against the body classes the sliced
- *    closure left behind.
- *
- * Assertions state the CORRECT behaviour (Alan's ruling on the 1.4.19 report,
- * commit 707462be: the status bar is visible by default): green = no bug,
- * red = bug. Every red test first asserts its trigger precondition.
- */
 import { describe, expect, it } from "vitest";
 import { transformSync } from "esbuild";
 import postcss from "postcss";
@@ -32,15 +8,13 @@ import identitySource from "../persistence/PageIdentity.ts?raw";
 import css from "../../styles.css?raw";
 import { InlineInkStore } from "../inline/InlineInkStore";
 import { isSafePageId, newPageId } from "../model/PageData";
+import { isBoardInkId } from "../board/BoardId";
 import type { InkStroke } from "../ink/Stroke";
 
-// The onload phases live in PluginOnload.ts, read here with main.ts.
 const source = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const apply = applySource.replace(/\r\n/g, "\n");
 const identity = identitySource.replace(/\r\n/g, "\n");
 
-// Since 1.4.22 the closure calls the plugin method `applyStatusBarVisibility`, which reads the setting (default off)
-// and keys the class on strokes. The method body is sliced verbatim and run with the plugin as `this`.
 const methodStart = "\tfunction applyStatusBarVisibility(this: HandwritingPlugin): void {\n";
 expect(apply.split(methodStart)).toHaveLength(2);
 const ms = apply.indexOf(methodStart) + methodStart.length;
@@ -54,8 +28,6 @@ const methodCode = transformSync(
 ).code;
 const makeUpdateStatusBarClass = new Function("document", "inlineInk", methodCode) as (doc: unknown, ink: InlineInkStore) => () => void;
 
-// Wiring preconditions: the closure runs on these triggers (main.ts:3574,
-// 3667, 3669-3675, 3677-3680), and onunload removes the class (main.ts:4633).
 expect(source).toContain(
 	'this.registerEvent(this.app.workspace.on("active-leaf-change", updateStatusBarClass));'
 );
@@ -68,10 +40,8 @@ expect(source).toContain(
 expect(source).toContain(
 	"\t\tthis.app.workspace.onLayoutReady(() => {\n\t\t\tif (this.unloaded) return;\n\t\t\tupdateStatusBarClass();\n\t\t});"
 );
-// The inline host's readPageId is notePageId (main.ts:2034).
 expect(source).toContain("readPageId: (path) => this.notePageId(path),");
 
-// ---- slice notePageId (persistence/PageIdentity.ts), verbatim --------------
 const npStart = "\tfunction notePageId(this: HandwritingPlugin, path: string): string | null {\n";
 expect(identity.split(npStart)).toHaveLength(2);
 const ns = identity.indexOf(npStart) + npStart.length;
@@ -80,15 +50,14 @@ const npBody = identity.slice(ns, ne);
 expect(npBody).toContain('fm?.["handwriting-page-id"]');
 const notePageId = new Function(
 	"isSafePageId",
+	"isBoardInkId",
 	transformSync(`return function notePageId(path: string): string | null {\n${npBody}\n};`, {
 		loader: "ts",
 		target: "es2022",
 	}).code
-)(isSafePageId) as (this: unknown, path: string) => string | null;
+)(isSafePageId, isBoardInkId) as (this: unknown, path: string) => string | null;
 
-// ---- the real stylesheet: what does it do to the status bar? ----------------
 const cssRoot = postcss.parse(css);
-// Precondition: the stylesheet was actually parsed and holds the claimed rule.
 let claimedRuleSeen = false;
 cssRoot.walkRules((r) => {
 	if (r.selectors.some((s) => s.trim().replace(/\s+/g, " ") === "body.handwriting-active-page .status-bar")) {
@@ -110,7 +79,6 @@ interface Hit {
 	order: number;
 }
 
-/** tag?(.class)* only; anything else is reported as unevaluated. */
 function parseCompound(c: string): { tag: string | null; classes: string[] } | null {
 	const m = /^([a-zA-Z][\w-]*)?((?:\.[\w-]+)*)$/.exec(c);
 	if (!m || (!m[1] && !m[2])) return null;
@@ -122,11 +90,6 @@ function compoundMatches(c: { tag: string | null; classes: string[] }, el: Model
 	return c.classes.every((k) => el.classes.has(k));
 }
 
-/**
- * The winning plugin `display` for Obsidian's `.status-bar` element in a
- * window whose <html>/<body> carry these classes. Chain modelled on Obsidian's
- * DOM: html > body > div.app-container > div.status-bar.
- */
 function statusBarDisplay(bodyClasses: Set<string>): {
 	winner: Hit | null;
 	hits: Hit[];
@@ -157,8 +120,7 @@ function statusBarDisplay(bodyClasses: Set<string>): {
 			}
 			const compounds = parts as { tag: string | null; classes: string[] }[];
 			const last = compounds[compounds.length - 1]!;
-			if (!compoundMatches(last, target)) continue; // targets a child, not the bar
-			// Descendant combinators only: greedy right-to-left over the ancestors.
+			if (!compoundMatches(last, target)) continue;
 			let ai = chain.length - 1;
 			let ok = true;
 			for (let ci = compounds.length - 2; ci >= 0; ci--) {
@@ -205,7 +167,6 @@ function statusBarDisplay(bodyClasses: Set<string>): {
 	return { winner, hits, unevaluated };
 }
 
-// ---- a window, a vault, a plugin stand-in -----------------------------------
 function makeDoc() {
 	const classes = new Set<string>();
 	return {
@@ -255,8 +216,6 @@ function world() {
 		},
 		workspace: { getActiveFile: () => active },
 	};
-	// Everything the sliced code reads off `this` is logged: if it consulted a
-	// setting or the Infinite Canvas mode, the name shows up here.
 	const reads: string[] = [];
 	const pluginTarget = {
 		app,
@@ -270,7 +229,6 @@ function world() {
 	});
 	const claims: string[] = [];
 	const ink = new InlineInkStore();
-	// As main.ts:2033-2047, with readPageId the sliced notePageId.
 	ink.attachHost({
 		readPageId: (path) => notePageId.call(plugin, path),
 		claimId: async (path, proposedId) => {
@@ -284,7 +242,6 @@ function world() {
 		notify: () => {},
 	});
 	const mainDoc = makeDoc();
-	// `document` inside the closure is the plugin module's global: the MAIN window's.
 	const update = makeUpdateStatusBarClass.call(plugin, mainDoc, ink);
 	return {
 		files,
@@ -336,18 +293,13 @@ describe("issue-16-1: the status bar on a Handwriting page, Infinite Canvas off,
 	it("a note carrying a handwriting-page-id keeps Obsidian's status bar", () => {
 		const w = world();
 		const note = w.addNote("Inked.md", { "handwriting-page-id": newPageId() });
-		// No frontmatter key for Infinite Canvas: the note follows the global
-		// setting, which defaults off (stock Obsidian note).
 		expect(w.frontmatter.get("Inked.md")).not.toHaveProperty("handwriting-canvas");
 		w.activate(note);
-		w.update(); // active-leaf-change / file-open / onLayoutReady all call exactly this
-		// Since 1.4.22 the hiding is a setting, off by default: the note is a Handwriting page and the body is NOT stamped.
+		w.update();
 		expect(w.ink.isHandwritingPage("Inked.md")).toBe(true);
 		expect(w.mainDoc.classes.has("handwriting-active-page"), "default settings stamped the body").toBe(false);
 		const res = report("page-id note", w);
-		// Since 1.4.22 the method consults the setting first, and with it off reads nothing else.
 		expect([...new Set(w.reads)]).toContain("settings");
-		// CORRECT: visible by default.
 		expect(res.winner?.display ?? "(obsidian default)", "status bar hidden by plugin CSS").not.toBe("none");
 	});
 
@@ -357,13 +309,9 @@ describe("issue-16-1: the status bar on a Handwriting page, Infinite Canvas off,
 		w.activate(note);
 		w.update();
 		expect(w.mainDoc.classes.has("handwriting-active-page")).toBe(false);
-		// The user draws one stroke (pen, mouse or finger all commit here).
 		w.ink.commit("Ordinary.md", stroke("s1"));
 		for (let i = 0; i < 10; i++) await Promise.resolve();
-		// The claim wrote the id; Obsidian's metadata "changed" for the active
-		// file calls updateStatusBarClass (main.ts:3669-3675).
 		w.update();
-		// The note became a Handwriting page; with the setting off by default the body is not stamped.
 		expect(w.ink.isHandwritingPage("Ordinary.md")).toBe(true);
 		expect(w.mainDoc.classes.has("handwriting-active-page"), "default settings stamped the body").toBe(false);
 		const res = report("one stroke", w);
@@ -373,11 +321,8 @@ describe("issue-16-1: the status bar on a Handwriting page, Infinite Canvas off,
 	it("an inked note focused in a popout does not hide the MAIN window's status bar", () => {
 		const w = world();
 		const inked = w.addNote("Popout.md", { "handwriting-page-id": newPageId() });
-		// getActiveFile() follows the active leaf into the popout window.
 		w.activate(inked);
 		w.update();
-		// PRECONDITION: the closure has no handle on the leaf's window: it only
-		// touches the `document` it closed over (the main window's).
 		expect(methodBody).not.toMatch(/activeDocument|ownerDocument|doc\b|win\b/);
 		expect(w.ink.isHandwritingPage("Popout.md")).toBe(true);
 		const res = report("popout", w);

@@ -9,18 +9,6 @@ import { anyHandOnGlass } from "./InlinePenRouterTrace";
 import { installFakeWindow } from "../../test/routerHarness";
 import { type MountedOverlay, type RigEl, mountOverlay } from "./mountRig.test.util";
 
-// GitHub issue 53, part 2: the approach. The hover class on the note's scroller (PEN_HOVER_CLASS) is matched by a rule on
-// every element under it, so each add or remove restyles the whole note; on a note with equations that is a task of 200 ms
-// and more. Part 1 kept it still while the pen is down. Part 2 keeps it still when the pen only goes away, so a pen that
-// lifts, leaves and comes back costs no restyle:
-// - Bound 2: no scroller class write at approach, lift, pen gone (the watchdog), a pen's leave, a lasso or space lift, or a
-//   finger landing with no mouse ring lit. The ring itself still goes.
-// - Bound 1: the class is `cursor: none`, so whenever a pointer over the note gets no ring it must come off by that
-//   pointer's first row: a plain mouse, an armed mouse refused (keyboard pause, hand on glass), the reticle turned off, the
-//   pen tool off, and the Escape floor.
-// - The pan swap keeps its order: the hover class comes off before the pan class goes on.
-// A pen-down and an ink lift write nothing already (part 1's cells hold that).
-
 let restore: () => void;
 beforeAll(() => {
 	restore = installFakeWindow();
@@ -41,7 +29,6 @@ afterEach(() => {
 
 const HOVER = { x: 40, y: 40, pressure: 0, timestamp: 0, tiltX: 0, tiltY: 0 };
 
-/** Every class add or remove and every style write on the element, from now on. */
 function recordWrites(el: RigEl): string[] {
 	const writes: string[] = [];
 	const set = el.classes;
@@ -71,7 +58,6 @@ interface Pane {
 	has(c: string): boolean;
 }
 
-/** A real overlay mounted through `mount()`, so the router callbacks are the production ones. */
 function pane(): Pane {
 	const m = mountOverlay("issue53-approach.md");
 	const writes = recordWrites(m.scrollDOM);
@@ -86,7 +72,6 @@ function move(pointerType: "mouse" | "pen", x = 60, y = 60): PointerEvent {
 	} as unknown as PointerEvent;
 }
 
-/** Pen hover, class on, ring lit: the state every cell starts from unless it says otherwise. */
 function penHovering(p: Pane): number {
 	p.o.showPenCursor(HOVER, "pen");
 	expect(p.has(PEN_HOVER_CLASS), "precondition: the pen hover put the class on").toBe(true);
@@ -105,7 +90,6 @@ function withPane(body: (p: Pane) => void): void {
 	}
 }
 
-// The watchdog needs real timers: the mounted rig's window never fires one. The rig of Issue53WatchdogContact.test.ts.
 function timerRig() {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
 	const scroller = new Set<string>();
@@ -204,8 +188,6 @@ describe("issue 53 part 2, bound 2: a pen that only goes away leaves the scrolle
 });
 
 describe("issue 53 part 2, bound 1: a pointer that gets no ring gets its pointer back by its first row", () => {
-	// Green today, and the guard part 2 most needs: the router stands a plain mouse down through the pen's leave
-	// (InlinePenRouterInput.ts:729), and part 2 makes a pen's leave keep the class. That path must still drop it.
 	it("B1 guard: a plain mouse moving over the note after a pen hover: class off", () => {
 		withPane((p) => {
 			penHovering(p);
@@ -228,7 +210,6 @@ describe("issue 53 part 2, bound 1: a pointer that gets no ring gets its pointer
 		withPane((p) => {
 			penHovering(p);
 			setMouseInk(true);
-			// A finger the router holds as a guard touch (InlinePenRouter.handOnGlass): no pen contact, so no part 1 rule.
 			p.router.guardTouches.add(9);
 			try {
 				expect(anyHandOnGlass(), "precondition: a hand is on the glass").toBe(true);

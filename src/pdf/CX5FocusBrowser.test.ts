@@ -39,7 +39,7 @@ window.focusScene = (tabindex) => {
 		await page.addScriptTag({content:bundled.outputFiles[0]!.text});
 		console.log(`Focus browser: ${browser.version()}`);
 	}, 30000);
-	afterAll(async()=>{await browser?.close();});
+	afterAll(async()=>{await browser?.close();}, 30000);
 	async function scene(tabindex: string | null = null) {
 		await page.evaluate(tabindex=>{(window as any).scene=(window as any).focusScene(tabindex);},tabindex);
 	}

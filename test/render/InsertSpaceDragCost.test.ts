@@ -1,22 +1,3 @@
-/**
- * WHAT ONE INSERT-SPACE DRAG BATCH COSTS ON EXAM 4 STUDY, WITH THE DIVIDER NEAR THE TOP OF THE NOTE.
- *
- * What it looks like: on Exam 4 Study (19,736 strokes, 592,980 points, Infinite Canvas off) the insert-space drag lags
- * when the divider is near the top, where about 93 percent of the strokes move with the pen.
- *
- * The rig is InsertSpaceLag.test.ts with this note: its ink file (a copy of the vault file, read from HW_ISD_SIDECAR;
- * 17 MB, so it is not checked in) and its own text, canvas off, font 26 against the page's fontRefPx 28, the Minimal
- * theme, dark. The device ratio is forced on the browser (--force-device-scale-factor HW_ISD_DPR, default 1.8257, Orion's
- * page zoom); the page sets none. Every pen event goes through the real router as a PointerEvent; phases and the named
- * work inside each frame are as in InsertSpaceLag.test.ts.
- *
- * Run: HW_INSERT_SPACE_DRAG=1 HW_ISD_SIDECAR=<copy of the ink file> npx vitest run --config vitest.render.mts
- *   test/render/InsertSpaceDragCost.test.ts. HW_ISD_OUT=<file> writes every arm's frames as JSON. HW_ISD_ARMS=heavy,control.
- *
- * Geometry: the note scrolled to world y HW_ISD_TOP (default 0, its top) and the pen down HW_ISD_DOWN css px below the pane's top
- * (default 460): the divider lands near the note's top and about 93 percent of the heavy note's strokes move. HW_ISD_TOP=1000 is
- * the first baseline's place (74 percent moving).
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -31,7 +12,6 @@ declare const process: { env: Record<string, string | undefined>; platform: stri
 const SIDECAR_PATH = process.env.HW_ISD_SIDECAR ?? "";
 const ENABLED = process.env.HW_INSERT_SPACE_DRAG === "1" && existsSync(SIDECAR_PATH);
 const PAGE_ID = "ce429a99-18bb-4f54-afd1-3963a181a175";
-/** The note's text below its frontmatter, as in the vault file. */
 const NOTE_TEXT = "Experimental Biology by Alan\n\n\n\n\n\n\n\n\n\n\n\n\n\ntype where you want\n\nwrite where you want";
 const DPR = Number(process.env.HW_ISD_DPR ?? "1.8257");
 const MINIMAL_CSS = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
@@ -51,7 +31,6 @@ import { drawCommitted } from "../../src/ink/StrokeRenderer";
 import { committedFloorFor } from "../../src/inline/InkOverlay";
 
 installObsidianDom();
-// Path2D constructions while recording, per phase ("<phase>:path2d" in the named work).
 {
 	const RawPath2D = window.Path2D;
 	const Counted = function (...a) {
@@ -63,13 +42,11 @@ installObsidianDom();
 }
 Object.assign(Platform, { isMobile: false, isDesktop: true, isIosApp: false, isAndroidApp: false, isDesktopApp: true, isMobileApp: false, isPhone: false, isTablet: false, isWin: true });
 
-// The host holds what the store hands it; the write (serializePage) is timed once, after the release, on its own.
 const ids = new Map(), sidecars = new Map(), pending = new Map();
 inlineInk.attachHost({ readPageId: p => ids.get(p) ?? null, claimId: async (p, id) => { ids.set(p, id); return { pageId: id }; },
 	loadSidecar: async id => (sidecars.has(id) ? parsePage(sidecars.get(id), id) : null),
 	scheduleSidecar: (id, page) => { pending.set(id, page); }, scheduleSidecarNow: async (id, page) => { pending.set(id, page); }, notify: () => {} });
 
-// Frame callbacks, timed. The test's own waits use the original.
 const rawRaf = window.requestAnimationFrame.bind(window);
 let phase = "mount", recording = false, inRaf = 0;
 const frames = new Map(); // frame timestamp -> { phase, rafMs, callbacks }; a queued rows shift's task gets a "rows-shift" entry of its own
@@ -103,14 +80,10 @@ function installSizer(view) {
 	void view.scrollDOM.clientWidth; return sizer;
 }
 
-// Named work inside the frames: wrapped once, totals per phase and the slowest single call.
 const work = {};
-// The hover sweep's previews, kept by reference while recording and compared after the run, outside any frame.
 const sweepPreviews = [];
-// Inside the pen-up event's dispatch (run).
 let inPenUp = 0;
 const sameList = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);
-// A preview built with no prior preview to reuse (set in mount).
 let freshPreview = null;
 const timeOn = (obj, name, key) => {
 	const orig = obj[name];
@@ -132,8 +105,6 @@ window.spaceLag = {
 		setPenInk(true); setScrollExpansionEnabled(false); setInlineTool("pen");
 		const path = "Exam 4 Study.md";
 		let data = sidecar;
-		// The control: 15 of the note's strokes from the region the gesture works in at the default geometry (world y 600 to 850,
-		// below the seam near 500, inside the pane), so they move.
 		if (arm === "control") { const d = JSON.parse(sidecar); d.strokes = d.strokes.filter(s => s.pts[1] >= 600 && s.pts[1] < 850 && s.pts[0] < 1300).slice(0, 15); data = JSON.stringify(d); }
 		sidecars.set(pageId, data); ids.set(path, pageId);
 		const pane = document.body.appendChild(document.createElement("div"));
@@ -151,8 +122,6 @@ window.spaceLag = {
 		rig = { pane, view, overlay, path, pageId };
 		overlay.updateExtent(true);
 		await settle(12);
-		// HW_ISD_ZOOM: pinch to the zoom about the pane's middle, then let the extent raster build (it builds after a whole repaint
-		// below 100 percent, in pieces on later tasks).
 		if (zoom !== 1) {
 			const r = view.scrollDOM.getBoundingClientRect(), focal = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
 			overlay.pinch("start", 1, focal); overlay.pinch("move", zoom, focal); overlay.pinch("end", zoom, focal);
@@ -168,7 +137,6 @@ window.spaceLag = {
 			if (recording && phase === "hover-sweep") sweepPreviews.push(p);
 			return p;
 		};
-		// Preview stroke asks that drew nothing (the stroke is off screen), and the preview draw list builds where the build has its own name.
 		const spaceAsk = overlay.tail.drawSpaceStroke;
 		overlay.tail.drawSpaceStroke = function (...a) {
 			const ok = spaceAsk.apply(this, a);
@@ -176,15 +144,12 @@ window.spaceLag = {
 			return ok;
 		};
 		if (overlay.buildSpaceDrawItems) timeOn(overlay, "buildSpaceDrawItems", "buildSpaceDrawItems");
-		// The drag's picture, where the build has one: the snapshot at pen-down, the raster, and the copy per sample.
 		for (const k of ["beginSpaceSnapshot", "rasterSpacePicture", "drawSpacePicture"]) if (overlay[k]) timeOn(overlay, k, k);
 		freshPreview = (plan, rows) => {
 			const keep = overlay.spacePreview;
 			overlay.spacePreview = null;
 			try { return preview.call(overlay, plan, rows); } finally { overlay.spacePreview = keep; }
 		};
-		// The tail layer's backing resizes that change its size (a canvas reallocation): in the shrink task after a release
-		// ("tailShrinkResize") or anywhere else ("tailResize"). The shrink task gets a "tail-shrink" frame of its own.
 		let inTailShrink = 0;
 		const resize = overlay.tail.resizeBacking;
 		overlay.tail.resizeBacking = function (width, height, ...a) {
@@ -206,7 +171,6 @@ window.spaceLag = {
 				else if (recording) frames.set("tail " + t0, { ts: t0, phase: "tail-shrink", rafMs: performance.now() - t0, callbacks: 1, at: t0 });
 			}
 		};
-		// Whole-note repaint asks: any via but "scroll" (camera only) or "partial" (the caller's own damage) marks every stroke damaged.
 		const ask = overlay.scheduleRepaint;
 		overlay.scheduleRepaint = function (...a) {
 			if (recording && a[0] !== "scroll" && a[0] !== "partial") (work[phase + ":repaintAll"] ??= { n: 0, ms: 0, max: 0 }).n++;
@@ -214,8 +178,6 @@ window.spaceLag = {
 		};
 		timeOn(overlay.strokeIndex, "rebuild", "indexRebuild");
 		timeOn(InsertSpaceRows.prototype, "get", "rowsGet");
-		// Pixel mode: which path each partial repaint took, outside the truth repaints. The stroke index is asked only on the
-		// drawn path (paintCommittedWork's partial branch, after both copies refused).
 		const paths = window.__islPaths = { drawRegion: 0, extent: 0, standIn: 0 };
 		const q = overlay.strokeIndex.query;
 		overlay.strokeIndex.query = function (...a) { if (recording && !window.__islInTruth) paths.drawRegion++; return q.apply(this, a); };
@@ -224,16 +186,12 @@ window.spaceLag = {
 			overlay[k] = function (...a) { const ok = orig.apply(this, a); if (ok && recording && !window.__islInTruth) paths[n]++; return ok; };
 		}
 		window.__islExtentCopy = overlay.copyFromExtent;
-		// The commit's shift of the cached rows, counted when taken (absent before item 11 (b): counts 0).
 		const shift = InsertSpaceRows.prototype.shift;
 		if (shift) InsertSpaceRows.prototype.shift = function (...a) {
 			const ok = shift.apply(this, a);
 			if (recording && ok) (work[phase + ":shiftTaken"] ??= { n: 0, ms: 0, max: 0 }).n++;
 			return ok;
 		};
-		// The task that runs the queued shift after the release paint: timed as a frame of phase "rows-shift", so no deferred
-		// cost goes uncounted. With window.__islShift "before", the task is held until the hovers after the release are done,
-		// so the first hover asks the cache first and pays the shift in its own frame.
 		const runQueued = InsertSpaceRows.prototype.runQueued;
 		if (runQueued) InsertSpaceRows.prototype.runQueued = function (...a) {
 			if (inRaf) return runQueued.apply(this, a);
@@ -249,7 +207,6 @@ window.spaceLag = {
 			cssScale: overlay.cssScale, raster: !!overlay.extentRaster,
 			scale: overlay.scale, dpr: window.devicePixelRatio, scrollHeight: view.scrollDOM.scrollHeight, clientHeight: view.scrollDOM.clientHeight };
 	},
-	/** The drag picture's cells (HW_ISD_PICTURE): the look at pen-down, repaints mid-drag, ink pulled in from below. */
 	async pictureChecks(top, downAt, lookLevels) {
 		const { view, overlay, path } = rig, sd = view.scrollDOM;
 		sd.scrollTop = Math.round(top * overlay.scale);
@@ -273,7 +230,6 @@ window.spaceLag = {
 		const inked = d => { let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; };
 		const readRect = (c, x0, y0, x1, y1) => c.width > 0 && x1 > x0 && y1 > y0 ? c.getContext("2d").getImageData(x0, y0, x1 - x0, y1 - y0).data : new Uint8ClampedArray(0);
 		const hoverTo = async y => { for (let i = 0; i < 10; i++) { pen("pointermove", x, y - 60 + 6 * i); await sleep(16); } pen("pointermove", x, y); await settle(4); };
-		// Pictures made and row rasters, and the current picture's rastered row ranges (its own rows, as the product clips them).
 		const counts = { picture: 0, rows: 0 };
 		let rowsLog = [];
 		for (const k of ["rasterSpacePicture", "rasterSpaceRows"]) {
@@ -291,11 +247,6 @@ window.spaceLag = {
 				return ret;
 			};
 		}
-		// The old drag's paint: every stroke on the committed layers by drawCommitted, the blue and amber preview strokes by a copy
-		// of the old preview stroke (TailRenderer.drawSpaceStroke at c47006f8), in store order, composed as the old screen composed
-		// them. At a canvas geometry: height h, the transform moved up by off whole rows, and with clips, drawn once under each of
-		// those row ranges of its canvas as the picture's rows are (this backend's antialiasing moves with a canvas's height, the
-		// row a stroke lands on and the clip it is drawn under). only: the moving strokes alone, culled to the canvas's rows.
 		const oracleFor = (cam, b, W, H, strokes, moving, staying) => {
 			const floor = committedFloorFor(b, overlay.dpr);
 			const layer = (h, off) => { const c = document.createElement("canvas"); c.width = W; c.height = h; const g = c.getContext("2d"); g.setTransform(b, 0, 0, b, 0, -off); return [c, g]; };
@@ -331,7 +282,6 @@ window.spaceLag = {
 		};
 		const out = { look: null, repaint: null, window: [] };
 
-		// 1. THE LOOK AT PEN-DOWN.
 		await hoverTo(yDown);
 		pen("pointerdown", x, yDown);
 		await settle(4);
@@ -349,8 +299,6 @@ window.spaceLag = {
 					stayingBottom = Math.max(stayingBottom, Math.ceil((s.bbox.y + s.bbox.height - cam.y) * k) + Math.ceil(4 * b / overlay.cssScale) + 2);
 				const oracle = O.draw(H, 0);
 				const seamRow = (preview.plan.y - cam.y) * k, labelTop = Math.floor(seamRow - 24 * b), labelBottom = Math.ceil(seamRow + 26 * b);
-				// Rows y0 .. y1 of image A (the tail's geometry) against image B, whose row 0 is the tail's row off and which has
-				// h rows; rows B does not hold are counted as outside.
 				const zone = (y0, y1, A = screen, B = oracle, off = 0, h = H) => {
 					let n = 0, max = 0, px = 0, outside = 0, over = 0;
 					const at = [0, 0, 0];
@@ -371,8 +319,6 @@ window.spaceLag = {
 				};
 				const aTop = Math.max(stayingBottom, labelBottom);
 				const snapL = overlay.spaceSnapshot, pic = snapL ? snapL.canvas : null;
-				// Zone A against the old paint at the picture's geometry and row ranges (asserted), and the old paint's own difference
-				// between the tail's geometry and the picture's (the backend's share, reported).
 				let aPicture = null, aBackend = null;
 				const clipsL = rowsLog.slice();
 				if (pic) {
@@ -386,7 +332,6 @@ window.spaceLag = {
 			}
 		}
 
-		// 2. REPAINTS MID-DRAG.
 		for (let i = 1; i <= 10; i++) { await sleep(16); pen("pointermove", x, yDown + 4 * i); }
 		await settle(4);
 		{
@@ -417,13 +362,11 @@ window.spaceLag = {
 			const partial = state();
 			out.repaint = { moving: M ? M.id : null, staying: S ? S.id : null, snapshot: !!snap, before, whole, partial };
 		}
-		// Back to the pen-down place and up: no move, no text change.
 		for (let i = 9; i >= 0; i--) { await sleep(16); pen("pointermove", x, yDown + 4 * i); }
 		await settle(2);
 		pen("pointerup", x, yDown);
 		await settle(10); await sleep(200); await settle(4);
 
-		// 3. THE WINDOW.
 		for (const reach of [0, undefined]) {
 			overlay.spacePictureReach = reach;
 			const c0 = { ...counts };
@@ -434,15 +377,11 @@ window.spaceLag = {
 			await settle(4);
 			const cam = overlay.camera.snapshot, b = overlay.committedBacking, k = cam.zoom * b, tc = overlay.tailCanvas, snap = overlay.spaceSnapshot;
 			const W = tc.width, H = tc.height, shift = Math.round(overlay.spaceTotalDy * k);
-			// The tail's bottom rows show the pen-down rows that were below the canvas.
 			const strip = () => readRect(tc, 0, Math.max(0, H + shift), W, H);
 			const whole = () => readRect(tc, 0, 0, W, H);
 			const drawn = { strip: strip(), all: whole() };
 			const held = snap ? { top: snap.top, done: snap.done, bottom: snap.bottom } : null;
 			const pictures = counts.picture - c0.picture, rowRasters = counts.rows - c0.rows;
-			// The strip is the picture's own rows (pen-down rows H - shift - top .. H - top below its first), and the picture's
-			// rows, rastered as the drag reached them, hold the old drag's paint of the moving ink drawn at the picture's geometry
-			// and row ranges.
 			let stripIsPicture = null, rowsOracle = null;
 			if (snap && snap.canvas && overlay.spacePreview) {
 				const pc = snap.canvas, n = snap.done - snap.top, r0 = Math.max(0, H + shift) - shift - snap.top, r1 = H - shift - snap.top;
@@ -460,7 +399,6 @@ window.spaceLag = {
 				}
 				rowsOracle = { rows: n, clips: clips.length, inked: inked(A), differ, atLevels: at, overLevels: over, maxLevels: max };
 			}
-			// Reported only: the same tail from a picture made fresh at this offset, a window of another height.
 			if (snap) snap.x = NaN;
 			overlay.redrawSelectionUI();
 			const fresh = { strip: strip(), all: whole() };
@@ -478,7 +416,6 @@ window.spaceLag = {
 		overlay.spacePictureReach = undefined;
 		return out;
 	},
-	/** Scroll to world y top, hover/drag/release with the pen down downAt css px below the pane's top. Returns the frames, events and named work. */
 	async run(top, pans, downAt) {
 		const { view, overlay, path, pageId } = rig, sd = view.scrollDOM;
 		sd.scrollTop = Math.round(top * overlay.scale);
@@ -487,12 +424,7 @@ window.spaceLag = {
 		await settle(4);
 		const r = sd.getBoundingClientRect(), x = r.left + r.width * 0.45, yDown = r.top + downAt, y0 = yDown - 180;
 		if (y0 < r.top + 12 || yDown + 200 > r.bottom) throw new Error("pen-down " + downAt + " leaves the hover or the release outside the pane");
-		// PIXEL MODE (window.__islPixels): after each drag move, the release and the hovers after, wait two frames and hash the
-		// committed canvas's pixels, and the tail canvas's (the seam, its labels and the blue and amber preview). Not timed;
-		// run on two builds and compare the lists.
 		const pixelMode = !!window.__islPixels, pixels = [];
-		// The canvas probe (pixel mode only, nothing on the pen path): every draw call made on the committed canvas's context, by
-		// the product or by a shot, counted from here on. A shot's own calls fall outside the window it reads.
 		const drawCalls = { n: 0 };
 		if (pixelMode) for (const m of ["clearRect", "fillRect", "strokeRect", "fill", "stroke", "drawImage", "putImageData", "fillText", "strokeText"]) {
 			const orig = CanvasRenderingContext2D.prototype[m];
@@ -502,22 +434,16 @@ window.spaceLag = {
 		const probeNow = key => { const h = hashOf(overlay.committedCanvas); canvasProbe[key] = { hash: h.hash, ink: h.ink, draws: drawCalls.n }; };
 		const hashOf = c => {
 			const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
-			// Two FNV-1a 32-bit hashes (different offsets) over every byte; the page is not a secure context, so no crypto.subtle.
 			let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x5bd1e995, ink = 0;
 			for (let i = 0; i < data.length; i++) { h1 = Math.imul(h1 ^ data[i], 16777619); h2 = Math.imul(h2 ^ data[i], 16777619) ^ i; }
 			for (let i = 3; i < data.length; i += 4) if (data[i] > 0) ink++;
 			return { w: c.width, h: c.height, ink, hash: (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0") };
 		};
-		// The truth: the same state repainted whole (every stroke on the canvas, no clip), hashed, and the shot's own pixels put
-		// back so the gesture goes on from what it drew.
 		const shot = async label => {
 			await frame(); await frame();
 			const tail = hashOf(overlay.tailCanvas), cc = overlay.committedCanvas, g = cc.getContext("2d");
 			const own = hashOf(cc);
 			const pre = g.getImageData(0, 0, cc.width, cc.height);
-			// The truth is drawn by path. Once the release's extent raster is built, a whole repaint copies its picture instead, a separate
-			// rasterisation of the same strokes whose alpha differs by a few levels at antialiased edges, which is not what a partial
-			// repaint draws and not what this compares. Only the copy is refused: the raster itself stays, as the product built it.
 			const copyFromExtent = overlay.copyFromExtent;
 			const rasterBefore = !!overlay.extentRaster;
 			overlay.copyFromExtent = () => false;
@@ -541,10 +467,6 @@ window.spaceLag = {
 			if (type === "pointerdown") down = true; else if (type === "pointerup") down = false;
 			if (recording) events.push({ phase, type, t: t0, ms: performance.now() - t0 });
 		};
-		// Warm-up, not recorded: hovers and a pen down and up at one point (no movement, nothing committed), 300 css px
-		// above the gesture or at the pane's top, so the first recorded frame is not the first time the code runs. It runs
-		// 3000 world units further down the note (as far as it scrolls) and the note scrolls back: at the measured place the
-		// warm-up filled the per-stroke caches of the ink below the pane, which a device meets cold.
 		sd.scrollTop = Math.round((top + 3000) * overlay.scale);
 		await settle(8); await sleep(200); await settle(4);
 		const yWarm = Math.max(r.top + 12, y0 - 300);
@@ -561,7 +483,6 @@ window.spaceLag = {
 		await settle(2);
 		phase = "hover-sweep";
 		for (let i = 1; i <= 30; i++) { pen("pointermove", x, y0 + 6 * i); await sleep(16); }
-		// Each sweep preview against a fresh build at its plan and rows, before the drag moves any ink, outside the recording.
 		recording = false;
 		const staleSweep = sweepPreviews.filter(p => {
 			const f = freshPreview(p.plan, p.rows);
@@ -586,12 +507,10 @@ window.spaceLag = {
 			await sleep(0);
 			quiet = frames.size === before ? quiet + 1 : 0;
 		}
-		// The next hovers after the commit: the ink changed, so the rows cache is cold again, as on the device after every insert.
 		phase = "hover-after";
 		for (let i = 1; i <= 10; i++) { pen("pointermove", x, yDown + 120 + 6 * i); await sleep(16); }
 		await settle(4);
 		if (pixelMode) { probeNow("beforeAfter"); await shot("after"); }
-		// HW_ISD_ZOOM: wait for any extent raster build the release armed (not recorded), then three pans down, each counted alone.
 		const panRows = [];
 		let raster = null;
 		if (pans > 0) {
@@ -613,12 +532,10 @@ window.spaceLag = {
 		recording = false;
 		phase = "done";
 		for (const t of heldTasks.splice(0)) t();
-		// The deferred page write, on its own.
 		const page = pending.get(pageId);
 		let persistMs = null;
 		if (page) { const t0 = performance.now(); serializePage(page); persistMs = performance.now() - t0; }
 		const after = { doc: view.state.doc.toString(), history: overlay.view.state.field ? null : null };
-		// The sweep's previews: how many distinct moving and staying lists by identity, and how many distinct by content.
 		const byContent = [];
 		for (const p of sweepPreviews) if (!byContent.some(q => sameList(q.moving, p.moving) && sameList(q.staying, p.staying))) byContent.push(p);
 		const previewSets = { previews: sweepPreviews.length, moving: new Set(sweepPreviews.map(p => p.moving)).size,
@@ -650,7 +567,6 @@ type Frame = { ts: number; phase: string; rafMs: number; callbacks: number; at: 
 type Ev = { phase: string; type: string; t: number; ms: number };
 const f2 = (n: number | null) => n === null ? "-" : String(Math.round(n * 100) / 100);
 
-/** Per frame: its callbacks plus every pen handler that ran after the frame before it. */
 function frameWork(frames: Frame[], events: Ev[]) {
 	const out: { phase: string; ms: number; rafMs: number; handlerMs: number; handlers: number }[] = [];
 	let prev = -Infinity;
@@ -661,7 +577,6 @@ function frameWork(frames: Frame[], events: Ev[]) {
 		out.push({ phase: f.phase, ms: f.rafMs + handlerMs, rafMs: f.rafMs, handlerMs, handlers: mine.length });
 		prev = f.at;
 	}
-	// Handlers after the last frame (the release's own up handler if no frame followed) are a frame of their own.
 	const tail = evs.filter(e => e.t >= prev);
 	if (tail.length) out.push({ phase: tail[0]!.phase, ms: tail.reduce((s, e) => s + e.ms, 0), rafMs: 0, handlerMs: tail.reduce((s, e) => s + e.ms, 0), handlers: tail.length });
 	return out;
@@ -669,37 +584,17 @@ function frameWork(frames: Frame[], events: Ev[]) {
 
 const ARMS = (process.env.HW_ISD_ARMS ?? "heavy,control").split(",");
 const ROUNDS = Number(process.env.HW_ISD_ROUNDS ?? "1");
-/** HW_ISD_SHIFT=before: hold the task that runs the queued rows shift until after the hovers, so the first hover pays it. */
 const SHIFT = process.env.HW_ISD_SHIFT === "before" ? "before" : "after";
-/** HW_ISD_PIXELS=1: the pixel oracle instead of the timing claim (hashes of the committed canvas per drag frame, release, after). */
 const PIXELS = process.env.HW_ISD_PIXELS === "1";
-/** HW_ISD_PICTURE=1: the drag picture's cells instead of the timing claim (the look at pen-down, repaints mid-drag, the window). */
 const PICTURE = process.env.HW_ISD_PICTURE === "1";
-/**
- * The look at pen-down, zone A (only moving ink), and the picture's rows after an upward drag: the most a channel may differ from
- * the old drag's paint, drawn at the picture's canvas geometry and under its row ranges (this backend's antialiasing moves with a
- * canvas's height, the row a stroke lands on and the clip it is drawn under). The picture composes the moving ink, its highlighter
- * wash and the blue in one canvas where the old drag composed three layers: eight-bit rounding at each of those steps is the only
- * difference expected. Measured on cc9f7938 with the picture (atLevels, reported): of zone A's 3.0M px, 4,178 differ by 1 level,
- * 415 by 2 and 4 by 3; each window's rows differ by 3 at 4 px. The limit is 3 for that cause, not 2; a picture blitted one device
- * row off differs by up to 255 at over a hundred thousand px, so the limit still catches a placement error.
- */
 const LOOK_LEVELS = 3;
-/** HW_ISD_ZOOM=<k>: pinch to zoom k after mounting; below 1 the run ends with three pans (default 1: no pinch, no pans). */
 const ZOOM = Number(process.env.HW_ISD_ZOOM ?? "1");
 const PANS = ZOOM < 1 ? 3 : 0;
-/** HW_ISD_TOP: the world y the note is scrolled to; HW_ISD_DOWN: the pen-down's css px below the pane's top (see the header). */
 const TOP = Number(process.env.HW_ISD_TOP ?? "0");
 const DOWN = Number(process.env.HW_ISD_DOWN ?? "460");
 const gated = ENABLED ? it : it.skip;
-/**
- * The drag's bounds: a quarter of the measured median and a third of the measured p95 of the drag phase's frames on the code before
- * the picture (c47006f8, timed alone on eight cores, forced dpr 1.8257), the lowest round of either geometry: median 22.1 ms (rounds 22.1 to 24.6
- * at the note's top, 23.5 to 24 at world y 1000), p95 29.4 ms (rounds 29.4 to 42).
- */
 const DRAG_MEDIAN_MS = 5.5;
 const DRAG_P95_MS = 9.8;
-/** The hover sweep's preview draw list builds: the named build where it exists, else one walk per redraw. */
 const sweepBuildsOf = (work: Record<string, { n: number } | undefined>, named: boolean) =>
 	named ? work["hover-sweep:buildSpaceDrawItems"]?.n ?? 0 : work["hover-sweep:redrawSelectionUI"]?.n ?? 0;
 if (PICTURE) gated("the drag's picture: the look at pen-down, a whole and a partial repaint mid-drag, ink pulled in from below by an upward drag", async () => {
@@ -718,18 +613,15 @@ if (PICTURE) gated("the drag's picture: the look at pen-down, a whole and a part
 		console.log("INSERT-SPACE-PICTURE " + JSON.stringify(r));
 		expect(errors, "page errors").toEqual([]);
 		expect(mounted.strokes, `premise: the heavy note${brief}`).toBe(19736);
-		// 1. The look at pen-down.
 		expect(r.look?.skipped ?? null, `premise: the tail at the committed layer's size${brief}`).toBeNull();
 		expect([r.look.snapshot, r.look.a.px > 0, r.look.oracleInk > 0], `premise: a picture held, a zone below the staying ink, ink drawn${brief}`).toEqual([true, true, true]);
 		expect([r.look.aPicture !== null, r.look.aPicture?.outsideRows, r.look.aPicture?.px], `premise: the picture holds every row of zone A${brief}`).toEqual([true, 0, r.look.a.px]);
 		expect(r.look.aPicture.maxLevels, `the look at pen-down below the staying ink: at most ${LOOK_LEVELS} levels from the old drag's screen at the picture's canvas geometry${brief}`).toBeLessThanOrEqual(LOOK_LEVELS);
-		// 2. Repaints mid-drag.
 		expect([r.repaint.snapshot, r.repaint.moving !== null, r.repaint.staying !== null, r.repaint.before.sInk > 0],
 			`premise: a picture held, a moving and a staying stroke on the canvas apart from the other set, the staying one inked${brief}`).toEqual([true, true, true, true]);
 		expect([r.repaint.before.mInk, r.repaint.whole.mInk, r.repaint.partial.mInk],
 			`the committed and highlight layers stay transparent in the moving stroke's pen-down box: before, after a whole repaint, after a partial one${brief}`).toEqual([0, 0, 0]);
 		expect([r.repaint.whole.s, r.repaint.partial.s], `the staying stroke's box is unchanged by both repaints${brief}`).toEqual([r.repaint.before.s, r.repaint.before.s]);
-		// 3. The window.
 		for (const w of r.window) {
 			expect([w.held !== null, w.shift < 0, w.entering > 0], `premise (reach ${w.reach}): a picture, an upward offset, moving ink entering from below${brief}`).toEqual([true, true, true]);
 			expect([w.stripInk > 0, w.stripIsPicture, w.rowsOracle !== null && w.rowsOracle.inked > 0 && w.rowsOracle.maxLevels <= LOOK_LEVELS],
@@ -758,32 +650,22 @@ if (!PICTURE) for (let round = 1; round <= ROUNDS; round++) for (const arm of AR
 			if (PIXELS) {
 				const paths = await page.evaluate(() => (window as any).__islPaths);
 				record.push({ arm, round, dpr: DPR, paths, pixels: r.pixels, canvasProbe: r.canvasProbe });
-				// The committed canvas between the release shot and the shot after: a hash that holds and no draw call means the shots
-				// read the same pixels; a hash that moves with no draw call means a writer outside the drawn-path repaint.
 				const probe = r.canvasProbe as { afterRelease: { hash: string; draws: number }; beforeAfter: { hash: string; draws: number } };
 				console.log("INSERT-SPACE-CANVAS-PROBE " + JSON.stringify({ arm, round, afterRelease: probe.afterRelease.hash, beforeAfter: probe.beforeAfter.hash,
 					hashChanged: probe.afterRelease.hash !== probe.beforeAfter.hash, drawCallsBetween: probe.beforeAfter.draws - probe.afterRelease.draws }));
 				expect(errors, "page errors").toEqual([]);
 				expect(r.pixels.length, "pixel mode: 30 drag frames, the release and after").toBe(32);
-				// The control arm's committed canvas holds no ink in every shot by construction (measured red at the base), so this
-				// premise belongs to the heavy arm alone.
 				if (arm === "heavy") expect(r.pixels.every((x: { ink: number }) => x.ink > 0), "pixel mode: ink on the committed canvas in every shot").toBe(true);
 				expect(paths.drawRegion, "premise: partial repaints took the drawn path").toBeGreaterThan(0);
-				// The reference repaint is a measurement and leaves the product as it found it: the raster the release built is still
-				// there afterwards, and the extent copy is the product's own again.
 				if (arm === "control") expect(r.pixels.some((x: { rasterBefore: boolean }) => x.rasterBefore), "premise: the release's extent raster was built before a shot").toBe(true);
 				expect(r.pixels.filter((x: { rasterBefore: boolean; rasterAfter: boolean }) => x.rasterBefore && !x.rasterAfter).map((x: { label: string }) => x.label),
 					"the reference repaint dropped the built extent raster").toEqual([]);
 				expect(r.copyRestored, "the reference repaint left the extent copy replaced").toBe(true);
-				// Every shot, drag frames included, equals a whole repaint of the same state: a partial repaint draws what a whole
-				// one draws. A clip edge between device pixels drew every stroke under it with fainter edges.
 				expect(r.pixels.filter((x: { hash: string; truth: string }) => x.hash !== x.truth).map((x: { label: string; ink: number; truthInk: number }) => `${x.label} (${x.ink} vs ${x.truthInk})`),
 					`every shot equals a whole repaint of the same state ${JSON.stringify(paths)}`).toEqual([]);
 				return;
 			}
 			const fw = frameWork(r.frames, r.events);
-			// The pen-down cost: from the pen down to the end of the first frame after the first move, the plugin work in that span
-			// (handlers and frame callbacks) and the wall time.
 			const evs = (r.events as Ev[]).filter(e => e.phase === "drag");
 			const downEv = evs.find(e => e.type === "pointerdown"), moveEv = evs.find(e => e.type === "pointermove");
 			const firstMoved = moveEv ? (r.frames as Frame[]).find(f => f.at > moveEv.t) : undefined;
@@ -807,7 +689,6 @@ if (!PICTURE) for (let round = 1; round <= ROUNDS; round++) for (const arm of AR
 			console.log("INSERT-SPACE-DRAG " + JSON.stringify(summary));
 			const brief = "\n" + JSON.stringify(summary, null, 1);
 			expect(errors, "page errors").toEqual([]);
-			// PREMISES: the arm's ink is mounted; canvas on; the dpr is the setup's; hover and drag reached the space tool.
 			expect(mounted.strokes, `premise: the arm's strokes${brief}`).toBe(arm === "control" ? 15 : 19736);
 			expect(mounted.canvasMode, `premise: canvas off${brief}`).toBe(false);
 			expect(Math.abs(mounted.dpr - DPR), `premise: dpr ${DPR}${brief}`).toBeLessThan(0.001);
@@ -819,50 +700,29 @@ if (!PICTURE) for (let round = 1; round <= ROUNDS; round++) for (const arm of AR
 			if (arm === "control") expect(r.ids, `premise: the control moves all its strokes${brief}`).toBe(15);
 			expect(r.movedInk, `premise: committed ink moved${brief}`).toBe(true);
 			if (PANS > 0) {
-				// Below 100 percent the pans after an insert space copy their exposed bands from the extent raster: the drag's first
-				// frame let the old raster go (the store changed under it), and the release must leave a new one armed.
-				// The heavy note's whole ink does not fit the raster cap at 0.5 (no raster at mount in any build), so it pans by path
-				// before and after; the control's fits, and is the arm this line is about.
 				expect(Math.abs(mounted.cssScale - ZOOM), `premise: the note is at zoom ${ZOOM}${brief}`).toBeLessThan(0.01);
 				expect(r.pans.length, `premise: ${PANS} pans ran${brief}`).toBe(PANS);
 				if (arm === "control") expect(mounted.raster, `premise: the zoomed-out note built its extent raster before the gesture${brief}`).toBe(true);
 				if (mounted.raster) expect(r.pans.map((p: { drawRegion: number; extent: number }) => p.extent > 0 && p.drawRegion === 0),
 					`every pan after the release copies from the extent raster and draws no stroke by path${brief}`).toEqual(r.pans.map(() => true));
 			}
-			// The drag draws its seam and preview once per move: the pen down's draw plus one per move, not one in the move's
-			// handler and again in the repaint frame it queued (61 for 30 moves before that fix, about 10 ms a frame on the note).
 			const chrome = r.work["drag:redrawSelectionUI"]?.n ?? 0, moves = r.work["drag:spaceMove"]?.n ?? 0;
 			expect(moves, `premise: the drag moved${brief}`).toBe(30);
 			expect(chrome, `seam and preview drawn once per drag move (pen down + ${moves} moves)${brief}`).toBeLessThanOrEqual(moves + 1);
-			// The commit shifts the cached rows by the drag's steps, so the first hover after it does not regroup every point: in the
-			// task after the release paint, or, with that task held, in the first hover's own frame.
 			expect(r.work[(SHIFT === "after" ? "release" : "hover-after") + ":shiftTaken"]?.n ?? 0, `the commit shifted the cached rows (${SHIFT} the hover)${brief}`).toBe(1);
-			// The release repaints only what the commit moved (its snap correction, none on this note: the seam is below all the
-			// text), not every stroke on the canvas: the text edit cannot move ink, and the drag already painted the ink where it
-			// is (18 ms on the heavy note when the release repainted it all).
 			expect(r.work["release:repaintAll"]?.n ?? 0, `the release asks no whole-note repaint${brief}`).toBe(0);
-			// The release keeps the tail at its full size: shrinking it reallocates the canvas (3.8 ms heavy, 4.4 ms control in the
-			// 0fe13aca probe), so the shrink runs in a task after the frame.
 			expect(r.work["release:tailResize"]?.n ?? 0, `the release does not resize the tail backing${brief}`).toBe(0);
 			expect(r.work["release:tailShrinkInFrame"]?.n ?? 0, `the tail shrink runs neither in the pen-up event nor in a frame${brief}`).toBe(0);
-			// The hover sweep builds new moving and staying lists only when their contents change: below the text every sample is a new
-			// plan, and the lists stay the same while no row changes side of the seam.
 			expect(r.previewSets.previews, `premise: the sweep built previews${brief}`).toBeGreaterThan(1);
 			expect([r.previewSets.moving, r.previewSets.staying], `the hover sweep builds new stroke lists only when their contents change ${JSON.stringify(r.previewSets)}${brief}`)
 				.toEqual([r.previewSets.contents, r.previewSets.contents]);
 			expect(r.previewSets.stale, `every hover sweep preview's lists equal a fresh build at its plan ${JSON.stringify(r.previewSets)}${brief}`).toBe(0);
-			// The sweep's preview redraws walk the store only when the lists change: one draw list per list (the camera holds in the
-			// sweep), holding only strokes on screen. A build without its own name is the walk inside every redraw.
 			const sweepBuilds = sweepBuildsOf(r.work, r.previewSets.buildNamed);
 			expect([sweepBuilds <= r.previewSets.moving, r.work["hover-sweep:tailStrokeOff"]?.n ?? 0],
 				`the hover sweep walks the strokes once per preview list and asks no off-screen stroke (builds ${sweepBuilds}, lists ${r.previewSets.moving})${brief}`)
 				.toEqual([true, 0]);
-			// The drag moves strokes under a frozen preview, so it builds its draw list every redraw: no stroke it asks is off screen.
 			expect(r.work["drag:tailStrokeOff"]?.n ?? 0, `the drag asks no off-screen preview stroke${brief}`).toBe(0);
-			// The pen up draws the seam layer once: dropping the hover preview no longer draws it a first time before the release's end does.
 			expect(r.work["release:redrawSelectionUI"]?.n ?? 0, `the release draws the selection layer once${brief}`).toBe(1);
-			// THE CLAIM, heavy arm: the drag's frames, the pen-down frame among them, at most a quarter of the measured median and a
-			// third of the measured p95 (DRAG_MEDIAN_MS, DRAG_P95_MS). The release, the pen-down cost and every other phase are recorded.
 			if (arm === "heavy") {
 				const drag = byPhase["drag"]!;
 				expect([Number(drag.median) <= timingBound(DRAG_MEDIAN_MS), Number(drag.p95) <= timingBound(DRAG_P95_MS)],

@@ -32,7 +32,6 @@ const total = (ss: InkStroke[]) => ss.reduce((a, s) => a + length(s), 0);
 describe("erasing twice at the same spot", () => {
 	it("keeps both halves of a line (exact ring endpoints)", () => {
 		const once = splitStrokeByCircle(stroke([[0, 0], [100, 0]]), 50, 0, 10, makeId);
-		// The ring is the radius 10 plus the stroke's half-width 1.
 		expect(once.map((p) => p.points.map((q) => q.x))).toEqual([[0, 39], [61, 100]]);
 		const twice = once.flatMap((p) => splitStrokeByCircle(p, 50, 0, 10, makeId));
 		expect(total(twice)).toBeCloseTo(78, 6);

@@ -1,19 +1,3 @@
-/**
- * ONE HAND WRITES ACROSS A SPLIT: THE PEN LANDING IN ONE PANE STOPS THE HAND'S PAN IN THE OTHER.
- *
- * THE BUG. Two notes side by side. The hand lands in pane B before the pen is near
- * pane A (a pen with no hover, or a hand planted well before the hover), so B judges it a scroll finger and its assist
- * carries the pan. Then the pen writes in A while the hand slides in B. At the pen-down A dropped only ITS OWN assist
- * and pinch; the loop over every router ended stranded strokes and voided parole, nothing else. So B kept scrolling
- * (or, two fingers, zooming) under the writing hand, and flung at the lift.
- *
- * THE FIX. The pen-down's assist and pinch drop runs for every live router, in the loop that already treats the palm
- * in the other pane as the same hand. B's give past an end is released with its assist (its own lift can no longer
- * match the dropped pointer), and B's pinch stays down while any pane holds a pen (`updatePinch` asks `anyPenDown`).
- *
- * TWO RIGS, scroller-level paths only: `installFakeWindow`'s window handlers are one map per event type, so a second
- * router's window listeners overwrite the first's, and nothing here fires on the window.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
@@ -58,14 +42,12 @@ function event(type: string, pointerType: string, id: number, x: number, y: numb
 	} as unknown as PointerEvent;
 }
 
-/** One pane: its own scroller, its own REAL router. `startTop` 0 is the top end; 3000 px of page below. */
 function pane(startTop = 1000) {
 	resetPenToolsForTest();
 	const el = Object.assign(fakeEl(), { scrollWidth: 800, clientWidth: 800, scrollHeight: 3600, clientHeight: 600 });
 	el.scrollTop = startTop;
 	const pinches: Pinch[] = [];
 	const pulls: { x: number; y: number }[] = [];
-	/** The give's own story, in order: "pull" for each pull reported, "release" for each hand-back. */
 	const give: string[] = [];
 	let releases = 0;
 	const router = new InlinePenRouter(
@@ -112,7 +94,6 @@ function pane(startTop = 1000) {
 
 type Pane = ReturnType<typeof pane>;
 
-/** One finger down at y, then `steps` moves of `stepPx`. Returns the finger's y. */
 function slide(p: Pane, id: number, y: number, steps: number, stepPx: number, down = true): number {
 	if (down) p.touch("pointerdown", id, 400, y);
 	for (let i = 0; i < steps; i++) {
@@ -122,7 +103,6 @@ function slide(p: Pane, id: number, y: number, steps: number, stepPx: number, do
 	return y;
 }
 
-/** Two fingers down, then `steps` moves spreading them `stepPx` each side. Returns the half spread. */
 function spread(p: Pane, half: number, steps: number, stepPx: number, down = true): number {
 	if (down) {
 		p.touch("pointerdown", 1, 400 - half, 300);
@@ -136,15 +116,10 @@ function spread(p: Pane, half: number, steps: number, stepPx: number, down = tru
 	return half;
 }
 
-/**
- * Past every palm window a pen leaves behind (250 ms after a lift, 300 ms after a hover), so a finger landing next is
- * judged a finger, as when the writer reaches for a scroll a moment after writing.
- */
 function waitOutPalmWindows(): void {
 	clock += 1000;
 }
 
-/** Run any rAF chain to its end, 16 ms a frame. */
 function runFrames(limit = 2000): number {
 	let frames = 0;
 	while (rafCallbacks.size > 0 && frames < limit) {
@@ -237,10 +212,6 @@ describe("the pen in one pane stops the hand's pan in the other (274)", () => {
 		expect(b.flingRaf(), "a released pan glides").not.toBe(0);
 	});
 
-	/**
-	 * Base hands the give back at B's lift, and the glide that follows into the top makes a second give and hands that
-	 * back too, so the count differs between base and fix; what may not differ is the end state: no give left standing.
-	 */
 	it("C6: B's give past its end is not left standing when the pen lands in A", () => {
 		const a = pane();
 		const b = pane(0);

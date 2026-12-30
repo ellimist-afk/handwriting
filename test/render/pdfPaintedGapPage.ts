@@ -1,26 +1,3 @@
-/**
- * The page for PdfZoomPaintedGap.test.ts: a stand-in for pdf.js's page list under the real PdfInkController, and a
- * reader that counts, at the paint point of every frame, the pages that show their own picture without our ink.
- *
- * The viewer here does to the page divs what the flicker arm and our comments record pdf.js doing: a page div holds a
- * `.canvasWrapper` with the page canvas; a re-render sweeps the page div's other children (ours among them) and keeps the
- * old canvas as a zoom layer until the new one shows; a first render appends its canvas hidden and shows it later; a page
- * the viewer lets go of loses its canvas. Every write is made from a timer or an animation frame callback, as the
- * viewer's are, never from inside the controller.
- *
- * The reader: an animation frame callback changes a 1 px sentinel's width every frame, and a ResizeObserver on the
- * sentinel reads. ResizeObserver callbacks run after every animation frame callback of the frame (the controller's
- * included) and after layout, and before paint, so what the reader sees is what that frame paints. Per page and frame
- * it reads: does the page show a picture (a viewer canvas, not hidden, with area, inside the scroller's box); the
- * backing alpha of our canvases at one point of the saved pen stroke and one of the saved highlight, each only when that
- * point is inside the scroller's box; how many pen canvases and highlight groups of ours the page holds.
- *
- * A frame is bad for a page that shows its picture when the pen point is on screen and no canvas of ours has alpha
- * there, or the highlight point is on screen and no canvas of ours has alpha there. Alpha, not elements: a canvas kept
- * but cleared is as missing as a canvas taken.
- *
- * It changes nothing in src/.
- */
 import { PdfInkController } from "../../src/pdf/PdfInkController";
 import { computeBBox, type InkStroke } from "../../src/ink/Stroke";
 import { applyOp } from "../../src/pdf/PdfInkHistory";
@@ -29,14 +6,10 @@ import type { InkOp } from "../../src/inline/InkHistory";
 import { frames, HIGHLIGHTER_HEX, installHostDom, type Pt } from "./penMarks";
 
 installHostDom();
+Object.defineProperty(Document.prototype, "win", {
+	configurable: true, get(this: Document) { return this.defaultView; },
+});
 
-/**
- * Each sync, as the cells read it: when it started, whether it ran outside every animation frame callback, and how many
- * times it drew a viewer canvas (a page canvas of the viewer's, not ours) into another, which is how the controller
- * reads a page's pixels (`readCanvasDark`). In these cells every sync but the root observer's at-once sync comes from a
- * frame callback (`schedule`), so "outside a frame" is the at-once sync. Frame callbacks are wrapped below to count
- * their depth; the observer's own callback is a microtask that runs after the frame callback returns, so it reads 0.
- */
 export interface SyncRead {
 	t: number;
 	atOnce: 0 | 1;
@@ -61,10 +34,8 @@ CanvasRenderingContext2D.prototype.drawImage = function (this: CanvasRenderingCo
 	ownDrawImage.apply(this, args);
 } as CanvasRenderingContext2D["drawImage"];
 
-/** A page in points (its css size at scale 1). */
 export const PAGE = { w: 600, h: 800 };
 const GAP = 10;
-/** One point on each saved stroke, page points. */
 export const PEN_PT: Pt = { x: 250, y: 200 };
 export const HL_PT: Pt = { x: 250, y: 400 };
 
@@ -84,13 +55,10 @@ let scroller: HTMLElement | null = null;
 let strokes: InkStroke[] = [];
 let scale = 0.5;
 let ids = 0;
-/** performance.now() of every sync, each sync's read (`SyncRead`), and callbacks to run once after the next sync returns. */
 let syncs: number[] = [];
 let syncReads: SyncRead[] = [];
 let afterSync: Array<() => void> = [];
-/** Pages the PDF file draws dark: their page canvas is #111111 with a white block. */
 let darkPages: number[] = [];
-/** The "dark pages" setting the controller is given: "darken" reads the pages, "lighten" never does. */
 let assumption: "darken" | "lighten" = "darken";
 
 function line(a: Pt, b: Pt, step = 10): Pt[] {
@@ -108,10 +76,6 @@ const pageEl = (n: number): HTMLElement | null => scroller?.querySelector<HTMLEl
 const cssW = (): number => Math.round(PAGE.w * scale);
 const cssH = (): number => Math.round(PAGE.h * scale);
 
-/**
- * Page `n`'s canvas in its wrapper, as a page render leaves it: white with one dark block, or, on a page the file draws
- * dark, #111111 with one white block.
- */
 function makeCanvas(hidden: boolean, n: number): { wrap: HTMLElement; canvas: HTMLCanvasElement } {
 	const dark = darkPages.includes(n);
 	const wrap = document.createElement("div");
@@ -130,7 +94,6 @@ function makeCanvas(hidden: boolean, n: number): { wrap: HTMLElement; canvas: HT
 	return { wrap, canvas };
 }
 
-/** First render of a page: its canvas, shown or still hidden. */
 function render(n: number, hidden = false): HTMLCanvasElement | null {
 	const el = pageEl(n);
 	if (!el) return null;
@@ -139,10 +102,6 @@ function render(n: number, hidden = false): HTMLCanvasElement | null {
 	return canvas;
 }
 
-/**
- * Build the document: `pages` page divs at `startScale`, the first `rendered` of them with a page canvas, a saved pen
- * stroke and a saved highlight on every page but the `bare` ones (no ink at all), and the controller mounted on it.
- */
 async function open(pages = 4, rendered = 2, startScale = 0.5, height = 1300, bare: number[] = [], dark: number[] = [], assume: "darken" | "lighten" = "darken"): Promise<void> {
 	controller?.unmount();
 	root?.remove();
@@ -202,24 +161,16 @@ async function open(pages = 4, rendered = 2, startScale = 0.5, height = 1300, ba
 	await frames(8);
 }
 
-// ---- the reader ----
-
 interface PageRead {
-	/** Shows its picture. */
 	s: 0 | 1;
-	/** Alpha of our canvases at the pen point and the highlight point; -1 when that point is off screen. */
 	pen: number;
 	hl: number;
-	/** Pen canvases and highlight groups of ours on the page; viewer canvases there (hidden ones counted in vh). */
 	pens: number;
 	groups: number;
 	vc: number;
 	vh: number;
-	/** The controller holds an overlay for this page. */
 	held: 0 | 1;
-	/** The page has saved ink. A page with none is never bad; it must hold none of our canvases. */
 	ink: 0 | 1;
-	/** A highlight group of ours on the page blends multiply (its computed mix-blend-mode): over a dark page, no band. */
 	mul: 0 | 1;
 }
 interface FrameRead {
@@ -327,9 +278,6 @@ function stopReader(): FrameRead[] {
 	return log;
 }
 
-// ---- the viewer's writes ----
-
-/** A viewer write that touches no ink: a class on the last page div. The controller's observer takes it as the viewer's. */
 function poke(): void {
 	const all = scroller?.querySelectorAll<HTMLElement>("div.page[data-page-number]");
 	const last = all?.[all.length - 1];
@@ -365,41 +313,26 @@ export type Action =
 export interface Spec {
 	action: Action;
 	page: number;
-	/** "sync": the action runs `delay` ms after a sync returns. "none": at least 250 ms after the last sync. */
 	before: "sync" | "none";
 	delay: number;
-	/**
-	 * The action runs inside an animation frame callback registered after the controller's in the same frame. For
-	 * "zoomInBare", its second write (the new canvas) runs in the next frame's callback instead of a 4 ms timer.
-	 */
 	inRaf?: boolean;
-	/** Frames read after the action's last write. */
 	watch?: number;
-	/** Pages the reader reports. */
 	pages?: number[];
 }
 
 export interface Result {
 	spec: Spec;
-	/** performance.now() of the action's first write, its last write, and the last sync that returned before the first. */
 	actionAt: number | null;
 	lastWriteAt: number | null;
 	syncBefore: number | null;
 	syncsDuring: number;
-	/** Every sync from the action's start on (`SyncRead`). */
 	syncLog: SyncRead[];
-	/**
-	 * performance.now() of the write that showed a new viewer canvas ("zoomInBare", "zoomInDrawing", "zoomInTwice" its
-	 * first step, "sweepLateDraw", "otherFile"), else null.
-	 */
 	newCanvasAt: number | null;
-	/** The watched page as the reader saw it just before the action. */
 	before: PageRead | null;
 	log: FrameRead[];
 	notes: string[];
 }
 
-/** Wait until no sync has run for 250 ms and none is queued or trailing. */
 async function quiet(): Promise<boolean> {
 	for (let i = 0; i < 180; i++) {
 		const last = syncs[syncs.length - 1] ?? 0;
@@ -431,7 +364,6 @@ async function run(spec: Spec): Promise<Result> {
 		wrote();
 		done = true;
 	};
-	/** A zoom step's new size: the scale goes up 0.1 and every page div, and every other page's canvas, takes it. */
 	const zoomStep = (el: HTMLElement): void => {
 		scale = Math.round((scale + 0.1) * 100) / 100;
 		scroller!.style.setProperty("--scale-factor", String(scale));
@@ -442,7 +374,6 @@ async function run(spec: Spec): Promise<Result> {
 			if (p !== el && c) c.style.cssText = `display:block;width:${cssW()}px;height:${cssH()}px`;
 		}
 	};
-	/** A zoom in's reset with no zoom layer kept: a zoom step, then everything off the page div, the page drawing. */
 	const zoomInReset = (el: HTMLElement): void => {
 		if (!el.querySelector(":scope > .canvasWrapper")) notes.push("no canvas wrapper to reset");
 		zoomStep(el);
@@ -450,10 +381,6 @@ async function run(spec: Spec): Promise<Result> {
 		el.classList.add("loadingIcon");
 		wrote();
 	};
-	/**
-	 * pdf.js's reset keeping the zoom layer: the shown canvas's wrapper stays (stretched to the new size when `zoom`
-	 * makes this a zoom step), every other child goes, the page is drawing. Returns the kept wrapper.
-	 */
 	const zoomLayerReset = (el: HTMLElement, zoom = false): HTMLElement | null => {
 		if (zoom) zoomStep(el);
 		const wrappers = [...el.querySelectorAll<HTMLElement>(":scope > .canvasWrapper")];
@@ -494,16 +421,12 @@ async function run(spec: Spec): Promise<Result> {
 				return;
 			}
 			case "destroy": {
-				// pdf.js letting a page go for good (out of its render buffer): every child goes, its own canvas too, and
-				// nothing is drawn again. None of ours may come back onto it.
 				if (!el.querySelector(":scope > .canvasWrapper")) notes.push("no canvas wrapper to destroy");
 				for (const k of [...el.children]) k.remove();
 				finish();
 				return;
 			}
 			case "sweep": {
-				// pdf.js's reset keeping the zoom layer: every child but the old canvas wrapper goes, the page shows its
-				// loading state; the new canvas comes hidden a frame later and shows (old one gone) 20 ms after that.
 				const old = el.querySelector<HTMLElement>(":scope > .canvasWrapper");
 				if (!old) notes.push("no canvas wrapper to keep");
 				old?.classList.add("zoomLayer");
@@ -539,8 +462,6 @@ async function run(spec: Spec): Promise<Result> {
 				return;
 			}
 			case "swap": {
-				// The viewer lets go of the page (its canvas goes), a sync runs on that, and `delay` ms after it the page
-				// comes back with a new canvas, shown.
 				for (const w of [...el.querySelectorAll(":scope > .canvasWrapper")]) w.remove();
 				wrote();
 				afterSync.push(() =>
@@ -552,8 +473,6 @@ async function run(spec: Spec): Promise<Result> {
 				return;
 			}
 			case "swapZoomLayer": {
-				// The old canvas stays (as a zoom layer) while the new one comes hidden; `delay` ms after the sync that
-				// follows, the new one shows and the old one goes. The page never has no canvas.
 				const old = el.querySelector<HTMLElement>(":scope > .canvasWrapper");
 				old?.classList.add("zoomLayer");
 				const { wrap, canvas } = makeCanvas(true, n);
@@ -569,11 +488,6 @@ async function run(spec: Spec): Promise<Result> {
 				return;
 			}
 			case "zoomInBare": {
-				// A zoom in whose reset takes everything off the page div, the viewer's own canvas with ours, before the
-				// new canvas is there (no zoom layer kept), the page marked drawing. Every page div takes the new size.
-				// Then the new canvas lands finished and shown, and the drawing mark goes, in one write: 4 ms later from
-				// a timer, or (inRaf) from the next frame's callback. Our canvases are not put back on a page with no
-				// viewer canvas, so the new one lands on a page with saved ink and none of ours: the at-once path.
 				zoomInReset(el);
 				const land = (): void => {
 					const { wrap } = makeCanvas(false, n);
@@ -587,8 +501,6 @@ async function run(spec: Spec): Promise<Result> {
 				return;
 			}
 			case "zoomInDrawing": {
-				// BR3-a: "zoomInBare" whose new canvas lands shown while the page is still drawing: the drawing mark stays
-				// on in the landing write and goes 60 ms later. The landing still takes the at-once path.
 				zoomInReset(el);
 				setTimeout(() => {
 					const { wrap } = makeCanvas(false, n);
@@ -603,10 +515,6 @@ async function run(spec: Spec): Promise<Result> {
 				return;
 			}
 			case "sweepLateDraw": {
-				// BR3-b: "sweep" with the show split from the draw's end. The reset keeps the old canvas as the zoom layer
-				// and sweeps the rest (ours among it, which the controller puts back); the new canvas comes hidden a frame
-				// later; 20 ms after that it shows and the zoom layer goes while the page is still drawing; the drawing
-				// mark goes 120 ms after the show.
 				const old = zoomLayerReset(el);
 				requestAnimationFrame(() => {
 					const { wrap, canvas } = makeCanvas(true, n);
@@ -626,10 +534,6 @@ async function run(spec: Spec): Promise<Result> {
 				return;
 			}
 			case "zoomInTwice": {
-				// W1: "zoomInBare" (its new canvas lands finished, the at-once path), then a second zoom step whose reset
-				// runs right after that at-once sync returns, before any later sync: the first step's canvas stays as the
-				// zoom layer (the page shows it), the rest is swept, the second step's canvas comes hidden and the page is
-				// drawing. 200 ms later the second canvas shows, the zoom layer goes and the drawing mark goes.
 				zoomInReset(el);
 				setTimeout(() => {
 					const { wrap } = makeCanvas(false, n);
@@ -654,8 +558,6 @@ async function run(spec: Spec): Promise<Result> {
 				return;
 			}
 			case "otherFile": {
-				// Another file in the same pane: the viewer drops every page div, a frame later puts up new empty ones at
-				// the same size (no page the file draws dark), and 4 ms after that pages 1 and 2 land drawn and shown.
 				const count = scroller!.querySelectorAll("div.page[data-page-number]").length;
 				for (const p of [...scroller!.querySelectorAll<HTMLElement>("div.page[data-page-number]")]) p.remove();
 				darkPages = [];
@@ -681,7 +583,6 @@ async function run(spec: Spec): Promise<Result> {
 	startReader(spec.pages ?? [n]);
 	const startCount = syncs.length;
 	if (spec.inRaf) {
-		// Our observer schedules the controller's frame on the poke; this frame is asked for after it, so it runs after.
 		poke();
 		queueMicrotask(() => requestAnimationFrame(act));
 	} else if (spec.before === "sync") {
@@ -701,12 +602,6 @@ async function run(spec: Spec): Promise<Result> {
 	return { spec, actionAt, lastWriteAt, syncBefore, syncsDuring: syncs.length - startCount, syncLog: syncReads.slice(startCount), newCanvasAt, before, log, notes };
 }
 
-/**
- * The arm's button-scroll, in the stand-in: two zoom-out clicks 310 ms apart, each a pdf.js zoom (the page boxes and
- * the scale change, every rendered page keeps its old canvas as a zoom layer and loses its other children, then the
- * visible pages render one after another, two frames apiece), then four scroll steps of 15 px, 50 ms apart, less than
- * the band's margin. Pages that come into view render as they do.
- */
 async function zoomScroll(scales: number[] = [0.4, 0.3], watch = 40): Promise<Result> {
 	const notes: string[] = [];
 	if (!(await quiet())) notes.push("never quiet before the action");
@@ -742,7 +637,6 @@ async function zoomScroll(scales: number[] = [0.4, 0.3], watch = 40): Promise<Re
 			wrote();
 			requestAnimationFrame(() =>
 				requestAnimationFrame(() => {
-					// A render the next zoom cancelled (its wrapper swept) shows nothing and takes nothing away.
 					if (wrap.isConnected) {
 						canvas.hidden = false;
 						old?.remove();
@@ -770,8 +664,6 @@ async function zoomScroll(scales: number[] = [0.4, 0.3], watch = 40): Promise<Re
 		for (const el of pages) {
 			el.style.width = `${cssW()}px`;
 			el.style.height = `${cssH()}px`;
-			// The canvas on screen stays as the zoom layer: the last wrapper whose canvas is shown. Everything else goes,
-			// a render still in flight among it.
 			const wrappers = [...el.querySelectorAll<HTMLElement>(":scope > .canvasWrapper")];
 			const old = wrappers.reverse().find((w) => w.querySelector("canvas")?.hidden === false) ?? null;
 			for (const k of [...el.children]) if (k !== old) k.remove();
@@ -813,10 +705,6 @@ async function zoomScroll(scales: number[] = [0.4, 0.3], watch = 40): Promise<Re
 	return { spec: { action: "sweep", page: 0, before: "none", delay: 0, pages: nums }, actionAt, lastWriteAt, syncBefore: null, syncsDuring: syncs.length - startCount, syncLog: syncReads.slice(startCount), newCanvasAt: null, before: null, log, notes };
 }
 
-/**
- * A pinch restyle storm: every frame for `n` frames every page div and its canvas change size by a pixel, no element
- * added or removed. Returns the syncs that ran and the reads.
- */
 async function storm(n = 60): Promise<Result> {
 	const notes: string[] = [];
 	if (!(await quiet())) notes.push("never quiet before the action");
@@ -844,11 +732,6 @@ async function storm(n = 60): Promise<Result> {
 	return { spec: { action: "control", page: 0, before: "none", delay: 0, pages: nums }, actionAt, lastWriteAt, syncBefore: null, syncsDuring: syncs.length - startCount, syncLog: syncReads.slice(startCount), newCanvasAt: null, before: null, log, notes };
 }
 
-/**
- * The pixels of our canvases on each page at rest, as a hash per canvas (FNV-1a over the backing's RGBA, with its
- * size): the same document at rest must hash the same on the base and on a fix that only changes what happens in a
- * re-render. Read after the controller has been quiet for 250 ms.
- */
 async function restHash(): Promise<{ quiet: boolean; pages: Record<number, string[]> }> {
 	const ok = await quiet();
 	const pages: Record<number, string[]> = {};

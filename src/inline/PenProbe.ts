@@ -1,60 +1,21 @@
-/**
- * Pen spatial/latency probe: instrumentation for "the ink is not glued to
- * the nib".
- *
- * This measures the REAL production path. Nothing here reimplements the
- * pipeline; the overlay hands it the values it actually used, and the probe's
- * job is to make the chain visible and to prove (or disprove) that the
- * mapping is lossless:
- *
- *   clientX/Y  ->  note space  ->  drawn head endpoint  ->  back to client
- *
- * If the reconstructed client coordinate equals the original, every
- * coordinate stage (rect, ZoomScale, camera, builder dedupe, smoother head)
- * is spatially exact and the felt gap is delivery or presentation. If it does
- * NOT, the delta names the broken stage.
- *
- * Two on-screen markers make the same comparison visible on the Surface,
- * where the physical nib is the ground truth the software cannot see:
- *
- *   RED   the raw pointer, positioned straight from event.clientX/Y with
- *         position:fixed. It deliberately bypasses every piece of code
- *         under test (no rect, no scale, no camera, no canvas transform).
- *   CYAN  the drawn head endpoint, mapped BACK out of note space through the
- *         production transforms.
- *
- * Reading them: nib==red==cyan but ink trails => presentation/compositor.
- * red behind the nib => input delivery. cyan away from red => a mapping bug.
- */
-
 export type ProbeSource = "down" | "rawupdate" | "move" | "coalesced";
 
 export interface ProbeEntry {
-	/** performance.now() when Handwriting handled it. */
 	at: number;
 	source: ProbeSource;
-	/** Raw event coordinates, untouched. */
 	clientX: number;
 	clientY: number;
-	/** event.timeStamp, and how old the event was when we ran. */
 	eventTs: number;
 	deliveryAgeMs: number;
-	/** How many coalesced samples arrived in this delivery. */
 	coalesced: number;
-	/** Was this sample accepted by the builder, or deduped? */
 	accepted: boolean;
-	/** Note-space coordinate the pipeline produced for it. */
 	noteX: number;
 	noteY: number;
-	/** The endpoint actually submitted for drawing (smoother head `to`). */
 	headX: number;
 	headY: number;
-	/** Head endpoint mapped back out to client space. */
 	backX: number;
 	backY: number;
-	/** |original client - reconstructed client|, in CSS px. */
 	errPx: number;
-	/** Distance from the raw pointer to the drawn endpoint, in CSS px. */
 	tipGapPx: number;
 }
 
@@ -115,8 +76,6 @@ export function recordProbe(entry: ProbeEntry): void {
 	if (entries.length > MAX_ENTRIES) entries.splice(0, entries.length - MAX_ENTRIES);
 }
 
-// ---- on-screen markers ------------------------------------------------------
-
 function makeMarker(color: string, size: number): HTMLElement {
 	const el = document.body.createDiv();
 	el.setCssStyles({
@@ -137,17 +96,12 @@ function makeMarker(color: string, size: number): HTMLElement {
 	return el;
 }
 
-/**
- * The raw pointer, straight from the event. Deliberately naive: `position:
- * fixed` + clientX/clientY, so it shares NO code with the path being tested.
- */
 export function markRawPointer(clientX: number, clientY: number): void {
 	if (!enabled) return;
 	if (!rawMarker) rawMarker = makeMarker("#ff2d55", 15);
 	rawMarker.setCssStyles({ transform: `translate(${clientX}px, ${clientY}px)`, display: "" });
 }
 
-/** The drawn head endpoint, mapped back out through the production transforms. */
 export function markMappedTip(clientX: number, clientY: number): void {
 	if (!enabled) return;
 	if (!mappedMarker) mappedMarker = makeMarker("#00d4ff", 9);
@@ -165,8 +119,6 @@ export function destroyProbeMarkers(): void {
 	rawMarker = null;
 	mappedMarker = null;
 }
-
-// ---- report -----------------------------------------------------------------
 
 function stats(values: number[]): { min: number; max: number; mean: number; p95: number } {
 	if (values.length === 0) return { min: 0, max: 0, mean: 0, p95: 0 };

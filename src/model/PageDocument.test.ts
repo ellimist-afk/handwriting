@@ -5,7 +5,6 @@ import { emptyPage, parsePage, serializePage } from "./PageData";
 
 const WIDTH = 320;
 
-/** A document holding two containers, as if freshly opened. */
 function loaded(): PageDocument {
 	const doc = new PageDocument();
 	const md = [
@@ -36,7 +35,6 @@ function loaded(): PageDocument {
 	return doc;
 }
 
-/** Rewrite of the same page as another window/device would leave it. */
 function external(blocks: Array<[string, string]>, extra = "loose paragraph"): string {
 	const parts = ["---", "handwriting: page", "handwriting-version: 1", "handwriting-page-id: p1", "tags: [meeting]", "---", ""];
 	for (const [id, text] of blocks) {
@@ -72,8 +70,6 @@ describe("PageDocument load", () => {
 
 describe("PageDocument.reconcile — the clobber bug", () => {
 	it("ADOPTS a container added externally, and composes it back out", () => {
-		// The regression: the old code only refreshed containers it already
-		// knew, so an externally added one was dropped from the next save.
 		const doc = loaded();
 		const result = doc.reconcile(
 			external([
@@ -87,7 +83,6 @@ describe("PageDocument.reconcile — the clobber bug", () => {
 		expect(result.added.map((b) => b.data.id)).toEqual(["tb-3"]);
 		expect(doc.textOf("tb-3")).toBe("added on the other machine");
 
-		// The decisive assertion: what we would write to disk still contains it.
 		const written = parseMarkdownPage(doc.compose());
 		expect(written.blocks.map((b) => b.id)).toEqual(["tb-1", "tb-2", "tb-3"]);
 		expect(written.blocks[2]!.text).toBe("added on the other machine");
@@ -100,7 +95,6 @@ describe("PageDocument.reconcile — the clobber bug", () => {
 		});
 		const box = doc.boxes.find((b) => b.data.id === "tb-3")!;
 		expect(box.data.width).toBe(WIDTH);
-		// Placed clear of what is already on the page, not stacked at the origin.
 		expect(box.data.y).toBeGreaterThan(200);
 	});
 
@@ -109,7 +103,6 @@ describe("PageDocument.reconcile — the clobber bug", () => {
 		const result = doc.reconcile(external([["tb-1", "first"]]), { defaultWidth: WIDTH });
 		expect(result.removed).toEqual(["tb-2"]);
 		expect(doc.hasBox("tb-2")).toBe(false);
-		// Geometry goes with it — no invisible orphan box.
 		expect(doc.page.textBoxes.map((b) => b.id)).toEqual(["tb-1"]);
 		expect(parseMarkdownPage(doc.compose()).blocks.map((b) => b.id)).toEqual(["tb-1"]);
 	});
@@ -214,7 +207,6 @@ describe("PageDocument write gating", () => {
 });
 
 describe("images", () => {
-	/** Markdown for a page holding one text container and one image. */
 	function withImage(target = "attachments/cat.png"): string {
 		return [
 			"---",
@@ -248,7 +240,6 @@ describe("images", () => {
 		const doc = loadedWithImage();
 		expect(doc.targetOf("im-1")).toBe("attachments/cat.png");
 		expect(doc.imageData("im-1")).toMatchObject({ x: 100, y: 200, width: 400, height: 300 });
-		// The sidecar half carries no path at all.
 		expect(JSON.stringify(doc.page.images)).not.toContain("cat.png");
 	});
 
@@ -262,12 +253,9 @@ describe("images", () => {
 	});
 
 	it("follows a rename Obsidian made to the embed", () => {
-		// Obsidian rewrites ![[...]] when an attachment moves. Because the path
-		// lives there and not in our sidecar, we inherit that for free.
 		const doc = loadedWithImage();
 		doc.reconcile(withImage("images/renamed cat.png"), { defaultWidth: WIDTH });
 		expect(doc.targetOf("im-1")).toBe("images/renamed cat.png");
-		// Geometry is untouched by the rename.
 		expect(doc.imageData("im-1")).toMatchObject({ x: 100, y: 200 });
 	});
 
@@ -325,7 +313,6 @@ describe("images", () => {
 });
 
 describe("image identity is independent of the attachment path", () => {
-	/** Two placements of the SAME attachment, plus one of another. */
 	function twoInstances(target = "attachments/cat.png"): string {
 		return [
 			"---",
@@ -365,16 +352,11 @@ describe("image identity is independent of the attachment path", () => {
 	it("gives two placements of one attachment separate identity and geometry", () => {
 		const doc = loadedTwo();
 		expect(doc.page.images.map((i) => i.id)).toEqual(["im-a", "im-b", "im-c"]);
-		// Same picture, different places and sizes — nothing collapses them.
 		expect(doc.targetOf("im-a")).toBe("attachments/cat.png");
 		expect(doc.targetOf("im-b")).toBe("attachments/cat.png");
 		expect(doc.imageData("im-a")).toMatchObject({ x: 0, y: 0, width: 200 });
 		expect(doc.imageData("im-b")).toMatchObject({ x: 900, y: 800, width: 50 });
 	});
-
-	// The move case that stood here drove `ObjectOps.moveObjects`, which was
-	// the canvas page view's funnel and is deleted. The identity and
-	// geometry claims either side of it are untouched.
 
 	it("deletes one instance and leaves the other", () => {
 		const doc = loadedTwo();
@@ -382,21 +364,17 @@ describe("image identity is independent of the attachment path", () => {
 		expect(doc.hasImage("im-a")).toBe(false);
 		expect(doc.hasImage("im-b")).toBe(true);
 		expect(doc.targetOf("im-b")).toBe("attachments/cat.png");
-		// The surviving instance still round-trips its embed.
 		expect(doc.compose()).toContain("![[attachments/cat.png]]");
 	});
 
 	it("survives a rename that hits BOTH instances, keeping ids and geometry", () => {
-		// Obsidian rewrites every embed pointing at the renamed file.
 		const doc = loadedTwo();
 		doc.reconcile(twoInstances("images/renamed cat.png"), { defaultWidth: WIDTH });
 		expect(doc.targetOf("im-a")).toBe("images/renamed cat.png");
 		expect(doc.targetOf("im-b")).toBe("images/renamed cat.png");
-		// Identity and arrangement are untouched by a path change.
 		expect(doc.page.images.map((i) => i.id)).toEqual(["im-a", "im-b", "im-c"]);
 		expect(doc.imageData("im-a")).toMatchObject({ x: 0, y: 0, width: 200 });
 		expect(doc.imageData("im-b")).toMatchObject({ x: 900, y: 800, width: 50 });
-		// The unrelated image is not disturbed.
 		expect(doc.targetOf("im-c")).toBe("attachments/dog.png");
 	});
 
@@ -423,7 +401,6 @@ describe("image identity is independent of the attachment path", () => {
 			"",
 		].join("\n");
 		doc.reconcile(reordered, { defaultWidth: WIDTH });
-		// Order in the file changed; who is where did not.
 		expect(doc.imageData("im-a")).toMatchObject({ x: 0, y: 0 });
 		expect(doc.imageData("im-b")).toMatchObject({ x: 900, y: 800 });
 		expect(doc.imageData("im-c")).toMatchObject({ x: 400, y: 400 });
@@ -449,9 +426,7 @@ describe("image identity is independent of the attachment path", () => {
 
 		const result = doc.reconcile(twoInstances(), { defaultWidth: WIDTH });
 		expect(result.addedImages.map((i) => i.data.id).sort()).toEqual(["im-b", "im-c"]);
-		// The pre-existing instance keeps its exact placement.
 		expect(doc.imageData("im-a")).toMatchObject({ x: 10, y: 20, width: 300, height: 200 });
-		// The new one is placed, not stacked on the old one.
 		expect(doc.imageData("im-b")!.y).not.toBe(20);
 	});
 

@@ -1,19 +1,3 @@
-/**
- * A canvas that is thrown away gives up its backing store first.
- *
- * A removed canvas is collectible, but its backing store stays held until the
- * collector reaches it. The pdf off-band branch of `paint` sizes the canvas to
- * 0 x 0 before `remove()` for that reason (PdfInkBand.ts, "Sized to nothing
- * before it goes"). Three other drop sites did not:
- *
- * - the slides follow's extra pair when the follow turns to hide
- *   (SlidesTransition.ts `followFrame`),
- * - the same pair when the follow ends (`cancelFollow`), once per slide change,
- * - the pdf evict loop in `sync`, for a page the viewer let go of.
- *
- * Each cell records the canvas size at the moment `remove()` is called.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import { SlidesDeck } from "./slides/SlidesInkSurface";
 import type { SlidesFollow } from "./slides/SlidesTransition";
@@ -35,7 +19,6 @@ import { PdfInkController } from "./pdf/PdfInkController";
 
 type Released = HTMLCanvasElement & { removedAt: { w: number; h: number } | null };
 
-/** A canvas with a backing store that notes its own size when removed. */
 function canvas(): Released {
 	const style: Record<string, string> = {};
 	const c = {
@@ -54,10 +37,8 @@ function canvas(): Released {
 	return c as unknown as Released;
 }
 
-/** A deck in the middle of a slide change, with the extra pair live. */
 function deckInFollow() {
 	const win = {
-		// No DOMMatrixReadOnly: every section reads as not a pure translation.
 		getComputedStyle: () => ({ opacity: "1", transform: "none" }),
 		requestAnimationFrame: () => 7,
 		cancelAnimationFrame: () => {},
@@ -82,7 +63,6 @@ function deckInFollow() {
 		onEnd: () => {},
 	};
 	deck.win = () => win as unknown as Window;
-	// The follow reads `k` only; the rest of the geometry is never touched.
 	deck.geometry = (() => ({ k: 1 })) as unknown as typeof deck.geometry;
 	deck.repaint = () => {};
 	return { deck, extra };

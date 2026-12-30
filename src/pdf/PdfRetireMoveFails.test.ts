@@ -1,17 +1,5 @@
-/**
- * A deleted PDF's ink whose move into the trash fails at the end of the grace.
- *
- * After the grace a deleted PDF's ink that claims nothing else goes to the trash, so that no later copy of the same
- * bytes adopts it. The move can fail (a sync tool or a virus scanner holding the file, a storage card gone): the page
- * store logs that and resolves, and the ink file stays live, still claiming the deleted name. Taken as gone then, the
- * deletion ended and nothing tried again; the next same-bytes PDF opened anywhere in the vault adopted the orphan and
- * opened wearing the deleted PDF's ink. The deletion must stay waiting, and saved, until the file has left.
- *
- * Through the plugin and the real stores, with an in-memory vault (the same harness as PdfInkOlderBuildDeletes.test.ts).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** Every notice shown, in order. */
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
@@ -31,16 +19,11 @@ import { PdfInkStore } from "./PdfInkStore";
 import { parsePage } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
 
-/** The PDF that is deleted. */
 const NAME = "Form.pdf";
-/** A same-bytes PDF that comes into the vault after the delete, at another path. */
 const OTHER = "Downloads/Form.pdf";
-/** Where this device keeps the deletions in their grace across a restart. */
 const PENDING_KEY = "handwriting-pdf-pending-deletes";
 const CARRIED_NOTICE = "Handwriting: this PDF changed on disk. Your ink was carried over to its new version.";
 
-// Execute the production host registration, including its load options, rather
-// than reconstructing that adapter in this fixture.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -75,7 +58,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** One vault (disk + file list) shared by any number of plugin sessions. */
 function vault() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -90,19 +72,16 @@ function vault() {
 		"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n" + "x".repeat(5000) + "\n%%EOF\n"
 	);
 	const files = new Set<string>();
-	/** This device's local storage, which outlives a plugin session. */
 	const local = new Map<string, unknown>();
 	function sidecar(id: string) {
 		const bytes = adapter.files.get(`.handwriting/${id}.json`);
 		return bytes === undefined ? undefined : parsePage(bytes, id).data;
 	}
-	/** The strokes of every ink file in the trash, one list per file. */
 	function trashInk(): string[][] {
 		return [...adapter.files.entries()]
 			.filter(([p]) => p.includes("/trash/"))
 			.map(([p, bytes]) => parsePage(bytes, p).data.strokes.map((s) => s.id));
 	}
-	/** The deletions this device has saved as waiting, by path. */
 	function savedWaiting(): string[] {
 		const raw = local.get(PENDING_KEY);
 		if (raw === undefined) return [];
@@ -120,7 +99,6 @@ function pdfFile(path: string) {
 	});
 }
 
-/** A plugin session (fresh memory) over the shared vault, restoring and saving deletions in their grace as at load. */
 function session(v: ReturnType<typeof vault>) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const pdfStore = new PdfInkStore();
@@ -175,17 +153,14 @@ function session(v: ReturnType<typeof vault>) {
 	function draw(id: string, s: InkStroke) {
 		pdfStore.replaceAll(id, [...pdfStore.strokes(id), s]);
 	}
-	/** The vault removes the file, then the plugin's real delete handler runs. */
 	async function deleteFile(path: string) {
 		v.files.delete(path);
 		await plugin.onFileDeleted(pdfFile(path));
 	}
-	/** The vault adds the file, then every create handler the plugin registered runs. */
 	async function createFile(path: string) {
 		v.files.add(path);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(path));
 	}
-	/** The plugin quits: what is queued is written, and the deletions in their grace stop here (they stay saved). */
 	async function quit() {
 		await store.flush();
 		plugin.unloaded = true;
@@ -194,7 +169,6 @@ function session(v: ReturnType<typeof vault>) {
 	return { store, pdfStore, plugin, open, close, draw, deleteFile, createFile, quit };
 }
 
-/** NAME, inked in one session and closed again: its ink file claims NAME only. */
 async function inkedName(v: ReturnType<typeof vault>) {
 	v.files.add(NAME);
 	const s = session(v);
@@ -207,7 +181,6 @@ async function inkedName(v: ReturnType<typeof vault>) {
 	return o.id;
 }
 
-/** The vault's rename of `id`'s live ink file into the ink trash fails `times` times; every other rename works. */
 function trashMoveFails(v: ReturnType<typeof vault>, id: string, times = 1) {
 	const rename = v.adapter.rename.bind(v.adapter);
 	const state = { left: times, failed: 0 };
@@ -223,10 +196,6 @@ function trashMoveFails(v: ReturnType<typeof vault>, id: string, times = 1) {
 	return state;
 }
 
-/**
- * A same-bytes PDF at OTHER, opened in session `s`: it is blank and no carried notice shows. With the deleted PDF's ink
- * file still live (`live`), it is on another ink file; once that file left, a blank may take its freed id again.
- */
 async function opensBlankElsewhere(s: ReturnType<typeof session>, deleted: string, when: string, live = true) {
 	const o = await s.open(OTHER);
 	if (live) expect.soft(o.id, `${when}: the same-bytes PDF opened on the deleted PDF's ink file`).not.toBe(deleted);
@@ -255,12 +224,10 @@ describe("a deleted PDF's ink whose move into the trash fails at the end of the 
 		await s.quit();
 		vi.useRealTimers();
 
-		// The launch arms each restored deletion's grace, so the clock it is armed on is the one advanced below.
 		vi.useFakeTimers();
 		const next = session(v);
 		expect.soft(next.pdfStore.pendingClaims().has(NAME), "after the launch, the deletion is not waiting").toBe(true);
 		await opensBlankElsewhere(next, deleted, "after the launch");
-		// Every grace and retry run out; the move now lands.
 		await vi.advanceTimersByTimeAsync(10 * 60_000);
 		await vi.waitFor(() => expect(next.pdfStore.pendingClaims().size).toBe(0));
 		await next.store.flush();
@@ -276,8 +243,6 @@ describe("a deleted PDF's ink whose move into the trash fails at the end of the 
 		const s = session(v);
 		vi.useFakeTimers();
 		await s.deleteFile(NAME);
-		// The record read and a stroke put on it inside the save delay of the grace's end, so the save is queued at the
-		// move into the trash.
 		await s.pdfStore.ensureLoaded(deleted);
 		await vi.advanceTimersByTimeAsync(9_800);
 		s.draw(deleted, stroke(30, "late"));
@@ -294,7 +259,6 @@ describe("a deleted PDF's ink whose move into the trash fails at the end of the 
 		await s.quit();
 		vi.useRealTimers();
 
-		// The launch arms each restored deletion's grace, so the clock it is armed on is the one advanced below.
 		vi.useFakeTimers();
 		const next = session(v);
 		expect.soft(next.pdfStore.pendingClaims().has(NAME), "after the launch, the deletion is not waiting").toBe(true);

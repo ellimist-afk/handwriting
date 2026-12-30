@@ -1,21 +1,3 @@
-/**
- * Delete all ink on this PDF, its dialog left open while the PDF changes on disk, then confirmed.
- *
- * The command takes the PDF's ink id when the dialog opens and the confirm deleted that id. A change on disk while the
- * dialog was open moves the pane to a new id and carries the ink into it (onPdfModified). The confirm then acted on the
- * old id: with the old record already forgotten it said the ink storage was not ready, which is not so; with the old
- * record still held it cleared the old ink file and said "removed 1 stroke" while the same ink stayed on screen in the
- * new id.
- *
- * Want: a confirm made after the PDF's id changed deletes nothing and clears no ink file, and says so in the words the
- * command already shows for a PDF it cannot act on yet ("still identifying"). A confirm with the id unchanged, a change
- * on disk that keeps the id included, deletes as before.
- *
- * Rig: PdfChangedOnDiskKeepsInk.test.ts's session (real PageStore over FakeAdapter, real PdfInkStore, the plugin's own
- * resolvePdfId, onPdfModified and releasePdfId). The command is the real one, registered by
- * registerExportSelectionCommands with the PDF active; the delete is the plugin's real deleteAllPdfInk. Only the dialog is
- * a stand-in: it records its confirm, which the cell calls when the user would press Delete.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const shown = vi.hoisted(() => [] as string[]);
@@ -116,7 +98,6 @@ function session(v: ReturnType<typeof vault>) {
 			return command;
 		},
 	});
-	// Every delete the confirm starts, so a cell can wait for it to end.
 	const deletes: Promise<void>[] = [];
 	const deleteAll = plugin.deleteAllPdfInk as (id: string) => Promise<void>;
 	plugin.deleteAllPdfInk = function (this: unknown, id: string) {
@@ -137,7 +118,6 @@ function session(v: ReturnType<typeof vault>) {
 		expect(id, "precondition: the pane has an id").toMatch(/^pdf-/);
 		return { root, id, controller };
 	}
-	/** The command run with the PDF active: the dialog opens and waits for the user. */
 	function openDialog(): () => Promise<void> {
 		const command = commands.get("delete-all-pdf-ink")!;
 		expect(command.checkCallback(false)).toBe(true);
@@ -157,7 +137,6 @@ function inkFile(v: ReturnType<typeof vault>, path: string): string[] | undefine
 }
 const trashFiles = (v: ReturnType<typeof vault>) => [...v.adapter.files.keys()].filter((p) => p.includes("/trash/"));
 
-/** A head byte changed: another version of the PDF, so another id. */
 function change(v: ReturnType<typeof vault>) {
 	const after = v.pdfs.get(PATH)!.slice();
 	after[100] = 121;
@@ -200,8 +179,6 @@ it("B: the PDF changed while the dialog was open and the old ink record is still
 	await s.store.flush();
 	const confirm = s.openDialog();
 	change(v);
-	// The second pane is mid-stroke at the change, so it stays on the old id until its retry (the busy-pane window);
-	// the pen lifts before the retry runs.
 	other.controller.idle = false;
 	await s.plugin.onPdfModified(PATH);
 	other.controller.idle = true;
@@ -234,8 +211,6 @@ it("B2: as B with the busy pane opened first: the confirm clears no ink file and
 	await s.store.flush();
 	const confirm = s.openDialog();
 	change(v);
-	// The first-opened pane is mid-stroke at the change, so it stays on the old id until its retry; the pen lifts
-	// before the retry runs.
 	busy.controller.idle = false;
 	await s.plugin.onPdfModified(PATH);
 	busy.controller.idle = true;

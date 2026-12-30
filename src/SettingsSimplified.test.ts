@@ -1,34 +1,3 @@
-/**
- * THREE ROWS OUT OF THE SETTINGS TAB, ONE KEPT (1.4.20, Alan's settings
- * simplification).
- *
- *   Pressure sensitivity  BACK. Removing the row pinned the setting on,
- *                         and saved strokes are shaped at render time, so a
- *                         vault that had chosen off redrew its old ink under
- *                         the pressure law and the ink became illegible. The
- *                         stored value is honoured again and the row is back,
- *                         as a toggle only: its Recalibrate button is a
- *                         separate feature (it forgets the learned per-device
- *                         pressure max) and keeps the Developer row it was
- *                         given here (Alan: A3).
- *   Toolbar placement     KEPT. Its removal was reverted on Alan's word: the
- *                         row's picture is the only keyboard route to placement (the
- *                         drag grip is hidden from assistive tech on purpose,
- *                         MobileTools.ts). It and drag-to-anchor share one road,
- *                         `applyToolbarPlacement`, and the stored placement loads
- *                         as stored.
- *   Mouse ink            the row is gone. The `mouse-ink-toggle` command and
- *                         its hotkey stay, and still write `mouseInk`.
- *   Boox mode             moved, not changed: into the existing Developer group.
- *
- * `setControlValue` ignores keys it has no case for, so the removed rows' cases
- * are removed with them: no road is left from the tab to mouse ink. Pressure
- * sensitivity has its case back, because its row is back.
- *
- * Harness as PressureCurveRemoved.test.ts: `Object.create` on the real plugin
- * and tab, the settings object main.ts builds, nothing restated here.
- */
-
 import { describe, expect, it } from "vitest";
 import HandwritingPlugin, { HandwritingSettingTab } from "./main";
 import { SETTINGS_LABEL_CLS } from "./settings/HandwritingSettingTab";
@@ -40,7 +9,6 @@ import { applyToolbarPlacement } from "./inline/InkOverlay";
 import { pressureSensitivityEnabled, setPressureSensitivity } from "./ink/PenStyle";
 import { resetPressureGainForTest, setPressureStore, strokeGain } from "./ink/PressureGain";
 
-// The command registrations live in commands/RegisterCommands.ts, read here with main.ts.
 const MAIN = [mainSource, commandsSource].join("\n").replace(/\r\n/g, "\n");
 const SETTINGS = pluginSettingsSource.replace(/\r\n/g, "\n");
 const TAB = tabSource.replace(/\r\n/g, "\n");
@@ -61,7 +29,6 @@ type Plugin = { settings: Record<string, unknown>; saved: Record<string, unknown
 
 function fakePlugin(raw: unknown): Plugin {
 	const plugin = Object.create(HandwritingPlugin.prototype) as Record<string, unknown>;
-	// Obsidian reads a missing data.json as null; undefined means it could not be read.
 	plugin.loadData = (): Promise<unknown> => Promise.resolve(raw === undefined ? null : raw);
 	plugin.saved = null;
 	plugin.saveData = (data: Record<string, unknown>): Promise<void> => {
@@ -118,7 +85,6 @@ function tabFor(plugin: Plugin): Tab {
 
 const flatten = (rows: Row[]): Row[] => rows.flatMap((r) => (r.items ? flatten(r.items) : [r]));
 
-/** The one group with this heading on the main page, a big label of its own; there is no Advanced page. */
 function onMainPage(defs: Row[], heading: string): Row {
 	expect(defs.filter((g) => g.items?.some((r) => r.type === "page")), "no page entry").toEqual([]);
 	const box = defs.filter((g) => g.type === "group" && g.heading === heading);
@@ -127,7 +93,6 @@ function onMainPage(defs: Row[], heading: string): Row {
 	return box[0]!;
 }
 
-/** A Setting that records what a `render` row adds to it. */
 function recordingSetting(): { setting: unknown; buttons: { text: string; click: () => void }[]; toggles: number } {
 	const rec = { buttons: [] as { text: string; click: () => void }[], toggles: 0, setting: null as unknown };
 	const setting = {
@@ -215,8 +180,6 @@ describe("Boox mode and Recalibrate live in Pen, on the main page", () => {
 		expect(rec.toggles, "no switch rides along").toBe(0);
 		expect(rec.buttons.map((b) => b.text)).toEqual(["Recalibrate"]);
 
-		// A freak-high learned max pins the gain at 1; the platform assumption
-		// (0.25) would give 0.55 / 0.25. Forgetting the max is what brings it back.
 		const saves: [string, string][] = [];
 		setPressureStore({ load: () => null, save: (k, v) => void saves.push([k, v]) });
 		try {
@@ -233,9 +196,6 @@ describe("Boox mode and Recalibrate live in Pen, on the main page", () => {
 });
 
 describe("pressure sensitivity is stored, not pinned", () => {
-	// The 1.4.20 shape loaded ON from every one of these and saved ON, which is
-	// how a vault that had chosen off lost the choice permanently: the value was
-	// rewritten true on the next save, with no row left to set it back.
 	it.each([
 		["no file", undefined, true],
 		["a stored true", { pressureSensitivity: true }, true],
@@ -248,10 +208,6 @@ describe("pressure sensitivity is stored, not pinned", () => {
 		expect(plugin.saved?.pressureSensitivity).toBe(expected);
 	});
 
-	// The row is the only way back for a vault 1.4.20 already rewrote to true,
-	// so the road from the tab to pressure off has to reach PenStyle itself,
-	// not just the settings object: saved strokes are shaped at render time and
-	// read the renderer's flag, not the stored one.
 	it("gives the settings tab a road to pressure off, all the way to PenStyle", async () => {
 		const plugin = await loaded({});
 		setPressureSensitivity(true);
@@ -274,16 +230,11 @@ describe("pressure sensitivity is stored, not pinned", () => {
 		expect(onMainPage(groups, "Pen").items ?? []).toContain(rows[0]);
 		expect(rows[0]!.name).toBe("Pressure sensitivity");
 		expect(rows[0]!.control?.type).toBe("toggle");
-		// Recalibrate keeps its own row; this one carries no button.
 		expect(rows[0]!.render, "no render hook on the pressure row").toBeUndefined();
 	});
 
 	it("applies the loaded value at startup", () => {
 		expect(SETTINGS).toContain("setPressureSensitivity(this.settings.pressureSensitivity);");
-		// Two call sites, both in PluginSettings.ts: this one at startup, and
-		// setPressureSwitch, which the settings row's case hands the toggle to
-		// since the 1.5.0 pressure lock (it has to read what unmarked ink drew
-		// under before the switch moves).
 		expect((MAIN + SETTINGS).match(/setPressureSensitivity\(/g), "startup and setPressureSwitch, main.ts and PluginSettings.ts").toHaveLength(2);
 		expect(SETTINGS).toContain("function setPressureSwitch(");
 		expect(TAB.match(/setPressureSensitivity\(/g), "the settings tab sets no switch itself").toBeNull();

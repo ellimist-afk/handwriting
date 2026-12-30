@@ -1,6 +1,3 @@
-// Replace onto an open PDF whose strokes are on screen but in no ink file: refused with the PDF has-ink line.
-//
-// The rig is ReplaceInkPdfPane.test.ts's: the plugin's own host over a real PDF store, page store and pane controller.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "../persistence/PageStore";
@@ -41,7 +38,6 @@ const erase = (path: string, all: readonly InkStroke[], cut: InkStroke): InkOp =
 const X = stroke("whole", 10);
 const LATE = stroke("late", 90);
 
-/** The plugin with one pane on the PDF, opened the way the plugin opens one, and the pane's pen. */
 async function session() {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);
@@ -102,7 +98,6 @@ async function session() {
 
 type Session = Awaited<ReturnType<typeof session>>;
 
-/** A trash copy of the PDF's own ink, as the list gives its row, and the list's lookups. */
 async function trashRow(s: Session, names: string[]): Promise<{ row: FoundRow; look: ReturnType<typeof lookups> }> {
 	const src = `${T}/${s.id}-5000.json`;
 	s.disk.externalWrite(src, pageText(s.id, names, { surface: "pdf", coordSpace: PDF_COORD_SPACE, pdfPaths: [PDF] }));
@@ -112,7 +107,6 @@ async function trashRow(s: Session, names: string[]): Promise<{ row: FoundRow; l
 	return { row, look };
 }
 
-/** The stroke ids in the PDF's live ink file. */
 function fileStrokes(s: Session): string[] {
 	const text = s.disk.files.get(s.live);
 	expect(text, "the PDF's ink file").toBeDefined();
@@ -125,7 +119,6 @@ describe("Replace onto an open PDF whose strokes are only in memory", () => {
 		s.emit(draw(s.id, X));
 		await s.store.flush();
 		expect(fileStrokes(s), "precondition: the stroke was saved").toEqual(["whole"]);
-		// Gone with no call logged: a sync or a person removed it.
 		s.disk.files.delete(s.live);
 		s.disk.mtimes.delete(s.live);
 		const { row, look } = await trashRow(s, ["r1"]);
@@ -145,7 +138,6 @@ describe("Replace onto an open PDF whose strokes are only in memory", () => {
 		expect(fileStrokes(s), "precondition: the PDF's page is empty").toEqual([]);
 		const { row, look } = await trashRow(s, ["r1"]);
 		const preserve = s.store.preserve.bind(s.store);
-		// The pen lands as the copy starts, before the copy's own flush writes the queue out.
 		vi.spyOn(s.store, "preserve").mockImplementation(async (id: string) => {
 			s.emit(draw(s.id, LATE));
 			return preserve(id);

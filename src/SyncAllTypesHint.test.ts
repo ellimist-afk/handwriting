@@ -1,9 +1,3 @@
-/**
- * Obsidian Sync skips .json files unless "Sync all other types" is on, and ink is stored as .json sidecars, so a
- * user who follows the sync instructions alone still gets blank inked notes on their other devices (audit #16).
- * Text only for now: the settings row, the notice after the ink folder moves somewhere that syncs, and the README
- * all say to turn it on. Detecting sidecars that did not arrive is later work.
- */
 import { describe, expect, it } from "vitest";
 import pluginSettingsSource from "./settings/PluginSettings.ts?raw";
 import tabSource from "./settings/HandwritingSettingTab.ts?raw";

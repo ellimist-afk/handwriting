@@ -1,19 +1,3 @@
-/**
- * THE LINK ICON ON A NOTE OPENED IN A REAL PANE, AND AFTER A KEY MOVES ITS GROUP.
- *
- * What it looks like: a note with one group of ink attached to a paragraph, nothing selected. The group shows a small
- * grey link icon just outside its top-left corner as soon as the note opens. A new line typed above the paragraph moves
- * the paragraph and its ink down one line; the icon moves with it, and nothing is left at its old place.
- *
- * A real EditorView with the real overlay, the note loaded from its sidecar as a saved note is. No hand call to the
- * overlay's redraw: whatever the note's open and the key do on their own is what the canvas shows. Read back from the
- * committed canvas: the painted pixels in the icon's own square (linkIconRect from the group's shown box), at open, then
- * at the new place and at the old place after the key.
- *
- * HW_LINK_ICON_PLANT=1 adds one hand redraw after the open and one after the key (the plant the cell must tell apart).
- *
- * Run: npx vitest run --config vitest.render.mts test/render/AttachLinkIconMount.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -50,7 +34,6 @@ inlineInk.attachHost({ readPageId: p => ids.get(p) ?? null, claimId: async (p, i
 	loadSidecar: async id => (sidecars.has(id) ? parsePage(sidecars.get(id), id) : null), scheduleSidecar: () => {}, scheduleSidecarNow: async () => {}, notify: () => {} });
 const frame = () => new Promise(r => requestAnimationFrame(() => r()));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
-// One pass of the editor's own measure cycle: resolves in its write phase, after the measures queued before it.
 const measured = view => new Promise(res => view.requestMeasure({ read: () => null, write: () => res() }));
 const quiet = async view => { await settle(8); await measured(view); await settle(8); };
 const path = "Link icon mount.md";
@@ -78,14 +61,12 @@ async function openPane(text, width) {
 }
 
 const readRef = (p, pos) => new Promise(res => p.view.requestMeasure({ read: () => p.overlay.followRefAt(pos), write: res }));
-/** The group's box as this pane shows it: the union of its shown members' boxes, world units. */
 function shownBox(p, idsOf) {
 	const want = new Set(idsOf), ms = p.overlay.noteStrokes(path).filter(s => want.has(s.id));
 	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
 	for (const s of ms) { x0 = Math.min(x0, s.bbox.x); y0 = Math.min(y0, s.bbox.y); x1 = Math.max(x1, s.bbox.x + s.bbox.width); y1 = Math.max(y1, s.bbox.y + s.bbox.height); }
 	return { members: ms.length, box: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } };
 }
-/** A world rect as a device-pixel rect on the pane's committed canvas. */
 function devRect(p, r) {
 	const o = p.overlay, cam = o.camera, c = o.committedCanvas, cr = c.getBoundingClientRect(), box = o.container.getBoundingClientRect();
 	const a = cam.worldToScreen(r.x, r.y), b = cam.worldToScreen(r.x + r.width, r.y + r.height), k = c.width / cr.width;
@@ -93,7 +74,6 @@ function devRect(p, r) {
 	const p0 = dev(a.x, a.y), p1 = dev(b.x, b.y);
 	return { x: Math.floor(p0.x), y: Math.floor(p0.y), w: Math.ceil(p1.x) - Math.floor(p0.x), h: Math.ceil(p1.y) - Math.floor(p0.y) };
 }
-/** The painted pixels (alpha over 40) on the committed canvas inside a device rect, and the strongest one's colour. */
 function paintedIn(p, d) {
 	const c = p.overlay.committedCanvas, g = c.getContext("2d");
 	const x = Math.max(0, d.x), y = Math.max(0, d.y), w = Math.min(c.width - x, d.w), h = Math.min(c.height - y, d.h);
@@ -108,7 +88,6 @@ function paintedIn(p, d) {
 	}
 	return { pixels: n, colour: best, rect: d };
 }
-/** The icon's square for the group as shown now, and what the committed canvas holds there. */
 function iconAt(p, box) {
 	const o = p.overlay, r = linkIconRect(box, o.camera.snapshot.zoom, o.cssScale);
 	return { world: r, ...paintedIn(p, devRect(p, r)) };
@@ -130,14 +109,12 @@ window.lim = {
 		await quiet(p.view);
 		let redraws = await handRedraw(p, plant);
 		const muted = themeColours(p.overlay.view.dom).muted;
-		// The colour as the canvas reads it: the theme gives hsl(calc(...)), a 2D context resolves it to #rrggbb.
 		const g2 = document.createElement("canvas").getContext("2d"); g2.fillStyle = "#000000"; g2.fillStyle = muted; const mutedHex = g2.fillStyle;
 		const selected = p.overlay.selection.isEmpty === false;
 		const list = inlineInk.attachments(path).map(a => a.id);
 		const open = shownBox(p, rec.strokeIds), atOpen = iconAt(p, open.box);
 		const wordsAt = () => { const r = p.view.coordsAtPos(p.view.state.doc.toString().indexOf(rec.target.text), 1); return r ? Math.round(r.top * 100) / 100 : null; };
 		const words0 = wordsAt();
-		// One key above the target: a new line at the start of the note, as a typed key reaches the editor.
 		p.view.dispatch({ changes: { from: 0, insert: "\\n" }, userEvent: "input.type" });
 		await quiet(p.view);
 		redraws += await handRedraw(p, plant);
@@ -171,7 +148,6 @@ async function openPage() {
 	return page;
 }
 
-/** Six short strokes 30 world units right of the target's first character and 8 below its top. */
 function strokesNear(ref: { x: number; y: number } | null) {
 	const at = ref ?? { x: 100, y: 100 }, out: Array<{ id: string; tool: string; color: string; width: number; createdAt: number; pts: number[] }> = [];
 	for (let k = 0; k < 6; k++) {
@@ -204,10 +180,8 @@ it(`the link icon on a real mount, no hand redraw${PLANT ? " (plant: hand redraw
 		expect(r.words1 !== null && r.words0 !== null && r.words1 > r.words0 && r.moved.box.y > r.open.box.y + 10, `premise: the key moved the target's words and the group down${brief}`).toBe(true);
 		const want = hex(r.mutedHex);
 		expect(want, `premise: --text-muted ${r.muted} resolves to #rrggbb${brief}`).not.toBeNull();
-		// (a) at open: the icon painted in its square, in --text-muted.
 		expect(r.atOpen.pixels > 0, `(a) icon painted at open${brief}`).toBe(true);
 		expect(r.atOpen.colour?.slice(0, 3), `(a) icon in --text-muted ${r.mutedHex}${brief}`).toEqual(want);
-		// (b) after the key: the icon at the group's new top, and nothing at its old place.
 		expect([r.atNew.pixels > 0, r.atOld.pixels], `(b) [icon painted at the new top, pixels left at the old place]${brief}`).toEqual([true, 0]);
 		expect(r.atNew.colour?.slice(0, 3), `(b) icon at the new top in --text-muted ${r.mutedHex}${brief}`).toEqual(want);
 	} finally { await page.close(); }

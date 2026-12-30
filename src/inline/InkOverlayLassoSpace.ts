@@ -1,30 +1,28 @@
-/**
- * The note surface's lasso and insert-space methods: the lasso and its drag,
- * the insert-space divider and its hover preview and the selection chrome.
- * They are methods of InkOverlayPlugin, installed on its prototype when
- * InkOverlay.ts loads. The ink clipboard and snip commands are in InkOverlayClipboard.ts.
- * `hasSelection` and the gesture lifecycle stay in the class.
- */
+import { cornerBox, enclosesImage, pageImages } from "../images/NoteImageSelection";
+import { grabImages, previewImages, putImages, projectImages, type ImageGrab } from "../images/NoteImageTransform";
+import { isRide, ties } from "../images/NoteImageFollow";
+import { imageOp, type ImageChange } from "../images/NoteImageStore";
 import { installMethods } from "./InstallMethods";
 import type { Text } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
-import { displayTooltip, Notice } from "obsidian";
+import { Keymap, Notice } from "obsidian";
 import { CameraState } from "../camera/coordinates";
 import { anchorTop } from "./DocumentTop";
 import { tipMode } from "./TipMode";
 import { blankLinesAbove, boundsOf, lineSteps, sameRowSides, strokeIdsBelow, sweptRect, InsertSpaceRows, nearestSpaceBoundary, type SpaceBoundary, canSplitParagraph, spaceProtectedBlocks } from "./InsertSpace";
 import { BBox, InkStroke } from "../ink/Stroke";
 import { drawStroke } from "../ink/StrokeRenderer";
-import { PenSample } from "../input/PointerRouter";
+import { PenSample, TAP_MAX_MOVE_PX } from "../input/PointerRouter";
 import { padBBox, pointInBBox, unionBounds } from "../objects/Selection";
 import { inkRevision } from "../ink/StrokeRev";
 import { strokeById } from "./LineAnchor";
 import { inkApplied, inkEffect, type InkOp } from "./InkHistory";
+import { surfaceExtents } from "./SurfaceExtent";
 import { MAX_BACKING_AREA, noteToVisual, visualToNote } from "./ZoomScale";
 import { HIGHLIGHTER_ALPHA } from "../ink/PenStyle";
 import { committedFloorFor, inlineInk, instances, SELECTION_GRAB_PAD, type InkOverlayPlugin } from "./InkOverlay";
 import { washedStripEnd } from "./InkOverlayPenSupport";
-import { attachGroup, isOpaqueAttachment } from "./InkAttachments";
+import { attachGroup, isOpaqueAttachment, targetsNote } from "./InkAttachments";
 import type { Point2 } from "../ink/Smoothing";
 import {
 	ATTACH_BUTTON_DRAW_PX,
@@ -35,7 +33,9 @@ import {
 	handlesShown,
 	hitAttachButton,
 	hitTransformHandle,
+	leftLimit,
 	pictureMatrix,
+	rightLimit,
 	stepTransform,
 	transformedBox,
 	transformEdits,
@@ -47,46 +47,32 @@ import {
 	type TransformHandle,
 	type TransformParams,
 } from "./LassoTransform";
-import { ATTACH_STRINGS, NO_CHROME, attachButtonAttached, attachChromeOf, attachPinsOf, hitPin, narrowedTo, overlayColours, paintAttachChrome, selectionChips, syncWithoutChrome, toggleAttach, draggedPinPoint, type AttachPin } from "./AttachDecoration";
+import { openNoteLink } from "./NoteLinkTap";
+import { NO_CHROME, attachButtonAttached, attachChromeOf, attachPinsOf, hitPin, iconAt, narrowedTo, overlayColours, paintAttachChrome, selectionChips, syncWithoutChrome, toggleAttach, draggedPinPoint, type AttachPin } from "./AttachDecoration";
+import { hideAttachTip, rewordAttachTip, showAttachTip } from "./AttachTip";
 import { tl as tlText } from "../i18n/tl";
 import { diagnosticsEnabled } from "../diag/DiagSwitch";
 import { boxNote, n1, traceLasso, tracePinDrop, traceSelectionChange, transformKind } from "../diag/InkActionRows";
+import { blockLassoChrome, blockSelection, blockSelectionUnder } from "./InkOverlayBlockLasso";
+import { placedBlockPlaces } from "./InkOverlayLineAnchors";
 
-/**
- * An insert space drag's moving ink, pen-down to release. The store does not move until the release; the committed layers
- * paint without the moving strokes (committedStrokes) and the tail layer shows them as one picture at the drag's offset
- * (drawSpacePicture), so a drag sample costs one copy of the picture instead of moving and re-rastering every moving stroke.
- */
 export type SpaceSnapshot = {
-	/** Whose drag: an insert space (vertical; blue, amber and labels) or a lasso selection (both axes, the ink's own colours). */
+	images?: ImageGrab;
 	kind: "space" | "lasso";
-	/** The tail backing column the picture's column 0 is: 0 for an insert space, whose picture is the tail's width. */
 	col: number;
-	/** The moving strokes' ids, frozen at pen-down. */
 	ids: ReadonlySet<string>;
-	/** The list `staying` was made from: one filtered list per list, so the extent raster's identity check holds. */
 	source: readonly InkStroke[];
-	/** `source` without the moving strokes: what the committed layers paint during the drag. */
 	staying: readonly InkStroke[];
-	/** The moving strokes, store order. */
 	moving: readonly InkStroke[];
-	/** Their box at pen-down. */
 	box: BBox;
-	/** The committed layers' painted stroke count at pen-down: they hold that store again once the release paints the box. */
 	painted: number;
-	/** The staying strokes of the rows the seam crosses (drawn amber), and those of them on screen at `amberAt`. */
 	amberAll: readonly InkStroke[];
 	amber: readonly InkStroke[];
 	amberAt: { x: number; y: number; zoom: number; w: number; h: number; scale: number };
-	/** The band at pen-down and the pane's left edge in it, for the labels: the band does not move under a held contact. */
 	band: unknown;
 	left: number;
-	/** The picture: the moving ink at its pen-down place as the drag shows it, its own colours under the blue. */
 	canvas: HTMLCanvasElement | null;
 	tailCtx: CanvasRenderingContext2D | null;
-	/** What the picture holds: the tail's backing rows top .. bottom at offset 0, rastered from lo down to done, at this camera,
-	 * backing and tail size; `at` is that camera, which the picture is drawn at, its row 0 being the tail's row top by a whole-px
-	 * offset. */
 	top: number;
 	lo: number;
 	done: number;
@@ -98,16 +84,7 @@ export type SpaceSnapshot = {
 	backing: number;
 	w: number;
 	h: number;
-	/**
-	 * A lasso resize or rotate (LassoTransform.ts), grab to lift: the gesture, the input that grabbed the handle, and the
-	 * scale the picture was rastered at (1, or less for a box past the backing budget). The picture then holds the whole box
-	 * at the grab, from `col`, `top` at the camera `at`, and is drawn through the gesture's matrix. Absent for a drag.
-	 */
 	transform?: { gesture: TransformGesture; input: HandleInput; r: number } | null;
-	/**
-	 * The step's scale a resize or rotate picture's width floor was taken at. Below 100 percent (backing under dpr) a scale
-	 * move rasters the picture again, so it shows the weight the lift lands; a turn alone, and 100 percent, never do.
-	 */
 	floorScale?: number;
 };
 
@@ -116,62 +93,29 @@ declare module "./InkOverlay" {
 		pruneSelectionOnInkChange(path: string): void;
 		strokesHere(): readonly InkStroke[];
 		selectionBounds(): BBox | null;
-		/**
-		 * The selection frame to draw: during a resize or turn the grab's box and the step the preview shows, so the frame
-		 * turns with the ink; otherwise selectionBounds and no step. The walls, the handle hits and the Attach button keep
-		 * selectionBounds.
-		 */
 		selectionFrame(): { box: BBox; step?: TransformParams } | null;
 		lassoDown(sample: PenSample, input?: HandleInput): void;
 		lassoMove(samples: PenSample[], shift?: boolean): void;
-		/** The resize or rotate handle under world point `w` for this input, or null: handles show for strokes alone. */
 		transformHandleAt(w: Point2, input: HandleInput): TransformHandle | null;
-		/** Whether the Attach button shows under the selection now (attachButtonShown). */
 		attachButtonShownHere(): boolean;
-		/** Whether world point `w` is on the shown Attach button for this input. */
 		attachButtonAt(w: Point2, input: HandleInput): boolean;
-		/**
-		 * A contact that landed on the Attach button, down to lift: where it landed and was last, world units, and the input.
-		 * The lift attaches or detaches (toggleAttach) while the contact stayed within the grab pad and lifted on the button;
-		 * a move past the pad lets it go (`cancelled`), and the rest of the contact does nothing. Null or absent otherwise.
-		 */
 		attachPress?: { from: Point2; last: Point2; input: HandleInput; cancelled: boolean } | null;
-		/**
-		 * The pin under world point `w` for this input, or null. The selected group's pin takes any input; a held group's pin
-		 * that is not selected takes a mouse or a finger only, since a bare pen tip there inks (the nib always inks).
-		 */
 		attachPinAt(w: Point2, input: HandleInput): AttachPin | null;
 		selectionContactAt(w: Point2, input: HandleInput): "pin" | "button" | "handle" | "box" | null;
-		/** What the selection says of a finger at screen point `s`: "pin" on a pin, else whether the selection is under it. */
 		selectionTouchClaim(s: { x: number; y: number }): boolean | "pin";
-		/**
-		 * A contact that landed on a pin, down to lift: the pin's group, where the contact landed and was last, the pin's
-		 * point at the press, world units, and whether it moved past the grab pad. The lift of a moved press drops the pin at
-		 * its point moved as the contact moved (draggedPinPoint, dropAttachPin); an unmoved press does nothing. Null or
-		 * absent otherwise.
-		 */
 		pinPress?: { id: string; from: Point2; last: Point2; moved: boolean; at: Point2 } | null;
-		/**
-		 * A pen or an armed mouse hovering: the Attach button's words ("Attach") show under the button while the hover is on
-		 * it, and hide off it. One element per overlay, made on first need, on the note's document body.
-		 */
+		leftWall?: number;
+		rightWall?: number;
 		attachHover(sample: PenSample, pointerType?: string): void;
-		/**
-		 * "Attach" hides if it shows. hidePenCursor calls it, so the pen leaving hover range, the hover watchdog and every
-		 * teardown hide the words; `drop` also takes the anchor off the body, when the overlay closes.
-		 */
 		attachHoverOff(drop?: boolean): void;
 		commitLiveDrag(): void;
-		/** `cancelled`: the contact ended with a pointercancel or a window blur, not a lift. A moved pin goes back; a press on the Attach button does nothing. */
-		lassoUp(cancelled?: boolean): void;
+		lassoUp(cancelled?: boolean, ev?: PointerEvent): void;
+		linkPress?: string | null;
 		spaceTextBoundary(y: number, direction: -1 | 1): SpaceBoundary | null;
 		planSpace(y: number): SpaceBoundary | null;
 		previewSpace(plan: SpaceBoundary, known?: ReturnType<InsertSpaceRows["get"]>): NonNullable<InkOverlayPlugin["spacePreview"]>;
-		/** Rig only: told of each previewSpace part's ms, by arm ("reuse." or "build.") and part. Unset in the plugin. */
 		spaceTime?: ((part: string, ms: number) => void) | null;
-		/** selectionBounds kept: its answer, under the selection, ink and corrections it was read at. */
 		selBoundsKept?: { path: string; rev: number; ink: number; fgen: number; gen: number; box: BBox | null } | null;
-		/** selectionBounds calls, answers kept, selected ids visited and found shown. */
 		selBoundsCounts?: { calls: number; kept: number; visited: number; selected: number };
 		queueSpaceFeedback(y: number): void;
 		clearSpaceFeedback(redraw?: boolean): void;
@@ -194,54 +138,34 @@ declare module "./InkOverlay" {
 		drawSpacePicture(snap: SpaceSnapshot, cam: CameraState): void;
 		rasterSpacePicture(snap: SpaceSnapshot, cam: CameraState, shift: number, boxTop: number, boxBottom: number, shiftX?: number, boxLeft?: number, boxRight?: number): void;
 		rasterSpaceRows(snap: SpaceSnapshot, to: number): void;
-		/** An insert space or lasso drag's moving ink (SpaceSnapshot), pen-down to release; null or absent otherwise. */
 		spaceSnapshot?: SpaceSnapshot | null;
-		/** How far below the tail the picture reaches, in tail heights (1 unless a test sets it). */
 		spacePictureReach?: number;
 	}
 }
 
-const SELECTION_COLOR = "#7f9cf5";
-/** The insert space preview's staying strokes (the rows the seam crosses). */
+export const SELECTION_COLOR = "#7f9cf5";
 const STAYING_COLOR = "#d98b00";
-/** The insert space picture's rows rastered at least at a time, once the drag reaches past what it holds; backing px. */
 const SPACE_ROWS_CHUNK = 64;
 
-/** Minimum spacing between lasso vertices, in screen px. */
 const LASSO_MIN_STEP_PX = 2;
 
-/**
- * The most a drag may move ink up (a value at or below 0) before its box meets
- * the note's top. A box already at or above the top may not go up at all.
- */
 function topWallRoom(box: BBox | null): number {
 	return box ? Math.min(0, -box.y) : -Infinity;
 }
 
-/** How far a lasso drag may move `box` left: to the column's left border at x 0, none for a box already past it. */
-function leftWallRoom(box: BBox | null): number {
-	return box ? Math.min(0, -box.x) : -Infinity;
+function leftWallRoom(box: BBox | null, wall = 0): number {
+	return box ? Math.min(0, wall - box.x) : -Infinity;
 }
 
-/**
- * A lasso drag's offset as its picture shows it, in whole backing px at `k` (the camera's zoom times the backing): the nearest
- * whole px in each axis, or the next one down or right when the nearest would put the grab's box above the note's top or left
- * of the column's left border (the walls).
- * The lift moves the store by this over `k`, so the ink lands where the picture showed it: no jump at the lift, of any size.
- */
-function shownLassoOffset(total: { dx: number; dy: number }, box: BBox, k: number): { x: number; y: number } {
+function rightWallRoom(box: BBox | null, wall = Infinity): number {
+	return box ? Math.max(0, wall - box.x - box.width) : Infinity;
+}
+
+function shownLassoOffset(total: { dx: number; dy: number }, box: BBox, k: number, wall?: number, right?: number): { x: number; y: number } {
 	const x = Math.round(total.dx * k), y = Math.round(total.dy * k);
-	return { x: x / k < leftWallRoom(box) ? Math.ceil(total.dx * k) : x, y: y / k < topWallRoom(box) ? Math.ceil(total.dy * k) : y };
+	return { x: x / k < leftWallRoom(box, wall) ? Math.ceil(total.dx * k) : x / k > rightWallRoom(box, right) ? Math.floor(total.dx * k) : x, y: y / k < topWallRoom(box) ? Math.ceil(total.dy * k) : y };
 }
 
-/**
- * ONE PREVIEW REDRAW PER SHOWN FRAME. While a lassoed selection is resized, rotated or dragged as its picture, each pen sample
- * updates the gesture's state at once and asks for this frame; the frame draws the newest state once. A 240 Hz pen sends about
- * four samples per 60 Hz frame, and drawing each one (clear, picture, box, handles, attach chrome) drew three that were never
- * shown (TransformPreviewRedraws.test.ts). Any synchronous redraw draws the newest state as well, so it drops the pending frame
- * (redrawSelectionUI); the lift draws the final sample before it commits (commitLiveDrag), so the last picture shown is the
- * one the ink lands on. An overlay torn down before the frame draws nothing.
- */
 function queueSelectionPreview(o: InkOverlayPlugin): void {
 	if (o.selectionPreviewRaf != null) return;
 	o.selectionPreviewRaf = o.winRef.requestAnimationFrame(() => {
@@ -251,7 +175,6 @@ function queueSelectionPreview(o: InkOverlayPlugin): void {
 	});
 }
 
-/** Drop a pending preview frame. True if one was pending, so the state it would have drawn is newer than the last drawn. */
 function dropSelectionPreview(o: InkOverlayPlugin): boolean {
 	const id = o.selectionPreviewRaf;
 	if (id == null) return false;
@@ -260,7 +183,6 @@ function dropSelectionPreview(o: InkOverlayPlugin): boolean {
 	return true;
 }
 
-/** The rows cache, told the editor's letter size in note units: a floating group of half of it or more is never a mark. */
 function spaceRowsOf(o: InkOverlayPlugin): InsertSpaceRows {
 	const rows = (o.spaceRowsCache ??= new InsertSpaceRows());
 	const px = o.view.defaultLineHeight / o.scale;
@@ -268,29 +190,24 @@ function spaceRowsOf(o: InkOverlayPlugin): InsertSpaceRows {
 	return rows;
 }
 
-/** Two insert-space seams that draw the same preview. */
 function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 	return a.y === b.y && a.from === b.from && a.lineHeight === b.lineHeight &&
 		a.text === b.text && a.blockFallback === b.blockFallback;
 }
 
-	/** Reconcile another pane's selection at the ink-change boundary, not on drag frames. */
 	function pruneSelectionOnInkChange(this: InkOverlayPlugin, path: string): void {
-		if (path !== this.filePath() || this.selection.isEmpty) return;
-		// A live gesture in the other pane leaves this lasso alone until its
-		// gesture-end notification; only then is the shared stroke list final.
+		if (path !== this.filePath() || this.selection.isEmpty || blockSelection(this)) return;
 		const before = this.selection.size;
 		this.selection.prune(
 			new Set(inlineInk.strokes(path).map((stroke) => stroke.id)),
 			new Set(this.selection.boxIds),
-			new Set(this.selection.imageIds)
+			new Set(inlineInk.images(path).map(i => i.id))
 		);
 		if (this.selection.size === before) return;
 		this.redrawSelectionUI();
 		this.refreshStrip();
 	}
 
-	/** The note's strokes as this surface shows them (noteStrokes): the lasso, the selection, insert-space rows and copy read these. */
 	function strokesHere(this: InkOverlayPlugin): readonly InkStroke[] {
 		const path = this.filePath();
 		return path ? this.noteStrokes(path) : [];
@@ -298,31 +215,25 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 
 	function selectionFrame(this: InkOverlayPlugin): { box: BBox; step?: TransformParams } | null {
 		const held = this.spaceSnapshot, turning = held?.kind === "lasso" ? held.transform : null;
-		if (turning && !this.selection.isEmpty) return { box: turning.gesture.box, step: turning.gesture.accepted };
+		if (turning && !this.selection.isEmpty) return { box: cornerBox(turning.gesture.box, this.selection.imageIds.length), step: turning.gesture.accepted };
 		const box = this.selectionBounds();
-		return box ? { box } : null;
+		return box ? { box: cornerBox(box, this.selection.imageIds.length) } : null;
 	}
 
 	function selectionBounds(this: InkOverlayPlugin): BBox | null {
-		// A resize or rotate shows the grab's box under the step the preview shows, axis-aligned, as the lift will leave it.
 		const held = this.spaceSnapshot, turning = held?.kind === "lasso" ? held.transform : null;
 		if (turning && !this.selection.isEmpty) return transformedBox(turning.gesture.box, turning.gesture.accepted);
 		const frozen = this.dragBox;
-		// A lasso drag carried as a picture moves the ids frozen at the grab, whatever the selection holds now: a stroke pruned
-		// from it mid-drag still rides the picture, so the box drawn and the top wall follow the picture, not the store's bounds,
-		// which no longer move. A drag without the picture keeps the box only while the selection is the grab's.
 		const pictured = this.spaceSnapshot?.kind === "lasso" && !this.selection.isEmpty;
 		if (frozen && this.dragTotal && (pictured || this.selection.size === frozen.size)) {
 			const { box } = frozen;
 			return { x: box.x + this.dragTotal.dx, y: box.y + this.dragTotal.dy, width: box.width, height: box.height };
 		}
-		// The selected strokes by id, each where this surface shows it, never a walk of the note; the
-		// answer is kept while the selection, the ink and the corrections hold. Text boxes and images add no rect here.
 		const sel = this.selection, path = this.filePath(), c = (this.selBoundsCounts ??= { calls: 0, kept: 0, visited: 0, selected: 0 });
 		c.calls++;
 		if (!path || sel.isEmpty) return null;
 		const anchors = this.lineAnchors, ink = inkRevision(), kept = this.selBoundsKept;
-		if (kept && kept.path === path && kept.rev === sel.revision && kept.ink === ink && kept.fgen === anchors.follow.generation && kept.gen === anchors.generation) {
+		if (!sel.imageIds?.length && kept && kept.path === path && kept.rev === sel.revision && kept.ink === ink && kept.fgen === anchors.follow.generation && kept.gen === anchors.generation) {
 			c.kept++;
 			return kept.box;
 		}
@@ -335,20 +246,24 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			c.selected++;
 			boxes.push(shown.bbox);
 		}
+		if (sel.imageIds?.length) for (const i of pageImages(this, inlineInk)) {
+			if (sel.hasImage(i.id)) boxes.push({ x: i.x, y: i.y, width: i.width, height: i.height });
+		}
 		const box = unionBounds(boxes);
 		this.selBoundsKept = { path, rev: sel.revision, ink, fgen: anchors.follow.generation, gen: anchors.generation, box };
 		return box;
 	}
 
 	function transformHandleAt(this: InkOverlayPlugin, w: Point2, input: HandleInput): TransformHandle | null {
-		if (this.dragTotal || this.lassoActive || !handlesShown(selectedKinds(this))) return null;
+		if (this.dragTotal || this.lassoActive || (!this.selection.imageIds.length && !handlesShown(selectedKinds(this)))) return null;
 		const bounds = this.selectionBounds();
-		return bounds ? hitTransformHandle(bounds, this.camera.snapshot.zoom, w, input, this.cssScale) : null;
+		return bounds ? hitTransformHandle(cornerBox(bounds, this.selection.imageIds.length), this.camera.snapshot.zoom, w, input, this.cssScale) : null;
 	}
 
 	function attachButtonShownHere(this: InkOverlayPlugin): boolean {
 		const path = this.filePath();
 		if (!path || this.selection.isEmpty) return false;
+		if (this.selection.imageIds.length) return !this.lassoActive && !this.dragTotal && this.spaceSnapshot?.kind !== "lasso";
 		const chips = selectionChips(this, inlineInk.attachments(path));
 		return attachButtonShown({
 			attach: chips.attach,
@@ -365,7 +280,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		return bounds !== null && hitAttachButton(bounds, this.camera.snapshot.zoom, w, input, this.cssScale);
 	}
 
-	/** The Attach button's tap: attach or detach, no menu (toggleAttach), then the chrome redrawn for the new state. */
 	function toggleAttachHere(overlay: InkOverlayPlugin): void {
 		const path = overlay.filePath();
 		if (!path) return;
@@ -373,8 +287,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 	}
 
 	function attachPinAt(this: InkOverlayPlugin, w: Point2, input: HandleInput): AttachPin | null {
-		// Asked on every mouse down with nothing selected, so an editor with no state yet has no file and no pin: nothing
-		// may throw at pen-down.
 		const path = this.view?.state ? this.filePath() : null;
 		if (!path) return null;
 		const list = inlineInk.attachments(path);
@@ -387,11 +299,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		return null;
 	}
 
-	/**
-	 * What a contact at `w` takes of the selection, the one hit test for every input: a pin (a pen only the selected
-	 * group's), the Attach button, a resize or rotate handle, or the padded box. Null: it lets go of the selection and
-	 * inks, or for a finger, is the page's. lassoDown asks the same four in the same order.
-	 */
 	function selectionContactAt(this: InkOverlayPlugin, w: Point2, input: HandleInput): "pin" | "button" | "handle" | "box" | null {
 		if (this.attachPinAt(w, input)) return "pin";
 		const bounds = this.selection.isEmpty ? null : this.selectionBounds();
@@ -401,22 +308,11 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		return pointInBBox(w.x, w.y, padBBox(bounds, visualToNote(SELECTION_GRAB_PAD, this.scale))) ? "box" : null;
 	}
 
-	/** What the selection says of a finger at screen point `s`: "pin" on a pin, else whether the selection is under it. */
 	function selectionTouchClaim(this: InkOverlayPlugin, s: { x: number; y: number }): boolean | "pin" {
 		const c = this.selectionContactAt(this.camera.screenToWorld(s.x, s.y), "touch");
-		return c === "pin" ? "pin" : c !== null;
+		return c === "pin" ? "pin" : c !== null || blockSelectionUnder(this, s);
 	}
 
-	/** The element the button's hover words hang from: an empty box over the button, made on first need. */
-	type HoverAnchor = HTMLElement & { hwShownAt?: string };
-	const hoverAnchors = new WeakMap<InkOverlayPlugin, HoverAnchor>();
-
-	/**
-	 * A pen or armed mouse over the Attach button shows "Attach" through Obsidian's own tooltip (displayTooltip), hung
-	 * from an anchor at the button's rect; a finger gets none. The anchor takes no pointer events, so
-	 * the overlay still gets the hover and the tap. Obsidian drops pen pointerouts and gives no hide call, so moving off
-	 * sends its own leave event (a pointerout on an aria-label element) from the anchor; any lift hides it too.
-	 */
 	function attachHover(this: InkOverlayPlugin, sample: PenSample, pointerType?: string): void {
 		const w = this.camera.screenToWorld(sample.x, sample.y);
 		const input = handleInput(pointerType ?? "pen");
@@ -425,60 +321,28 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			this.attachHoverOff();
 			return;
 		}
-		let anchor = hoverAnchors.get(this);
 		const bounds = this.selectionBounds();
 		const body = (this.container as { ownerDocument?: { body?: HTMLElement } } | null)?.ownerDocument?.body;
 		if (!bounds || !body?.createDiv) return;
-		if (!anchor) {
-			// Placed by its left and top, and it takes no pointer events: styles.css, .hw-attach-tip-anchor.
-			anchor = body.createDiv({ cls: "hw-attach-tip-anchor", attr: { "aria-label": ATTACH_STRINGS.button } });
-			hoverAnchors.set(this, anchor);
-		}
 		const cam = this.camera.snapshot, p = attachButtonPoint(bounds, cam.zoom, this.cssScale);
 		const r = noteToVisual(ATTACH_BUTTON_DRAW_PX / 2 / this.cssScale, this.cssScale);
 		const cx = this.lastSyncRectLeft + noteToVisual((p.x - cam.x) * cam.zoom, this.cssScale);
 		const cy = this.lastSyncRectTop + noteToVisual((p.y - cam.y) * cam.zoom, this.cssScale);
-		const at = `${cx - r},${cy - r},${2 * r}`;
-		if (anchor.hwShownAt !== at) {
-			anchor.style.left = `${cx - r}px`;
-			anchor.style.top = `${cy - r}px`;
-			anchor.style.width = anchor.style.height = `${2 * r}px`;
-			anchor.hwShownAt = at;
-		}
-		// Asked on every hover move: Obsidian reuses its tooltip for the same anchor, and makes it again after a lift hid it.
-		displayTooltip(anchor, ATTACH_STRINGS.button, { placement: "bottom" });
+		const path = this.filePath();
+		const detaches = !!path && attachButtonAttached(selectionChips(this, inlineInk.attachments(path)));
+		showAttachTip(this, body, cx - r, cy - r, 2 * r, detaches);
 	}
 
-	function attachHoverOff(this: InkOverlayPlugin, drop = false): void {
-		const anchor = hoverAnchors.get(this);
-		if (!anchor) return;
-		if (anchor.hwShownAt) {
-			anchor.hwShownAt = undefined;
-			anchor.dispatchEvent(new Event("pointerout", { bubbles: true }));
-		}
-		if (drop) {
-			anchor.remove();
-			hoverAnchors.delete(this);
-		}
+	function attachHoverOff(this: InkOverlayPlugin): void {
+		hideAttachTip(this);
 	}
 
 	function lassoDown(this: InkOverlayPlugin, sample: PenSample, input: HandleInput = "pen"): void {
-		// One call site for both paths into a lasso gesture - a fresh loop
-		// and grabbing an existing selection to drag both reach here, from
-		// the two call sites in `penDown` - so the reticle persists through
-		// either kind of lasso without either call site having to remember
-		// it. Same watchdog reasoning as the eraser: hover has gone quiet by
-		// the time a contact is claimed, and nothing else touches
-		// `penCursorEl` for the length of the gesture without this.
 		this.showLassoCursor(sample);
 		const w = this.camera.screenToWorld(sample.x, sample.y);
-		// A press a lost contact never lifted is let go here, so it cannot swallow this contact's moves.
 		this.attachPress = null;
 		if (this.pinPress) tracePinDrop(this.pinchHeld(), false, "never lifted");
 		this.pinPress = null;
-		// A pin is asked first: the selected group's pin can sit inside its own padded box, and a held group's beside its tag.
-		// A contact on it moves no ink and draws no loop; a drag moves the hook, at the lift. A held group's pin selects its
-		// group, so the drag draws with the selection's chrome.
 		const pin = this.attachPinAt(w, input);
 		if (pin) {
 			const path = this.filePath(), a = path ? inlineInk.attachments(path).find((x) => x.id === pin.id) : undefined;
@@ -490,19 +354,14 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			this.redrawSelectionUI();
 			return;
 		}
-		// The Attach button is asked before the handles: a finger's corner square can reach under a narrow box to it. A
-		// contact on it moves nothing and draws no loop; its lift decides.
 		if (this.attachButtonAt(w, input)) {
 			this.attachPress = { from: w, last: w, input, cancelled: false };
 			return;
 		}
 		const handle = this.transformHandleAt(w, input);
-		// Two attached groups selected: a contact inside one group's union, off the handles, narrows the selection to it.
 		const notePath = this.filePath(), narrow = !handle && notePath ? narrowedTo(this, inlineInk.attachments(notePath), inlineInk.strokes(notePath), w.x, w.y, visualToNote(SELECTION_GRAB_PAD, this.scale)) : null;
 		if (narrow) this.selection.selectExactly(narrow);
 		const bounds = this.selectionBounds();
-		// Landing on a handle resizes or rotates the selection; inside it moves it; anywhere else lassos. The handle is asked
-		// first: its hit square reaches past the grab pad, and the rotate knob sits above the box.
 		if (
 			bounds &&
 			(handle !== null || pointInBBox(w.x, w.y, padBBox(bounds, visualToNote(SELECTION_GRAB_PAD, this.scale))))
@@ -510,11 +369,11 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			this.dragFrom = { x: w.x, y: w.y };
 			this.dragTotal = { dx: 0, dy: 0 };
 			this.dragBox = { box: { ...bounds }, size: this.selection.size };
+			this.leftWall = leftLimit(this);
+			this.rightWall = rightLimit(this);
 			this.dragIds = [...this.selection.strokeIds];
 			const here = this.filePath();
 			this.dragHistoryIdentity = here ? inlineInk.captureHistoryIdentity(here) : null;
-			// The transform rides the drag's picture and its lift. With no picture (none of the selection is shown here) the
-			// grab is a plain drag.
 			if (this.beginLassoSnapshot(this.strokesHere()) && handle !== null)
 				this.spaceSnapshot!.transform = { gesture: beginTransform(bounds, handle, w, this.camera.snapshot.zoom, widthRange(this.spaceSnapshot!.moving)), input, r: 1 };
 			if (diagnosticsEnabled()) {
@@ -523,23 +382,12 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			}
 			return;
 		}
+		const icon = iconAt(this, w.x, w.y, 0);
+		this.linkPress = icon?.noteLink ? icon.id : null;
 		this.selection.clear();
 		this.lassoActive = true;
 		this.lassoPts = [w];
-		if (this.strokesHere().length === 0) {
-			// Same reasoning as the eraser's own empty-page check right above
-			// it: a fresh loop on a page with no ink at all can never select
-			// anything, whatever shape it ends up drawing, so say so now
-			// rather than let the lasso close over nothing in silence.
-			//
-			// And the same gate, for the same reason. Only the eraser was
-			// reported (a lasso is not scrubbed, so it spams less readily),
-			// but the "even though there is" half is identical here - an
-			// unread sidecar makes this branch claim an inked note is empty -
-			// and this file's own test header says the eraser and the lasso
-			// "are the same shape". Leaving one of a declared pair fixed is
-			// how the divergences StripPenChrome.test.ts exists to catch get
-			// started.
+		if (this.strokesHere().length === 0 && !pageImages(this, inlineInk).length) {
 			this.sayIfPageEmpty(this.filePath(), "select");
 		}
 		this.redrawSelectionUI();
@@ -550,7 +398,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		if (!last) return;
 		const pinPress = this.pinPress;
 		if (pinPress) {
-			// A contact on a pin: past the grab pad it is a drag, and the pin follows it.
 			const w = this.camera.screenToWorld(last.x, last.y), pad = visualToNote(SELECTION_GRAB_PAD, this.scale);
 			pinPress.last = w;
 			if (!pinPress.moved && Math.hypot(w.x - pinPress.from.x, w.y - pinPress.from.y) > pad) pinPress.moved = true;
@@ -559,7 +406,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		}
 		const press = this.attachPress;
 		if (press) {
-			// A contact on the Attach button: a move past the grab pad lets it go, and the contact does nothing more.
 			if (press.cancelled) return;
 			const w = this.camera.screenToWorld(last.x, last.y), pad = visualToNote(SELECTION_GRAB_PAD, this.scale);
 			press.last = w;
@@ -570,47 +416,41 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		if (this.dragFrom && this.dragTotal) {
 			const path = this.filePath();
 			if (!path) return;
-			// Escape or a tool change let go of the selection with the pen
-			// still down: the ink stays where it was let go for the rest of
-			// the contact, and the move the lift records stops growing with it.
 			if (this.selection.isEmpty) return;
 			const w = this.camera.screenToWorld(last.x, last.y);
 			const held = this.spaceSnapshot, turning = held?.kind === "lasso" ? held.transform : null;
 			if (turning) {
-				// A resize or rotate: the step under the pen, slid onto a wall it would cross. The store and the committed layers do
-				// not change until the lift; the picture is drawn through the step.
-				stepTransform(turning.gesture, w, { shift, input: turning.input, k: this.camera.snapshot.zoom * (this.committedBacking ?? 0) });
+				const previous = turning.gesture.accepted;
+				const next = stepTransform(turning.gesture, w, { shift, input: turning.input, k: this.camera.snapshot.zoom * (this.committedBacking ?? 0), left: this.leftWall, right: this.rightWall });
+				const images = held?.kind === "lasso" ? held.images : undefined;
+				if (images?.before.some((i, n) => {
+					const at = images.display?.[n] ?? i, b = transformedBox(at, next);
+					return Math.min(b.width, b.height) < 0.005 || b.x + b.width > Math.max(this.rightWall ?? Infinity, at.x + at.width) + 0.01;
+				})) {
+					turning.gesture.accepted = previous;
+				}
 				if (!this.repaintQueued || this.pinchPreview) queueSelectionPreview(this);
 				return;
 			}
-			// Live drag only translates coordinates in the store; the history
-			// op is pushed once at release, naming the ids frozen at pen-down,
-			// which are also the ids moved here.
 			const before = this.selectionBounds();
-			// THE TOP AND THE LEFT ARE WALLS. No scroll room exists above the
-			// note's top or left of the column's border, so ink dragged past
-			// either could not be seen, lassoed or fitted again (ruled: no
-			// infinite space up and left). The selection stops with its box at
-			// the wall; ink already past it may come back, never go further out.
-			const dx = Math.max(w.x - this.dragFrom.x, leftWallRoom(before));
+			const dx = Math.min(Math.max(w.x - this.dragFrom.x, leftWallRoom(before, this.leftWall)), rightWallRoom(this.dragBox?.box ?? before, this.rightWall) - this.dragTotal.dx);
 			const dy = Math.max(w.y - this.dragFrom.y, topWallRoom(before));
 			if (this.spaceSnapshot?.kind === "lasso") {
-				// The selected ink rides the tail as the grab's picture (drawSpacePicture): a sample moves nothing in the store and
-				// repaints no committed ink, and the lift moves the store once by the total. Moving every selected stroke and
-				// repainting its box per sample was the drag's lag on a heavy note. Other panes update at the lift.
 				this.dragTotal.dx += dx;
 				this.dragTotal.dy += dy;
 				this.dragFrom = { x: this.dragFrom.x + dx, y: this.dragFrom.y + dy };
-				// A queued repaint draws the picture and the box in its frame; drawing them here too drew them twice.
 				if (!this.repaintQueued || this.pinchPreview) queueSelectionPreview(this);
 				return;
 			}
-			this.moveLive(path, this.dragIds, dx, dy);
+			const later = this.dragTotal.dx !== 0 || this.dragTotal.dy !== 0;
+			if (dx !== 0 || dy !== 0) surfaceExtents.movingInk(path, this.dragIds, inlineInk.record(path).strokes, later);
+			if (!this.moveLive(path, this.dragIds, dx, dy)) {
+				const refused = (this.dragTotal.refused ??= { dx: 0, dy: 0 });
+				refused.dx += dx;
+				refused.dy += dy;
+			}
 			this.dragTotal.dx += dx;
 			this.dragTotal.dy += dy;
-			// The pen's return is not a jump: the grab point follows only the
-			// distance the ink moved, so the ink resumes once the pen is back
-			// at the point where it stopped.
 			this.dragFrom = { x: this.dragFrom.x + dx, y: this.dragFrom.y + dy };
 			let moved: BBox[] | undefined;
 			if (before) {
@@ -637,16 +477,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		this.redrawSelectionUI();
 	}
 
-	/**
-	 * End a live selection drag where it stands: one save and one undoable
-	 * move of the strokes picked up at pen-down.
-	 *
-	 * Pen-up is the usual caller. Escape, Delete and a tool change can arrive
-	 * with the pen still down and clear the selection; the ids frozen at
-	 * pen-down keep the pen-up's move naming the strokes that moved. Delete
-	 * also changes those strokes, so it commits the drag first: the move so
-	 * far is one step and the delete the next, in that order.
-	 */
 	function commitLiveDrag(this: InkOverlayPlugin): void {
 		const total = this.dragTotal;
 		if (!total) return;
@@ -654,15 +484,9 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			const t = this.spaceSnapshot?.kind === "lasso" ? this.spaceSnapshot.transform?.gesture.accepted : undefined;
 			traceLasso(this, inlineInk, t ? `drag end: ${transformKind(t.scale, t.angle)} scale=${n1(t.scale * 100)}% angle=${n1((t.angle * 180) / Math.PI)}` : `drag end: move dx=${n1(total.dx)} dy=${n1(total.dy)}`);
 		}
-		// The final sample has not been drawn yet: draw it while the picture still rides the tail, so the ink commits where it
-		// was last seen (zero snap).
 		if (dropSelectionPreview(this)) this.redrawSelectionUI();
 		let { dx, dy } = total;
-		// The op freezes WHICH strokes moved, as picked up at pen-down. An old
-		// move must never later act on whatever happens to be selected, and a
-		// selection cleared mid-drag must not turn the move into one of nothing.
-		const strokeIds = this.dragIds;
-		// A drag carried as a picture: from here the committed layers paint the store again, with the count they held at the grab.
+		let strokeIds = this.dragIds;
 		const snap = this.spaceSnapshot?.kind === "lasso" ? this.endSpaceSnapshot() : null;
 		this.dragFrom = null;
 		this.dragTotal = null;
@@ -677,45 +501,67 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		if (snap) {
 			this.indexDirty = true;
 			this.paintedStrokeCount = snap.painted;
-			// The store moves by the offset the picture showed, whole backing px at the lift's camera, not by the pen's exact total:
-			// the ink lands where it was seen. It ends within half a backing px of the pen's total, the drag's own quantisation.
 			const b = this.committedBacking ?? 0;
 			const k = b > 0 ? this.camera.snapshot.zoom * b : 0;
 			if (k > 0 && Number.isFinite(k)) {
-				const shown = shownLassoOffset(total, snap.box, k);
+				const shown = shownLassoOffset(total, snap.box, k, this.leftWall, this.rightWall);
 				dx = shown.x / k;
 				dy = shown.y / k;
 			}
+			if (path && strokeIds.length && inlineInk.record(path).duplicateLocked) {
+				dx = 0;
+				dy = 0;
+			}
+		} else if (total.refused) {
+			dx -= total.refused.dx;
+			dy -= total.refused.dy;
+		}
+		let images: ImageChange | undefined;
+		if (path && snap?.images && (dx !== 0 || dy !== 0)) {
+			images = projectImages(snap.images, dx, dy);
+			if (!putImages(inlineInk, path, snap.images, strokeIds, images, this)) {
+				this.scheduleRepaint();
+				return;
+			}
+			if (strokeIds.length) {
+				const carried = new Set<string>();
+				for (const t of ties(inlineInk.attachments(path))) {
+					if (isRide(t) && t.target.image && images.after.some(i => i.id === t.target.image))
+						for (const id of t.strokeIds) carried.add(id);
+				}
+				strokeIds = strokeIds.filter(id => !carried.has(id));
+			}
+			if (!strokeIds.length) {
+				inlineInk.save(path);
+				this.dispatchInk(imageOp(path, images));
+				this.frontierCache.invalidate(path);
+			}
 		}
 		if (path && strokeIds.length && (dx !== 0 || dy !== 0)) {
-			// The samples moved only the picture: the store moves here, once, by the offset the picture showed.
-			if (snap) this.moveLive(path, strokeIds, dx, dy);
-			// The dropped strokes ride the lines they were dropped on, not the ones they left.
-			this.retakeLineAnchors(path, strokeIds);
+			if (snap) {
+				surfaceExtents.movingInk(path, strokeIds, inlineInk.record(path).strokes);
+				this.moveLive(path, strokeIds, dx, dy);
+			}
+			this.retakeLineAnchors(path, strokeIds, undefined, (s) => s.bbox.y - dy);
 			inlineInk.save(path);
-			this.dispatchDrop(path, strokeIds, dx, dy);
-			// A move changes no stroke COUNT, so the cache's cheap guard
-			// cannot see it. §5g/G1.
+			this.dispatchDrop(path, strokeIds, dx, dy, images);
 			this.frontierCache.invalidate(path);
 			if (diagnosticsEnabled()) traceLasso(this, inlineInk, `write move: ${strokeIds.length} strokes, dx=${n1(dx)} dy=${n1(dy)}, ${boxNote(snap ? { ...snap.box, x: snap.box.x + dx, y: snap.box.y + dy } : this.selectionBounds())}`);
 		}
 		if (snap) {
-			// The committed layers drew without the selected ink since the grab: paint its box where it ends up, and the other
-			// panes over where it was and where it is.
 			const moved = { x: snap.box.x + dx, y: snap.box.y + dy, width: snap.box.width, height: snap.box.height };
 			this.extentArmAsked = true;
-			this.bandGrowthMayWait = true; // the range this lift grows needs no new band until a scroll does (syncBand)
+			this.bandGrowthMayWait = true;
 			this.damage.addRect(moved);
 			this.scheduleRepaint("partial");
-			if (path && (dx !== 0 || dy !== 0)) this.repaintPath(path, [snap.box, moved]);
+			if (path && (dx !== 0 || dy !== 0)) this.repaintPath(path, images?.ties || this.signatureUnread ? undefined : [snap.box, moved]);
 		}
 	}
 
-	function lassoUp(this: InkOverlayPlugin, cancelled = false): void {
+	function lassoUp(this: InkOverlayPlugin, cancelled = false, ev?: PointerEvent): void {
 		const pinPress = this.pinPress;
 		if (pinPress) {
 			this.pinPress = null;
-			// A cancelled pin drag puts the pin back, as Escape does: the hook stays on its words and nothing is written.
 			if (pinPress.moved && !cancelled) this.dropAttachPin(pinPress.id, draggedPinPoint(pinPress));
 			else tracePinDrop(this.pinchHeld(), false, pinPress.moved ? "cancelled" : "not moved");
 			this.redrawSelectionUI();
@@ -724,7 +570,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		const press = this.attachPress;
 		if (press) {
 			this.attachPress = null;
-			// A pointercancel or a window blur on the button does nothing, as a move past the pad does: nothing is written.
 			if (!cancelled && !press.cancelled && this.attachButtonAt(press.last, press.input)) toggleAttachHere(this);
 			return;
 		}
@@ -733,24 +578,25 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			this.redrawSelectionUI();
 			return;
 		}
-		// A drag committed early (Delete mid-drag) leaves the pen down with no
-		// drag and no loop: there is nothing to select at lift.
 		if (!this.lassoActive) {
 			this.redrawSelectionUI();
 			return;
 		}
 		this.lassoActive = false;
+		const [from] = this.lassoPts, near = (p: Point2) => Math.hypot(p.x - from!.x, p.y - from!.y) <= visualToNote(TAP_MAX_MOVE_PX, this.scale);
+		if (this.linkPress && !cancelled && this.lassoPts.every(near) && openNoteLink(this, this.linkPress, ev && Keymap.isModEvent(ev))) {
+			this.lassoPts = [];
+			this.redrawSelectionUI();
+			return;
+		}
+		const images = pageImages(this, inlineInk).filter(i => enclosesImage(this.lassoPts, i));
 		this.selection.selectByLasso(this.lassoPts, this.strokesHere(), [], () => null);
-		this.expandToAttachedGroups();
+		if (images.length) this.selection.selectExactly(this.selection.strokeIds, images.map(i => i.id));
+		else this.expandToAttachedGroups();
 		this.lassoPts = [];
 		this.redrawSelectionUI();
 	}
 
-	// ---- insert space (divider gesture: ink below the line follows the pen) --
-
-	/** A visual line start, not the beginning of its entire Markdown paragraph.
-	 * Layout rectangles are screen pixels; converting through the fresh note
-	 * origin and effective ink scale also covers font scaling and scrolling. */
 	function spaceTextBoundary(this: InkOverlayPlugin, y:number,direction:-1|1):SpaceBoundary|null {
 		if (!this.container || !this.view.dom.isConnected || !(this.scale>0)) return null;
 		const origin=anchorTop(this.view,this.contentStyle?.paddingTop,this.cssScale);
@@ -761,9 +607,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			if(pos===null)return null;
 			const hit=this.view.coordsAtPos(pos,1);
 			if(!hit)return null;
-			// CM's visual-line navigation samples one SCREEN pixel inside the
-			// editor. At 10% that can skip the first character. Find the first
-			// position on this rendered row by its vertical coordinates instead.
 			let from=this.view.state.doc.lineAt(pos).from,hi=pos;
 			while(from<hi){
 				const mid=Math.floor((from+hi)/2),rect=this.view.coordsAtPos(mid,1);
@@ -812,12 +655,9 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			for(let n=doc.lines;n>0;n--){const line=doc.line(n),text=line.text.trimEnd();if(text.trim()){pos=line.from+text.length;break;}}
 			this.spaceTextEnd={doc,pos,blocks:spaceProtectedBlocks(n=>doc.line(n).text,doc.lines)};
 		}
-		// No text below the contact: the ink seam remains continuous instead
-		// of jumping back to the final Markdown line. No blank lines are
-		// manufactured in a note just to move ink that has no text to follow.
-		const end=this.spaceTextEnd.pos;
-		const textBottom=end===0?0:this.view.lineBlockAt(end).bottom/this.scale;
-		if(end===0||y>=textBottom){
+		const end=this.spaceTextEnd.pos,block=placedBlockPlaces(this.view.state).at(-1)??0;
+		const textBottom=Math.max(end===0?0:this.view.lineBlockAt(end).bottom,block>end?this.view.lineBlockAt(block).top:0)/this.scale;
+		if(Math.max(end,block)===0||y>=textBottom){
 			return {y,from:doc.length,lineHeight:this.view.defaultLineHeight/this.scale,text:false};
 		}
 		return nearestSpaceBoundary(y,(at,direction)=>this.spaceTextBoundary(at,direction));
@@ -829,9 +669,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		const t1=on?performance.now():0;
 		const rows=known??spaceRowsOf(this).get(strokes);
 		const t2=on?performance.now():0;
-		// Below the text every hover sample is a new plan. While the rows are the same (the cache keeps its array while the
-		// strokes and their revisions do) and none changes side of the seam, the lists are the last preview's; rebuilding them
-		// filters every stroke.
 		const prior=this.spacePreview;
 		if(prior&&prior.rows===rows&&sameRowSides(rows,prior.plan.y,plan.y)&&this.spaceGroupSides(prior.plan.y,plan.y,rows)){
 			if(on){on("reuse.strokes",t1-t0);on("reuse.get",t2-t1);on("reuse.groupSides",performance.now()-t2);}
@@ -848,30 +685,16 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		return {plan,doc:this.view.state.doc,moving,staying,rows};
 	}
 
-	/** Coalesce hover feedback without repainting the committed ink layer.
-	 * The pointer itself updates synchronously, even when no seam is legal. */
 	function queueSpaceFeedback(this: InkOverlayPlugin, y:number):void {
 		if(!this.tail)return;
 		this.spaceHoverY=y;
 		if(this.spaceFeedbackRaf!=null)return;
 		this.spaceFeedbackRaf=this.winRef.requestAnimationFrame(()=>{
 			this.spaceFeedbackRaf=null;
-			// The overlay can be torn down between the request and the frame;
-			// planSpace/previewSpace/redrawSelectionUI all reach geometry that
-			// is gone by then.
 			if(!this.container)return;
 			if(this.spaceHoverY===null||tipMode()!=="space")return;
-			// A live drag keeps the set it froze at pen-down, so the frame has
-			// nothing to read, plan or draw: spaceMove draws once per sample.
 			if(this.spacePlan&&this.spaceLineY!==null)return;
-			// One ask of the rows cache per frame, handed to everything below.
 			const rows=spaceRowsOf(this).get(this.strokesHere());
-			// A frame that would draw what the last one drew is skipped: the
-			// pen sliding along a line re-planned the seam and re-stroked every
-			// previewed stroke at hover rate. Same hover y skips the plan too;
-			// same plan skips the redraw. The key also carries what the drawing
-			// depends on besides the plan: the document, the ink (the rows
-			// cache returns a new array after any change), the camera and size.
 			const last=this.spaceFeedbackKey;
 			const cam=this.camera.snapshot;
 			const same=(k:NonNullable<typeof last>)=>k.doc===this.view.state.doc&&k.mode===this.mode&&
@@ -894,7 +717,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		});
 	}
 
-	/** Drop the hover feedback. `redraw` false: the caller draws the selection layer itself before it returns. */
 	function clearSpaceFeedback(this: InkOverlayPlugin, redraw=true):void {
 		if(this.spaceFeedbackRaf!=null)this.winRef.cancelAnimationFrame(this.spaceFeedbackRaf);
 		this.spaceFeedbackRaf=null;
@@ -906,14 +728,8 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 	}
 
 	function spaceDown(this: InkOverlayPlugin, sample: PenSample, _ev: PointerEvent): void {
-		// Same watchdog reasoning as lassoDown and the pan branch above: this
-		// is the one call site into a space gesture, so the reticle persists
-		// through it from the first sample rather than only from whatever
-		// hover happened to leave behind.
 		const w = this.camera.screenToWorld(sample.x, sample.y);
 		const here = this.strokesHere();
-		// Resolve the seam once for the text position, ink membership and
-		// displayed guide. Never re-hit-test the original contact at release.
 		const plan=this.planSpace(w.y);
 		if(!plan){this.spacePlan=null;this.spaceLineY=null;this.clearSpaceFeedback();this.showSpaceCursor(sample);return;}
 		const cut = plan.y;
@@ -925,33 +741,21 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		this.showSpaceCursor(sample);
 		this.spaceFromY = w.y;
 		this.spaceTotalDy = 0;
-		// The id list freezes at pen-down, and so does the box around it:
-		// membership cannot change mid-drag, so the damage region is just
-		// that box swept by the distance travelled.
 		this.spaceIds = [...this.spacePreview.moving];
 		this.spaceRows = this.spacePreview.rows;
 		this.spaceSteps = [];
 		this.spaceBounds = boundsOf(here, this.spaceIds);
-		if (this.spaceIds.length === 0 && !this.view.state.doc.sliceString(plan.from).trim()) {
+		if (this.spaceIds.length === 0 && !this.view.state.doc.sliceString(plan.from).trim() && !placedBlockPlaces(this.view.state).some((at) => at > plan.from)) {
 			new Notice(tlText("Handwriting: no content below the line"));
 			this.spacePlan=null;this.spaceLineY=null;this.clearSpaceFeedback();
 		}
-		const pictured = this.spaceLineY !== null && this.spaceIds.length > 0 && this.beginSpaceSnapshot(here);
-		// The pen-down repaint draws the selection layer in the frame that paints the committed layers without the moving ink;
-		// drawing it here as well drew it twice for one frame.
+		const pictured = this.spaceLineY !== null && this.beginSpaceSnapshot(here);
 		if (!pictured || !this.repaintQueued || this.pinchPreview) this.redrawSelectionUI();
 	}
 
-	/**
-	 * Take the moving ink off the committed layers for the drag (SpaceSnapshot): one whole repaint, in the next frame, paints them
-	 * from the list without it, and the tail shows it as a picture from then until the release. The extent raster goes as a store
-	 * change lets it go (the list it was built from is not the one painted now), and a build under way stops here: it would finish
-	 * a raster no frame of the drag can use.
-	 */
 	function beginSpaceSnapshot(this: InkOverlayPlugin, here: readonly InkStroke[]): boolean {
-		const box = this.spaceBounds;
 		const preview = this.spacePreview;
-		if (!box || !preview) return false;
+		if (!preview) return false;
 		const ids = new Set(this.spaceIds), stayingIds = new Set(preview.staying);
 		const staying: InkStroke[] = [], moving: InkStroke[] = [], amberAll: InkStroke[] = [];
 		for (const s of here) {
@@ -961,47 +765,54 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 				if (stayingIds.has(s.id)) amberAll.push(s);
 			}
 		}
-		const band = this.band;
+		const band = this.band, path = this.filePath();
+		let images: ImageGrab | undefined;
+		if (path && inlineInk.images(path).length) {
+			const owners = new Set<string>();
+			const px = this.view.scaleY * this.fontZoom;
+			for (const t of ties(inlineInk.attachments(path))) {
+				if (isRide(t) || !(px > 0) || !this.lineAnchors.follow.followsText(t.id) ||
+					t.target.from > this.view.state.doc.length) continue;
+				if (this.view.lineBlockAt(t.target.from).top / px >= preview.plan.y) owners.add(t.image);
+			}
+			const before = inlineInk.images(path).filter(i => owners.has(i.id));
+			if (before.length) images = { before, identity: inlineInk.captureHistoryIdentity(path) };
+		}
+		const box = this.spaceBounds ?? images?.before[0];
+		if (!box) return false;
 		this.spaceSnapshot = {
-			kind: "space", col: 0, ids, source: here, staying, moving, box: { ...box }, painted: this.paintedStrokeCount, amberAll, amber: [],
+			kind: "space", images, col: 0, ids, source: here, staying, moving, box: { ...box }, painted: this.paintedStrokeCount, amberAll, amber: [],
 			amberAt: { x: NaN, y: NaN, zoom: NaN, w: NaN, h: NaN, scale: NaN },
 			band, left: band ? Math.max(0, this.view.scrollDOM.scrollLeft - band.left) : 0,
 			canvas: null, tailCtx: null, top: 0, lo: 0, done: 0, bottom: 0, at: { x: 0, y: 0, zoom: 1 }, x: NaN, y: NaN, zoom: NaN, backing: NaN, w: 0, h: 0,
 		};
-		// The layers no longer picture the whole store, until a paint with nothing owed.
 		this.paintedGeneration = -1;
 		this.dropExtentBuild();
 		this.scheduleRepaint();
 		return true;
 	}
 
-	/**
-	 * Take a lasso selection's ink off the committed layers for its drag, as beginSpaceSnapshot does for an insert space: the ids
-	 * and the box frozen at the grab, one whole repaint without them in the next frame, and the tail shows them as a picture at
-	 * the drag's offset in both axes until the lift moves the store. No amber, no blue: the ink in its own colours.
-	 */
 	function beginLassoSnapshot(this: InkOverlayPlugin, here: readonly InkStroke[]): boolean {
 		const box = this.dragBox?.box;
-		if (!box || this.dragIds.length === 0) return false;
+		const images = grabImages(this, inlineInk);
+		if (!box || (!images && this.dragIds.length === 0)) return false;
 		const ids = new Set(this.dragIds);
 		const staying: InkStroke[] = [], moving: InkStroke[] = [];
 		for (const s of here) (ids.has(s.id) ? moving : staying).push(s);
-		if (moving.length === 0) return false;
+		if (!images && moving.length === 0) return false;
 		const band = this.band;
 		this.spaceSnapshot = {
-			kind: "lasso", col: 0, ids, source: here, staying, moving, box: { ...box }, painted: this.paintedStrokeCount, amberAll: [], amber: [],
+			kind: "lasso", images, col: 0, ids, source: here, staying, moving, box: { ...box }, painted: this.paintedStrokeCount, amberAll: [], amber: [],
 			amberAt: { x: NaN, y: NaN, zoom: NaN, w: NaN, h: NaN, scale: NaN },
 			band, left: band ? Math.max(0, this.view.scrollDOM.scrollLeft - band.left) : 0,
 			canvas: null, tailCtx: null, top: 0, lo: 0, done: 0, bottom: 0, at: { x: 0, y: 0, zoom: 1 }, x: NaN, y: NaN, zoom: NaN, backing: NaN, w: 0, h: 0,
 		};
-		// The layers no longer picture the whole store, until a paint with nothing owed.
 		this.paintedGeneration = -1;
 		this.dropExtentBuild();
 		this.scheduleRepaint();
 		return true;
 	}
 
-	/** End the drag's snapshot and release its picture. Returns it, or null when none was held. */
 	function endSpaceSnapshot(this: InkOverlayPlugin): SpaceSnapshot | null {
 		const snap = this.spaceSnapshot ?? null;
 		if (!snap) return null;
@@ -1015,11 +826,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		return snap;
 	}
 
-	/**
-	 * The strokes the committed layers paint from the note's list (InkOverlayRepaint's two call sites): the list itself, or
-	 * during an insert space drag the list without the moving strokes, which the tail shows as a picture until the release moves
-	 * them in the store. The filtered list is made once per list, so a repaint during the drag finds the same object each time.
-	 */
 	function committedStrokes(this: InkOverlayPlugin, strokes: readonly InkStroke[]): readonly InkStroke[] {
 		const snap = this.spaceSnapshot;
 		if (!snap) return strokes;
@@ -1030,7 +836,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		return snap.staying;
 	}
 
-	/** The amber strokes on screen: picked again only when the camera, the size or the zoom changes. */
 	function spaceAmber(this: InkOverlayPlugin, snap: SpaceSnapshot, cam: CameraState): readonly InkStroke[] {
 		const at = snap.amberAt;
 		if (at.x === cam.x && at.y === cam.y && at.zoom === cam.zoom && at.w === this.cssWidth && at.h === this.cssHeight && at.scale === this.cssScale)
@@ -1040,29 +845,26 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		return snap.amber;
 	}
 
-	/**
-	 * The moving ink on the tail at the drag's offset: one copy of the picture's rows the tail shows, at whole backing px so it
-	 * stays sharp (the ink trails the pen by under half a backing px; a lasso's lift moves the store by that same whole-px offset,
-	 * so the ink stays where the picture showed it). Drawn
-	 * after the tail's clearAll and before its divider, which mark the layer painted. The picture is made again only when the
-	 * camera, the backing or the tail's size changes, or the drag leaves its window; rows the drag reaches for the first time
-	 * (an upward drag pulling ink in from below, a downward one bringing it in from above the tail's top) are rastered first, a
-	 * chunk at a time.
-	 */
 	function drawSpacePicture(this: InkOverlayPlugin, snap: SpaceSnapshot, cam: CameraState): void {
 		const tail = this.tailCanvas, b = this.committedBacking ?? 0, k = cam.zoom * b;
 		if (!tail || !(k > 0) || !Number.isFinite(k) || tail.width === 0 || tail.height === 0) return;
-		// The drag's offset in whole backing px: an insert space's is vertical, a lasso's follows the pen both ways (shownLassoOffset,
-		// which the lift moves the store by).
 		const lasso = snap.kind === "lasso", drag = lasso ? this.dragTotal : null;
-		const at = drag ? shownLassoOffset(drag, snap.box, k) : null;
-		const shift = at ? at.y : lasso ? 0 : Math.round(this.spaceTotalDy * k), shiftX = at ? at.x : 0;
-		// The moving box's rows at pen-down, in tail backing px at offset 0, padded for the blue stroke's floor width.
+		const at = drag ? shownLassoOffset(drag, snap.box, k, this.leftWall, this.rightWall) : null;
+		const landing = !lasso && snap.images && this.spacePlan
+			? this.spaceTextChange(this.spacePlan, this.spaceTotalDy).dy : undefined;
+		const shift = at ? at.y : lasso ? 0 : landing === undefined ? Math.round(this.spaceTotalDy * k) : landing * k;
+		const shiftX = at ? at.x : 0;
+		if (!lasso && snap.images) {
+			const path = this.filePath();
+			if (path && inlineInk.pathForHistoryIdentity(snap.images.identity) === path) {
+				const before = snap.images.before;
+				previewImages(this, inlineInk, path, cam, { before, after: before.map(i => ({ ...i, y: i.y + (landing ?? shift / k) })) });
+			}
+		}
 		const pad = Math.ceil(4 * b / this.cssScale) + 2;
 		const boxTop = Math.floor((snap.box.y - cam.y) * k) - pad, boxBottom = Math.ceil((snap.box.y + snap.box.height - cam.y) * k) + pad;
 		const needTop = Math.max(boxTop, -shift), needBottom = Math.min(boxBottom, tail.height - shift);
 		if (needBottom <= needTop) return;
-		// Its columns: an insert space's picture is the tail's width at column 0; a lasso's holds the box's columns the drag shows.
 		const boxLeft = lasso ? Math.floor((snap.box.x - cam.x) * k) - pad : 0;
 		const boxRight = lasso ? Math.ceil((snap.box.x + snap.box.width - cam.x) * k) + pad : tail.width;
 		const needLeft = Math.max(boxLeft, -shiftX), needRight = Math.min(boxRight, tail.width - shiftX);
@@ -1087,38 +889,21 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		ctx.restore();
 	}
 
-	/**
-	 * Make the picture's window: rows down to the pane's bottom plus `spacePictureReach` pane heights (an upward drag pulls ink in
-	 * from there), at least the whole canvas, and up to the box's top within a pixel budget (10M, or the tail's own pixels when more) counted from that bottom.
-	 * A box whose top is above the canvas's (a tall row crossing the line near the screen's top) then keeps its window while a
-	 * drag down brings those rows in; when the budget does not reach the rows the offset shows now, the window starts at them.
-	 * Row 0 is the tail's backing row `top`, a whole px. Nothing is rastered here: drawSpacePicture rasters the rows it shows
-	 * (rasterSpaceRows), starting from the rows the offset shows now, so a drag never pays for rows it does not reach. The
-	 * pane's place in the canvas is read here: two layout reads per window, at pen-down and when the drag leaves it.
-	 */
 	function rasterSpacePicture(this: InkOverlayPlugin, snap: SpaceSnapshot, cam: CameraState, shift: number, boxTop: number, boxBottom: number,
 		shiftX = 0, boxLeft = 0, boxRight = 0): void {
 		const tail = this.tailCanvas, b = this.committedBacking ?? 0;
-		// A lasso's columns: at the grab, only the box's columns the offset shows now; when the drag leaves that window, those
-		// columns and one tail width either side, within the box, so a drag on sideways makes the picture again at most once a
-		// tail width. An insert space's: the tail's own.
 		const margin = snap.kind === "lasso" && snap.canvas ? tail.width : 0;
 		const col = snap.kind === "lasso" ? Math.max(boxLeft, -shiftX - margin) : 0;
 		const w = snap.kind === "lasso" ? Math.max(1, Math.min(boxRight, tail.width - shiftX + margin) - col) : tail.width;
 		const reach = Math.max(0, this.spacePictureReach ?? 1);
-		// The pane in the committed canvas's backing rows (its box carries any zoom transform); the tail's rows are the same.
 		const layer = this.committedCanvas.getBoundingClientRect(), pane = this.view.scrollDOM.getBoundingClientRect();
 		const perPx = layer.height > 0 ? this.committedCanvas.height / layer.height : 0;
 		const paneBottom = (pane.bottom - layer.top) * perPx, paneHeight = pane.height * perPx;
 		const reachRows = Number.isFinite(paneBottom) && paneHeight > 0 ? Math.max(tail.height, Math.ceil(paneBottom + reach * paneHeight)) : tail.height;
-		// The budget is the larger of 10M and the tail's own pixels. A desktop canvas can be up to 16M (a 4K pane, or an
-		// ordinary pane zoomed in); on 10M alone its rows did not fit, the bottom of the moving ink stayed blank and the picture
-		// was made again every frame. Never more pixels than the tail holds, for a canvas over 10M.
 		const budget = Math.floor(Math.max(MAX_BACKING_AREA, tail.width * tail.height) / w), need = Math.max(boxTop, -shift);
 		let bottom = Math.min(boxBottom, reachRows - shift), top = Math.max(boxTop, bottom - budget);
 		if (top > need) { top = need; bottom = Math.min(bottom, top + budget); }
 		bottom = Math.max(top, bottom);
-		// A detached canvas in the layer's own document (a popout's, in a popout).
 		const pic = snap.canvas ?? (tail.cloneNode(false) as HTMLCanvasElement);
 		if (pic.width !== w) pic.width = w;
 		if (pic.height !== bottom - top) pic.height = bottom - top;
@@ -1134,23 +919,12 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		ctx.clearRect(0, 0, pic.width, pic.height);
 	}
 
-	/**
-	 * Raster the picture's rows from `done` down to `to`, or, with `to` above `lo`, from `to` up to `lo`: the moving strokes at
-	 * their pen-down place, each with the paint its committed layer gives it (the highlighter as one wash at the layer's alpha,
-	 * the pen over it), then the blue preview stroke over each, as the drag drew them; clipped to those rows on whole px, so a
-	 * stroke drawn again for the next rows paints no pixel twice.
-	 * Each stroke is drawn at the tail's own camera and moved up by `top` whole device rows in the transform, so its path is the
-	 * committed layer's to the last bit and only the whole rows differ. Drawn at a camera moved by `top` rows instead, the float
-	 * rounding of the larger offset moved edges by a fraction of a px: against the same paint on a canvas of the picture's size
-	 * and clip, 22 px of the look at pen-down differed by more than 3 levels (up to 17); with the offset, none.
-	 */
 	function rasterSpaceRows(this: InkOverlayPlugin, snap: SpaceSnapshot, to: number): void {
 		const up = to < snap.lo, pic = snap.canvas, ctx = pic?.getContext("2d");
 		const from = up ? Math.max(to, snap.top) : snap.done, end = up ? snap.lo : Math.min(to, snap.bottom);
 		if (!pic || !ctx || end <= from) return;
 		if (up) snap.lo = from; else snap.done = end;
 		const b = snap.backing, at = snap.at, cssW = pic.width / b, cssH = pic.height / b;
-		// The rows as a camera of their own, for the on-screen test of each stroke (the blue stroke's own, padded for its width).
 		const rows = { x: at.x + snap.col / (at.zoom * b), y: at.y + from / (at.zoom * b), zoom: at.zoom }, rowsH = (end - from) / b;
 		const shown = (s: InkStroke) => this.tail.spaceStrokeOnScreen(rows, s, cssW, rowsH, this.cssScale);
 		const floor = committedFloorFor(this.committedBacking, this.dpr);
@@ -1163,7 +937,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		let wash = false;
 		for (const s of snap.moving) if (s.tool === "highlighter" && shown(s)) { drawStroke(ctx, at, s, undefined, true, undefined, floor); wash = true; }
 		if (wash) {
-			// The highlight layer paints its strokes opaque and carries one alpha (a crossing stays one flat wash): the same here.
 			ctx.setTransform(1, 0, 0, 1, 0, 0);
 			ctx.globalCompositeOperation = "destination-in";
 			ctx.fillStyle = `rgba(0, 0, 0, ${HIGHLIGHTER_ALPHA})`;
@@ -1182,28 +955,12 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		const path = this.filePath();
 		if (!path) return;
 		const w = this.camera.screenToWorld(last.x, last.y);
-		// The same wall as the lasso drag, for the ink below the seam; the
-		// release closes the text by the distance the ink actually moved.
 		const dy = Math.max(w.y - this.spaceFromY, topWallRoom(this.spaceBounds));
 		if (dy === 0) return;
-		// A sample moves nothing in the store and repaints no committed ink: the
-		// moving ink rides the tail as the pen-down picture (drawSpacePicture),
-		// and the release moves the store once by the snapped total, with the
-		// history op (the lasso drag's shape). Moving every stroke and
-		// re-rastering the band per sample was the drag's lag on a heavy note.
-		// Other panes of the note update at the release.
-		// Vertical only: the divider is a seam, not a joystick.
 		this.spaceTotalDy += dy;
 		this.spaceFromY += dy;
-		// The live seam follows raw displacement. The origin and rounded
-		// release destination are drawn separately from the frozen plan.
 		if (this.spaceLineY !== null) this.spaceLineY += dy;
-		// The box rides with the drag for the top wall; the drag's own object.
 		if (this.spaceBounds) this.spaceBounds.y += dy;
-		// A queued repaint (the pen-down's, or one a scroll asked for) redraws
-		// the seam and the picture in its frame; drawing them here too drew
-		// them twice. Draw here only when no repaint is queued, or when a pinch
-		// holds the raster and that frame returns before the chrome.
 		if (!this.repaintQueued || this.pinchPreview) this.redrawSelectionUI();
 	}
 
@@ -1211,17 +968,9 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		const path = this.filePath();
 		const applied = this.spaceTotalDy;
 		const strokeIds = this.spaceStoreIds(this.spaceIds);
-		// The moving set's members the text change carries (its groups), not moved in the store here.
 		const stored = new Set(strokeIds), textIds = this.spaceIds.filter((id) => !stored.has(id));
 		const plan = this.spacePlan;
 		const rows = this.spaceRows ?? null;
-		// From here the committed layers paint the store again. This pane's
-		// stroke index was built without the moving strokes during the drag, so
-		// it rebuilds at its next repaint and the store move below leaves it out.
-		// The layers' painted count goes back to the pen-down one: a whole repaint
-		// during the drag counted the strokes it painted without the moving ink,
-		// and the box repaint below puts that ink back, so the band and bake
-		// carries that compare the count with the store take the layers again.
 		const snap = this.endSpaceSnapshot();
 		if (snap) {
 			this.indexDirty = true;
@@ -1229,8 +978,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		}
 		this.spaceRows = null;
 		this.spaceSteps = [];
-		// This is the normal commit path (also native cancel/blur). Teardown
-		// must never undo its movement again after the paired transaction.
 		this.spaceHistoryIdentity = null;
 		this.spaceLineY = null;
 		this.spaceIds = [];
@@ -1238,9 +985,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		this.spacePlan = null;
 		this.spaceTotalDy = 0;
 		this.clearSpaceFeedback();
-		// The committed layers drew without the moving ink since the pen went
-		// down: paint its box where it ends up, from the store (and, when the
-		// ink moved, the other panes over where it was and where it is).
 		const repaintMoved = (dy: number) => {
 			this.extentArmAsked = true;
 			if (snap) this.damage.addRect({ x: snap.box.x, y: snap.box.y + dy, width: snap.box.width, height: snap.box.height });
@@ -1252,23 +996,9 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			this.redrawSelectionUI();
 			return;
 		}
-		// Open (or close) the same distance in the TEXT, so the note keeps
-		// its shape instead of the ink sliding off the words it belongs to.
-		// Both halves ride one transaction: undo puts the lines and the ink
-		// back together, which is the only way this can be reversible.
-		// The TEXT is authoritative. Whatever the text could not do, the ink
-		// does not do either: a drag under half a line, or an upward drag over
-		// writing that must not be deleted, settles back to zero rather than
-		// leaving the ink permanently offset from the line it belongs to -
-		// which is the one thing this gesture exists to prevent.
 		const change = this.spaceTextChange(plan, applied);
 		const dy = change.dy;
-		// The store moves once, by the snapped distance: the drag moved only
-		// its picture. The text edit below cannot move ink (updateInner
-		// repaints it as "scroll"), so the release repaints the moved ink's box.
 		if (dy === 0) {
-			// Nothing moved in the end: no op worth recording, and the store
-			// never moved, so there is nothing to save either.
 			repaintMoved(0);
 			this.redrawSelectionUI();
 			return;
@@ -1276,13 +1006,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		if (strokeIds.length) this.moveLive(path, strokeIds, 0, dy);
 		const attachedBefore = inlineInk.attachments(path), held = strokeIds.length ? this.spaceHeldShift(path, strokeIds, dy) : [];
 		if(strokeIds.length)inlineInk.save(path);
-		// Space opened: the moved rows shift in the cache by the same step,
-		// so the next hover does not regroup every point in the note. The
-		// shift runs in a task after the release paint (a frame, then a
-		// timeout), so the release frame paints the landed ink and nothing
-		// else; a hover that comes first runs it in its own ask. A failed
-		// dispatch below moves the ink back, and that move's revision makes
-		// the shift refuse and the next ask rebuild.
 		if (dy > 0 && rows) {
 			this.spaceRowsCache.queueShift(rows, strokeIds, [dy], textIds);
 			this.winRef.requestAnimationFrame(() => this.winRef.setTimeout(() => this.spaceRowsCache.runQueued(this.strokesHere()), 0));
@@ -1296,8 +1019,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			});
 		} catch (err) {
 			console.error("[handwriting] insert-space dispatch failed", err);
-			// The text did not change, so the ink goes back where the drag began,
-			// and the restored state reaches the disk as rollbackSpaceMove does.
 			if (strokeIds.length) {
 				inlineInk.moveStrokes(path, strokeIds, 0, -dy);
 				if (held.length) inlineInk.setAttachments(path, attachedBefore, true);
@@ -1314,15 +1035,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		this.redrawSelectionUI();
 	}
 
-	/**
-	 * The document edit that matches a drag of `applied` note units: blank
-	 * lines inserted at the divider, or blank ones taken back when the drag
-	 * closed a gap. Returns the SNAPPED distance too, because the ink has to
-	 * land on the same whole number of lines the text just moved by.
-	 *
-	 * A changed document, short drag or upward drag over nonblank text
-	 * returns zero; the caller then rolls back the live ink movement.
-	 */
 	function spaceTextChange(this: InkOverlayPlugin,
 		plan: (SpaceBoundary & {doc: Text}) | null,
 		applied: number
@@ -1333,12 +1045,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		const lineHeight = plan.lineHeight;
 		const steps = lineSteps(applied, lineHeight);
 		if (steps === 0) return none;
-		// The drag snaps in rows of the seam line, but what opens or closes in
-		// the text is BLANK lines, at body height. At a heading the two differ,
-		// and moving the ink by the heading's rows walked it off its words.
-		// The stylesheet's line height, as the seam's own is read: CodeMirror's
-		// measured default rounds, and at 10% zoom that put ink an eighth of a
-		// unit off the text over two lines.
 		const css = parseFloat(this.contentStyle?.lineHeight ?? "") * this.cssScale;
 		const blank = (css > 0 ? css : this.view.defaultLineHeight) / this.scale;
 		const rowHeight = blank > 0 ? blank : lineHeight;
@@ -1347,16 +1053,14 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		const line = doc.lineAt(pos);
 		if (steps > 0) {
 			return {
-				// An internal break replaces an existing visual wrap. One extra
-				// newline preserves that wrap before opening the requested space.
 				changes: { from: pos, to: pos, insert: "\n".repeat(steps+(pos>line.from?1:0)) },
 				dy: steps * rowHeight,
 				lines: steps,
 			};
 		}
-		// Closing up: take back only blank lines, never a word of writing.
 		if(pos!==line.from)return none;
-		const removable = blankLinesAbove((n) => doc.line(n).text, line.number, -steps);
+		const blocks = placedBlockPlaces(this.view.state);
+		const removable = blankLinesAbove((n) => doc.line(n).text, line.number, -steps, (n) => blocks.includes(doc.line(n).from));
 		if (removable === 0) return none;
 		const first = doc.line(line.number - removable);
 		return {
@@ -1366,50 +1070,21 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		};
 	}
 
-	/**
-	 * A TOOL change puts a selection away too, not just the next contact.
-	 * Design §5o: leaving a lasso outline live after the strip's tool
-	 * changed read as the lasso selector remaining (device finding
-	 * 2026-09-02). Exact idiom as the pen-contact clear at `:1919-1920`.
-	 *
-	 * The strip too, not just the canvas. The §5o listener refreshes every
-	 * strip BEFORE it dissolves, so a refresh done there sees the selection
-	 * that is about to go; Delete and Copy are gated on `hasInkSelection()`
-	 * and stayed lit over nothing. Picking up Pan with ink selected is how
-	 * that shows: the ruling clears the selection (pan and lasso are
-	 * exclusive - 2026-09-02) and the two buttons were left behind.
-	 * `pasteInkHere` is the symmetric case and already does this - it selects
-	 * what it pasted and refreshes so the buttons light UP. The pdf's
-	 * `dissolveSelection` has ended in `refreshStrip()` all along; this is the
-	 * note surface agreeing with it.
-	 *
-	 * Only when a selection actually went away: the listener has already
-	 * refreshed once for the mode change itself, and an unconditional second
-	 * refresh would run on every tool change for nothing.
-	 */
 	function dissolveSelection(this: InkOverlayPlugin): void {
 		if (!this.selection.clear()) return;
 		this.redrawSelectionUI();
 		this.refreshStrip();
 	}
 
-	/**
-	 * Shrink the tail from the whole band to the empty backing in a task after the frame (a frame, then a timeout), not in the
-	 * frame that dropped the chrome: the shrink reallocates the canvas, about 4 ms at an insert space release on the test rig
-	 * whatever the note. Skipped when a stroke is live or chrome is back by then; the next redraw without either asks again.
-	 */
 	function queueTailShrink(this: InkOverlayPlugin): void {
 		if (this.tailShrinkQueued) return;
 		this.tailShrinkQueued = true;
 		this.winRef.requestAnimationFrame(() => this.winRef.setTimeout(() => this.shrinkTailNow(), 0));
 	}
 
-	/** The queued tail shrink (queueTailShrink). */
 	function shrinkTailNow(this: InkOverlayPlugin): void {
 		this.tailShrinkQueued = false;
 		if (!this.tail || !this.container || this.builder) return;
-		// A lasso drag or turn whose selection was let go mid-contact still carries its ink as the picture on the full tail until
-		// the lift; the shrink would wipe it.
 		if (this.spaceSnapshot?.kind === "lasso") return;
 		const preview = this.spacePreview;
 		if ((this.lassoActive && this.lassoPts.length > 1) || (preview !== null && preview.doc === this.view.state.doc) ||
@@ -1417,11 +1092,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		this.tail.prepareLive(null, null);
 	}
 
-	/**
-	 * The preview's strokes to draw: on hover, the last list while the preview's lists and rows (the rows cache keeps its array
-	 * while the strokes and their revisions do), the camera and the size hold, so a hover frame skips the walk of every stroke.
-	 * A live drag moves strokes under a frozen preview, so it builds every time.
-	 */
 	function spaceDrawItems(this: InkOverlayPlugin, preview:NonNullable<InkOverlayPlugin["spacePreview"]>,cam:CameraState):{stroke:InkStroke;color:string}[] {
 		const l=this.spaceDrawList;
 		if(!this.spacePlan&&l&&l.moving===preview.moving&&l.staying===preview.staying&&l.rows===preview.rows&&l.x===cam.x&&l.y===cam.y&&
@@ -1429,7 +1099,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		return this.buildSpaceDrawItems(preview,cam);
 	}
 
-	/** Walk the store once for the preview's strokes on screen (spaceDrawItems). */
 	function buildSpaceDrawItems(this: InkOverlayPlugin, preview:NonNullable<InkOverlayPlugin["spacePreview"]>,cam:CameraState):{stroke:InkStroke;color:string}[] {
 		const moving=new Set(preview.moving),staying=new Set(preview.staying),items:{stroke:InkStroke;color:string}[]=[];
 		for(const stroke of this.strokesHere()){
@@ -1443,14 +1112,8 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 	}
 
 	function redrawSelectionUI(this: InkOverlayPlugin, rows?: ReturnType<InsertSpaceRows["get"]>): void {
-		// This draws the newest state, so a preview frame still pending would only draw it again (queueSelectionPreview).
 		dropSelectionPreview(this);
 		if (!this.tail) return;
-		// A repaint with no selection still needs a compact live head; an idle
-		// repaint releases the bitmap instead of restoring the whole band.
-		// The hover frame hands over the rows it just read; every other caller
-		// asks the cache itself, so a reload or erase under a hover still drops
-		// a preview of ink that is gone.
 		const on=this.spaceTime, t0=on?performance.now():0;
 		if(this.spacePreview&&!this.spacePlan&&(rows??this.spaceRowsCache.get(this.strokesHere()))!==this.spacePreview.rows)this.spacePreview=null;
 		const tr=on?performance.now():0;
@@ -1460,15 +1123,12 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		if (diagnosticsEnabled()) traceSelectionChange(this, inlineInk, bounds);
 		const head = this.builder ? this.activeWet.head() : undefined;
 		const path = this.filePath();
+		const block = blockLassoChrome(this);
 		const fullUI = (this.lassoActive && this.lassoPts.length > 1) ||
-			(preview !== null && preview.doc === this.view.state.doc) || bounds !== null;
-		// Nothing selected, no lasso, no preview: no group boxes, only the chip and mark sync; a held tag that moved is
-		// worked out by the committed repaint that paints its ink.
+			(preview !== null && preview.doc === this.view.state.doc) || bounds !== null || block !== null;
 		let attach = NO_CHROME;
 		if (path && fullUI) attach = attachChromeOf(this, inlineInk.attachments(path), inlineInk.strokes(path), inlineInk.generation(path));
 		else if (path) syncWithoutChrome(this, inlineInk.attachments(path), inlineInk.strokes(path), inlineInk.generation(path));
-		// Escape or a tool change mid-drag or mid-turn empties the selection with the pen down: no chrome is drawn, but the tail
-		// keeps its full surface for the picture, which shows the ink where it was let go until the lift.
 		const keepFull = fullUI || this.spaceSnapshot?.kind === "lasso";
 		const tp=on?performance.now():0;
 		if (keepFull) this.tail.restoreFullSurface();
@@ -1478,8 +1138,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		if(on){on("sel.bounds",tp-tr);on("sel.restore",tq-tp);on("sel.clear",performance.now()-tq);}
 		const tl=on?performance.now():0;
 		const cam = this.camera.snapshot;
-		// With no head and the tail at its full size (the chrome just went), the shrink to the empty backing reallocates the canvas;
-		// it runs in a task after this frame, and the cleared full tail stands in until then.
 		if (!keepFull && !head && this.tail.inlineGrid?.mode === "full") this.queueTailShrink();
 		else if (!keepFull) this.tail.prepareLive(head ? {
 			cam, style: this.activeStyle, from: head.from, to: head.to,
@@ -1489,15 +1147,11 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		if (this.lassoActive && this.lassoPts.length > 1) {
 			this.tail.drawLasso(cam, this.lassoPts, SELECTION_COLOR);
 		}
+		if (block?.loop) this.tail.drawLasso(block.cam, block.loop, SELECTION_COLOR);
+		if (block?.box) this.tail.drawSelectionBox(block.cam, block.box, SELECTION_COLOR, true, block.step);
 		if(on)on("sel.live",performance.now()-tl);
-		// A reload/erase while hovering invalidates the affected-set promise.
-		// A live drag intentionally keeps its frozen set despite translations.
 		if (preview && preview.doc===this.view.state.doc) {
-			// A drag shows its moving ink as the pen-down picture and the amber
-			// strokes from a list kept while the camera holds; the hover draws
-			// every previewed stroke.
 			const snap=this.spaceSnapshot;
-			// Rig only: the picture, the lists and the strokes drawn, timed apart.
 			const ta=on?performance.now():0;
 			if(snap){
 				this.drawSpacePicture(snap,cam);
@@ -1512,39 +1166,41 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 				if(on){on("sel.lists",tc-ta);on("sel.drawn",performance.now()-tc);}
 			}
 			this.tail.drawSpaceDivider(cam,preview.plan.y,SELECTION_COLOR,this.cssWidth);
-			// The labels start at the pane's left edge, not the band's: the band
-			// sits up to a margin left of the pane on a note that scrolls sideways.
-			// A drag reads it once at pen-down: the band does not move under a
-			// held contact, and a layout read per sample was a cost of its own.
 			const band=this.band,left=snap&&snap.band===band?snap.left:band?Math.max(0,this.view.scrollDOM.scrollLeft-band.left):0;
 			const label=preview.plan.blockFallback?tlText("Block boundary"):preview.plan.text===false?tlText("Ink gap"):tlText("Text boundary");
 			this.tail.drawSpaceLabel(cam,preview.plan.y,label+(preview.moving.length?tlText(" · blue ink moves"):"")+(preview.staying.length?tlText(" · amber ink stays"):""),SELECTION_COLOR,this.cssScale,false,left);
 			if(this.spacePlan && this.spaceLineY!==null){
 				const {dy,lines}=this.spaceTextChange(this.spacePlan,this.spaceTotalDy);
 				const landing=this.spacePlan.y+dy;
-				const gap=this.spacePlan.text===false?tlText("{dy} gap", { dy: Math.round(dy*10)/10 }):tlText("{lines} lines", { lines });
+				const gap=this.spacePlan.text===false?tlText("{dy} gap", { dy: Math.round(dy*10)/10 }):Math.abs(lines)===1?tlText("{lines} line", { lines }):tlText("{lines} lines", { lines });
 				this.tail.drawSpaceLabel(cam,landing,tlText("Release: {gap}", { gap }),SELECTION_COLOR,this.cssScale,true,left);
 			}
 		}
-		// A lasso drag's selected ink, as the grab's picture at the drag's offset.
 		const th=on?performance.now():0;
 		const held = this.spaceSnapshot;
 		if (held && held.kind === "lasso") {
-			if (held.transform) drawTransformPicture(this, held, held.transform, cam);
-			else this.drawSpacePicture(held, cam);
+			if (path && held.images && this.dragTotal) {
+				const k = cam.zoom * (this.committedBacking ?? 0);
+				const at = k > 0 ? shownLassoOffset(this.dragTotal, held.box, k, this.leftWall, this.rightWall) : null;
+				const dx = at ? at.x / k : this.dragTotal.dx, dy = at ? at.y / k : this.dragTotal.dy;
+				previewImages(this, inlineInk, path, cam, projectImages(held.images, dx, dy, held.transform?.gesture.accepted), held.images);
+			}
+			if (held.moving.length) {
+				if (held.transform) drawTransformPicture(this, held, held.transform, cam);
+				else this.drawSpacePicture(held, cam);
+			}
 		}
-		// The handles ride the box whenever the selection holds strokes alone, a drag and a resize or rotate included.
-		// During a resize or turn the frame is the grab's box under the step, so it and the knob turn with the ink.
 		const frame = bounds ? this.selectionFrame() : null;
-		if (frame) this.tail.drawSelectionBox(cam, frame.box, SELECTION_COLOR, !this.lassoActive && handlesShown(selectedKinds(this)), frame.step);
-		// The Attach button under the box: the selection colour while the selection is one whole attached group (its tap
-		// detaches), muted otherwise, two groups or more included (its tap attaches them as one group).
+		if (frame) this.tail.drawSelectionBox(cam, frame.box, SELECTION_COLOR, !this.lassoActive && (this.selection.imageIds.length > 0 || handlesShown(selectedKinds(this))), frame.step);
 		if (bounds && path && this.attachButtonShownHere()) {
-			const c = overlayColours(this), attached = attachButtonAttached(selectionChips(this, inlineInk.attachments(path)));
-			this.tail.drawAttachButton(cam, bounds, attached, { attached: SELECTION_COLOR, loose: c.muted, background: c.background });
+			const c = overlayColours(this), list = inlineInk.attachments(path), chips = selectionChips(this, list);
+			const attached = attachButtonAttached(chips), id = chips.groupIds[0];
+			const noteLink = attached && id !== undefined && this.lineAnchors.follow.followsText(id) && list.some((a) => a.id === id && targetsNote(a));
+			this.tail.drawAttachButton(cam, bounds, attached, { attached: SELECTION_COLOR, loose: c.muted, background: c.background }, noteLink);
+			rewordAttachTip(this, attached);
+		} else {
+			this.attachHoverOff();
 		}
-		// The chrome rides the full tail only: with nothing selected a held group's tag is on the committed layer. A pin being
-		// dragged moves with the contact, held where it was grabbed, in place of the selected group's pin on its words.
 		const dragged = this.pinPress?.moved ? this.pinPress : null;
 		if (fullUI) paintAttachChrome(this, this.tail, cam, dragged && attach.pins ? { ...attach, pins: undefined } : attach, SELECTION_COLOR, this.cssScale);
 		if (fullUI && dragged) {
@@ -1552,13 +1208,7 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			this.tail.drawAttachPin(cam, draggedPinPoint(dragged), SELECTION_COLOR, c.background, this.cssScale);
 		}
 		if(on)on("sel.box",performance.now()-th);
-		// A repaint can land mid-stroke - a scroll, an external reload, damage
-		// from an erase elsewhere. clearAll above takes the live head with it,
-		// and the head is the lag-free tip: erasing it until the next pointer
-		// event is a blink at exactly the place the eye is resting.
 		if (head) {
-			// A highlighter's tip keeps out of the strip's end disc (washedStripEnd), by a clip: an erase here would also
-			// take selection chrome painted before it.
 			const stripEnd = washedStripEnd(this);
 			const hw = this.activeWet.liveHalfWidth(this.activeStyle, head.pressure);
 			if (stripEnd) this.tail.drawHeadOutside(cam, this.activeStyle, head.from, head.to, head.pressure, hw, stripEnd);
@@ -1566,81 +1216,69 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		}
 	}
 
-	/** An insert space drag abandoned before its release: a note switch, an
-	 * unmount, an undo or a lost contact (resetGestureState). The drag moved
-	 * only its picture, so the store is as it was at pen-down, on whichever
-	 * record it belongs to, and nothing is moved back or saved. The committed
-	 * layers drew without the moving ink: they repaint whole. */
 	function rollbackSpaceMove(this: InkOverlayPlugin):void {
 		const snap=this.endSpaceSnapshot();
 		this.spaceHistoryIdentity=null;
 		this.spaceTotalDy=0;
-		// A lasso drag carried as a picture never moved the store: nothing for rollbackLiveGesture to move back.
 		if(snap?.kind==="lasso")this.dragTotal=null;
 		if(snap)this.scheduleRepaint();
 	}
 
-	/** What the selection holds, by kind, for handlesShown: strokes, text boxes and images. */
 	function selectedKinds(overlay: InkOverlayPlugin): { strokes: number; boxes: number; images: number } {
 		const sel = overlay.selection, boxes = sel.boxIds.length, images = sel.imageIds.length;
 		return { strokes: sel.size - boxes - images, boxes, images };
 	}
 
-	/**
-	 * A stroke's correction on this surface, world units: an attached member's group's in both axes, an anchored free stroke's
-	 * line's in y, none for a member of a pending group (it is not shown, so nothing the user saw is moved by it).
-	 */
 	function correctionOf(overlay: InkOverlayPlugin, s: InkStroke): { dx: number; dy: number } {
 		const anchors = overlay.lineAnchors, g = anchors.follow.offsetOf(s.id);
 		if (g === undefined) return { dx: 0, dy: anchors.dyOf(s) };
 		return g ? { dx: g.dx, dy: g.dy } : { dx: 0, dy: 0 };
 	}
 
-	/**
-	 * The lift of a resize or rotate, as the drop's lift: the store rewritten once in place by exactly the step the picture
-	 * showed (transformEdits, each stroke at its own correction), the line anchors taken again where the ink now sits, a save,
-	 * one history step, and the committed layers back on the store, with the grab's box and the new one repainted here and on
-	 * the other panes. A step that changed nothing records nothing.
-	 */
 	function liftTransform(overlay: InkOverlayPlugin, snap: SpaceSnapshot, g: TransformGesture, path: string | null, ids: readonly string[]): void {
 		const t = g.accepted, changed = t.scale !== 1 || t.angle !== 0;
 		const after = changed ? transformedBox(g.box, t) : g.box;
 		overlay.indexDirty = true;
 		overlay.paintedStrokeCount = snap.painted;
+		let images: ImageChange | undefined;
+		if (path && snap.images && changed) {
+			images = projectImages(snap.images, 0, 0, t);
+			if (!putImages(inlineInk, path, snap.images, ids, images, overlay, true)) {
+				overlay.scheduleRepaint();
+				return;
+			}
+			if (!ids.length) {
+				inlineInk.save(path);
+				overlay.dispatchInk(imageOp(path, images));
+				overlay.frontierCache.invalidate(path);
+			}
+		}
 		if (path && ids.length && changed) {
-			// Each stroke's correction, read once before the rewrite: the retake below changes the line anchors.
 			const corr = new Map<string, { dx: number; dy: number }>();
 			const at = (s: InkStroke) => corr.get(s.id) ?? corr.set(s.id, correctionOf(overlay, s)).get(s.id)!;
 			const edits = transformEdits(inlineInk.strokes(path), ids, t, (s) => at(s).dy, (s) => at(s).dx);
 			if (edits.strokeIds.length > 0) {
+				surfaceExtents.movingInk(path, edits.strokeIds, inlineInk.record(path).strokes);
 				inlineInk.rewriteStrokes(path, edits.strokeIds.map((id, i) => ({ id, shape: edits.after[i]! })));
-				// The transformed strokes ride the lines they now sit on, as dropped strokes do.
-				overlay.retakeLineAnchors(path, edits.strokeIds);
+				overlay.retakeLineAnchors(path, edits.strokeIds, undefined, (_, i) => edits.before[i]!.bbox.y);
 				inlineInk.save(path);
-				dispatchTransform(overlay, path, edits, t, corr);
-				// A rewrite changes no stroke COUNT, so the cache's cheap guard cannot see it.
+				dispatchTransform(overlay, path, edits, t, corr, images);
 				overlay.frontierCache.invalidate(path);
 				for (const p of instances) if (p !== overlay && p.filePath() === path) p.indexDirty = true;
 				if (diagnosticsEnabled()) traceLasso(overlay, inlineInk, `write ${transformKind(t.scale, t.angle)}: ${edits.strokeIds.length} strokes, scale=${n1(t.scale * 100)}% angle=${n1((t.angle * 180) / Math.PI)}, ${boxNote(after)}`);
 			}
 		}
-		// The committed layers drew without the selected ink since the grab: paint where it was and where it is now.
 		overlay.extentArmAsked = true;
 		overlay.bandGrowthMayWait = true;
 		overlay.damage.addRect(g.box);
 		overlay.damage.addRect(after);
 		overlay.scheduleRepaint("partial");
-		if (path && changed) overlay.repaintPath(path, [g.box, after]);
+		if (path && changed) overlay.repaintPath(path, images?.ties || overlay.signatureUnread ? undefined : [g.box, after]);
 	}
 
-	/**
-	 * The lift's history: the transform, and for each attached group whose probe stroke it rewrote, the group's record with
-	 * the probe mapped as that stroke's points were (transformStorePoint, store space), in one step, as a drop records its
-	 * move. The group keeps its words: the ref and the layout stay. A group whose probe stroke was not transformed gets no step.
-	 */
 	function dispatchTransform(overlay: InkOverlayPlugin, path: string, edits: TransformEdits, t: TransformParams,
-		corr: ReadonlyMap<string, { dx: number; dy: number }>): void {
-		const op: InkOp = { type: "transform", path, strokeIds: [...edits.strokeIds], before: [...edits.before], after: [...edits.after] };
+		corr: ReadonlyMap<string, { dx: number; dy: number }>, images?: ImageChange): void {
+		const op: InkOp = { type: "transform", path, ...(images && { images }), strokeIds: edits.strokeIds as string[], before: [...edits.before], after: [...edits.after] };
 		const moved = new Set(edits.strokeIds), list = inlineInk.attachments(path), steps: InkOp[] = [op];
 		let next = list;
 		for (const a of list) {
@@ -1666,11 +1304,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		}
 	}
 
-	/**
-	 * A resize or rotate's selected ink on the tail: the grab's picture drawn through the step's matrix (pictureMatrix), soft
-	 * while the gesture lasts; the lift redraws it crisp from the store. The picture is made again only when the camera, the
-	 * backing or the tail's size changes, so the step's world numbers never depend on the camera.
-	 */
 	function drawTransformPicture(overlay: InkOverlayPlugin, snap: SpaceSnapshot, turning: NonNullable<SpaceSnapshot["transform"]>,
 		cam: CameraState): void {
 		const tail = overlay.tailCanvas, b = overlay.committedBacking ?? 0, k = cam.zoom * b;
@@ -1691,13 +1324,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		ctx.restore();
 	}
 
-	/**
-	 * The transform's picture: the whole grab box (padded for the stroke floor) at camera `cam`, its pixel (0, 0) the tail's
-	 * backing px (`col`, `top`) there, the strokes painted as their committed layers paint them (rasterSpaceRows). A box over
-	 * the backing budget is rastered at a smaller scale `r` and drawn back up: softer, never larger than the budget. The width
-	 * floor is taken at the step's scale s: drawn at s, flooredHalfWidth(hw, b*s, dpr*s) is flooredHalfWidth(hw*s, b, dpr), the
-	 * weight the lift lands, where a floor at scale 1 drawn at s is not.
-	 */
 	function rasterTransformPicture(overlay: InkOverlayPlugin, tail: HTMLCanvasElement, snap: SpaceSnapshot,
 		turning: NonNullable<SpaceSnapshot["transform"]>, cam: CameraState, b: number): void {
 		const k = cam.zoom * b, box = snap.box;
@@ -1729,7 +1355,6 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		let wash = false;
 		for (const s of snap.moving) if (s.tool === "highlighter") { drawStroke(ctx, snap.at, s, undefined, true, undefined, floor); wash = true; }
 		if (wash) {
-			// The highlight layer paints its strokes opaque and carries one alpha, as rasterSpaceRows does.
 			ctx.setTransform(1, 0, 0, 1, 0, 0);
 			ctx.globalCompositeOperation = "destination-in";
 			ctx.fillStyle = `rgba(0, 0, 0, ${HIGHLIGHTER_ALPHA})`;

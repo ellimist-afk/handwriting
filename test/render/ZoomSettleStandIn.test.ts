@@ -1,29 +1,3 @@
-/**
- * A ZOOM SETTLE ON AN INK-HEAVY NOTE SHOWS A STAND-IN, NOT A PATH REPAINT.
- *
- * Below 100 percent the settle of a zoom gives the layers a new backing and repaints the whole layer at once. Today that repaint
- * draws every stroke by path, two or three times in the one task (commitCameraScale calls handleResize more than once): 0.45 to
- * 1.1 s on MCB EXAM 3. The law (zoom settle design 2026-10-04): when a picture of the ink already exists, the
- * settle shows it at the new scale - the old whole-note raster, or the layer's own pixels when no raster is held - and the sharp
- * raster replaces it once the pieces build is whole.
- *
- *   1. With a whole raster held, the settle draws no stroke by path and shows the old raster (no snapshot taken).
- *   2-3. The stand-in frame puts the ink where the sharp frame does (the place measure, under the camera still bar); the sharp frame
- *      is the whole layer drawn by path at the same camera, pixel for pixel, and the raster is the one-pass reference; it is whole
- *      within 1000 ms of the pieces being let go.
- *   4. A stroke written while the stand-in is up is drawn sharp on top at once, and is in the whole raster when it arrives.
- *   5. The first zoom out from 100 percent (no raster held) draws no stroke by path, takes one snapshot for the settle, and shows the
- *      ink the old layer held.
- *   6. Each fallback paints by path and holds no stand-in after: a settle to 100 percent, an erase and a smoothing change while the
- *      stand-in is up.
- *   7. The stand-in's canvases are released when the sharp raster is copied in, and when it is dropped.
- *
- * Rig: the PanBakeRepaint page (panBakeRepaintPage.ts) on its synthetic note (4000 strokes over about 11,000 x 13,000 css px).
- * The zoom is committed as a zoom control does (rezoom); pieces are held where a cell must see the stand-in on screen.
- *
- *
- * Run: npx vitest run --config vitest.render.mts test/render/ZoomSettleStandIn.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -40,21 +14,13 @@ const TEMPLATE = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/alan-
 const PANE = { w: 1184, h: 824 };
 const DSF = 2;
 const PAGE_ID = "75d1627a-c4d7-4a11-947d-bc26b7f83c20";
-/** The cells that assert a held stand-in (ZOOM_STAND_IN_ENABLED in InkOverlayConstants.ts). 8c, 8d and 8e assert none is held. */
 function itHeld(name: string, fn: () => Promise<void>, timeout?: number): void {
 	it(name, fn, timeout);
 }
-/** The camera still bar in device px (InkOverlay CAMERA_STILL_BACKING_PX): the bar for where the soft frame's ink stands. */
 const PLACE_BAR_PX = 0.1;
-/**
- * Cell 2-3's pixel bar, of 255: the sharp frame against the path redraw with the paper's rules hidden. Measured at 950a6215
- * and 07db96ee, rules hidden: one pixel over 24, (622, 262), 26 at both with the same values; the bar is that value plus 2.
- */
 const EXACT_CUT = 28;
-/** Cell 2-3's bar, in device px, for the sharp frame's ink centre against the path redraw's. */
 const CENTRE_BAR_PX = 0.02;
 
-/** Plant, an exact source substitution, the count applied asserted: HW_ZOOM_STANDIN_PLANT_SHARP_SHIFT=1 copies the sharp raster in 0.1 device px right and down. */
 const PLANTS: { env: string; from: string; to: string; file: RegExp }[] = [
 	{ env: "HW_ZOOM_STANDIN_PLANT_SHARP_SHIFT", file: /InkOverlayExtent\.ts$/, from: "if (src) ctx.drawImage(src, dx + offX, dy + offY, dw, dh, dx, dy, dw, dh);", to: "if (src) ctx.drawImage(src, dx + offX, dy + offY, dw, dh, dx + 0.1, dy + 0.1, dw, dh);" },
 ];
@@ -63,7 +29,6 @@ function seeded(seed: number): () => number {
 	let a = seed >>> 0;
 	return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
-/** The PanBakeRepaint note: the same seeded generator, so the same ink. */
 function syntheticInk(count: number): string {
 	const rnd = seeded(37);
 	const strokes = [];
@@ -111,7 +76,6 @@ const pb = (page: Page) => ({
 	call: <T>(name: string, ...a: unknown[]) => page.evaluate(([n, args]) => (window as any).panBake[n as string](...(args as unknown[])), [name, a] as const) as Promise<T>,
 });
 
-/** Mount the note at `zoom` with Infinite Canvas on, wait out the mount's build, then run `body` with the recorder on. */
 async function withRig(zoom: number, body: (api: { page: Page; mounted: any; rows: () => Promise<Row[]>; call: <T>(name: string, ...a: unknown[]) => Promise<T> }) => Promise<void>) {
 	const context = await browser.newContext({ viewport: null, hasTouch: true });
 	const page = await context.newPage();
@@ -145,11 +109,6 @@ const paneClip = (m: any) => ({ x: m.scrollRect.left, y: m.scrollRect.top, width
 const pathPts = (rs: Row[]) => rs.reduce((a, r) => a + (r.pts ?? 0), 0);
 
 type Shot = { toString(encoding: "base64"): string };
-/**
- * Where ink stands, as the centre of its pixel mass on two screens, in screenshot (device) px: what moved from the first to the
- * second, and how many pixels differ by more than `cut` of 255 (24: PanBakeRepaint's place measure). `max` is the largest
- * difference of any pixel; `overPx` lists every pixel over 24 (the first 400) as [x, y, difference, first rgb, second rgb].
- */
 async function inkShift(page: Page, a: Shot, b: Shot, cut = 24): Promise<{ dx: number; dy: number; mass: number; over: number; max: number; over24: number; overPx: unknown[] }> {
 	return await page.evaluate(async ([x, y, cut]) => {
 		const load = async (s: string) => {
@@ -183,10 +142,6 @@ async function inkShift(page: Page, a: Shot, b: Shot, cut = 24): Promise<{ dx: n
 	}, [a.toString("base64"), b.toString("base64"), cut] as const);
 }
 
-/**
- * The paper's rules off (true) or back (false): the scroller's own background, the grid's second box, the pinch preview and
- * the page guides' box, the four places the paper paints. Two frames pass after. Returns the scroller's background-image as it then computes.
- */
 async function paperRulesHidden(page: Page, hidden: boolean): Promise<string> {
 	return await page.evaluate(async (hidden) => {
 		document.getElementById("hide-paper-rules")?.remove();
@@ -201,7 +156,6 @@ async function paperRulesHidden(page: Page, hidden: boolean): Promise<string> {
 	}, hidden);
 }
 
-/** Hold the pieces, commit 10 to 12 percent, and return the settle's whole-layer rows and the stand-in as the settle left it. */
 async function softSettle(call: <T>(name: string, ...a: unknown[]) => Promise<T>, rows: () => Promise<Row[]>, to = 0.12) {
 	await call("holdPieces", true);
 	const s0 = await call<Stand>("standIn");
@@ -228,16 +182,12 @@ itHeld("2-3: the stand-in frame puts the ink where the sharp frame does, the sha
 		const clip = paneClip(mounted);
 		const { s1 } = await softSettle(call, rows);
 		expect(s1.held, "premise: the stand-in is on screen").toBe(true);
-		// Where the soft frame's ink stands is read on the layer against the path draw at its camera (placeVsPath), not by the centroid
-		// of the screens: the stand-in's strokes carry the old backing's width floor, and a width change moves the centroid.
 		const softPlace = await call<{ dx: number; dy: number; inked: number }>("placeVsPath");
 		const soft = await page.screenshot({ clip });
 		await call("holdPieces", false);
 		const sharpAt = await call<{ whole: number; building: boolean; held: boolean }>("awaitSharp");
 		expect({ building: sharpAt.building, held: sharpAt.held }, "premise: the build finished and the stand-in went").toEqual({ building: false, held: false });
 		const sharpOnPaper = await page.screenshot({ clip });
-		// The sharp and path shots are read with the paper's rules hidden: a rule under a pixel hides or shows the redraw's
-		// antialias step by what lies under it, so with the paper in the shot the same step reads 13 over a rule and 26 over white.
 		const paperOff = await paperRulesHidden(page, true);
 		const sharp = await page.screenshot({ clip });
 		await call("pathRedraw");
@@ -251,7 +201,6 @@ itHeld("2-3: the stand-in frame puts the ink where the sharp frame does, the sha
 		expect(softPlace.inked, "premise: the window holds ink").toBeGreaterThan(1000);
 		expect(Math.max(Math.abs(softPlace.dx), Math.abs(softPlace.dy)), `the stand-in frame's ink stands where the path draw puts it, within ${PLACE_BAR_PX} px (${JSON.stringify(softPlace)})`)
 			.toBeLessThanOrEqual(PLACE_BAR_PX);
-		// The redraw differs from the raster copy by antialias steps only: no pixel over EXACT_CUT, the ink centre within CENTRE_BAR_PX.
 		expect(exact.over, `the sharp frame is the path redraw at the same camera, pixel for pixel within ${EXACT_CUT} of 255 with the paper's rules hidden (${JSON.stringify(exact)})`).toBe(0);
 		expect(Math.max(Math.abs(exact.dx), Math.abs(exact.dy)), `the sharp frame's ink centre stands where the path redraw's does, within ${CENTRE_BAR_PX} px (${JSON.stringify(exact)})`)
 			.toBeLessThanOrEqual(CENTRE_BAR_PX);
@@ -274,7 +223,6 @@ itHeld("4: a stroke written while the stand-in is up is drawn sharp on top at on
 		await sleep(300);
 		const s2 = await call<Stand>("standIn");
 		expect(s2.held, "premise: the stand-in is still up after the stroke").toBe(true);
-		// A later frame's whole repaint while the stand-in is up: the copy, then the new stroke by path on top.
 		await call("repaintNow");
 		const sharpStroke = await call<{ solid: number; bad: number; count: number }>("lastStrokeSharp");
 		expect(sharpStroke && sharpStroke.count, "premise: the stroke was added to the store").toBe(4001);
@@ -288,7 +236,6 @@ itHeld("4: a stroke written while the stand-in is up is drawn sharp on top at on
 	});
 }, 120_000);
 
-// From 50 percent: a zoom out from 100 percent to 10 percent copies at one tenth, past the stand-in's bar, and draws by path (8e).
 itHeld("5: the first zoom out from 50 percent (no raster held) draws no stroke by path, takes one snapshot for the settle, and shows the ink the old layer held", async () => {
 	await withRig(0.5, async ({ call, rows }) => {
 		expect(await call<any>("extent"), "premise: no raster is held at 50 percent").toBe(null);
@@ -314,7 +261,6 @@ itHeld("5b: a second zoom while the stand-in is up keeps the first stand-in and 
 		expect({ held: s1.held, snapshots: (s1.snapshots ?? -1) - (s0.snapshots ?? 0) }, "premise: the first zoom out took one snapshot").toEqual({ held: true, snapshots: 1 });
 		expect(await call<boolean>("keepStandInCanvas"), "premise: the stand-in's canvas is kept for the check").toBe(true);
 		const n1 = (await rows()).length;
-		// 13.5 percent, not higher: a larger build would not fit beside the held stand-in (pair cap) and the stand-in would go.
 		const z = await call<{ ok: boolean }>("rezoom", 0.135);
 		expect(z.ok, "premise: the second zoom committed").toBe(true);
 		const settle = (await rows()).slice(n1).filter(r => r.painted && r.work === "all");
@@ -335,8 +281,6 @@ type FrameRows = { rows: FrameRow[]; first: FrameRow[]; later: FrameRow[]; held:
 	rect: { x: number; y: number; w: number; h: number } | null; ink: number; layerInk: number; did: any };
 const sumOf = (rs: Array<{ pts: number; stand: number }>) => ({ pts: rs.reduce((a, r) => a + r.pts, 0), stand: rs.reduce((a, r) => a + r.stand, 0) });
 
-// While a stand-in is held, a whole repaint draws nothing in its task and the next animation frame copies the stand-in once, before
-// that frame paints (zoom settle design, the deferred copy): a commit's repaints coalesce into one copy, the frame is never blank.
 itHeld("5c: two whole repaints in one task while the stand-in is up copy nothing in the task and the stand-in once in the next frame", async () => {
 	await withRig(0.10, async ({ call, rows }) => {
 		const { s1 } = await softSettle(call, rows);
@@ -349,7 +293,6 @@ itHeld("5c: two whole repaints in one task while the stand-in is up copy nothing
 	});
 }, 120_000);
 
-// The stand-in is copied at a factor of 0.25 or more (STAND_IN_MIN_FACTOR); from 50 percent, 12.5 and 15 percent copy at 0.25 and 0.30.
 for (const [to, factor] of [[0.125, 0.25], [0.15, 0.30]] as const) itHeld(`8a: a zoom commit under the stand-in (copy factor ${factor}) leaves no blank frame: the next frame shows the stand-in's ink before it paints`, async () => {
 	await withRig(0.5, async ({ call }) => {
 		await call("holdPieces", true);
@@ -358,8 +301,6 @@ for (const [to, factor] of [[0.125, 0.25], [0.15, 0.30]] as const) itHeld(`8a: a
 		expect(t.factor, `premise: the copy factor (${JSON.stringify(t)})`).toBeCloseTo(factor, 6);
 		const f = await call<FrameRows>("afterFrame");
 		expect(f.rect, "premise: the stand-in lands on the layer").not.toBe(null);
-		// The commit asks one more whole repaint in a second frame (the editor's reflow, then the settle's follow-up); with nothing
-		// changed since the copy, that frame paints nothing.
 		expect({ taskPts: sumOf(t.rows).pts, firstStand: sumOf(f.first).stand, frameStand: sumOf(f.rows).stand, pts: sumOf(f.rows).pts, inked: f.ink > 100 },
 			`the commit draws nothing by path; the first frame copies the stand-in and holds ink before it paints, and no frame copies it again (${JSON.stringify({ t, f })})`)
 			.toEqual({ taskPts: 0, firstStand: 1, frameStand: 1, pts: 0, inked: true });
@@ -380,8 +321,6 @@ it("8e: below a copy factor of 0.25 (0.24) a zoom commit holds no stand-in and d
 	});
 }, 120_000);
 
-// A held pinch takes no stand-in: the preview scales whatever the layer shows, and a copy scaled up lands off its place, so its
-// commits paint by path. Released, the same commit keeps the stand-in (the settle the stand-in is for).
 itHeld("8f: a zoom commit while a pinch is held holds no stand-in and draws by path, with ink in the first frame; released, the same commit holds it", async () => {
 	for (const pinch of [true, false]) await withRig(0.5, async ({ call }) => {
 		await call("holdPieces", true);
@@ -408,8 +347,6 @@ itHeld("8b: a pan asking for its repaint before the frame does not drop the copy
 	});
 }, 120_000);
 
-// The copy mark: a whole repaint in the queued frame paints nothing only while the layers still hold the stand-in copy
-// at the current camera, backing, canvas size and stroke set. A change between the copy frame and the next whole repaint copies again.
 itHeld("9a: the camera moved between the copy frame and the next whole repaint copies the stand-in again", async () => {
 	await withRig(0.10, async ({ call }) => {
 		await call("holdPieces", true);
@@ -483,8 +420,6 @@ itHeld("9e: a device ratio change between the copy frame and the next whole repa
 	});
 }, 120_000);
 
-// The commit paints its one whole repaint in its own task; with a stand-in held it leaves the paint to the frame. Either way, once
-// the stand-in is let go before the frame, the whole layer is drawn by path by the commit's task or by the frame, and none is blank.
 it("8c: the stand-in let go before the frame cancels the copy, and the commit's task or the frame draws the whole layer by path", async () => {
 	await withRig(0.10, async ({ call }) => {
 		await call("holdPieces", true);

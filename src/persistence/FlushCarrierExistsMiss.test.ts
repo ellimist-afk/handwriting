@@ -3,8 +3,6 @@ import { FakeAdapter } from "./FakeAdapter";
 import { PageStore, contentStamp } from "./PageStore";
 import { PageData, emptyPage, parsePage, serializePage } from "../model/PageData";
 
-// A flush carrier that is there, which `exists` answers false for (the vault's `exists` answers false on any error).
-
 (globalThis as { window?: unknown }).window = globalThis;
 
 const LIVE = ".handwriting/p1.json";
@@ -46,9 +44,7 @@ async function settle(): Promise<void> {
 }
 
 class Disk extends FakeAdapter {
-	/** From this call on (1 = every call), `exists` answers false for the path though the file is there. */
 	missFrom = new Map<string, number>();
-	/** `stat` throws for the path: with this code, or with none when it is "". */
 	statThrows = new Map<string, string>();
 	existsCalls: string[] = [];
 	statCalls: string[] = [];
@@ -78,7 +74,6 @@ function put(d: Disk, path: string, text: string): void {
 	d.mtimes.set(path, ++d.clock);
 }
 
-// The last session: live page a0; its carrier, built on those bytes, holds a0 + b1. b1 is in no other file.
 function lay(d: Disk): void {
 	put(d, LIVE, A);
 	put(d, CARRIER, CARRIED);
@@ -111,7 +106,6 @@ describe("exists answers false for a carrier that is there", () => {
 		await settle();
 		expect(idsIn(disk.files.get(LIVE)), "precondition: this session's save landed").toContain("c1");
 		expect(holding("b1"), "the carrier's b1 is in no file").toBe(true);
-		// The next launch, on the same disk.
 		const after = new Disk();
 		for (const [k, v] of disk.files) put(after, k, v);
 		disk = after;

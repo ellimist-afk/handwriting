@@ -1,8 +1,3 @@
-/**
- * "Color of page background in exports": Automatic wherever the row was never picked, new install or old; a stored
- * White or Dark kept and never rewritten; nothing written for the row but the user's pick. Run on the plugin's own
- * load and save, over a data.json that is missing, holds no value for the row, holds a pick, or holds an unknown value.
- */
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -23,10 +18,8 @@ const proto = HandwritingPlugin.prototype as unknown as Proto;
 
 const SETTINGS_FILE = ".obsidian/plugins/handwriting/data.json";
 
-/** One vault's data.json: its text, or null when there is no file; every write the plugin made to it. */
 type Disk = { text: string | null; writes: Rec[] };
 
-/** The plugin's own settings methods over `disk`. `loadData` answers as Obsidian's does: null with no file, undefined for text that does not parse. */
 function plugin(disk: Disk): Rec {
 	const g = globalThis as unknown as { document?: unknown; window?: unknown };
 	g.document ??= { body: { classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } } };
@@ -73,14 +66,12 @@ function plugin(disk: Disk): Rec {
 	return p;
 }
 
-/** What the row shows: the settings tab's own read of the stored value. */
 function shown(p: Rec): unknown {
 	const t = Object.create(HandwritingSettingTab.prototype) as { plugin: unknown; getControlValue(key: string): unknown };
 	t.plugin = p;
 	return t.getControlValue("exportPage");
 }
 
-/** A launch over `disk`, a change in another row saved, then a second launch over what that save left. */
 async function launchSaveRelaunch(disk: Disk): Promise<{ first: unknown; second: unknown }> {
 	const p = plugin(disk);
 	await proto.loadSettings.call(p);

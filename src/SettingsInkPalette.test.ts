@@ -1,13 +1,3 @@
-/**
- * Every pen and highlighter colour slot is a setting (1.5.0): two maps,
- * penPalette {"0".."7": hex} and highlighterPalette {"0".."4": hex}, each a
- * top-level key so the one-level merge keeps two devices' edits to different
- * slots of one tool. Read slot by slot on load; pushed into the live palette
- * on load and whenever another device's value is taken.
- *
- * Harness from src/SettingsSync.test.ts (its model of data.json: saveData
- * serialises at call time, as Obsidian does).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import HandwritingPlugin from "./main";
@@ -125,9 +115,7 @@ describe("the palette settings", () => {
 	it("two devices editing different slots of one tool both keep theirs", async () => {
 		const h = plugin({ penPalette: slots(penDefaults) });
 		await proto.loadSettings.call(h);
-		// The other device edits pen slot 5 and saves.
 		h.disk = { ...h.disk, penPalette: { ...(h.disk!.penPalette as Record<string, string>), "5": "#555555" } };
-		// This device edits pen slot 2 and saves.
 		h.settings.penPalette["2"] = "#222222";
 		await proto.persistSettings.call(h);
 		await settle(h);

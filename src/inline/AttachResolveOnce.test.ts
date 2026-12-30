@@ -1,11 +1,6 @@
-/**
- * Opening a note with many attached groups whose stored offsets are stale builds the note's whitespace-collapsed text
- * once, not once per group. The count of builds is the instrument (a spy on the build), not a clock. Pure functions.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveAttachments, resolveTarget, targetAt, type AttachmentData, type AttachmentRecord } from "./InkAttachments";
 
-/** A note of at least 100,000 characters, every line's words its own. */
 function bigDoc(): string {
 	const lines: string[] = [];
 	let n = 0;
@@ -29,7 +24,6 @@ function groups(doc: string, shift: number): AttachmentRecord[] {
 	return out;
 }
 
-/** Counts the builds of the collapsed text of `doc`: calls to matchAll on the document itself. */
 function countBuilds(doc: string): { count: () => number } {
 	let calls = 0;
 	const real = String.prototype.matchAll;
@@ -44,8 +38,6 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("opening a note with many stale groups builds the flat text once", () => {
 	it("twenty groups whose stored offsets are each one off: one build, each group found where it alone would be", () => {
-		// Defect: resolveTarget builds the collapsed text for every group it searches, so a note with many stale
-		// groups pays the whole note once per group at open.
 		const doc = bigDoc();
 		expect(doc.length).toBeGreaterThanOrEqual(100_000);
 		const list = groups(doc, 1);

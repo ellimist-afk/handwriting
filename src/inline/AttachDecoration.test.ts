@@ -1,7 +1,3 @@
-/**
- * Attached ink on screen: chip states, the outline, the labels and the tag, the tap that narrows two groups to one, the
- * mark on the target's text, and the one table of words. Pure functions and a bare EditorState: no DOM, no layout.
- */
 import { describe, expect, it, vi } from "vitest";
 
 const notices: string[] = [];
@@ -98,6 +94,16 @@ describe("group boxes: each group's union where this surface shows it", () => {
 	it("an opaque record is tagged at its raw members' union, and marked opaque so it shows no pin", () => {
 		const opaque: AttachmentData = { opaque: true, id: "g9", raw: { v: 2, id: "g9", strokeIds: ["c", 7, "gone"] } };
 		expect(groupBoxes([opaque], new Map(), () => null, () => true, byId)).toEqual([{ id: "g9", box: { x: 200, y: 300, width: 20, height: 10 }, needs: true, opaque: true }]);
+	});
+
+	it("picture ink gets no box: a stroke tied to a picture, the same ink let go, a picture's pin; a later version keeps its tag", () => {
+		const ref = { x: 0, y: 0 };
+		const ride: AttachmentData = { opaque: true, id: "ride", raw: { v: 3, id: "ride", strokeIds: ["a"], target: { kind: "image", image: "img1" }, ref } };
+		const letGo: AttachmentData = { opaque: true, id: "let-go", raw: { v: 3, id: "let-go", strokeIds: ["b"], target: { kind: "image", image: "" }, ref, shown: { dx: 4, dy: 5 } } };
+		const pin: AttachmentData = { opaque: true, id: "pin", raw: { v: 3, id: "pin", image: "img1", strokeIds: ["c"], ref, layout: { width: 600, font: 16 }, probe: { id: "img1", x: 0, y: 0 },
+			target: { kind: "range", from: 0, to: 4, text: "word", before: "", after: "" } } };
+		const later: AttachmentData = { opaque: true, id: "later", raw: { v: 4, id: "later", strokeIds: ["c"], target: { kind: "image", image: "img1" }, ref } };
+		expect(groupBoxes([ride, letGo, pin, later], new Map(), () => null, () => false, byId)).toEqual([{ id: "later", box: { x: 200, y: 300, width: 20, height: 10 }, needs: true, opaque: true }]);
 	});
 
 	it("no groups: nothing, and the members map is not read", () => {
@@ -231,7 +237,6 @@ describe("words and colours", () => {
 
 	it("the old labels are gone: no file under src or test names them", () => {
 		const root = fileURLToPath(new URL("../..", import.meta.url));
-		// Built from parts, so this file does not name them itself.
 		const old = [["Attached to", "text"].join(" "), ["Attached to the", "first line"].join(" "), ["attached", "FirstLine"].join(""), ["Choose a", "group"].join(" ")];
 		const hits: string[] = [];
 		const walk = (dir: string) => {
@@ -275,7 +280,6 @@ describe("the Attach button's one tap", () => {
 	};
 
 	it("detaches one whole group, attaches anything else that can attach, two groups or more included", () => {
-		// Defect: free ink detaches, a whole group attaches again, or two groups detach (the palette's Detach does that).
 		const cases: Array<[string, string[], string[], string | null]> = [
 			["free ink", ["free"], ["attach"], "attached"],
 			["one whole group", ["a", "b"], ["detach"], "detached"],
@@ -293,7 +297,6 @@ describe("the Attach button's one tap", () => {
 	});
 
 	it("Attach with no text under the ink says so and attaches nothing", () => {
-		// Defect: the tap fails in silence.
 		notices.length = 0;
 		const none = surface(["free"], false);
 		expect(toggleAttach(none.o, LIST)).toBeNull();

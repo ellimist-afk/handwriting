@@ -1,10 +1,3 @@
-/**
- * Tests a deck held by a live reload whose read
- * threw, with ink drawn under the hold, closed while the read still throws. Rig copied from SlidesGoneLook.test.ts:
- * real deck, PageStore and production poll; fake adapter and DOM. The only change to the rig is a read fault:
- * once armed, the first read of the live file passes (the poll's change check, PageStore.ts:886) and every later one
- * throws EBUSY (the pair step's read and the reload's read, then each retry).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
@@ -51,7 +44,6 @@ type Rig = {
 	notices: string[];
 	loads: string[];
 	pollErrors: unknown[][];
-	/** Arms the read fault: the next read of the live file passes, every later one throws, until `heal`. */
 	armReadFault(): void;
 	heal(): void;
 	thrownReads(): number;
@@ -206,7 +198,6 @@ function reloadDamaged(rig: Rig): boolean {
 	return (rig.deck as unknown as { reloadDamaged: boolean }).reloadDamaged;
 }
 
-/** Stroke ids in the live file (read past the fault), "damaged", or null with no file. */
 function diskState(rig: Rig): string[] | "damaged" | null {
 	const text = rig.fake.files.get(LIVE);
 	if (text === undefined) return null;
@@ -227,7 +218,6 @@ function evidence(name: string, rig: Rig): void {
 	}));
 }
 
-/** A sound load; another device's change lands; the change check reads it, then every later read throws. */
 async function heldOnThrownReload(): Promise<{ rig: Rig; drawn: string }> {
 	const rig = await mount(sound("s1"));
 	await rig.pollFor(10);

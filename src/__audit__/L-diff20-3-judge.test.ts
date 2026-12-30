@@ -1,33 +1,4 @@
-/**
- * AUDIT JUDGE PROBE L-diff20-3 (1.4.21, tag 1a05f62c). Read-only audit; not part of the product suite.
- *
- * Question: the stated trigger (link A -> B in the same tab) is refuted by the host rebuild (setState destroys the
- * ViewPlugin; L-diff20-3.test.ts cells 1-2 green). Does the SAME defect - restingColumnMargin (:7644) and
- * columnMarginDebt (:7651) not reset by the in-place path-change branch (:3182-3248) or restoreViewportLayout
- * (:8347-8375) - reach the user through the one route that keeps the instance: a rename/move of the open note?
- *
- * Host facts (Obsidian 1.13.7 app.js, read by this judge): FileView.onRename (@1497897) only re-renders breadcrumbs,
- * title and header; MarkdownView.onRename (@3037657) only sets the inline title, then calls it. Neither reaches
- * setViewData/setState, so the overlay instance survives a rename and `filePath()` (:2141, editorInfoField.file.path,
- * the same TFile mutated in place) reports the new path on the next update. main.ts:3532-3535 only re-keys stores.
- *
- * ORACLE (J1-J5): a freshly opened note and an editor just switched away from a zoomed note, in the IDENTICAL visual
- * state (100%, scroll 0, natural layout), must land identically on the same first commit. Cells assert that (red =
- * the switched editor moves differently).
- *  J0 host route, REAL constructor via the REAL ViewPlugin spec: rename in place -> same instance, branch ran,
- *     camera reset, both fields untouched (characterisation; green expected).
- *  J1-J5 run the note-switch branch: their rig changes the path with no file object and no rename record.
- *  J1 '-' after switching the editor away from a note left at 200% vs fresh twin (correct behaviour asserted)
- *  J2 same as J1 with ONLY the two fields cleared after the switch (discriminating plant; green expected)
- *  J3 '+' (x1.25) after a switch from a note left at 200% vs fresh twin (correct behaviour asserted)
- *  J4 Fit on an ink-less note (commitCameraScale(1,{0,0}), :9016) after the switch vs fresh twin (correct asserted)
- *  J5 negative control: switch from a note left at 50% (it rests at the natural inset) then '-' vs twin (green expected)
- * The zoom commit path is REAL (zoomNoteBy, zoomAroundCenter, commitCameraScale, applyViewportBox,
- * restColumnAgainstCurrentGrant, appliedColumnMargin, columnMarginDebtScrollLeft, columnFitsPane,
- * setViewportScroll) as is the path-change branch (update/updateInner) and restoreViewportLayout; the layout and the
- * canvas scroll grant are modelled (rig copied from L-diff20-3.test.ts / InkOverlay-4-3).
- */
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
 {
@@ -42,7 +13,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { ViewPlugin } from "@codemirror/view";
 import { type App, type CachedMetadata, type Plugin, TFile } from "obsidian";
-import { InkOverlayPlugin, inkOverlayExtension, inlineInk } from "../inline/InkOverlay";
+import { InkOverlayPlugin, inkOverlayExtension, inlineInk, setRegularNoteZoomEnabled } from "../inline/InkOverlay";
 import { CanvasNoteOverride, NOTE_CANVAS_KEY, setCanvasNoteOverrideForTest } from "../inline/CanvasNoteOverride";
 import type { InlineInkHost } from "../inline/InlineInkStore";
 import { MIN_PINCH_SCALE } from "../inline/PinchScale";
@@ -59,13 +30,12 @@ const SWITCHED = "ld203j-switched.md";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const overlaySpec = (inkOverlayExtension() as any)[2];
 
-// ---- permissive DOM stand-in (InkOverlay-5-1) ---------------------------------------------------------------
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const U: any = new Proxy(function inert() { /* inert */ }, {
+const U: any = new Proxy(function inert() { }, {
 	get(_t, k) {
 		if (k === "then") return undefined;
 		if (k === Symbol.toPrimitive) return () => 0;
-		if (k === Symbol.iterator) return function* () { /* empty */ };
+		if (k === Symbol.iterator) return function* () { };
 		if (typeof k === "symbol") return undefined;
 		return U;
 	},
@@ -137,12 +107,11 @@ function makeEditor(startPath: string) {
 	return { owner, create(): InkOverlayPlugin { return overlaySpec.create(view, undefined) as InkOverlayPlugin; } };
 }
 
-// ---- rig (copied from L-diff20-3.test.ts, itself the InkOverlay-4-3 prototype rig) -----------------------------
 const PANE = 1400;
 const HEIGHT = 900;
 const SCROLLBAR = 17;
 const LINE = 700;
-const COLUMN_LOCAL = (PANE - SCROLLBAR - LINE) / 2; // 341.5
+const COLUMN_LOCAL = (PANE - SCROLLBAR - LINE) / 2;
 const GRANT = PANE - SCROLLBAR;
 
 type Seed = { restingColumnMargin: number | null; columnMarginDebt: number; columnRestMargin: number | null };
@@ -268,15 +237,11 @@ function makeRig(seed: Seed) {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const P = InkOverlayPlugin.prototype as any;
 	const zoomBy = async (factor: number): Promise<boolean> => { const r = P.zoomNoteBy.call(overlay, factor); await flush(); return r; };
-	/** Fit on a note with no ink: InkOverlay.ts:9016 `commitCameraScale(1,{left:0,top:0})`. */
 	const fitEmpty = async (): Promise<boolean> => { const r = P.commitCameraScale.call(overlay, 1, { left: 0, top: 0 }); await flush(); return r; };
-	/** Switch: the path changes with no file object and no rename record; the next CodeMirror update reaches the REAL
-	 * update()/updateInner and its note-switch branch. */
 	const switchTo = async (to: string): Promise<void> => {
 		path = to;
 		P.update.call(overlay, { transactions: [], docChanged: false, geometryChanged: false, viewportChanged: false });
 		await flush();
-		// The real handleResize re-measures cssScale from the host after the restore (:3588-3592); stubbed here.
 		overlay.cssScale = 1; overlay.scale = 1;
 	};
 	const snap = () => ({ k: k(), scroll: scrollLeft, column: columnScreenX(), debt: overlay.columnMarginDebt as number, baseline: overlay.restingColumnMargin as number | null });
@@ -287,7 +252,6 @@ let fresh: Seed | null = null;
 const fmt = (s: { k: number; scroll: number; column: number; debt: number; baseline: number | null }) =>
 	`k ${s.k} scrollLeft ${s.scroll.toFixed(2)} column@${s.column.toFixed(2)}px debt ${s.debt.toFixed(2)} baseline ${s.baseline}`;
 
-/** A note taken to `before` (or left untouched), switched away from, then acted on - against a fresh twin given the same act. */
 async function switchedVsTwin(before: number | null, act: (r: ReturnType<typeof makeRig>) => Promise<boolean>, plant = false) {
 	const r = makeRig(fresh!);
 	if (before !== null) expect(await r.zoomBy(before), "precondition: pre-switch zoom committed").toBe(true);
@@ -308,8 +272,10 @@ async function switchedVsTwin(before: number | null, act: (r: ReturnType<typeof 
 
 beforeAll(async () => {
 	installOverride();
+	setRegularNoteZoomEnabled(true);
 	await loadNote();
 });
+afterAll(() => setRegularNoteZoomEnabled(false));
 afterEach(() => vi.restoreAllMocks());
 
 describe("L-diff20-3 judge: the rename route (J0) and the note-switch branch (J1-J5)", () => {
@@ -322,16 +288,10 @@ describe("L-diff20-3 judge: the rename route (J0) and the note-switch branch (J1
 		expect(f(a).restingColumnMargin, "class-field initial value").toBeNull();
 		expect(f(a).columnMarginDebt, "class-field initial value").toBe(0);
 		fresh = { restingColumnMargin: f(a).restingColumnMargin, columnMarginDebt: f(a).columnMarginDebt, columnRestMargin: f(a).columnRestMargin ?? null };
-		// The note's zoomed-in end state (200%, auto-clamped resting margin 0, an unpaid remainder).
 		f(a).pinchScaleNow = 2; f(a).restingColumnMargin = 0; f(a).columnMarginDebt = -170.75;
-		// Obsidian's rename: the vault event re-keys the stores (main.ts:3534), the SAME TFile's path moves in place,
-		// FileView/MarkdownView.onRename only retitle - no setState, so CodeMirror keeps this instance.
 		inlineInk.handleRename(A, RENAMED);
 		ed.owner.file.path = RENAMED;
-		// CodeMirror's own update always carries the editor's state: here the rig's note, which is empty, cursor at 0.
 		(a as unknown as { update(u: unknown): void }).update({ transactions: [], docChanged: false, geometryChanged: false, viewportChanged: false, state: EditorState.create({ doc: "" }) });
-		// A rename is not a note switch: the kept instance follows the new path and keeps its camera, so the margin
-		// baseline and remainder still describe the page on screen and stay.
 		expect(f(a).lastPath, "the kept instance follows the new path").toBe(RENAMED);
 		expect(f(a).pinchScaleNow, "the rename kept the camera").toBe(2);
 		expect(f(a).restingColumnMargin, "baseline kept with the camera").toBe(0);

@@ -1,15 +1,3 @@
-/**
- * A copy Syncthing, Dropbox or iCloud keeps when two devices changed the same
- * ink file holds the other device's strokes. The fork scan lists it as a kept
- * copy against its live page, for a note page and a PDF page alike, so it
- * reaches the same fork screen as a copy the plugin kept itself. A name that
- * only looks like one is not listed, and the plugin's own copies list as
- * before. A decision on such a copy sticks: the copy is renamed, nothing is
- * lost, and no later scan lists it. A sync tool's copy of one of the
- * plugin's own copies is not listed against a page that does not exist.
- *
- * The real scan, decision and modal run over synthetic disk bytes.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("obsidian", () => ({
 	normalizePath: (p: string) => p.replace(/\\/g, "/").replace(/\/+/g, "/"),
@@ -53,7 +41,6 @@ function vault(files: Record<string, string>) {
 	return Object.assign(host, { disk });
 }
 
-/** The live page and one other file beside it. */
 function liveAnd(id: string, other: string) {
 	return vault({ [`${FOLDER}/${id}.json`]: page(id, "this-device"), [`${FOLDER}/${other}`]: page(id, "this-device", "other-device") });
 }

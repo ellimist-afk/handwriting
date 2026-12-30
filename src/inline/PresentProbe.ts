@@ -1,32 +1,3 @@
-/**
- * Presentation probe: ground truth for the COMPOSITED frame.
- *
- * Everything so far instrumented Handwriting's side of the glass: input, mapping,
- * model, and canvas backing stores, all proven healthy while the dead zone
- * shows nothing. Three suspects survive: (a) an occluding element ABOVE the
- * ink canvases (elementFromPoint is blind to pointer-events:none overlays,
- * so this was never excluded), (b) the compositor dropping the canvas
- * layer's tiles, (c) the OS presenting a stale frame region below the
- * compositor. Two probes split them:
- *
- * REGION CENSUS: enumerate every element whose rect intersects the probe
- * box (the last commit's screen area), with the paint-relevant computed
- * style, in document order. An occluder above the Handwriting container is
- * visible here even when it is pointer-events:none. Also counts Handwriting
- * containers/canvases per editor; a leaked ghost overlay stack shows up as
- * counts > expected.
- *
- * PRESENTATION CAPTURE: Electron webContents.capturePage over the probe
- * box: the compositor's actual output. Compared against the committed
- * backing count for the same box:
- *   presented ≈ backing → the frame HAS the ink → glass loss is below the
- *     compositor (c), or an occluder repainted after capture (cross-check
- *     with the census).
- *   presented ≈ 0 with no occluder in the census → the compositor dropped
- *     the layer content (b).
- *   census shows an occluder above the container → (a), named directly.
- */
-
 interface CensusRow {
 	idx: number;
 	desc: string;
@@ -58,7 +29,6 @@ export interface ProbeBox {
 	h: number;
 }
 
-/** The slice of @electron/remote this probe touches. */
 interface RemoteLike {
 	getCurrentWebContents?: () => {
 		capturePage?: (rect: { x: number; y: number; width: number; height: number }) => Promise<{
@@ -68,7 +38,6 @@ interface RemoteLike {
 	};
 }
 
-/** Every element intersecting the box, paint-relevant styles, doc order. */
 export function regionCensus(
 	box: ProbeBox,
 	handwritingContainer: Element | null,
@@ -83,9 +52,6 @@ export function regionCensus(
 	let idx = 0;
 	const liveSet = new Set(liveContainers);
 	for (const el of Array.from(all)) {
-		// Containers are identified two ways so the count cannot silently
-		// read zero again: by class (restored from the lost build) OR by
-		// membership in the live instance registry.
 		const isContainer = el.classList?.contains("handwriting-ink-overlay") || liveSet.has(el);
 		if (isContainer) {
 			handwritingContainers++;
@@ -146,12 +112,6 @@ export function regionCensus(
 	return lines.join("\n");
 }
 
-/**
- * Composited-frame pixel count over the probe box, via Electron capturePage.
- * Counts pixels that differ from the box's own modal corner color (the
- * background) by more than a threshold, i.e. "something is drawn here".
- */
-/** "#rgb" / "#rrggbb" → [r,g,b]; null when unparseable. */
 export function parseHexColor(hex: string): [number, number, number] | null {
 	const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
 	if (!m) return null;
@@ -169,7 +129,6 @@ export function parseHexColor(hex: string): [number, number, number] | null {
 export async function capturePresented(
 	box: ProbeBox,
 	inkRGB?: [number, number, number] | null,
-	/** The note's own window: a popout's, or the main one (audit 175). */
 	win: Window = window
 ): Promise<{
 	ok: boolean;
@@ -179,10 +138,6 @@ export async function capturePresented(
 	sampledPx: number;
 }> {
 	try {
-		// Obsidian ships @electron/remote wired through its preload. Resolved
-		// dynamically so the module stays type-clean without node typings.
-		// A popout's own require only: the main window's would capture the
-		// main window's pixels and report them as the note's.
 		const req = (win as { require?: (m: string) => unknown }).require;
 		if (!req && win !== window) {
 			return { ok: false, detail: "popout capture unavailable", presentedPx: 0, inkMatchedPx: 0, sampledPx: 0 };
@@ -206,8 +161,6 @@ export async function capturePresented(
 		if (!wc?.capturePage) {
 			return { ok: false, detail: "capturePage unavailable (no remote webContents)", presentedPx: 0, inkMatchedPx: 0, sampledPx: 0 };
 		}
-		// capturePage takes window DIPs; the box is css px, which differ by
-		// the page zoom (Obsidian's zoom setting).
 		const zf = electron?.webFrame?.getZoomFactor?.();
 		const zoom = typeof zf === "number" && Number.isFinite(zf) && zf > 0 ? zf : 1;
 		const rect = {
@@ -218,20 +171,17 @@ export async function capturePresented(
 		};
 		const image = await wc.capturePage(rect);
 		const size = image.getSize();
-		const buf: Uint8Array = image.getBitmap(); // BGRA
+		const buf: Uint8Array = image.getBitmap();
 		const w = size.width;
 		const h = size.height;
 		if (!buf || buf.length < w * h * 4) {
 			return { ok: false, detail: `empty capture (${w}x${h})`, presentedPx: 0, inkMatchedPx: 0, sampledPx: 0 };
 		}
-		// Background estimate: modal color of the four corners.
 		const corner = (x: number, y: number) => {
 			const i = (y * w + x) * 4;
 			return [buf[i]!, buf[i + 1]!, buf[i + 2]!] as const;
 		};
 		const corners = [corner(0, 0), corner(w - 1, 0), corner(0, h - 1), corner(w - 1, h - 1)];
-		// The colour most corners agree on: ink touching one corner must not
-		// become the background.
 		const near = (a: readonly number[], b: readonly number[]) =>
 			Math.abs(a[0]! - b[0]!) <= 40 && Math.abs(a[1]! - b[1]!) <= 40 && Math.abs(a[2]! - b[2]!) <= 40;
 		const agree = corners.map((c) => corners.filter((d) => near(c, d)).length);
@@ -239,7 +189,6 @@ export async function capturePresented(
 		let presented = 0;
 		let inkMatched = 0;
 		const total = w * h;
-		// getBitmap is BGRA: buf[o]=B, buf[o+2]=R.
 		for (let i = 0; i < total; i++) {
 			const o = i * 4;
 			const b = buf[o]!;

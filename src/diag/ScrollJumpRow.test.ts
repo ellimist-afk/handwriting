@@ -5,7 +5,6 @@ import { mountOverlay, RigEl, type MountedOverlay } from "../inline/mountRig.tes
 import { noteCameras } from "../inline/NoteCamera";
 import { resetTipModeForTest } from "../inline/TipMode";
 
-/** Issue 66 row: the note scroller moving with no hand scroll behind it, or by a big step during one. */
 type Scroller = RigEl & { _top?: number };
 
 const own = Object.getOwnPropertyDescriptor(RigEl.prototype, "scrollTop");
@@ -13,7 +12,6 @@ let win: EventTarget;
 let m: MountedOverlay;
 let s: Scroller;
 
-/** A window the hand-input listeners attach to; its Element is the rig's, so the scroll-write hook can patch scrollTop. */
 function fakeWindow(): EventTarget {
 	return Object.assign(new EventTarget(), {
 		Element: RigEl,
@@ -25,19 +23,16 @@ function fakeWindow(): EventTarget {
 	});
 }
 
-/** The scroller's scrollTop as a prototype accessor, as a browser's is, so script writes go through the hook. */
 function accessorTop(el: Scroller): void {
 	const top = el.scrollTop;
 	delete (el as { scrollTop?: number }).scrollTop;
 	el._top = top;
 }
 
-/** A move the browser made on its own: no script writer saw it. */
 function nativeMove(top: number): void {
 	s._top = top;
 }
 
-/** The overlay's own scroll listener, run for the scroller where it is now. */
 function scrollEvent(): void {
 	(m.o.scrollFn as () => void)();
 }

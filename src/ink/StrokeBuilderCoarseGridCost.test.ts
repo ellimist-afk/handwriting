@@ -3,11 +3,6 @@ import { describe, expect, it } from "vitest";
 import { coarseGridFor, StrokeBuilder } from "./StrokeBuilder";
 import strokeBuilderSource from "./StrokeBuilder.ts?raw";
 
-/**
- * The intake runs once per pen sample, so the coarse-grid filter's cost is
- * bounded: at most 100 ns added per sample at the median, and nothing
- * allocated per sample. Measured with no pen in the loop, at about 16 ns added.
- */
 const SAMPLES = 200;
 const STROKES = 200;
 const REPS = 9;

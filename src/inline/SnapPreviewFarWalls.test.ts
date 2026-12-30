@@ -1,12 +1,3 @@
-/**
- * A HOST'S RIGHT AND BOTTOM WALLS (a PDF page's edges) BOUND THE DRAG AS TOP AND LEFT DO.
- *
- * A shape dragged past the right or bottom wall slides back whole by wallSlide's rule: the wall at its edge, or where the
- * fitted box already was past it. A shape larger than the page: top and left win, the rest is cut at the edge by the
- * preview canvas. A note passes no walls and lands where it did.
- *
- * Runs the real SnapPreview with a fit that returns a fixed figure, the screen and the world units the same.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SnapPreview } from "./SnapPreview";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
@@ -15,13 +6,11 @@ import { DWELL_MS } from "../ink/ShapeSnap";
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-/** A square outline from (lo, lo) to (hi, hi) at width 2, so its box is padded 4 units each side. */
 function square(lo: number, hi: number): InkStroke {
 	const points = [[lo, lo], [hi, lo], [hi, hi], [lo, hi], [lo, lo]].map(([x, y], i) => ({ x: x!, y: y!, pressure: 0.5, t: i * 40 }));
 	return { id: "fig", tool: "pen", color: "#fff", width: 2, points, bbox: computeBBox(points, 4), createdAt: 1 };
 }
 
-/** Hold the pen until `figure` shows, then drag from `from` to `to`; the shape the gesture end takes. */
 function dragTo(figure: InkStroke, from: { x: number; y: number }, to: { x: number; y: number }, walls?: { right: number; bottom: number }): InkStroke {
 	const body = square(20, 40);
 	const p = new SnapPreview({
@@ -46,7 +35,6 @@ const right = (s: InkStroke): number => s.bbox.x + s.bbox.width;
 const bottom = (s: InkStroke): number => s.bbox.y + s.bbox.height;
 
 describe("a held shape dragged toward a host's right and bottom walls", () => {
-	// Centre (930, 930), half 26; the drag scales it by 4 (capped): points 930 +- 104, box 822..1038.
 	const FIG = (): InkStroke => square(904, 956);
 	const FROM = { x: 964, y: 930 };
 	const TO = { x: 1150, y: 930 };
@@ -76,7 +64,6 @@ describe("a held shape dragged toward a host's right and bottom walls", () => {
 	});
 
 	it("larger than the page: top and left win, the rest runs past the right and bottom edges", () => {
-		// Centre (50, 50), half 30; dragged to 4x: points 50 +- 120, box -74..174, wider than a 100-unit page.
 		const shown = dragTo(square(20, 80), { x: 90, y: 50 }, { x: 250, y: 50 }, { right: 100, bottom: 100 });
 		expect(Math.abs(shown.bbox.x), "the left wall did not win").toBeLessThanOrEqual(1e-6);
 		expect(Math.abs(shown.bbox.y), "the top wall did not win").toBeLessThanOrEqual(1e-6);

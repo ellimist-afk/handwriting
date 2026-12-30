@@ -1,26 +1,3 @@
-/**
- * The slides surface's mount, geometry and theme methods live in SlidesMount.ts and
- * are installed on SlidesDeck.prototype when SlidesInkSurface.ts loads. Four things
- * a type check cannot see are held here, as the install tests of the other split
- * files hold them for theirs.
- *
- * LOAD ORDER. SlidesInkSurface.ts imports the install function, and the mount file
- * imports values back (the class names, the deck links, the logger and the geometry
- * helpers), so the two modules form a cycle. Every other test imports
- * SlidesInkSurface.ts first. This file imports the mount file first, so a cycle that
- * only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the
- * descriptor a class method has. A name left out of the install still type-checks,
- * because the interface declares it, and would only fail when that method ran on a
- * device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * mount file declares each once, so a half-finished move cannot pass with the old
- * copy still shadowing the new one.
- *
- * ONE DOOR. The mount file names nothing of the surface beyond the list below.
- */
 import { describe, expect, it } from "vitest";
 
 import { installSlidesMount } from "./SlidesMount";
@@ -46,7 +23,6 @@ const MOVED = [
 	"dressWet",
 ] as const;
 
-/** Every name the mount file takes from the surface, and nothing else. */
 const FROM_SURFACE = [
 	"BLACK_DECK_LINK",
 	"COMMITTED_CLASS",
@@ -70,7 +46,6 @@ const FROM_SURFACE = [
 const surfaceSrc = surfaceRaw.replace(/\r\n/g, "\n");
 const mountSrc = mountRaw.replace(/\r\n/g, "\n");
 
-/** A deck with no DOM, as the other install tests build one: the prototype and the fields a method reads. */
 function bareDeck(): SlidesDeck {
 	return Object.create(SlidesDeck.prototype) as SlidesDeck;
 }
@@ -79,13 +54,11 @@ describe("mount, geometry and theme on the slides deck prototype", () => {
 	it("load with the mount file imported first, and moved methods run on a bare deck", () => {
 		expect(typeof installSlidesMount).toBe("function");
 
-		// geometry() answers from its own geom with no layout read: measureGeometry would throw on a bare deck.
 		const deck = bareDeck();
 		const geom = { sentinel: true } as unknown as NonNullable<SlidesDeck["geom"]>;
 		deck.geom = geom;
 		expect(deck.geometry()).toBe(geom);
 
-		// unwatchResolution() removes the listener it armed and nulls both fields.
 		const removed: Array<[string, unknown]> = [];
 		const fn = () => {};
 		deck.mediaQuery = {
@@ -127,7 +100,7 @@ describe("mount, geometry and theme on the slides deck prototype", () => {
 		expect(surfaceSrc.split(call).length - 1).toBe(1);
 		const at = surfaceSrc.indexOf(call);
 		expect(at).toBeGreaterThan(surfaceSrc.indexOf("installSlidesPenGuards(SlidesDeck.prototype);"));
-		expect(at).toBeLessThan(surfaceSrc.indexOf("// ---- module-level controller"));
+		expect(at).toBeLessThan(surfaceSrc.lastIndexOf("\nexport {", surfaceSrc.lastIndexOf('} from "./SlidesController";')));
 	});
 
 	it("the mount file takes exactly the listed names from the surface", () => {

@@ -1,21 +1,3 @@
-/**
- * Shared fake DOM for tests that run real production code (Obsidian element
- * helpers, presentation surfaces) against a minimal browser stand-in.
- *
- * Base shape and querySelector/Proxy behaviour: MobileTools.test.ts's fake,
- * the oracle for addClass/removeClass, offsetWidth/offsetLeft (readonly 0),
- * firstChild, value, hidden. Presentation surface additions (rect,
- * clientWidth/clientHeight, style.setProperty, getContext, dispatch,
- * focus/blur, disabled, FakeWin's timers/matchMedia/MutationObserver):
- * UnloadFlushColdReopen.test.ts's prior private copy, itself trimmed from
- * SlidesInkSurface.test.ts.
- *
- * Unknown-member-throws: any FakeEl member not implemented here throws by
- * name on first access, rather than silently returning undefined. querySelector
- * answers from children by tag or ".class", or throws on an unsupported
- * selector - never a silent null.
- */
-
 export interface ElOpts {
 	text?: string;
 	cls?: string;
@@ -29,7 +11,6 @@ interface Rect {
 	height: number;
 }
 
-/** Tag or ".class" - the only selector shapes any call site in this repo needs today. */
 function matchesSimpleSelector(el: FakeEl, sel: string): boolean {
 	if (sel.startsWith(".")) return el.classes.has(sel.slice(1));
 	if (/^[a-zA-Z][a-zA-Z0-9-]*$/.test(sel)) return el.tagName === sel;
@@ -44,16 +25,10 @@ interface Registered {
 	capture: boolean;
 }
 
-/** The only option that decides which listener a removal matches (DOM: type + callback + capture). */
 function captureOf(opts: ListenerOpts): boolean {
 	return typeof opts === "boolean" ? opts : opts?.capture === true;
 }
 
-/**
- * A listener table that behaves like the DOM's: adding the same (type, callback, capture) twice keeps one,
- * and a removal must name the same capture flag to find it. A removal that finds nothing is a no-op, as in the
- * DOM, so a missing or mismatched removal shows up as a count that stays above zero.
- */
 class ListenerTable {
 	private readonly table = new Map<string, Registered[]>();
 	add(type: string, fn: Handler, opts?: ListenerOpts): void {
@@ -137,20 +112,16 @@ export class FakeDoc {
 	removeEventListener(type: string, fn: Handler, opts?: ListenerOpts): void {
 		this.docListeners.remove(type, fn, opts);
 	}
-	/** Fire a DOCUMENT-level handler, e.g. a drag's pointer-end registered off the target. */
 	fire(type: string, ev: Record<string, unknown> = {}): void {
 		const event = { type, preventDefault: (): void => {}, pointerType: "mouse", ...ev };
 		for (const fn of this.docListeners.handlers(type)) fn(event);
 	}
-	/** Listeners still registered on the document (all of them, or one type). A pane that cleaned up reads 0. */
 	documentListenerCount(type?: string): number {
 		return this.docListeners.count(type);
 	}
-	/** Listeners still registered on the document's window. */
 	windowListenerCount(type?: string): number {
 		return this.winListeners.count(type);
 	}
-	/** Run every frame callback queued, including any queued by one. */
 	flushFrames(): void {
 		for (let i = 0; i < 20 && this.frames.length > 0; i++) {
 			const due = this.frames.splice(0, this.frames.length);
@@ -193,7 +164,6 @@ class FakeElImpl {
 	isConnected = true;
 	isContentEditable = false;
 	parentElement: FakeEl | null = null;
-	/** Mocks the DOM `hidden` property; nothing here asserts on where an open pop is placed. */
 	hidden = false;
 	disabled = false;
 	readonly offsetWidth = 0;
@@ -209,14 +179,8 @@ class FakeElImpl {
 			return want;
 		},
 	};
-	/** Zeros by default - a test that wants real box math sets this. */
 	rect: Rect = { left: 0, top: 0, width: 0, height: 0 };
 	captured: number | null = null;
-	/**
-	 * Deliberately omitted (MobileTools.ts:3143 optional-chains it): an own
-	 * property so the unknown-member throw does not fire on the mere access,
-	 * matching closest()'s prior "absence never threw" behaviour exactly.
-	 */
 	readonly closest: ((sel: string) => FakeEl | null) | undefined = undefined;
 
 	constructor(
@@ -251,14 +215,8 @@ class FakeElImpl {
 		this.children.push(child);
 		child.parentElement = this;
 	}
-	/**
-	 * DETACH FIRST, which the DOM does: `insertBefore` MOVES a node that is
-	 * already a child rather than adding a second copy of it.
-	 */
 	insertBefore(node: FakeEl, ref: FakeEl | null): FakeEl {
-		// The DOM refuses a reference that is not a child, before it moves anything.
 		if (ref && this.children.indexOf(ref) < 0) throw new Error("FakeEl.insertBefore: reference node is not a child");
-		// A node that is already somewhere (here or under another parent) is MOVED, never copied.
 		if (node.parentElement) node.remove();
 		const at = ref ? this.children.indexOf(ref) : -1;
 		if (at < 0) this.children.push(node);
@@ -315,7 +273,6 @@ class FakeElImpl {
 	removeAttribute(k: string): void {
 		this.attrs.delete(k);
 	}
-	/** Answers from children by tag/.class, recursively; throws on an unsupported selector. */
 	querySelector(sel: string): FakeEl | null {
 		for (const kid of this.children) {
 			if (matchesSimpleSelector(kid, sel)) return kid;
@@ -324,12 +281,6 @@ class FakeElImpl {
 		}
 		return null;
 	}
-	/**
-	 * Comma-separated tag/.class tokens, matched the same way as `querySelector`
-	 * (reached at SlidesTools.ts:104: "root.querySelectorAll(\".a, .b\")" while
-	 * building the mobile tools strip; a review's "dead at this head" did not hold
-	 * once the migration ran real production code through it).
-	 */
 	querySelectorAll(sel: string): FakeEl[] {
 		const tokens = sel.split(",").map((s) => s.trim());
 		const out: FakeEl[] = [];
@@ -352,11 +303,9 @@ class FakeElImpl {
 	removeEventListener(type: string, fn: Handler, opts?: ListenerOpts): void {
 		this.elListeners.remove(type, fn, opts);
 	}
-	/** Listeners still registered on this element (all of them, or one type). */
 	listenerCount(type?: string): number {
 		return this.elListeners.count(type);
 	}
-	/** Fire the handlers this element registered, the way a real click/pointer event would. */
 	fire(type: string, ev: Record<string, unknown> = {}): void {
 		const event = {
 			type,
@@ -368,11 +317,9 @@ class FakeElImpl {
 		};
 		for (const fn of this.elListeners.handlers(type)) fn(event);
 	}
-	/** Raw dispatch to this element's own listeners, unlike `fire` it adds no defaults to `ev`. */
 	dispatch(ev: Record<string, unknown>): void {
 		for (const fn of this.elListeners.handlers(ev.type as string)) fn(ev);
 	}
-	/** The control carrying this label - ownName moves aria-label to dataset. */
 	findByTipLabel(label: string): FakeEl | null {
 		for (const kid of this.children) {
 			if (kid.dataset.tipLabel === label) return kid;
@@ -400,22 +347,8 @@ class FakeElImpl {
 	}
 }
 
-/**
- * The test framework's own probes on a FakeEl: read during equality checks,
- * failure diffs and thenable checks, never by production code. Must pass
- * through (undefined when unimplemented) rather than throw, or a real
- * assertion failure on a FakeEl reports "unsupported member" instead of the
- * mismatch that actually failed (fake-unify-1420 T1).
- */
 const FRAMEWORK_PROBES = new Set(["then", "toJSON", "asymmetricMatch", "$$typeof", "nodeType", "constructor"]);
 
-/**
- * `new FakeEl(...)` returns a Proxy over the real instance: any member not
- * implemented above throws by name on first access, rather than silently
- * reading undefined (the durable fix for FakeEl surface gaps
- * found one red at a time). Symbols and FRAMEWORK_PROBES are exempt: every
- * real DOM/Obsidian member is a plain string outside that list.
- */
 export class FakeEl extends FakeElImpl {
 	constructor(tag: string, ownerDocument: FakeDoc, opts: ElOpts = {}) {
 		super(tag, ownerDocument, opts);

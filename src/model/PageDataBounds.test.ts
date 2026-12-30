@@ -1,13 +1,3 @@
-/**
- * Coordinate and width bounds on the sidecar reader (2026-09-01).
- *
- * Finiteness used to be the only check. A finite coordinate of 1e6 in one
- * point made StrokeIndex.rebuild walk millions of cells and the note froze
- * with no error; larger values never returned. Every point packing the
- * reader accepts must refuse such values the same way, and refusing must not
- * disturb the points around them.
- */
-
 import { describe, expect, it } from "vitest";
 
 import { StrokeIndex } from "../ink/StrokeIndex";
@@ -38,36 +28,17 @@ describe("sidecar coordinate bounds", () => {
 	});
 
 	it("drops a v2 delta point beyond MAX_COORD but keeps the running position aligned", () => {
-		// Absolute x: 10, then 1e9 (dropped), then back to 11 via a negative delta.
 		const flat = packPointsV2([ok, { x: 1e9, y: 0, pressure: 0.5, t: 1 }, okToo]);
 		const pts = unpackPointsV2(flat);
 		expect(pts.map((p) => p.x)).toEqual([10, 11]);
 		expect(pts.map((p) => p.y)).toEqual([20, 21]);
 	});
 
-	// A corrupt DELTA is unrecoverable: the distance it carried is gone. This
-	// case used to pin the OLD contract (534ab82, 2026-09-01) - keep decoding,
-	// let every later point shift by the lost step, and call that "the bound
-	// on the damage". It now pins the contract that SUPERSEDES it: stop at the
-	// unreadable delta, emit only what is exact, and report the loss.
-	//
-	// Why the rule changed, and it is dated: on 2026-09-01 dropping the tail
-	// and keeping a shifted one were BOTH permanently lossy, so keeping more
-	// ink was the reasonable choice. 090916e (2026-09-08) then made a file
-	// reported as damaged PRESERVE its original bytes on the next save. Under
-	// the old contract the shift is silent - the point still decodes, so
-	// `lost` never flips, `damaged` stays false, and the next save overwrites
-	// the true ink with the drifted copy for good. Under this one nothing is
-	// lost permanently: the in-memory stroke is short but right, and the
-	// original is kept. The bounds-drop case above is unchanged - a delta that
-	// READS still advances the running position through a refused point.
 	it("a bad v2 quadruple ends the stroke there, exactly, and is reported", () => {
 		const flat = packPointsV2([ok, okToo, { x: 12, y: 22, pressure: 0.5, t: 9 }]);
-		flat[4] = "junk" as unknown as number; // dx of the second point (+1)
+		flat[4] = "junk" as unknown as number;
 		const loss = { lost: false };
 		const pts = unpackPointsV2(flat, loss);
-		// Only the first point is knowable. Not [10, 11] - that 11 was a 12
-		// displaced by the lost step, and the old pin recorded it as correct.
 		expect(pts.map((p) => p.x)).toEqual([10]);
 		expect(pts.map((p) => p.y)).toEqual([20]);
 		expect(loss.lost).toBe(true);
@@ -123,10 +94,6 @@ describe("sidecar width bounds", () => {
 	});
 });
 
-// K1, audit-fixes-design.md 5k: an object id is a key of unknownByObject,
-// and on a plain object "__proto__" as a key is a prototype write, not a
-// data write. isSafePageId rejects it (its first char is not [A-Za-z0-9]),
-// so the object is dropped with the id, same as a bad coordinate.
 describe("sidecar object id safety", () => {
 	it("drops a stroke whose id is \"__proto__\" instead of writing through it", () => {
 		const r = parsePage(
@@ -162,7 +129,6 @@ describe("the freeze that motivated the bounds", () => {
 		const started = performance.now();
 		idx.rebuild(r.data.strokes);
 		expect(performance.now() - started).toBeLessThan(100);
-		// 1e6 is inside MAX_COORD, so the point survives; the index copes on its own.
 		expect(r.data.strokes[0]!.points.length).toBe(2);
 	});
 });

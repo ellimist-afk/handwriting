@@ -1,4 +1,3 @@
-/** A note with no page id gets its first stroke; the claim answers with our id, but the note's file does not show the id line, or loses it. Fake timers only. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -29,7 +28,6 @@ function stroke(id: string, x = 10): InkStroke {
 	} as InkStroke;
 }
 
-/** Obsidian's cache of the note: frontmatter only when a leading block parses, a "yaml" section whenever one exists. */
 function obsidianCache(text: string) {
 	const lines = text.split("\n");
 	const close = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
@@ -52,7 +50,6 @@ function rig(leg: Leg) {
 	const store = new PageStore({ vault: { adapter: fake } } as never);
 	const file = Object.assign(new TFile(), { path: NOTE, extension: "md", basename: "first-ink" });
 	const note = { text: BODY };
-	/** Every id write the claim asked for, in order. Legs a-c: none reaches the file (it keeps what it had). Leg d: each does. */
 	const asked: string[] = [];
 	const notices: string[] = [];
 	const plugin: any = Object.assign(Object.create(HandwritingPlugin.prototype) as object, {
@@ -98,7 +95,6 @@ function rig(leg: Leg) {
 		notify: (m) => void notices.push(m),
 	};
 	inlineInk.attachHost(host);
-	/** Each ink file in the ink folder and the stroke ids it holds. */
 	const inkFiles = (): Record<string, string[]> => {
 		const out: Record<string, string[]> = {};
 		for (const [p, t] of fake.files) {
@@ -126,7 +122,6 @@ function rig(leg: Leg) {
 		idWrites: asked.length,
 		inkFiles: inkFiles(),
 	});
-	/** A fresh store, as at the next launch: the note's file as it is now, the ink files as they are. */
 	const freshLoad = async (): Promise<string[]> => {
 		await store.flush();
 		const again = new InlineInkStore();
@@ -168,12 +163,10 @@ describe("The claim answers but the note's file does not show the id", () => {
 		const proposedId = claimed.recordId;
 		const samples: ReturnType<typeof r.snap>[] = [];
 		if (leg === "d") {
-			// The claim's write is in the file, and Obsidian indexes the id line.
 			await r.advance(20);
 			r.plugin.checkPageIdentity(NOTE);
 			await r.advance(1880);
 			samples.push(r.snap("1.9 s, id line in"));
-			// At 2 s a sync tool puts the note's old bytes back, and Obsidian indexes them.
 			r.note.text = BODY;
 			r.plugin.checkPageIdentity(NOTE);
 			await r.advance(100);
@@ -183,7 +176,6 @@ describe("The claim answers but the note's file does not show the id", () => {
 			await r.advance(200);
 			samples.push(r.snap("7.1 s"));
 		} else {
-			// The note's own edit is indexed with no id line: one cache "changed" event (legs a and c).
 			await r.advance(20);
 			if (leg !== "b") r.plugin.checkPageIdentity(NOTE);
 			await r.advance(4880);
@@ -194,7 +186,6 @@ describe("The claim answers but the note's file does not show the id", () => {
 		if (leg === "c") {
 			await r.advance(800);
 			samples.push(r.snap("5.9 s"));
-			// The id line the claim wrote reaches the file at 6 s, and Obsidian indexes it.
 			r.note.text = r.asked[0] ?? r.note.text;
 			r.plugin.checkPageIdentity(NOTE);
 			await r.advance(100);
@@ -223,7 +214,6 @@ describe("The claim answers but the note's file does not show the id", () => {
 		if (leg === "c" || leg === "d") {
 			expect.soft(fresh, "a fresh load of the note gives both strokes").toEqual(["s1", "s2"]);
 		}
-		// The words come only once the tries ran out: legs a and b, where no write is ever kept.
 		if (leg === "c" || leg === "d") expect.soft(r.notices, "a notice was shown though the id is in the file").toEqual([]);
 	});
 });

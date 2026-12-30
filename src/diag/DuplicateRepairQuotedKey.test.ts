@@ -7,7 +7,6 @@ vi.mock("obsidian", async (importOriginal) => {
 		normalizePath: (p: string) => p.replace(/\\/g, "/").replace(/\/+/g, "/"),
 		Notice: class {
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -18,11 +17,11 @@ import { inlineInk } from "../inline/InkOverlay";
 import { PageStore } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
 import { isSafePageId, type PageData } from "../model/PageData";
+import { parseMarkdownPage } from "../model/MarkdownPage";
 import { reassignMarkdown } from "../inline/InlineClaim";
 import { setDiagnosticsEnabled } from "./DiagSwitch";
 import { clearInlinePenTrace, formatInlinePenTrace } from "../inline/InlinePenRouterTrace";
 
-// A copy whose id key is quoted or indented gets its own id, or is locked; never left on the original's ink. Rig from PageIdWriteRow.test.ts.
 const ID = "a1b2c3d4-0000-4000-8000-0000000000c1";
 const NEW = "a1b2c3d4-0000-4000-8000-0000000000d9";
 const EOLS: [label: string, eol: string][] = [
@@ -31,7 +30,6 @@ const EOLS: [label: string, eol: string][] = [
 ];
 const block = (eol: string, lines: string[]): string => ["---", ...lines, "---", "body text", ""].join(eol);
 const note = (id: string): string => block("\n", [`handwriting-page-id: ${id}`]);
-// Obsidian's YAML reads each of these as the top-level page id key.
 const FORMS: [label: string, lines: string[]][] = [
 	["double-quoted key", ["title: A", `"handwriting-page-id": ${ID}`, "tags: [a, b]"]],
 	["single-quoted key", ["title: A", `'handwriting-page-id': ${ID}`, "tags: [a, b]"]],
@@ -40,18 +38,15 @@ const FORMS: [label: string, lines: string[]][] = [
 	["quoted key, quoted value, comment", [`"handwriting-page-id": "${ID}"   # kept`]],
 	["space before the colon", ["title: A", `handwriting-page-id : ${ID}`]],
 ];
-// Obsidian reads the key; a writer may not be able to swap the value. Its own id or locked, never shared and unlocked.
 const HARD: [label: string, lines: string[]][] = [
 	["escaped key", [`"handwriting\\x2dpage-id": ${ID}`]],
 	["value in a flow list", [`"handwriting-page-id": [${ID}]`]],
 ];
-// Not the page id to Obsidian: never rewritten.
 const NOT_ID: [label: string, lines: string[]][] = [
 	["nested under a parent", ["meta:", `  handwriting-page-id: ${ID}`]],
 	["a comment", [`# handwriting-page-id: ${ID}`, "tags: a"]],
 	["another key", [`"other-page-id": ${ID}`]],
 ];
-// A newer handwriting-version in a form Obsidian reads: the copy is locked and not written.
 const NEWER: [label: string, lines: string[]][] = [
 	["quoted version, plain id", [`"handwriting-version": 99`, `handwriting-page-id: ${ID}`]],
 	["quoted version, quoted id", [`'handwriting-version': 99`, `"handwriting-page-id": ${ID}`]],
@@ -205,6 +200,73 @@ describe("a copy whose id key is quoted or indented, given a new id", () => {
 	}
 });
 
+describe("a copy whose plain id key puts a tag, anchor or alias before the shared id", () => {
+	const VALUES: [label: string, lines: string[], value: string][] = [
+		["a tag", [`handwriting-page-id: !!str ${ID}`], `!!str ${ID}`],
+		["an anchor", [`handwriting-page-id: &a ${ID}   # kept`], `&a ${ID}`],
+		["an alias", [`title: &a ${ID}`, "handwriting-page-id: *a"], "*a"],
+	];
+	for (const [form, lines, value] of VALUES) {
+		for (const [eolLabel, eol] of EOLS) {
+			it(`${form}, ${eolLabel}: the duplicate repair gives the copy its own id, every other byte equal`, async () => {
+				const r = rig();
+				const text = block(eol, lines);
+				const ORIG = `t/${form}.md`, COPY = `t/${form} 2.md`;
+				r.put(ORIG, note(ID));
+				r.put(COPY, text, ID);
+				await r.resolve(COPY, ID, ORIG);
+				const after = r.notes.get(COPY)!;
+				const copyId = parseMarkdownPage(after).pageId ?? null;
+				expect(copyId, `copy still on the original's ink file (end: ${endRow()})`).not.toBe(ID);
+				expect(isSafePageId(copyId), "copy has no usable id").toBe(true);
+				const at = text.lastIndexOf(`handwriting-page-id: ${value}`) + "handwriting-page-id: ".length;
+				expect(after, "bytes other than the id value changed").toBe(text.slice(0, at) + copyId + text.slice(at + value.length));
+				expect(r.notes.get(ORIG), "the original was touched").toBe(note(ID));
+				expect(inlineInk.isDuplicateLocked(COPY), "a repaired copy is locked").toBe(false);
+			});
+		}
+	}
+});
+
+describe("a copy whose plain id key holds the shared id on later lines", () => {
+	const SHAPES: [label: string, lines: string[]][] = [
+		["folded block text", ["handwriting-page-id: >-", `  ${ID}`]],
+		["literal block text", ["handwriting-page-id: |-   # kept short", `  ${ID}`]],
+		["a value that starts on the next line", ["handwriting-page-id:", `  ${ID}`]],
+		["a quoted value on the next line", ["handwriting-page-id:", "", `  "${ID}"`]],
+		["a quote left open", [`handwriting-page-id: "${ID.slice(0, 8)}\\`, `  ${ID.slice(8)}"`]],
+	];
+	for (const [form, lines] of SHAPES) {
+		for (const [eolLabel, eol] of EOLS) {
+			const text = block(eol, ["title: A", ...lines, "# kept", "tags:", "  - a"]);
+			const swapped = (id: string): string => block(eol, ["title: A", `handwriting-page-id: ${id}`, "# kept", "tags:", "  - a"]);
+
+			it(`${form}, ${eolLabel}: the id write puts the new id on one line and keeps every other line`, () => {
+				const r = reassignMarkdown(text, NEW);
+				expect(r.changed, "the id write refused").toBe(true);
+				expect(r.pageId).toBe(NEW);
+				expect(r.content, "bytes outside that property's lines changed").toBe(swapped(NEW));
+			});
+
+			it(`${form}, ${eolLabel}: the duplicate repair gives the copy its own id, every other line equal`, async () => {
+				const r = rig();
+				const ORIG = `m/${form}.md`, COPY = `m/${form} 2.md`;
+				r.put(ORIG, note(ID));
+				r.put(COPY, text, ID);
+				await r.resolve(COPY, ID, ORIG);
+				const after = r.notes.get(COPY)!;
+				const copyId = parseMarkdownPage(after).pageId ?? null;
+				expect(copyId, `copy still on the original's ink file (end: ${endRow()})`).not.toBe(ID);
+				expect(isSafePageId(copyId), "copy has no usable id").toBe(true);
+				expect(after, "bytes outside that property's lines changed").toBe(swapped(copyId!));
+				expect(r.indexed.get(COPY), "the id read after the repair").toBe(copyId);
+				expect(r.notes.get(ORIG), "the original was touched").toBe(note(ID));
+				expect(inlineInk.isDuplicateLocked(COPY), "a repaired copy is locked").toBe(false);
+			});
+		}
+	}
+});
+
 describe("a copy with a newer handwriting-version in a quoted or indented key", () => {
 	for (const [form, lines] of NEWER) {
 		for (const [eolLabel, eol] of EOLS) {
@@ -255,18 +317,20 @@ describe("controls: a plain key, and lines that are not the page id", () => {
 			expect(r.content).toBe(block(eol, ["title: A", `handwriting-page-id: ${NEW}`, "tags: [a, b]"]));
 		});
 
-		it(`plain key with a quoted value and a comment, ${eolLabel}: the id write is byte-same as before`, () => {
+		it(`plain key with a quoted value and a comment, ${eolLabel}: only the ID value changes`, () => {
 			const text = block(eol, [`handwriting-page-id: "${ID}"   # kept`]);
 			const r = reassignMarkdown(text, NEW);
 			expect(r.changed).toBe(true);
-			expect(r.content).toBe(block(eol, [`handwriting-page-id: ${NEW}`]));
+			expect(r.content).toBe(text.replace(ID, NEW));
+			expect(parseMarkdownPage(r.content).pageId).toBe(NEW);
 		});
 
-		it(`plain key after a byte-order mark, ${eolLabel}: the id write is byte-same as before`, () => {
+		it(`plain key after a byte-order mark, ${eolLabel}: only the ID value changes`, () => {
 			const text = String.fromCharCode(0xfeff) + block(eol, [`handwriting-page-id: ${ID}`]);
 			const r = reassignMarkdown(text, NEW);
 			expect(r.changed).toBe(true);
-			expect(r.content).toBe(block(eol, [`handwriting-page-id: ${NEW}`]));
+			expect(r.content).toBe(text.replace(ID, NEW));
+			expect(parseMarkdownPage(r.content).pageId).toBe(NEW);
 		});
 
 		it(`plain key, ${eolLabel}: the duplicate repair gives the copy its own id`, async () => {

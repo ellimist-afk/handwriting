@@ -1,10 +1,3 @@
-/**
- * Row 27 L2: after a tinted word's group has its pin moved off the word,
- * what shows tinted and what Backspace, Delete or a cut takes are only the tinted groups still on the word.
- * Harness: Row27L2TintMovedPin.test.ts, with a fourth group g-word2 on the same word for c and e.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/Row27L2TintShown.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -42,7 +35,6 @@ import { installObsidianDom } from "./obsidianDom";
 import { editorInfoField } from "./iphoneObsidianStub";
 import { parsePage } from "../../src/model/PageData";
 
-// A Windows touch laptop: a mouse, a finger, a pen seen once (so the mouse is the editor's and a double-click selects a word).
 Object.assign(Platform, { isMobile: false, isDesktop: true, isIosApp: false, isAndroidApp: false, isDesktopApp: true, isMobileApp: false, isPhone: false, isTablet: false, isWin: true });
 installObsidianDom();
 markPenHardwareSeen();
@@ -55,7 +47,6 @@ const measured = view => new Promise(res => view.requestMeasure({ read: () => nu
 const quiet = async view => { await settle(8); await measured(view); await settle(8); };
 const path = "Row27 L2.md";
 let p = null;
-// The last finger pointer event the page saw, and the tap fallout eater's window listeners, for the steps' waits.
 let seen = null;
 const eaters = new Set();
 for (const type of ["pointerdown", "pointermove", "pointerup"]) window.addEventListener(type, e => { if (e.pointerType === "touch") seen = { type, x: e.clientX, y: e.clientY }; }, { capture: true });
@@ -94,7 +85,6 @@ function shownBox(idsOf) {
 	for (const s of ms) { x0 = Math.min(x0, s.bbox.x); y0 = Math.min(y0, s.bbox.y); x1 = Math.max(x1, s.bbox.x + s.bbox.width); y1 = Math.max(y1, s.bbox.y + s.bbox.height); }
 	return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
-/** The tint's sign, as AttachWordCut reads it: translucent pixels near the selection colour in the group's box. */
 function tintIn(idsOf) {
 	const box = shownBox(idsOf);
 	if (!box) return 0;
@@ -121,12 +111,10 @@ function center(pos) {
 	const a = p.view.coordsAtPos(pos), b = p.view.coordsAtPos(pos + 1);
 	return { x: (a.left + b.right) / 2, y: (a.top + a.bottom) / 2 };
 }
-/** World to client px, the inverse of the tint read's mapping. */
 function worldToClient(w) {
 	const o = p.overlay, s = o.camera.worldToScreen(w.x, w.y), wrap = o.container.getBoundingClientRect();
 	return { x: wrap.left + s.x * o.cssScale, y: wrap.top + s.y * o.cssScale };
 }
-/** Client px to world as the router hands a finger to the overlay: its sample, then the camera. */
 function clientToWorld(c) {
 	const o = p.overlay, r = o.router;
 	r.refreshRect();
@@ -147,17 +135,13 @@ window.r27 = {
 	},
 	at(pos) { return center(pos); },
 	async quiet() { await quiet(p.view); return true; },
-	/** The page saw a finger's pointer event of this type at this client point. */
 	saw(type, x, y) { return !!seen && seen.type === type && Math.abs(seen.x - x) <= 1 && Math.abs(seen.y - y) <= 1; },
-	/** No finger, stroke, fling or ownership tail on the router, and no tap fallout eater on the window. */
 	settled() {
 		const r = p.overlay.router;
 		return eaters.size === 0 && r.activePenId == null && r.ownershipFn == null && r.ownershipDisarmTimer == null && performance.now() >= r.ownershipTailUntil
 			&& r.flingRaf === 0 && r.touchPos.size === 0 && r.liveTouchIds.size === 0 && r.guardTouches.size === 0;
 	},
-	/** The finger lifted at this point and its contact is over. */
 	lifted(x, y) { return this.saw("pointerup", x, y) && this.settled(); },
-	/** Settled, the guard re-armed after the last lift, and no gate holding a new touch. */
 	idle() { const r = p.overlay.router; return this.settled() && r.rearmTimer == null && !r.anyGateBlocksNewTouch(performance.now()); },
 	async clip(type) {
 		const data = new DataTransfer(), ev = new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true });
@@ -166,14 +150,12 @@ window.r27 = {
 		return { text: data.getData("text/plain"), prevented: ev.defaultPrevented };
 	},
 	async caret(pos) { p.view.dispatch({ selection: { anchor: pos }, userEvent: "select.pointer" }); await quiet(p.view); return true; },
-	/** A client point on the group's ink: the middle point of its second stroke as shown, and its world round trip. */
 	inkPoint(idsOf) {
 		const s = shownStrokes(idsOf)[1] ?? shownStrokes(idsOf)[0];
 		if (!s) return null;
 		const w = s.points[Math.floor(s.points.length / 2)], c = worldToClient(w), back = clientToWorld(c);
 		return { x: c.x, y: c.y, world: { x: w.x, y: w.y }, back };
 	},
-	/** This group's pin as drawn (attachPinsOf), its head in client px, and what a finger there hits (attachPinAt, "touch"). */
 	pinPoint(id) {
 		const o = p.overlay, pins = attachPinsOf(o, inlineInk.attachments(path), inlineInk.strokes(path), inlineInk.generation(path));
 		const pin = pins.find(x => x.id === id);
@@ -181,7 +163,6 @@ window.r27 = {
 		const c = worldToClient(pinHead(pin.at, o.camera.snapshot.zoom, o.cssScale)), hit = o.attachPinAt(clientToWorld(c), "touch");
 		return { pins: pins.map(x => x.id), x: c.x, y: c.y, at: { x: pin.at.x, y: pin.at.y }, hit: hit ? hit.id : null };
 	},
-	/** Where a contact landing at client c must lift so the pin's point (at) lands on client target t. */
 	dragEnd(c, pinAt, t) {
 		const cw = clientToWorld(c), tw = clientToWorld(t);
 		return worldToClient({ x: cw.x + (tw.x - pinAt.x), y: cw.y + (tw.y - pinAt.y) });
@@ -267,12 +248,10 @@ beforeAll(async () => {
 afterAll(async () => { await browser?.close(); });
 
 const call = (p: Page, method: string, ...args: unknown[]) => p.evaluate(([m, a]) => (window as any).r27[m](...a), [method, args] as const);
-/** Waits until the page's r27[name](...args) reads true: the state the next step needs. */
 const until = (p: Page, name: string, ...args: unknown[]) => p.waitForFunction(([m, a]) => (window as any).r27[m](...a), [name, args] as const);
 const touch = (cdp: CDPSession, type: string, x: number, y: number) =>
 	cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y, id: 1, radiusX: 4, radiusY: 4, force: 0.5 }] } as never);
 
-/** Four short strokes per group, 30 world units right of its line's start and 8 below its top (AttachWordCut's). */
 function strokesOf(gi: number) {
 	const ref = prep?.refs[gi] ?? { x: 100, y: 100 + 60 * gi }, out: Array<{ id: string; tool: string; color: string; width: number; createdAt: number; pts: number[] }> = [];
 	for (let k = 0; k < 4; k++) {
@@ -299,10 +278,8 @@ type Pt = { x: number; y: number };
 const WORD_IDS = strokesOf(0).map((s) => s.id);
 const range = (w: string) => [at(w), at(w) + w.length];
 const CUT_DOC = TEXT.replace("benzene", "");
-/** "plain" in the note after "benzene" is cut: seven places earlier. */
 const PLAIN_AFTER_CUT = [at("plain") - 7, at("plain") - 7 + 5];
 
-/** Open, double-click "benzene", finger-tap g-word, drag its pin onto "plain"; every read on the way. */
 async function stepsToMovedPin(n = 3) {
 	const { context, page } = await newPage(script);
 	const errors: string[] = [];
@@ -316,17 +293,15 @@ async function stepsToMovedPin(n = 3) {
 	expect([r0.recs.length, r0.follows, r0.strokes], `premise: three groups each following its text, twelve strokes\n${JSON.stringify(r0)}`).toEqual([n, Array(n).fill(true), 4 * n]);
 	await dbl();
 	const afterDbl = await read();
-	// The finger tap on g-word's ink: down and up at one point, well inside the tap limits.
 	const ink = (await call(page, "inkPoint", WORD_IDS)) as { x: number; y: number; world: Pt; back: Pt } | null;
 	if (!ink) throw new Error("no ink point for g-word");
-	await until(page, "idle"); // past any palm or pen window
+	await until(page, "idle");
 	await touch(cdp, "touchStart", ink.x, ink.y);
 	await until(page, "saw", "pointerdown", ink.x, ink.y);
 	await touch(cdp, "touchEnd", ink.x, ink.y);
-	await until(page, "lifted", ink.x, ink.y); // past the tap fallout window
+	await until(page, "lifted", ink.x, ink.y);
 	await quiet();
 	const afterTap = await read();
-	// The pin drag: the finger lands on the selected group's pin and moves so the pin's point lands on "plain".
 	const pin = (await call(page, "pinPoint", "g-word")) as { pins: string[]; x: number | null; y: number | null; at: Pt | null; hit: string | null };
 	const target = (await call(page, "at", at("plain") + 2)) as Pt;
 	let end: Pt | null = null;
@@ -347,7 +322,6 @@ async function stepsToMovedPin(n = 3) {
 	const afterDrag = await read();
 	const gwordAfterDrag = afterDrag.recs.find((r) => r.id === "g-word");
 	console.log(`[R27-L2 steps] ${JSON.stringify({ ink, pin, target, end, afterDbl, afterTap, afterDrag, errors })}`);
-	// The steps' premises, each read before the key.
 	expect([afterDbl.sel, afterDbl.tintState?.ids ?? null, afterDbl.tint > 20], "premise: the double-click selects benzene and tints g-word").toEqual([range("benzene"), n === 4 ? ["g-word", "g-word2"] : ["g-word"], true]);
 	expect([afterTap.inkSel, pin.hit], "premise: the tap selects g-word's four strokes, and a finger on its pin's head hits the pin").toEqual([WORD_IDS.slice().sort(), "g-word"]);
 	expect(gwordAfterDrag?.target, "premise: the pin drag moved g-word onto plain").toEqual(range("plain"));
@@ -358,7 +332,6 @@ const WORD2_IDS = strokesOf(3).map((s) => s.id);
 const recOf = (r: Read, id: string) => r.recs.find((x) => x.id === id)?.target ?? null;
 const has = (r: Read, want: string[]) => want.filter((id) => r.ids.includes(id));
 
-/** Drags g-word's pin from where it shows so its point lands on the word at pos. */
 async function dragPin(t: { page: Page; cdp: CDPSession; quiet: () => Promise<unknown> }, pos: number) {
 	const pin = (await call(t.page, "pinPoint", "g-word")) as { x: number | null; y: number | null; at: Pt | null; hit: string | null };
 	if (pin.x === null || pin.y === null || pin.at === null || pin.hit !== "g-word") throw new Error(`no g-word pin: ${JSON.stringify(pin)}`);

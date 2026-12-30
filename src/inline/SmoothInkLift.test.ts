@@ -1,9 +1,3 @@
-/**
- * Smooth ink at the lift, through the overlay's real penDown, penRaw and penUp: a pen's freehand stroke on a note
- * settles onto a smooth curve, every point under one device px from where it was drawn. Mouse, finger, a snapped
- * shape and Ink smoothing off commit the stroke as drawn. Undo then redo gives the settled stroke once. The fit has
- * one call site, the pen lift; PDF and slides never reach it.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -20,10 +14,8 @@ afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); setShapeSnap(true); 
 
 const path = "smooth-ink-note.md";
 const gap = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
-/** The parts of a stroke the page draws and the file keeps. */
 const kept = (s: InkStroke) => JSON.stringify({ points: s.points, bbox: s.bbox, width: s.width, tool: s.tool, color: s.color });
 
-/** A hand-like line: a slow wave with a 0.6 px tremor. */
 const WAVE: Array<[number, number]> = Array.from({ length: 60 }, (_, i) => [20 + i * 3, 100 + 10 * Math.sin(i / 10) + 0.6 * Math.sin(i * 2.7)]);
 
 function rig(opts: { pointerType?: "pen" | "mouse" | "touch"; dpr?: number; scale?: number } = {}) {
@@ -59,7 +51,6 @@ function rig(opts: { pointerType?: "pen" | "mouse" | "touch"; dpr?: number; scal
 		v.penDown({ x, y, pressure: 0.5, timestamp: 0 }, { pointerType, pointerId: 7, buttons: 1, button: 0 });
 	const raw = (x: number, y: number) => { t += 8; v.penRaw([{ x, y, pressure: 0.5, timestamp: t }], { timeStamp: t }); };
 	const up = () => v.penUp({ type: "pointerup", pointerType, pointerId: 7, buttons: 0, pressure: 0 });
-	/** The stroke the builder finished at the lift: what the lift committed before this change. */
 	const drawn = (): InkStroke => {
 		const out = finished.mock.results.at(-1)?.value as InkStroke[] | undefined;
 		expect(out, "the lift never finished a stroke").toHaveLength(1);
@@ -94,7 +85,6 @@ describe("a pen's freehand stroke settles at the lift", () => {
 		expect(after.points[0]).toEqual(before.points[0]);
 		expect(after.points.at(-1)).toEqual(before.points.at(-1));
 		expect({ ...after, points: null, bbox: null }).toEqual({ ...before, points: null, bbox: null });
-		// Proof of reach: the tremor was taken out at the lift.
 		expect(moved, "no point moved: the lift did not settle the stroke").toBeGreaterThan(tol / 10);
 	});
 
@@ -137,8 +127,6 @@ describe("a pen's freehand stroke settles at the lift", () => {
 
 	it("a stroke past the fit's caps commits as drawn and the lift goes on", () => {
 		const r = rig();
-		// A zigzag whose swing grows along the line: each range's worst miss is its last inner point, so the fit only
-		// ever splits one point off and runs past its depth cap.
 		const zig = Array.from({ length: 1500 }, (_, i) => [100 + i, 300 + (i % 2 ? 1 : -1) * (i + 1) * 0.5] as [number, number]);
 		r.line(zig);
 		expect(r.ops.map(op => op.type)).toEqual(["add"]);

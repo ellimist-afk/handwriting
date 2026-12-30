@@ -45,7 +45,6 @@ describe("a pen stroke that ends in pointercancel", () => {
 		h(ev as unknown as Event);
 	}
 
-	/** Pen down at client (400,180) = page (50,50), two moves to page (70,70). */
 	function drawStroke(): void {
 		setTipMode("nib");
 		fire(penEvent("pointerdown", 100, { x: 400, y: 180 }));
@@ -53,7 +52,6 @@ describe("a pen stroke that ends in pointercancel", () => {
 		fire(penEvent("pointermove", 120, { x: 440, y: 220 }));
 	}
 
-	/** What the engine dispatches: no position, no pressure, no buttons. */
 	function engineCancel(ts: number): PointerEvent {
 		return {
 			type: "pointercancel",
@@ -143,10 +141,8 @@ describe("a pen stroke that ends in pointercancel", () => {
 		drawStroke();
 		fire(penEvent("pointerup", 130, { x: 450, y: 230, pressure: 0, buttons: 0 }));
 		const pts = committedPoints();
-		// Harness sanity: the coordinate chain maps client (400,180) to page (50,50).
 		expect(pts[0]!.x).toBeCloseTo(50, 3);
 		expect(pts[0]!.y).toBeCloseTo(50, 3);
-		// The pointerup lift position (client 450,230 = page 75,75) is appended.
 		const last = pts[pts.length - 1]!;
 		expect(last.x).toBeCloseTo(75, 3);
 		expect(last.y).toBeCloseTo(75, 3);
@@ -160,7 +156,6 @@ describe("a pen stroke that ends in pointercancel", () => {
 		drawStroke();
 		fire(engineCancel(130));
 		const pts = committedPoints();
-		// Precondition: the real samples reached the builder before the cancel.
 		expect(pts[0]!.x).toBeCloseTo(50, 3);
 		expect(pts[0]!.y).toBeCloseTo(50, 3);
 		expect(pts.length, "precondition: the moves were fed").toBeGreaterThanOrEqual(2);

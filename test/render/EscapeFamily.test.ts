@@ -86,7 +86,6 @@ it.each(["eraser", "lasso"] as const)("pen after %s floor retains last nib; mous
 		await page.addScriptTag({content: script});
 		await page.evaluate(() => (window as any).escapeFamily.setup("pan"));
 		const nib = await page.evaluate(mode => (window as any).escapeFamily.prepareNib(mode), mode);
-		// Eraser opens its own pop: pop, held tip, then mouse ink are three distinct layers.
 		for (let press = 0; press < 3; press++) await page.keyboard.press("Escape");
 		const floor = await page.evaluate(() => (window as any).escapeFamily.state());
 		expect.soft(floor.mouseClaimsInk, "floor releases the mouse").toBe(false);
@@ -188,8 +187,6 @@ it("an Escape consumer peels the held tip instead of swallowing", async () => {
 	} finally { await page.close(); }
 });
 
-// A busy main thread: the eraser is picked and Escape lands before the strip's next frame. The strip's refresh after
-// the pick is deferred one frame, so the frame is held here across the first press and released after it.
 it("eraser picked, Escape before the next frame: the late refresh keeps the pop shut and three presses reach the floor", async () => {
 	const page = await browser.newPage({viewport: {width: 1400, height: 1100}});
 	const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
@@ -198,7 +195,6 @@ it("eraser picked, Escape before the next frame: the late refresh keeps the pop 
 		await page.addStyleTag({content: css + readFileSync(fileURLToPath(new URL("./noteViewportCamera.css", import.meta.url)), "utf8")});
 		await page.addScriptTag({content: script});
 		await page.evaluate(() => (window as any).escapeFamily.setup("pan"));
-		// Any refresh setup queued runs first, so the one held below is the eraser pick's own.
 		await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))));
 		await page.evaluate(() => {
 			const w = window as any;
@@ -238,15 +234,10 @@ it("eraser picked, Escape before the next frame: the late refresh keeps the pop 
 	} finally { await page.close(); }
 });
 
-// The eraser pop already shut by an earlier close. Putting the eraser down does not clear what that close left, so a later
-// pick finds the pop shut, and an Escape before the strip's next frame releases the eraser at once: one press fewer than
-// when the pop paints, which is right, as the pop was never on screen. What would be wrong is a pop painting after the
-// release with no eraser held. That is the pin; no press is counted.
 it("eraser pop shut by an earlier close, eraser picked, Escape before the next frame: no pop paints after the release, with no eraser held", async () => {
 	const page = await browser.newPage({viewport: {width: 1400, height: 1100}});
 	const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
 	const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))));
-	// What is on screen: every strip pop showing and laid out, the held tip, whether the eraser is on, and the close's bit.
 	const read = () => page.evaluate(() => (window as any).escapePaint());
 	try {
 		await page.setContent("<!doctype html><body></body>");
@@ -265,7 +256,6 @@ it("eraser pop shut by an earlier close, eraser picked, Escape before the next f
 			});
 		});
 		await frames();
-		// The earlier close: the eraser is picked and its pop paints; Escape shuts the pop, and Escape puts the eraser down.
 		await page.evaluate(() => (window as any).escapeFamily.prepareNib("eraser"));
 		await frames();
 		const opened = await read();
@@ -273,7 +263,6 @@ it("eraser pop shut by an earlier close, eraser picked, Escape before the next f
 		await page.keyboard.press("Escape");
 		await frames();
 		const earlier = await read();
-		// A busy main thread from here: the pick's deferred refresh waits on a held frame across the first press.
 		await page.evaluate(() => {
 			const w = window as any;
 			w.heldFrames = []; w.realFrame = w.requestAnimationFrame;
@@ -291,8 +280,6 @@ it("eraser pop shut by an earlier close, eraser picked, Escape before the next f
 			return queue.length;
 		});
 		const late = await read();
-		// Were the eraser still held here (a press that shut something else first), one more Escape puts it down; then the
-		// frames after the release are read one by one.
 		if (late.eraserOn) await page.keyboard.press("Escape");
 		const after = await page.evaluate(() => new Promise<any[]>(done => {
 			const out: any[] = [];

@@ -1,4 +1,3 @@
-/** A PDF drawn on, renamed and closed on one device, synced to a second as a delete then a create: its last strokes stay. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -22,7 +21,6 @@ const INK = SYNCED_INK_FOLDER;
 const OLD = "Old.pdf";
 const NEW = "New.pdf";
 
-// The production host registration, run as written.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -47,7 +45,6 @@ function stroke(x: number, id: string): InkStroke {
 	};
 }
 
-/** The bytes of one small document. */
 function doc(tag: string): Uint8Array {
 	return new TextEncoder().encode(`%PDF-1.4\n% ${tag}\n1 0 obj << /Type /Catalog >> endobj\n` + "x".repeat(5000) + "\n%%EOF\n");
 }
@@ -68,7 +65,6 @@ afterEach(() => {
 
 type Vault = ReturnType<typeof vault>;
 
-/** One device's vault: its PDFs, its ink folder and its local storage. */
 function vault() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -87,7 +83,6 @@ function vault() {
 	const files = new Map<string, Uint8Array>();
 	const local = new Map<string, unknown>();
 	const stat = (path: string) => ({ size: files.get(path)?.length ?? 0, mtime: 1, ctime: 0 });
-	/** Every file in the ink folder, trash and recovery copies too, that holds `strokeId`. */
 	function holding(strokeId: string): string[] {
 		const out: string[] = [];
 		for (const [p, text] of adapter.files) {
@@ -97,7 +92,6 @@ function vault() {
 		}
 		return out.sort();
 	}
-	/** The strokes and the names one ink file holds. */
 	function page(file: string): string {
 		const text = adapter.files.get(file);
 		if (text === undefined) return "no file";
@@ -117,7 +111,6 @@ function pdfFile(v: Vault, path: string) {
 	});
 }
 
-/** One plugin session over a device's vault, with the plugin's own vault events, opens, closes and claim moves. */
 function session(v: Vault) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never, INK);
 	const workspace = { layoutReady: true, onLayoutReady: (f: () => void) => f() };
@@ -156,7 +149,6 @@ function session(v: Vault) {
 		registerEvent: () => {},
 		register: () => {},
 	});
-	// The claim move a rename starts with no pane open, kept so the rename can be waited for.
 	const moves: Promise<void>[] = [];
 	const moveClaim = HandwritingPlugin.prototype.movePdfClaimOnRename;
 	plugin.movePdfClaimOnRename = (file: TFile, oldPath: string) => {
@@ -168,7 +160,6 @@ function session(v: Vault) {
 	plugin.onloadVaultEvents();
 	plugin.attachPdfPendingDeletes();
 	workspace.onLayoutReady(() => plugin.notePdfPathsListed());
-	/** Background saves and let-goes run to their end, on the fake clock while it runs. */
 	async function drain() {
 		for (let i = 0; i < 5; i++) {
 			if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
@@ -190,7 +181,6 @@ function session(v: Vault) {
 		await store.flush();
 		return { root, id: plugin.pdfIds.get(root) as string | undefined, failed };
 	}
-	/** The pane closes as main.ts closes one: its record is let go once saved. */
 	async function close(root: HTMLElement) {
 		(root as unknown as { isConnected: boolean }).isConnected = false;
 		const id = plugin.pdfIds.get(root) as string | undefined;
@@ -211,7 +201,6 @@ function session(v: Vault) {
 		v.files.set(path, bytes);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(v, path));
 	}
-	/** A rename made in the app on this device, and the claim move it starts. */
 	async function renameFile(from: string, to: string) {
 		const bytes = v.files.get(from);
 		expect(bytes, `precondition: ${from} exists before the rename`).toBeDefined();
@@ -221,7 +210,6 @@ function session(v: Vault) {
 		await Promise.all(moves.splice(0));
 		await drain();
 	}
-	/** Open `path`, read the ink it shows, close it. */
 	async function inkAt(path: string): Promise<string> {
 		const o = await open(path);
 		const strokes = o.id === undefined ? [] : pdfStore.strokes(o.id).map((x) => x.id);
@@ -233,7 +221,6 @@ function session(v: Vault) {
 
 type Session = ReturnType<typeof session>;
 
-/** The fake clock runs `ms` on; each retirement it started is waited for, and the store flushed. */
 async function clock(s: Session, ms: number) {
 	const seen = retirements.mock.results.length;
 	await vi.advanceTimersByTimeAsync(ms);
@@ -246,10 +233,8 @@ async function clock(s: Session, ms: number) {
 	}
 }
 
-/** Each ink file's text as both devices last had it from the sync. */
 const synced = new Map<string, string>();
 
-/** The sync copies one ink file's bytes from one device to the other. */
 function syncInk(from: Vault, to: Vault, file: string) {
 	const text = from.adapter.files.get(file);
 	expect(text, `precondition: ${file} is on the sending device`).toBeDefined();
@@ -257,7 +242,6 @@ function syncInk(from: Vault, to: Vault, file: string) {
 	synced.set(file, text!);
 }
 
-/** One sync pass of a non-Markdown file, sender to receiver: a receiver's file changed since the last sync is kept and sent back. */
 function syncPass(from: Vault, to: Vault, file: string): string {
 	const sent = from.adapter.files.get(file);
 	const last = synced.get(file);
@@ -273,7 +257,6 @@ function syncPass(from: Vault, to: Vault, file: string): string {
 	return "sender's taken";
 }
 
-/** The stroke ids in one live ink file (no trash, no copy). */
 function liveStrokes(v: Vault, file: string): string[] {
 	const text = v.adapter.files.get(file);
 	return text === undefined ? [] : parsePage(text, file).data.strokes.map((s) => s.id);
@@ -286,7 +269,6 @@ describe("a PDF renamed just after drawing, with the ink folder synced to a seco
 		a.files.set(OLD, doc("notes"));
 		const sa = session(a);
 
-		// A: the first stroke, saved; the PDF and its ink file reach B.
 		const first = await sa.open(OLD);
 		expect(first.id, "precondition: the PDF opened on an ink id").toBeDefined();
 		const id = first.id!;
@@ -300,7 +282,6 @@ describe("a PDF renamed just after drawing, with the ink folder synced to a seco
 		const sb = session(b);
 		await sb.drain();
 
-		// A: the last stroke, the pane closed, the PDF renamed seconds later. A's ink file has not synced again yet.
 		const second = await sa.open(OLD);
 		expect(second.id, "precondition: A opens the PDF on the same ink").toBe(id);
 		sa.draw(id, stroke(40, "ink-1"));
@@ -309,7 +290,6 @@ describe("a PDF renamed just after drawing, with the ink folder synced to a seco
 		await sa.renameFile(OLD, NEW);
 		expect(a.page(file), "precondition: A's ink file holds both strokes and claims the new name").toBe(`[ink-0,ink-1] claims ${NEW}`);
 
-		// B: the rename lands as a delete of the old name, then a create of the new one 2 s later.
 		const moves: string[] = [];
 		const renamePath = sb.pdfStore.renamePath.bind(sb.pdfStore);
 		sb.pdfStore.renamePath = (i: string, from: string, to: string, ...rest: unknown[]) => {
@@ -324,14 +304,12 @@ describe("a PDF renamed just after drawing, with the ink folder synced to a seco
 		expect(moves, "precondition: B's retirement moved its ink's claim to the new name").toContain(`${OLD} -> ${NEW}`);
 		const paired = b.page(file);
 
-		// The sync, 30 s after A's last change: A's newer file goes to B; one B changed since the last sync is kept and sent back.
 		const toB = syncPass(a, b, file);
 		await clock(sb, 120_000);
 		vi.useRealTimers();
 		await sb.drain();
 		const toA = syncPass(b, a, file);
 
-		// A: the new name opened in the same session, then after a relaunch.
 		const here = await sa.inkAt(NEW);
 		const relaunch = await session(a).inkAt(NEW);
 		const where = [...a.holding("ink-1").map((p) => `A ${p}`), ...b.holding("ink-1").map((p) => `B ${p}`)];
@@ -346,7 +324,6 @@ describe("a PDF renamed just after drawing, with the ink folder synced to a seco
 		a.files.set(OLD, doc("notes"));
 		const sa = session(a);
 
-		// A: the first stroke, saved; the PDF and its ink file reach B.
 		const first = await sa.open(OLD);
 		expect(first.id, "precondition: the PDF opened on an ink id").toBeDefined();
 		const id = first.id!;
@@ -359,7 +336,6 @@ describe("a PDF renamed just after drawing, with the ink folder synced to a seco
 		const sb = session(b);
 		await sb.drain();
 
-		// A: the last stroke, the pane closed, the PDF renamed.
 		const second = await sa.open(OLD);
 		expect(second.id, "precondition: A opens the PDF on the same ink").toBe(id);
 		sa.draw(id, stroke(40, "ink-1"));
@@ -368,7 +344,6 @@ describe("a PDF renamed just after drawing, with the ink folder synced to a seco
 		await sa.renameFile(OLD, NEW);
 		expect(a.page(file), "precondition: A's ink file holds both strokes and claims the new name").toBe(`[ink-0,ink-1] claims ${NEW}`);
 
-		// B: the rename as a delete then a create; A's file lands at t0+30 s; B opens New.pdf at t0+40 s and draws.
 		vi.useFakeTimers();
 		await sb.deleteFile(OLD);
 		await clock(sb, 2_000);

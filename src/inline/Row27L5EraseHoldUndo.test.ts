@@ -1,25 +1,3 @@
-/**
- * Erase, hold, undo: an erase
- * across free ink and an attached member, then the page id write's hold, then undo: the erased ink may not come back.
- *
- * Steps: a note of twelve strokes, s5 and s6 an attached group. The pane's own follow is measured (attachTapRig style:
- * follow.setList, then follow.measure with a fake FollowMeasure), so the group reads 6 right and 12 down of its record and
- * noteStrokes shows s5 there. One erase gesture cuts s1 (free) and s5 (a member). The page id write's hold then moves every
- * stroke but the groups' members by dy and carries them (InkOverlayReload.ts:366-372 moveNoteInk: moveStrokes, then
- * carryLeftAs). Undo of the erase.
- * Bound: undo puts s1 and s5 back whole, and none of their pieces stays.
- * Red as named: pen-up sends one replace op for the whole gesture (InkOverlayPenPath.ts:950-959); its undo is a replace whose
- * removed list is the pieces; s1's pieces were carried by dy, s5's (members) by nothing, so replaceCarry
- * (InkOverlayOps.ts:97-108) reads them as carried apart and returns null, and a null carry makes applyInkOp return with
- * nothing put back (InkOverlayOps.ts:282-283).
- *
- * Controls: the same cut with no hold; free ink only (s1) with the hold; a member only (s5) with the hold.
- *
- * Real: InkOverlayPlugin (eraseAt, noteStrokes, stampInkIdentity, applyInkOp), the pane's LineAnchors and AttachFollow
- * (setList, measure), the store, invertInkOp, carryLeftAs. Mirrored: the pen-up branch that builds the erase's replace step
- * (InkOverlayPenPath.ts:941-959), moveNoteInk's two store lines (not exported, runs inside the editor's scroll handler), and
- * the layout reads behind the follow measure (inView, refAt, blockTop). The pane is LiveEraseAfterWipeElsewhere.test.ts's.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -28,7 +6,6 @@ vi.mock("obsidian", async (importOriginal) => {
 		...actual,
 		Notice: class {
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -50,7 +27,6 @@ let serial = 0;
 const made: Fields[] = [];
 const paths = new Set<string>();
 const DY = 24;
-/** Where the measured follow shows the group: 6 right and 12 down of its record (attachTapRig's SHOWN). */
 const SHOWN = { dx: 6, dy: 12 };
 
 beforeEach(() => {
@@ -60,7 +36,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	for (const o of made.splice(0)) {
-		try { (o.destroy as () => void)(); } catch { /* inert rig: teardown of unmounted parts */ }
+		try { (o.destroy as () => void)(); } catch { }
 	}
 	for (const p of paths) inlineInk.handleDelete(p);
 	paths.clear();
@@ -105,13 +81,8 @@ function pane(path: () => string) {
 	return o;
 }
 
-/** What the follow measure did at the rig's start: its answer and the group's correction after it. */
 let measured: Record<string, unknown> = {};
 
-/**
- * Twelve strokes in rows of four, 60 apart and 40 down; s5 and s6 one attached group, read from the file. v3: the pane's
- * follow is measured, as attachTapRig does on its own LineAnchors: setList, then measure, with every layout read faked.
- */
 async function rig() {
 	const path = `row27-l5-${++serial}.md`;
 	paths.add(path);
@@ -157,13 +128,8 @@ type Rig = Awaited<ReturnType<typeof rig>>;
 
 const sample = (x: number, y: number) => ({ x, y, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 });
 
-/** Where this pane shows each target (noteStrokes: an attached member at its group's place), read before the erase. */
 let shownAtErase: Record<string, unknown> = {};
 
-/**
- * One erase gesture (reticle) down the middle of each target where this pane shows it, and its history step as pen-up
- * builds and dispatchInk stamps it.
- */
 function erase(r: Rig, targets: readonly string[]): InkOp {
 	const o = r.o;
 	(o.erasePieces as Set<string>).clear();
@@ -177,7 +143,6 @@ function erase(r: Rig, targets: readonly string[]): InkOp {
 		const x = b.x + b.width / 2;
 		for (let y = b.y - 2; y <= b.y + b.height + 2; y += 2) o.eraseAt(sample(x, y));
 	}
-	// InkOverlayPenPath.ts:931-959, the erase branch of pen-up: what survived, at the positions it now occupies.
 	const erased = o.erased as Array<{ stroke: InkStroke; index: number }>, eraseFrom = o.eraseFrom as InkStroke[];
 	Object.assign(o, { mode: "ink", erased: [], eraseFrom: [], eraseHistoryIdentity: null });
 	const inserted: InkStroke[] = [], insertedAt: number[] = [];
@@ -190,7 +155,6 @@ function erase(r: Rig, targets: readonly string[]): InkOp {
 	return (o.stampInkIdentity as (op: InkOp) => InkOp)({ type: "replace", path: r.path, removed, removedAt, inserted, insertedAt });
 }
 
-/** The page id write's hold, as moveNoteInk (InkOverlayReload.ts:366-372) does it: every stroke but the members moved by dy, and carried. */
 function hold(r: Rig, dy: number): string[] {
 	const members = new Set(r.members());
 	const ids = inlineInk.strokes(r.path).filter((s) => !members.has(s.id)).map((s) => s.id);
@@ -204,7 +168,6 @@ function piecesOf(r: Rig, id: string): string[] {
 	return r.ids().filter((x) => x !== id && cutSource(rec, x) === id);
 }
 
-/** Erase `targets`, the hold when `withHold`, then undo; the reads on the way. */
 function run(targets: readonly string[], withHold: boolean, label: string) {
 	return async () => {
 		const r = await rig();

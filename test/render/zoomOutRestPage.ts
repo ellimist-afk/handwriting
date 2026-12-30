@@ -1,14 +1,3 @@
-/**
- * The zoom-out rest rig, for ZoomOutRest.test.ts. A note mounted at 100 percent in a 1174 x 710 pane (the device rig's
- * pane), zoomed in to 200 percent by 90 ctrl+wheel events replayed on the device's own profile, then out to 100 percent
- * the way the zoom bar's minus lands there: zoomNoteBy(next / zoom) with next 1. The pivot of the zoom in is either the device's pen
- * point (868, 495 px into the scroller) or the scroller's centre; the minus always zooms at the centre.
- *
- * Read at the start and after the minus: scrollLeft and scrollTop, scrollWidth, the content's left edge, the column
- * margin and its debt, the host's column margin variable and the sizer's offset.
- *
- * resetFrom zooms out to `from`, scrolls down, and presses the 100 percent button (resetNoteZoom).
- */
 import "./scrollColumnAnchorPage";
 import * as Overlay from "../../src/inline/InkOverlay";
 
@@ -51,7 +40,6 @@ async function mount(readable: boolean): Promise<void> {
 	for (let i = 0; i < 10; i++) await frame();
 }
 
-/** The round trip. `scale` sizes the wheel total so the zoom in lands at 200 percent (calibrated on the device profile). */
 async function roundTrip(pivot: "pen" | "centre", scale: number) {
 	const o = overlay(), s = o.view.scrollDOM as HTMLElement, sr = s.getBoundingClientRect();
 	const at = pivot === "centre" ? [Math.round(sr.left + sr.width / 2), Math.round(sr.top + sr.height / 2)] : [Math.round(sr.left + RIG.penX), Math.round(sr.top + RIG.penY)];
@@ -72,7 +60,6 @@ async function roundTrip(pivot: "pen" | "centre", scale: number) {
 	return { base, zoomedIn, minus, landed: state(o) };
 }
 
-/** The 100 percent button from far out: zoomNoteBy(`from`) at 100 percent, a scroll down by `down` px, then resetNoteZoom. */
 async function resetFrom(from: number, down: number) {
 	const o = overlay(), s = o.view.scrollDOM as HTMLElement;
 	const base = state(o);

@@ -1,16 +1,3 @@
-/**
- * Red cell for audit 104 (lane C1): the Highlighter command leaves every toolbar still lighting Pen.
- *
- * Root cause read: the command marks the pen seen and rebuilds the strips (refreshPenToolsAll builds or removes
- * them, it does not repaint their lights) BEFORE it changes the tool, and setInlineTool's own release of the tip
- * mode returns early when a nib already holds the tip, so nothing repaints the strips after the tool changes.
- *
- * The real command callback is sliced out of main.ts and run against the real tool state and a real MobileTools
- * strip on the shared fake DOM. Asserted: after the command and the frames the strip queues, Pen is not lit and
- * Highlighter is. It goes green once anything repaints the strips after the tool is set.
- *
- * Written red-first behind HANDWRITING_C1_CELLS=1; the fix commit (lane EI2) dropped the gate.
- */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { transformSync } from "esbuild";
 import mainSource from "../main.ts?raw";
@@ -34,7 +21,6 @@ import { FakeDoc, FakeEl } from "../testUtils/fakeDom";
 import { routineNoticesVisible } from "../diag/RoutineNotices";
 import { tl } from "../i18n/tl";
 
-// The command registrations live in commands/RegisterCommands.ts, read here with main.ts.
 const source = [mainSource, commandsSource].join("\n").replace(/\r\n/g, "\n");
 
 function highlighterCommand(): () => void {
@@ -141,7 +127,6 @@ describe("audit 104: the Highlighter command repaints every toolbar", () => {
 		const doc = new FakeDoc();
 		const pane = new FakeEl("div", doc);
 		const strip = new MobileTools(pane as unknown as HTMLElement, host());
-		// The strip is registered the way a PDF's is, so refreshAllStrips reaches it.
 		const unregister = addStripSurface(() => strip.refresh());
 		doc.flushFrames();
 		highlighterCommand()();

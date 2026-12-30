@@ -1,13 +1,3 @@
-/**
- * Editing paper styles. The per-device default is applied as a body class;
- * NotePaper provides optional per-note frontmatter overrides, without ink
- * or sidecar changes. `background-attachment: local` makes the ruling scroll
- * with the text, so lines behave like paper instead of like a window decal.
- *
- * One style at a time, cycled by a single command: none -> lines -> grid ->
- * dots.
- */
-
 export type PaperStyle = "none" | "lines" | "grid" | "dots";
 
 export const PAPER_STYLES: readonly PaperStyle[] = ["none", "lines", "grid", "dots"];
@@ -17,7 +7,6 @@ export function nextPaperStyle(cur: PaperStyle): PaperStyle {
 	return PAPER_STYLES[(i + 1) % PAPER_STYLES.length] ?? "none";
 }
 
-/** The body class for a style; null for none. */
 export function paperClass(style: PaperStyle): string | null {
 	if (style === "lines") return "handwriting-paper-lines";
 	if (style === "grid") return "handwriting-paper-grid";
@@ -25,7 +14,6 @@ export function paperClass(style: PaperStyle): string | null {
 	return null;
 }
 
-/** Normalize a persisted value; anything unrecognized is none. */
 export function normalizePaperStyle(raw: unknown): PaperStyle {
 	return raw === "lines" || raw === "grid" || raw === "dots" ? raw : "none";
 }

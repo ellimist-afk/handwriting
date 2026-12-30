@@ -1,4 +1,3 @@
-// On an iPad in Infinite Canvas a band move and a pan bake at rest draw no canvas onto itself and paint the layer whole.
 import { afterEach, describe, expect, it } from "vitest";
 import { Platform } from "obsidian";
 import { Text } from "@codemirror/state";
@@ -29,7 +28,6 @@ function selfCopies(layers: readonly FakeCanvas[]): number {
 	return layers.reduce((n, c) => n + c.images.filter((src) => src === c.el).length, 0);
 }
 
-/** A scroll past the band's slack and inside its height, through one real repaint; with a stroke down when `stroke`. */
 async function bandMove(host: Host, stroke: boolean): Promise<{ copies: number; line: string }> {
 	const r = await openRepaintRig(3, HOOKS, { sized: true, dpr: 2 });
 	const o = r.overlay as Record<string, unknown> & { frame: { begin(): void; end(): void } };
@@ -57,7 +55,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** A pan bake at 50 percent with the page held past its top edge, as repaint() runs it (BakeCarryFreeCount.test.ts's rig). */
 function panBake(host: Host, path: string): { copies: number; work: string } {
 	const text = Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`).join("\n");
 	const rec = inlineInk.record(path);
@@ -76,7 +73,6 @@ function panBake(host: Host, path: string): { copies: number; work: string } {
 	committed.el.width = highlight.el.width = 1600;
 	committed.el.height = highlight.el.height = 2000;
 	const damage = new DamageLedger();
-	// The last whole paint took the ledger's first-paint mark.
 	damage.take();
 	const o = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin & Record<string, unknown>;
 	Object.assign(o, {

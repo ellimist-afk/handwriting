@@ -1,24 +1,3 @@
-/**
- * The page for ReadingViewJump.test.ts: a real note's text and a real sidecar's ink, shown as the editor shows them and
- * as Reading view shows them, and how far each stroke moves between the two.
- *
- * Input: the note's text and the sidecar's JSON, copied from a vault (nothing is written back). The ink is parsed by
- * the plugin's own parser; the Reading view is the ReadingViewInk rig's shape (view > sizer > pusher, header, one div
- * per section, each post-processed with its own section info), with the text laid out as a paragraph whose single
- * newlines are hard breaks. Every figure comes from the plugin's own code (`embedInkDy`, `lineTopIn`, `rowTopIn`,
- * `measureSpans`) reading that DOM.
- *
- * - `jumpLoad(sidecar)`: parse once; counts.
- * - `jumpView(o)`: build the Reading view with one probe stroke and measure it: the zoom, the header delta (how far
- *   below the ink's origin the text starts), each line's rendered top against the line box it should have, and every
- *   stroke's correction and the guard that held it back.
- * - `jumpPaint(o)`: the shown ink painted for one stroke, with and without its anchor, so the painted move is read from
- *   pixels and set against the correction the code computed.
- * - `jumpShot(o)`: the whole note painted, for a screenshot: the Reading view, or a model of the editor.
- * - `stableRun(o)`: a small note of a nested list, a quote, a table and blank lines, a stroke anchored on each line, and the
- *   correction every stroke is shown with while each section in turn is detached from the sizer and attached again.
- * Stored coordinates are world units; the layer draws them at `zoom` px each.
- */
 import { attachEmbedInkOnceReady, initEmbedInkColumnWidth, initEmbedInkFontRef, initEmbedInkRefresh, inkZoomOf, placeStrokes, teardownEmbedInk } from "../../src/inline/EmbedInk";
 import { embedInkDy, lineTopIn, rowTopIn, shownStrokes, splitLines } from "../../src/inline/EmbedInkLines";
 import { measureSpans } from "../../src/inline/EmbedInkMeasure";
@@ -30,7 +9,6 @@ import { installObsidianDom } from "./obsidianDom";
 installObsidianDom();
 
 const PATH = "Untitled 1.md";
-/** A stroke's correction smaller than this is no correction (EmbedInkLines.ts SAME_DY). */
 const SAME_DY = 1e-3;
 const Y_SLACK = 0.5;
 
@@ -43,18 +21,12 @@ let FONT_REF = 17;
 let BODY_Y = 0;
 
 export interface ViewOpts {
-	/** The note's text as the renderer's section info and the metadata cache give it. */
 	text: string;
-	/** Reading view's text size, px, and its line height as a multiple. */
 	font: number;
 	lh: number;
-	/** Keep the source's leading tabs in the rendered paragraph's text (the layout reads the same either way). */
 	tabsInDom: boolean;
-	/** Strokes to attach: ids, or null for every stroke (a probe stroke alone is enough to measure). */
 	ids: string[] | null;
-	/** The probe stroke the view is mounted with when `ids` is empty. */
 	probe?: string;
-	/** Mount the strokes without their anchors (they keep their page positions). */
 	free?: boolean;
 }
 
@@ -64,14 +36,12 @@ function reset(): void {
 	document.body.className = "theme-light";
 }
 
-/** The paragraph's html as the renderer writes it: leading white space of a continued line eaten, a break and a line feed after each line. */
 function paragraphHtml(lines: string[], from: number, to: number, tabsInDom: boolean): string {
 	const out: string[] = [];
 	for (let i = from; i <= to; i++) out.push(tabsInDom ? lines[i]! : lines[i]!.replace(/^[ \t]+/, ""));
 	return `<p>${out.join("<br>\n")}</p>`;
 }
 
-/** The cached sections of a note whose body is one paragraph under a frontmatter. */
 function sectionsOf(lines: string[]): Array<{ type: string; lineStart: number; lineEnd: number }> {
 	let fm = -1;
 	if (lines[0] === "---") for (let i = 1; i < lines.length; i++) if (lines[i] === "---") { fm = i; break; }
@@ -140,7 +110,6 @@ async function readingViewOf(o: ViewOpts) {
 	return { root, sizer, header, els, strokes, lines };
 }
 
-/** The painted centre of the canvas layer's pixels, page px, or null when nothing is painted. */
 function canvasCentre(root: HTMLElement): { x: number; y: number } | null {
 	const layer = root.querySelector<HTMLCanvasElement>(":scope > canvas.handwriting-embed-ink");
 	if (!layer) return null;
@@ -157,7 +126,6 @@ function canvasCentre(root: HTMLElement): { x: number; y: number } | null {
 	return { x: lr.left + ((x0 + x1 + 1) / 2) * (lr.width / layer.width), y: lr.top + ((y0 + y1 + 1) / 2) * (lr.height / layer.height) };
 }
 
-/** Why a stroke is shown at its page position, or "moved": embedInkDy's guards in its order. */
 function reasonFor(s: InkStroke, lines: readonly string[], aboveAt: (i: number) => number, top: (i: number) => number | null, zoom: number) {
 	const a = s.lineAnchor;
 	if (!a) return { why: "no anchor", dy: 0 };
@@ -203,7 +171,6 @@ w.jumpView = async (o: ViewOpts) => {
 	const lhPx = parseFloat(ps.lineHeight);
 	const rect = (e: Element) => e.getBoundingClientRect();
 	const sizerRect = rect(sizer);
-	// The layer's origin (the ink's y 0) in page px: the paragraph section's top less its top in the layer's frame.
 	const originClient = rect(para.el).top - box.top;
 	const rows = block.rows?.() ?? null;
 	const content = rect(p).top + p.clientTop + (parseFloat(ps.paddingTop) || 0);
@@ -211,7 +178,6 @@ w.jumpView = async (o: ViewOpts) => {
 	for (let i = para.lineStart; i <= para.lineEnd; i++) {
 		const rowTop = rowTopIn(spans.lines, block, i);
 		const lineTop = lineTopIn(spans, i);
-		// A line box that does not wrap: the paragraph's content top plus the lines above it, each one line high.
 		const truth = content - originClient + (i - para.lineStart) * lhPx;
 		rowReport.push({ line: i + 1, rowTopIn: r2(rowTop), lineTopIn: r2(lineTop), truth: r2(truth), diff: r2(lineTop === null ? null : lineTop - truth) });
 	}
@@ -226,8 +192,6 @@ w.jumpView = async (o: ViewOpts) => {
 		const r = reasonFor(s, lines, aboveAt, top, zoom);
 		reasons[r.why] = (reasons[r.why] ?? 0) + 1;
 		const a = s.lineAnchor;
-		// How far the ink sits from the text after the switch, px: where it is drawn, less where the text starts, set
-		// against the same in the editor (text at the body box's top, the ink's own world coordinates).
 		const view = (s.bbox.y + r.dy) * zoom - trueTop;
 		const jump0 = view - s.bbox.y * zoom;
 		const jumpBox = view - (s.bbox.y - BODY_Y) * zoom;
@@ -264,7 +228,6 @@ w.jumpPaint = async (o: ViewOpts) => {
 	return { zoom: r2(zoom), shownY: r2(shown.y), pageY: r2(at.y), movedPx: r2(shown.y - at.y) };
 };
 
-/** The whole note and every stroke painted, for a screenshot. `editor`: a model of the editor instead (see the test). */
 w.jumpShot = async (o: ViewOpts & { editor?: boolean; bodyY?: number; tops?: Record<number, number> }) => {
 	if (!o.editor) {
 		const v = await readingViewOf({ ...o, ids: null });
@@ -280,18 +243,14 @@ w.jumpShot = async (o: ViewOpts & { editor?: boolean; bodyY?: number; tops?: Rec
 	const zoom = o.font / FONT_REF;
 	const print = document.body.createDiv({ cls: "print" });
 	const root = print.createDiv({ cls: "jump-editor markdown-preview-view markdown-rendered" });
-	// The ink layer is placed from the first block; a block one px high at the top stands for the editor's first line.
 	root.createDiv().style.height = "1px";
 	const bodyY = o.bodyY ?? 0;
-	// The editor: the frontmatter hidden, every line at the top its anchors recorded, the body box at its place.
 	const first = lines[0] === "---" ? lines.indexOf("---", 1) + 1 : 0;
 	for (let i = first; i < lines.length; i++) {
 		const el = root.createDiv({ cls: "jump-line", text: lines[i]!.replace(/\t/, "    ") });
 		el.style.top = `${((o.tops?.[i + 1] ?? 0) + bodyY) * zoom}px`;
 	}
 	root.style.height = "1200px";
-	// Anchored ink whose line is still the line it was written on follows that line to where the editor has it now (the
-	// body box's top plus the line's top); every other stroke stays at its world position.
 	const strokes = STROKES.map((s) => {
 		const a = s.lineAnchor;
 		if (!a || a.line < 1 || a.line > lines.length || lineKey(lines[a.line - 1]!) !== a.key || Math.abs(a.y - s.bbox.y) > Y_SLACK) return s;
@@ -307,11 +266,6 @@ w.jumpShot = async (o: ViewOpts & { editor?: boolean; bodyY?: number; tops?: Rec
 	return { zoom: r2(zoom), strokes: strokes.length };
 };
 
-/**
- * The strokes as the view shows them under a signature: `sig` an open editor's (width, font, character width), or null
- * for none open. Each anchored stroke's shown move, grouped by its anchor's width, set against the move it takes with no
- * signature guard (`embedInkDy` with none given), so the group the signature keeps can be checked unchanged.
- */
 w.jumpGuard = async (o: ViewOpts & { sig: { width: number; fontPx: number; charWidth: number } | null }) => {
 	const { root } = await readingViewOf({ ...o, ids: [] });
 	const zoom = inkZoomOf(root, PATH);
@@ -340,7 +294,6 @@ w.jumpGuard = async (o: ViewOpts & { sig: { width: number; fontPx: number; charW
 	return { zoom: r2(zoom), groups, newest: nw ? { width: nw.lineAnchor!.width, fontPx: nw.lineAnchor!.fontPx, createdAt: nw.createdAt } : null };
 };
 
-/** The stability note, one entry per editor line (1-based in the anchors): a nested list, a quote, a table, blank lines between. */
 const STABLE_NOTE = [
 	"---", "handwriting-page-id: stable", "---",
 	"- parent one", "\t- child a", "\t\t- grandchild", "- parent two", "",
@@ -349,7 +302,6 @@ const STABLE_NOTE = [
 	"paragraph one", "", "",
 	"paragraph two",
 ];
-/** Its sections as the renderer lays them (0-based lines): the html of each and the class its element wears. */
 const STABLE_SECTIONS = [
 	{ name: "nested list", cls: "el-ul", lineStart: 3, lineEnd: 6, html: "<ul><li>parent one<ul><li>child a<ul><li>grandchild</li></ul></li></ul></li><li>parent two</li></ul>" },
 	{ name: "quote", cls: "el-blockquote", lineStart: 8, lineEnd: 9, html: "<blockquote><p>quote first<br>\nquote second</p></blockquote>" },
@@ -358,7 +310,6 @@ const STABLE_SECTIONS = [
 	{ name: "last paragraph", cls: "el-p", lineStart: 19, lineEnd: 19, html: "<p>paragraph two</p>" },
 ];
 
-/** One stroke on each line below the frontmatter, anchored to it, drawn 5 world units under a line top the editor is taken to have put at 7.113 a line. */
 function stableStrokes(): InkStroke[] {
 	const out: InkStroke[] = [];
 	for (let line = 4; line <= STABLE_NOTE.length; line++) {
@@ -372,13 +323,11 @@ function stableStrokes(): InkStroke[] {
 	return out;
 }
 
-/** Every stroke's correction in the view as the plugin places it now, world units (the zoom is 1 here). */
 function stableDys(root: HTMLElement, strokes: InkStroke[]): number[] {
 	const placed = placeStrokes(root, strokes, undefined, inkZoomOf(root, PATH), PATH).strokes;
 	return strokes.map((s, k) => placed[k]!.bbox.y - s.bbox.y);
 }
 
-/** What the renderer does to a section it scrolls out: the element leaves the sizer and an unseen copy of it holds the text still, margins and all. */
 function detachSection(el: HTMLElement): HTMLElement {
 	const holder = el.cloneNode(true) as HTMLElement;
 	holder.style.visibility = "hidden";
@@ -406,7 +355,6 @@ w.stableRun = async (o: { font: number; lh: number }) => {
 	const secs = STABLE_SECTIONS.map((s) => {
 		const el = sizer.createDiv({ cls: s.cls });
 		el.innerHTML = s.html;
-		// One section with a line height of its own, so a blank line above it is not placed by the view's line height.
 		if (s.name === "last paragraph") el.style.lineHeight = "2";
 		return { ...s, el };
 	});
@@ -425,7 +373,6 @@ w.stableRun = async (o: { font: number; lh: number }) => {
 	const zoom = inkZoomOf(root, PATH);
 	const tops = () => secs.map((s) => (s.el.isConnected ? s.el.getBoundingClientRect().top : null));
 	const baseTops = tops();
-	// The first read measures every block the strokes need, so a section that leaves keeps the box it was laid out at.
 	const base = stableDys(root, strokes);
 	const again = stableDys(root, strokes);
 	const rows = strokes.map((s, k) => ({ line: s.lineAnchor!.line, text: STABLE_NOTE[s.lineAnchor!.line - 1]!, section: secs.find((x) => s.lineAnchor!.line - 1 >= x.lineStart && s.lineAnchor!.line - 1 <= x.lineEnd)?.name ?? "blank", base: base[k]! }));

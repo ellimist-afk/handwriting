@@ -1,31 +1,3 @@
-/**
- * Per-note paper override vs the global (body-level) setting. The per-note
- * size reset (`[data-handwriting-paper]:not([data-handwriting-paper="dots"])
- * :not([data-handwriting-paper="grid"])`) leaves a grid-typed note alone, so
- * the grid rule sets its own untiled `background-size: auto`: without it, a
- * grid note under a global DOTS body would inherit the dots' one-pitch tile on
- * both layers, and a tiled grid drifts off its pitch down a long note and
- * vanishes on a very wide one.
- *
- * Mechanism (read from source, src/inline/NotePaper.ts + styles.css:501-584):
- * a note's frontmatter choice is written as `data-handwriting-paper="<choice>"`
- * on the MarkdownView's `containerEl` - an ancestor of `.markdown-source-view`,
- * not that element itself, which is why the fixture wraps its own host in a
- * new element rather than tagging `.markdown-source-view` directly (the real
- * selector is a 4-level descendant chain and would not match otherwise).
- * The reset rule is scoped `:not(dots):not(grid)` so it never fires for a
- * grid-typed note, and DOES fire to force plain `auto` back for a lines-typed
- * note under a body that would otherwise leave an inherited dots sizing on it.
- *
- * Cells:
- *  (a) note=grid under a global lines body and under a global dots body: the
- *      grid stays untiled on every layer, both mid-preview (no commit) and
- *      after a commit at z 0.1.
- *  (b) note=lines under global body=grid: plain "auto".
- * Plus the plant: drop the grid rule's own `background-size: auto` in a
- * SCRATCH STRING COPY of the stylesheet (never written to disk) and show (a)
- * under global dots breaks - the green above is not a check that cannot fail.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -40,7 +12,7 @@ beforeAll(async () => {
 	const b = await build({
 		entryPoints: [fileURLToPath(new URL("./noteViewportCameraPage.ts", import.meta.url))],
 		bundle: true, write: false, format: "iife", platform: "browser",
-		alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) },
+		alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) },
 	});
 	script = b.outputFiles[0]!.text;
 	browser = await chromium.launch({ headless: true });
@@ -48,14 +20,6 @@ beforeAll(async () => {
 
 afterAll(async () => { await browser?.close(); });
 
-/** Mounts the camera fixture under a GLOBAL body class, then wraps the
- * mounted host in a fresh element carrying the PER-NOTE `data-handwriting-
- * paper` attribute - a real intermediate ancestor, matching containerEl's
- * actual position in the DOM (NotePaper.ts:66), not the fixture's own host
- * element (which is `.markdown-source-view` itself and cannot double as the
- * selector's separate `[data-handwriting-paper]` ancestor). `cssText` lets
- * the plant substitute a modified stylesheet string without ever writing to
- * disk. */
 async function mountNoteOverride(p: Page, globalKind: "lines" | "grid" | "dots", noteOverride: "lines" | "grid", cssText: string, id = "paper") {
 	await p.setContent(`<!doctype html><body class="handwriting-paper-${globalKind}" style="margin:0; background:#ffffff; --background-modifier-border:#777777"></body>`);
 	await p.addStyleTag({ content: cssText + OBSIDIAN_CAMERA_CSS });
@@ -73,9 +37,6 @@ async function mountNoteOverride(p: Page, globalKind: "lines" | "grid" | "dots",
 const readBackgroundSize = (p: Page): Promise<string> =>
 	p.evaluate(() => getComputedStyle(document.querySelector(".cm-scroller")!).backgroundSize);
 
-/** Same self-contained stepped-pinch-to-0.1-with-no-commit driver as
- * PaperZoomHost.test.ts's PREVIEW ARM (page.evaluate serialises the callback
- * - no outer closure reused, deliberately re-inlined here). */
 async function previewToTenPercentNoCommit(p: Page, id: string): Promise<void> {
 	await p.evaluate(() => (window as any).edgeAudit.commit("paper", 1));
 	await p.evaluate(async ({ id }) => {
@@ -97,12 +58,10 @@ async function previewToTenPercentNoCommit(p: Page, id: string): Promise<void> {
 			send("pointermove", 702, cx + s / 2, cy);
 			await raf();
 		}
-		// NO pointerup: preview only.
 		void id;
 	}, { id });
 }
 
-/** Every layer untiled: the grid's size, which must not pick up a global dots tile. */
 const untiled = (size: string): boolean => size.split(", ").every(layer => layer === "auto");
 
 it.each(["lines", "dots"] as const)("(a) note=grid under a global %s body: the grid stays untiled, mid-preview and after commit", async globalKind => {
@@ -133,18 +92,17 @@ it("(b) note=lines under a global grid body: the per-note reset undoes the inher
 	}
 });
 
-/**
- * PLANT: drop the grid rule's own `background-size: auto`, in a scratch STRING
- * copy of styles.css built here in memory - never written to disk. Proves
- * cell (a)'s green under a global dots body is not a check that cannot fail:
- * under the plant, a grid-typed note inherits the dots' one-pitch tile on both
- * of its layers.
- */
 it("PLANT: removing the grid rule's own untiled size breaks case (a) under a global dots body", async () => {
-	const anchor = "\tbackground-size: auto;\n\t/* Likewise the position:";
 	const source = css.replace(/\r\n/g, "\n");
-	expect(source.split(anchor).length, "the grid rule's size line was not found exactly once").toBe(2);
-	const planted = source.replace(anchor, "\t/* Likewise the position:");
+	const ruleHead = 'body [data-handwriting-paper][data-handwriting-paper="grid"] .markdown-source-view .cm-scroller {\n';
+	expect(source.split(ruleHead).length, "the grid rule was not found exactly once").toBe(2);
+	const ruleAt = source.indexOf(ruleHead);
+	const ruleEnd = source.indexOf("\n}\n", ruleAt);
+	expect(ruleEnd, "the grid rule has no closing line").toBeGreaterThan(ruleAt);
+	const rule = source.slice(ruleAt, ruleEnd);
+	const sizeLine = "\tbackground-size: auto;\n";
+	expect(rule.split(sizeLine).length, "the grid rule's size line was not found exactly once").toBe(2);
+	const planted = source.slice(0, ruleAt) + rule.replace(sizeLine, "") + source.slice(ruleEnd);
 	const p = await browser.newPage();
 	try {
 		await mountNoteOverride(p, "dots", "grid", planted);

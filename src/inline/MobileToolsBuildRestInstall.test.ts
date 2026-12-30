@@ -1,33 +1,3 @@
-/**
- * The rest of the strip's construction lives in MobileToolsBuildRest.ts and is
- * installed on MobileTools.prototype when MobileTools.ts loads: the pill, grip,
- * collapse and More buttons (buildChrome), the slider pops (buildPops), and the
- * first refresh, layout and resize watch (finishBuild). Four things a type check
- * cannot see are held here, as the install tests of the other split files hold
- * them for theirs.
- *
- * LOAD ORDER. MobileTools.ts imports the install function, and the build file
- * imports values back (collapsedSession, liveStrips, multToPx, paintValue,
- * pxToMult), so the two modules form a cycle. Most tests import MobileTools.ts
- * first. This file imports the build file first, and one cell loads the two in
- * each order from a clean module graph, so a cycle that only works in one order
- * fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when a
- * strip was constructed on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * build file declares each once, so a half-finished move cannot pass with the
- * old copy still shadowing the new one.
- *
- * ONE DOOR. The build file names nothing of the strip beyond the list below.
- *
- * THE CONSTRUCTOR. It keeps its first lines and calls the three methods in the
- * order the text ran in; one cell reads that order off the source and one
- * constructs a strip through the fake host and finds what the three build.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installMobileToolsBuildRest } from "./MobileToolsBuildRest";
@@ -42,7 +12,6 @@ import buildRestRaw from "./MobileToolsBuildRest.ts?raw";
 
 const MOVED = ["buildChrome", "buildPops", "finishBuild"] as const;
 
-/** Every name the build file takes from the strip, and nothing else. */
 const FROM_STRIP = [
 	"MobileTools",
 	"MobileToolsHost",

@@ -1,11 +1,3 @@
-/**
- * What the line anchors keep of strokes that leave the note's list, so an undo can bring them back where they were, and
- * what that costs at a list change.
- *
- * A committed stroke only adds to the list: nothing is compared by id and nothing is kept. An erase keeps exactly the
- * strokes it took out; the same list read again as new objects of the same ids (a reload) keeps nothing more; an undo
- * that puts them back keeps nothing. Counts, not timings, so the cells hold under any load.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";

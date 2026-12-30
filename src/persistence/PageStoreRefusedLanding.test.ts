@@ -1,8 +1,3 @@
-/**
- * A save whose landing rename is refused because a synced file arrived at the live path: from the refused landing till a
- * save lands, every stroke of that save is on disk where load or the kept-copy list reads it (plain save path).
- * In-memory adapter, fake timers, the real PageStore and InlineInkStore.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -20,7 +15,7 @@ const PATH = "note.md";
 const ID = "p1";
 const HOME = ".handwriting";
 const LIVE = ".handwriting/p1.json";
-const TMP = ".handwriting/p1.json.tmp";
+const TMP = ".handwriting/p1+save-local.json.tmp";
 const CARRIER = ".handwriting/p1.json.flush";
 const KEPT = `${HOME}/${ID}.conflict-`;
 const NEVER = new Promise<never>(() => {});
@@ -41,7 +36,6 @@ function stroke(id: string): InkStroke {
 	};
 }
 
-/** A page's bytes: the given strokes. */
 function bytes(ids: string[]): string {
 	const p = emptyPage(ID);
 	p.surface = "inline";
@@ -49,10 +43,6 @@ function bytes(ids: string[]): string {
 	return serializePage(p);
 }
 
-/**
- * A disk that counts every call from arm() and never answers call number `stopAt`, nor any call after it. A write
- * stopped there leaves the first half of its bytes at its path. `stopAt` 0 only counts.
- */
 class StopAdapter extends FakeAdapter {
 	calls: string[] = [];
 	stopped: string | null = null;
@@ -64,7 +54,6 @@ class StopAdapter extends FakeAdapter {
 		this.stopAt = stopAt;
 	}
 
-	/** True for the stop and every call after it. */
 	private halt(call: string): boolean {
 		if (this.stopped !== null) return true;
 		if (!this.armed) return false;
@@ -74,7 +63,6 @@ class StopAdapter extends FakeAdapter {
 		return true;
 	}
 
-	/** A path whose next look rejects, once: a look that fails. */
 	existsRejects: string | null = null;
 	override async exists(path: string): Promise<boolean> {
 		if (this.halt(`exists ${path}`)) return NEVER;
@@ -102,7 +90,6 @@ class StopAdapter extends FakeAdapter {
 	override async mkdir(path: string): Promise<void> {
 		return this.halt(`mkdir ${path}`) ? NEVER : super.mkdir(path);
 	}
-	/** The mobile host's stat: it rejects for a file that is not there, with no code. */
 	statRejectsMissing = false;
 	override async stat(path: string): Promise<{ mtime: number; size?: number } | null> {
 		if (this.halt(`stat ${path}`)) return NEVER;
@@ -116,9 +103,7 @@ let fake: StopAdapter;
 interface Device {
 	store: PageStore;
 	ink: InlineInkStore;
-	/** What the panes were told arrived (onConflict). */
 	conflicts: string[];
-	/** What the kept-aside notice named (onFlushKeptAside). */
 	keptAside: string[];
 }
 
@@ -146,13 +131,11 @@ async function drain(): Promise<void> {
 	for (let i = 0; i < 80; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** Past the 1.5 s wait before a retry, and every task after it. */
 async function pastRetry(): Promise<void> {
 	await vi.advanceTimersByTimeAsync(3000);
 	for (let i = 0; i < 80; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** The strokes of a page file, or null when it does not read as a whole page. */
 function inkOf(text: string | undefined): string[] | null {
 	if (text === undefined) return null;
 	const r = parsePage(text, ID);
@@ -163,10 +146,8 @@ const show = (ids: string[] | null): string => (ids ?? ["(no page)"]).join();
 const inkAt = (p: string): string => show(inkOf(fake.files.get(p)));
 const inks = (paths: string[]): string[] => paths.map(inkAt).sort();
 
-/** Every copy kept aside of the page under a name load lists. */
 const keptCopies = (files: Map<string, string>): string[] => [...files.keys()].filter((p) => p.startsWith(KEPT));
 
-/** The note read here with s1, the disk armed for nothing yet. */
 async function readNote(): Promise<Device> {
 	fake = new StopAdapter();
 	fake.dirs.add(HOME);
@@ -178,7 +159,6 @@ async function readNote(): Promise<Device> {
 	return d;
 }
 
-/** A fresh store over a copy of what the stop left on disk: what it loads, and the disk after the load. */
 async function loadAfterStop(): Promise<{ ids: string[] | null; files: Map<string, string> }> {
 	const disk = new FakeAdapter();
 	disk.files = new Map(fake.files);
@@ -192,11 +172,6 @@ async function loadAfterStop(): Promise<{ ids: string[] | null; files: Map<strin
 	return { ids: r === null || r.damaged === true ? null : r.data.strokes.map((s) => s.id), files: disk.files };
 }
 
-/**
- * After a stop: null when a fresh load gives every stroke of `ink`, or a copy kept under a name load lists holds them
- * all, or the load kept a flush carrier holding them as a flush-conflict copy; else what the stop left. A tmp alone never
- * counts: with a file at the live path, load does not read the tmp.
- */
 async function lostAfterStop(ink: string): Promise<string | null> {
 	const want = ink.split(",");
 	const holdsAll = (ids: string[] | null): boolean => ids !== null && want.every((s) => ids.includes(s));
@@ -211,17 +186,8 @@ async function lostAfterStop(ink: string): Promise<string | null> {
 }
 
 type End = "retry" | "hide" | "quit" | "backoff" | "pen";
-/** Where the count of disk calls starts: the attempt that lands, or the first refused rename itself. */
 type From = "landing" | "refusal";
 
-/**
- * The note read here with s1; s2 drawn. Each of the first `refusals` renames onto the live path finds a synced file (s9,
- * then s10) landed there just before it, and is refused, as the desktop adapter refuses it; the save fails and retries.
- * With two refusals, s3 is drawn after the first. The disk is armed at the start of the attempt that lands, which runs
- * from its timer, or at once from a hide flush (its carrier written first) or a quit flush; or, `from` "refusal", at the
- * first refused rename. With "backoff" it returns in the wait before that attempt; with "pen", once that attempt is
- * parked for a pen in its serialization.
- */
 async function refusedSave(stopAt: number, refusals = 1, end: End = "retry", from: From = "landing"): Promise<Device> {
 	const d = await readNote();
 	d.ink.applyAdd(PATH, [stroke("s2")]);
@@ -235,7 +201,6 @@ async function refusedSave(stopAt: number, refusals = 1, end: End = "retry", fro
 		return rename(f, to);
 	};
 	await drain();
-	// The new stroke's quiet timer replaces the retry's, so its save is the second attempt.
 	if (refusals === 2) {
 		d.ink.applyAdd(PATH, [stroke("s3")]);
 		await drain();
@@ -255,7 +220,6 @@ interface Lost {
 	lost: string;
 }
 
-/** A road run whole to count its calls, then stopped at each call in turn: the calls, and each stop that lost the ink. */
 async function eachStop(road: (stopAt: number) => Promise<unknown>, ink: string): Promise<{ calls: string[]; lost: Lost[] }> {
 	await road(0);
 	const calls = [...fake.calls];
@@ -272,7 +236,6 @@ async function eachStop(road: (stopAt: number) => Promise<unknown>, ink: string)
 	return { calls, lost };
 }
 
-/** The calls from the first one to the rename that sets the tmp aside, which must be the window's last. */
 function windowTo(calls: string[], first: number): string[] {
 	const aside = calls.findIndex((c, i) => i >= first && c.startsWith(`rename ${TMP} -> ${KEPT}`));
 	expect(aside, `precondition: the tmp is renamed aside; calls ${calls.join(" | ")}`).toBeGreaterThanOrEqual(first);
@@ -433,7 +396,6 @@ describe("a stop before the refused save's tmp is set aside, then a later sessio
 			await refusedSave(stopAt, 1, "retry", "refusal");
 			expect(fake.stopped, `precondition: stop ${stopAt} reached`).toBe(window[stopAt - 1]);
 			expect(inkAt(TMP), "precondition: the tmp holds the stopped save whole").toBe("s1,s2");
-			// A later session over what the stop left: the page read, a stroke drawn, its save lands.
 			const left = fake;
 			fake = new StopAdapter();
 			fake.files = new Map(left.files);
@@ -455,11 +417,6 @@ describe("a stop before the refused save's tmp is set aside, then a later sessio
 });
 
 describe("a refused landing while a newer save of the page waits its turn", () => {
-	/**
-	 * The note read here with s1; s2 drawn. Its landing rename waits; s3 is drawn and its quiet timer takes the newer
-	 * batch, which waits behind this save. Then a synced file (s9) lands at the live path and the rename is refused: this
-	 * save gives way to the newer one, which lands. The disk is armed at the refused rename.
-	 */
 	async function refusedWhileNewerWaits(stopAt: number): Promise<Device> {
 		const d = await readNote();
 		d.ink.applyAdd(PATH, [stroke("s2")]);
@@ -539,7 +496,6 @@ describe("a save that fails after its tmp is whole while the live file is locked
 });
 
 describe("a landing rename that fails with no file at the live path", () => {
-	/** The note read here with s1; s2 drawn; its landing rename fails once with nothing at the live path (EPERM). */
 	async function failedNoLive(): Promise<Device> {
 		const d = await readNote();
 		d.ink.applyAdd(PATH, [stroke("s2")]);
@@ -553,9 +509,11 @@ describe("a landing rename that fails with no file at the live path", () => {
 
 	it("stopped in the wait: the tmp stays where load reads it, and a reload gives this save's ink", async () => {
 		await failedNoLive();
-		expect(keptCopies(fake.files), "nothing renamed aside").toEqual([]);
+		expect(keptCopies(fake.files), "only this session's own last bytes, moved aside before the rename; the tmp is not renamed aside").toEqual([`${KEPT}1001.json`]);
+		expect(inkAt(`${KEPT}1001.json`)).toBe("s1");
 		expect(inkAt(TMP), "the tmp stays whole").toBe("s1,s2");
 		const { ids } = await loadAfterStop();
+		expect(ids, "a cold open loads s1").toContain("s1");
 		expect(show(ids)).toBe("s1,s2");
 	});
 
@@ -568,7 +526,6 @@ describe("a landing rename that fails with no file at the live path", () => {
 		expect(d.keptAside).toEqual([]);
 	});
 
-	/** As failedNoLive, then a synced file (s9) lands at the live path in the wait; the disk is armed at the retry. */
 	async function thenArrives(stopAt: number): Promise<Device> {
 		const d = await failedNoLive();
 		fake.externalWrite(LIVE, bytes(["s9"]));
@@ -607,11 +564,6 @@ describe("a landing rename that fails with no file at the live path", () => {
 		expect(inkAt(LIVE), "the next save lands").toBe("s1,s2,s3");
 	});
 
-	/**
-	 * As failedNoLive, then a synced file (s9) lands at the live path in the wait. At the retry the rename that sets the
-	 * tmp aside is refused once, and the look at the tmp after it rejects once, while the tmp is there. The disk is armed at
-	 * the retry.
-	 */
 	async function asideGivesUp(stopAt: number): Promise<Device> {
 		const d = await failedNoLive();
 		fake.externalWrite(LIVE, bytes(["s9"]));

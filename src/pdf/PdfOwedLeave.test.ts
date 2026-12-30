@@ -1,25 +1,5 @@
-/**
- * Ink found for a PDF path must leave that path when the blank opened on it was drawn on before its pane moved. While a
- * second pane shows the found ink, the leave is owed and runs when that pane lets it go. Strokes drawn on the found ink
- * since the leave was owed go into the kept ink (the blank drawn on), by the existing carry; then the found ink goes to
- * the trash whole. Never the other way. Cases A to M: a stroke in the second pane, a restart, a quit with the second
- * pane open (inside and after the grace, the ink folder listed in either order), a rename, a failed remove, the panes
- * closed in the other order, a carry that cannot land, a twin pane, a stroke still unsaved, the found ink's own strokes
- * changed (a pin); a third pane while owed; a probe of a pane waiting to move across a rename; the saved state across a
- * quit; and the reads an open and a close make with nothing owed.
- *
- * Every cell passes. The pins (C, L) and the cells marked as results passed when written; the rest were red before
- * their cure and pass since. A red in any of them is a regression, not an expected failure. Except the cells of a launch
- * whose layout is ready only later, marked so (the six before the vault lists the renamed copy, the four that list one
- * file only at the layout, the four that also let the found ink go before it, the two quit again before it), and the
- * one let-go while a workspace loads after a load past the layout, and the two of a later build's stroke fields carried off
- * the found ink at a launch: written red, before their cure.
- * Through the plugin and the real stores, with an in-memory vault: the harness of PdfTiedHoldOpenedBeforeListFull.test.ts,
- * copied (its helpers are not exported, and that file is not edited here).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** Every notice shown, in order. */
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
@@ -41,8 +21,6 @@ import { READ_SCHEMA_VERSION, parsePage, serializePage } from "../model/PageData
 import type { InkStroke } from "../ink/Stroke";
 
 
-// Execute the production host registration, including its load options, rather
-// than reconstructing that adapter in this fixture.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -77,7 +55,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** One vault (disk + file list) shared by any number of plugin sessions. */
 function vault() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -88,18 +65,15 @@ function vault() {
 		);
 		return { files, folders: [] };
 	};
-	// Every PDF here holds the same bytes: "Make a copy" of one file.
 	const pdfBytes = new TextEncoder().encode(
 		"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n" + "x".repeat(5000) + "\n%%EOF\n"
 	);
 	const files = new Set<string>();
-	/** This device's local storage, which outlives a plugin session. */
 	const local = new Map<string, unknown>();
 	function sidecar(id: string) {
 		const bytes = adapter.files.get(`.handwriting/${id}.json`);
 		return bytes === undefined ? undefined : parsePage(bytes, id).data;
 	}
-	/** The strokes of every ink file in the trash, one list per file. */
 	function trashInk(): string[][] {
 		return [...adapter.files.entries()]
 			.filter(([p]) => p.includes("/trash/"))
@@ -117,21 +91,13 @@ function pdfFile(path: string) {
 	});
 }
 
-/**
- * A plugin session (fresh memory) over the shared vault. Its vault events are
- * the plugin's own registrations; `layoutReady` is the workspace's flag.
- * `pendingStore` restores and saves deletions in their grace the way the
- * plugin does at load.
- */
 function session(
 	v: ReturnType<typeof vault>,
 	opts: { layoutReady?: boolean; pendingStore?: boolean; afterLayout?: (start: () => void) => void } = {}
 ) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
-	// afterLayout as the plugin hands it (main.ts): given, the restored deletions' grace starts only when the cell runs it.
 	const pdfStore = new PdfInkStore(opts.afterLayout ? { afterLayout: opts.afterLayout } : {});
 	const vaultOn = new Map<string, ((...a: unknown[]) => unknown)[]>();
-	/** The open PDF panes, as the workspace lists them. */
 	const leaves: { view: { file: { path: string }; containerEl: HTMLElement } }[] = [];
 	const app = {
 		vault: {
@@ -162,8 +128,6 @@ function session(
 		registerEvent: () => {},
 		register: () => {},
 	});
-	// The rename handler starts the no-pane claim move in the background. The move itself runs unchanged; it is
-	// only kept here, so a rename can be waited for.
 	const moves: Promise<void>[] = [];
 	const moveClaim = HandwritingPlugin.prototype.movePdfClaimOnRename;
 	plugin.movePdfClaimOnRename = (file: TFile, oldPath: string) => {
@@ -171,7 +135,6 @@ function session(
 		moves.push(move);
 		return move;
 	};
-	// Every check that identifies a PDF's panes again; kept only, so a cell can wait for them.
 	const checks: Promise<void>[] = [];
 	const check = HandwritingPlugin.prototype.onPdfModified;
 	plugin.onPdfModified = (path: string, panes?: ReadonlySet<HTMLElement> | null) => {
@@ -179,7 +142,6 @@ function session(
 		checks.push(pass);
 		return pass;
 	};
-	// Ink found for a path that leaves it, its pane drawn on before it moved: kept too.
 	const leave = (HandwritingPlugin.prototype as any).pairedInkLeaves as ((id: string, path: string, from: string) => Promise<void>) | undefined;
 	if (leave) {
 		plugin.pairedInkLeaves = (id: string, path: string, from: string) => {
@@ -188,7 +150,6 @@ function session(
 			return left;
 		};
 	}
-	// The host's notice for an ink file that cannot be read yet goes through blockNotice; a plain Notice stands in.
 	installPdfHost.call(plugin, Notice, (m: string) => new Notice(m));
 	plugin.onloadVaultEvents();
 	if (opts.pendingStore) plugin.attachPdfPendingDeletes();
@@ -203,7 +164,6 @@ function session(
 		await plugin.resolvePdfId(leaf, root, controller);
 		return { root, id: plugin.pdfIds.get(root) as string };
 	}
-	/** Every check started so far that identifies panes again, finished. */
 	async function checked() {
 		while (checks.length > 0) await Promise.all(checks.splice(0));
 	}
@@ -218,17 +178,14 @@ function session(
 	function draw(id: string, s: InkStroke) {
 		pdfStore.replaceAll(id, [...pdfStore.strokes(id), s]);
 	}
-	/** The vault removes the file, then the plugin's real delete handler runs. */
 	async function deleteFile(path: string) {
 		v.files.delete(path);
 		await plugin.onFileDeleted(pdfFile(path));
 	}
-	/** The vault adds the file, then every create handler the plugin registered runs. */
 	async function createFile(path: string) {
 		v.files.add(path);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(path));
 	}
-	/** The vault moves the file, then every rename handler the plugin registered runs, and any claim move it started. */
 	async function renameFile(from: string, to: string) {
 		expect(v.files.has(from), `precondition: ${from} exists before the rename`).toBe(true);
 		expect(vaultOn.get("rename")?.length, "precondition: the plugin listens for renames").toBeGreaterThan(0);
@@ -238,7 +195,6 @@ function session(
 		for (const handler of vaultOn.get("rename") ?? []) await handler(pdfFile(to), from);
 		await Promise.all(moves.splice(0));
 	}
-	/** As Obsidian renames a file while an open of it is still being identified; claim moves not waited for. */
 	async function renameDuringOpen(from: string, to: string) {
 		expect(v.files.has(from), `precondition: ${from} exists before the rename`).toBe(true);
 		v.files.delete(from);
@@ -246,21 +202,18 @@ function session(
 		for (const leaf of leaves) if (leaf.view.file.path === from) leaf.view.file.path = to;
 		for (const handler of vaultOn.get("rename") ?? []) await handler(pdfFile(to), from);
 	}
-	/** Every claim move a rename handler started, ended. */
 	async function movesDone() {
 		while (moves.length > 0) await Promise.all(moves.splice(0));
 	}
 	return { store, pdfStore, plugin, open, close, draw, deleteFile, createFile, renameFile, renameDuringOpen, movesDone, checked };
 }
 
-/** A later session opens `path` and finds it blank. */
 async function expectBlank(v: ReturnType<typeof vault>, path: string) {
 	const s = session(v);
 	const opened = await s.open(path);
 	expect(s.pdfStore.strokes(opened.id).map((x) => x.id), `${path} opened wearing ink`).toEqual([]);
 }
 
-/** One session with one inked PDF per path, each closed again. */
 async function inked<const P extends readonly string[]>(
 	v: ReturnType<typeof vault>,
 	paths: P,
@@ -283,20 +236,12 @@ async function inked<const P extends readonly string[]>(
 	return { s, ids: ids as { [K in keyof P]: string } };
 }
 
-/** Run every grace out and let each retirement finish. */
 async function settleGrace(s: ReturnType<typeof session>) {
 	await vi.advanceTimersByTimeAsync(10_001);
 	await vi.waitFor(() => expect(s.pdfStore.pendingClaims().size).toBe(0));
 	await s.store.flush();
 }
 
-/**
- * Fake-clock turns of `stepMs` while `waiting` holds, with a real pause of 1 ms after each turn it still holds. A count
- * of fake turns alone was no bound: work that resolves off the fake clock (the PDF's digest, crypto.subtle) lands in
- * real time, so on a loaded run forty turns ran out before an open reached its read. A 0 ms step never moves the fake
- * clock, so it waits up to `realTurns` turns; a longer step keeps the forty, so the fake clock moves as far as before.
- * The pause runs on `realSetTimeout`, the real timer taken when this file loads.
- */
 async function turnsWhile(waiting: () => boolean, stepMs = 0, realTurns = 1000): Promise<void> {
 	const most = stepMs === 0 ? realTurns : 40;
 	for (let i = 0; i < most && waiting(); i++) {
@@ -305,15 +250,12 @@ async function turnsWhile(waiting: () => boolean, stepMs = 0, realTurns = 1000):
 	}
 }
 
-/** The first deleted PDF (ink-0) and the second (ink-1, another file name, so it scores lower against both copies). */
 const FIRST = "Notes/A.pdf";
 const SECOND = "Work/C.pdf";
-/** The two copies that arrive inside the grace. TIED is opened first and ties. */
 const TIED = "Inbox/A.pdf";
 const OTHER = "Archive/A.pdf";
 const PENDING_KEY = "handwriting-pdf-pending-deletes";
 
-/** Both deleted in one grace (FIRST then SECOND), then the two copies arrive. */
 async function deleteBothThenCopies(s: ReturnType<typeof session>) {
 	await s.deleteFile(FIRST);
 	await vi.advanceTimersByTimeAsync(500);
@@ -324,7 +266,6 @@ async function deleteBothThenCopies(s: ReturnType<typeof session>) {
 	await s.createFile(OTHER);
 }
 
-/** TIED opens blank and is held for every waiting deletion; its pane stays open. */
 async function openTied(s: ReturnType<typeof session>, deleted: readonly string[]) {
 	const tied = await s.open(TIED);
 	expect(s.pdfStore.strokes(tied.id).map((x) => x.id), "precondition: the tied copy opens blank").toEqual([]);
@@ -334,7 +275,6 @@ async function openTied(s: ReturnType<typeof session>, deleted: readonly string[
 	return tied;
 }
 
-/** Inks X1 (FIRST) and X2 (SECOND) deleted, both copies in, TIED opened and held, pane open. */
 async function tiedSetup(opts: { pendingStore?: boolean } = {}) {
 	const v = vault();
 	const { s, ids: [x1, x2] } = await inked(v, [FIRST, SECOND], opts);
@@ -344,17 +284,14 @@ async function tiedSetup(opts: { pendingStore?: boolean } = {}) {
 	return { v, s, x1, x2, tied };
 }
 
-/** Of the ink files named, those that claim `path` on disk: for preconditions only. */
 function claimersAmong(v: ReturnType<typeof vault>, ids: readonly string[], path: string) {
 	return ids.filter((id) => v.sidecar(id)?.pdfPaths?.includes(path));
 }
 
-/** The ids among `ids` whose record the session holds claims `path`. */
 function heldClaimersAmong(s: ReturnType<typeof session>, ids: readonly string[], path: string) {
 	return ids.filter((id) => s.pdfStore.claimedInstances((i) => i === id)[0]?.paths.includes(path) === true);
 }
 
-/** Every live ink file that claims `path` on disk, named or not (a file that does not parse claims nothing here). */
 function claimersOnDisk(v: ReturnType<typeof vault>, path: string) {
 	return liveInkFiles(v).filter((id) => {
 		try {
@@ -370,14 +307,8 @@ function endInSession(s: ReturnType<typeof session>) {
 	vi.useRealTimers();
 }
 
-/** TIED's new name, given in Obsidian: it pairs nothing by name. */
 const MOVED = "Inbox/A2.pdf";
 
-/**
- * The tied copy renamed in Obsidian (the hold follows it), then a quit inside the grace; at the next launch the vault
- * does not list the renamed copy yet. Returns the next session, its layout not ready (call `start` for that), with
- * the renamed copy listed again by `list`.
- */
 async function renamedThenRelaunchedUnlisted() {
 	const { v, s: first, x1, x2 } = await tiedSetup({ pendingStore: true });
 	await first.renameFile(TIED, MOVED);
@@ -389,7 +320,6 @@ async function renamedThenRelaunchedUnlisted() {
 	for (const d of [FIRST, SECOND]) {
 		expect(saved.find((e) => e.path === d)?.held, `precondition: the hold for ${d} was saved under the new name`).toEqual([MOVED]);
 	}
-	// The vault is still filling its list when the plugin loads: the renamed copy is listed only by layout ready.
 	v.files.delete(MOVED);
 	let start: (() => void) | undefined;
 	const next = nextSession(v, (s) => {
@@ -403,7 +333,6 @@ async function renamedThenRelaunchedUnlisted() {
 	return { v, next, x1, x2, layoutReady };
 }
 
-/** The next session, both deletions restored in their grace. */
 function nextSession(v: ReturnType<typeof vault>, afterLayout?: (start: () => void) => void) {
 	const next = session(v, { pendingStore: true, ...(afterLayout ? { afterLayout } : {}) });
 	const waiting = next.pdfStore.pendingClaims();
@@ -411,13 +340,11 @@ function nextSession(v: ReturnType<typeof vault>, afterLayout?: (start: () => vo
 	return next;
 }
 
-/** Every stroke id kept: in the deleted inks' own files, or in the trash. */
 function keptStrokes(v: ReturnType<typeof vault>, ids: readonly string[]): string[] {
 	const live = ids.flatMap((id) => v.sidecar(id)?.strokes.map((s) => s.id) ?? []);
 	return [...new Set([...live, ...v.trashInk().flat()])].sort();
 }
 
-/** Each check that identifies a pane again settles and ends, and what it starts. */
 async function movesSettled(s: ReturnType<typeof session>) {
 	await vi.advanceTimersByTimeAsync(3_001);
 	await s.checked();
@@ -425,7 +352,6 @@ async function movesSettled(s: ReturnType<typeof session>) {
 	await s.store.flush();
 }
 
-/** Every read of `id`'s ink file through the store held from now until `release` runs; `started` once one is held. */
 function holdLoads(s: ReturnType<typeof session>, id: string) {
 	let open!: () => void;
 	const gate = new Promise<void>((done) => (open = done));
@@ -441,35 +367,23 @@ function holdLoads(s: ReturnType<typeof session>, id: string) {
 	return state;
 }
 
-/** The paths `id` claims in the session, its record read. */
 function claimsIn(s: ReturnType<typeof session>, id: string): string[] | undefined {
 	return s.pdfStore.claimedInstances((i) => i === id)[0]?.paths;
 }
 
-/** The copy's name after a rename while the leave is owed: it pairs nothing by name. */
 const NEW = "Archive/A3.pdf";
-/** The copy's name after a second rename, inside one read of the found ink. */
 const NEWER = "Archive/A4.pdf";
-/** The real timer, taken before any cell fakes the clock. */
 const realSetTimeout = globalThis.setTimeout.bind(globalThis);
 const ROADS_RENAMED = ["owed, kept pane open", "run going, kept pane open", "owed, kept pane closed", "owed, kept pane open, renamed twice in one read"] as const;
 type RenamedRoad = (typeof ROADS_RENAMED)[number];
 
-/**
- * The setup of the cell at PdfTiedHoldOpenedBeforeListFull.test.ts:639 up to its stroke on the first pane: the other
- * copy opened before the vault lists every file (pane 1, on a blank), then after the layout is ready in a second pane,
- * on the first deleted ink; a stroke on pane 1 before it moves. The second pane still shows the first deleted ink, so
- * its leave of the copy is owed. Still inside the grace; `settle` runs it out as the :639 cell does.
- */
 async function owedLeave(opts: { settle: boolean; twin?: boolean }) {
 	const { v, next, x1, x2, layoutReady } = await renamedThenRelaunchedUnlisted();
-	// The fields of the deletions as saved at the earlier quit, before any leave was owed.
 	const pendingFields = new Set((JSON.parse(v.local.get(PENDING_KEY) as string) as Record<string, unknown>[]).flatMap((e) => Object.keys(e)));
 	const early = await next.open(OTHER);
 	layoutReady();
 	const second = await next.open(OTHER);
 	expect(second.id, "precondition: the second pane opened on the first deleted ink").toBe(x1);
-	// `twin`: one more pane on the copy, opened beside the second before the stroke, on the same ink.
 	const twin = opts.twin ? await next.open(OTHER) : undefined;
 	if (twin) expect(twin.id, "precondition: the twin pane opened on the first deleted ink").toBe(x1);
 	expect(next.plugin.pdfIds.get(early.root), "precondition: the first pane is still on its blank").toBe(early.id);
@@ -488,7 +402,6 @@ async function owedLeave(opts: { settle: boolean; twin?: boolean }) {
 	return { v, next, x1, x2, early, second, secondAt, twin, pendingFields };
 }
 
-/** The second pane closed as the workspace closes a pane: it leaves the plugin's panes, and its id is released. */
 async function closeSecond(next: ReturnType<typeof session>, second: { root: HTMLElement }, secondAt: string) {
 	next.close(second.root);
 	next.plugin.releasePdfId(secondAt);
@@ -496,7 +409,6 @@ async function closeSecond(next: ReturnType<typeof session>, second: { root: HTM
 	await movesSettled(next);
 }
 
-/** The ink folder listed in plain name order (as NTFS lists it), or in the reverse of that. */
 type ListOrder = "name order" | "reverse name order";
 function listInOrder(s: ReturnType<typeof session>, order: ListOrder) {
 	const list = s.store.listIds.bind(s.store);
@@ -509,14 +421,12 @@ function listInOrder(s: ReturnType<typeof session>, order: ListOrder) {
 
 const ORDERS = ["name order", "reverse name order"] as const;
 
-/** A quit: saves land, the plugin unloads, the deletions in their grace are saved as they stand. */
 async function quit(s: ReturnType<typeof session>) {
 	await s.store.flush();
 	s.plugin.unloaded = true;
 	s.pdfStore.cancelPendingDeletes();
 }
 
-/** The next launch over the vault, the ink folder listed in `order`, opening the copy; every grace and check run out. */
 async function relaunchOpen(v: ReturnType<typeof vault>, order: ListOrder, path = OTHER) {
 	const s = listInOrder(session(v, { pendingStore: true }), order);
 	const opened = await s.open(path);
@@ -526,14 +436,12 @@ async function relaunchOpen(v: ReturnType<typeof vault>, order: ListOrder, path 
 	return { s, opened };
 }
 
-/** The ink a later session opens the path with, the ink folder listed in `order`. */
 async function restartStrokes(v: ReturnType<typeof vault>, order: ListOrder, path = OTHER) {
 	const later = listInOrder(session(v), order);
 	const opened = await later.open(path);
 	return { id: opened.id, strokes: later.pdfStore.strokes(opened.id).map((x) => x.id).sort() };
 }
 
-/** Every live ink file's id: in an ink folder, not in the trash. */
 function liveInkFiles(v: ReturnType<typeof vault>): string[] {
 	return [...v.adapter.files.keys()]
 		.filter((p) => p.startsWith(".handwriting/") && p.endsWith(".json") && !p.includes("/trash/"))
@@ -542,11 +450,6 @@ function liveInkFiles(v: ReturnType<typeof vault>): string[] {
 		.sort();
 }
 
-/**
- * The move of `x1`'s live file into the trash failing once, as a sync tool or a virus scanner holding the file makes
- * it fail: the vault's rename throws, and the store logs that and resolves, the file still live. The leave's own
- * waits go on past it.
- */
 function removeFailsOnce(next: ReturnType<typeof session>, x1: string, times = 1) {
 	const adapter = (next.store as unknown as { app: { vault: { adapter: FakeAdapter } } }).app.vault.adapter;
 	const rename = adapter.rename.bind(adapter);
@@ -563,7 +466,6 @@ function removeFailsOnce(next: ReturnType<typeof session>, x1: string, times = 1
 	return state;
 }
 
-/** Every check and wait run out three times over; a failure met there is the cell's own, and the waits go on. */
 async function settledPastFailure(next: ReturnType<typeof session>, failure: RegExp = /could not be (moved to the trash|read)/) {
 	for (let i = 0; i < 3; i++) {
 		try {
@@ -574,7 +476,6 @@ async function settledPastFailure(next: ReturnType<typeof session>, failure: Reg
 	}
 }
 
-/** The found ink, as it was at the let-go, is in the trash whole and no longer live. */
 function foundInTrashWhole(v: ReturnType<typeof vault>, x1: string, strokes: readonly string[]) {
 	expect(v.sidecar(x1), "the found ink's file is still live").toBeUndefined();
 	expect(v.trashInk().map((t) => [...t].sort()), "the found ink is not in the trash whole").toContainEqual([...strokes].sort());
@@ -586,7 +487,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		next.draw(secondAt, stroke(61, "pane2"));
 		await next.store.flush();
 		expect(v.sidecar(secondAt)?.strokes.map((x) => x.id), "precondition: the second pane's stroke is written").toEqual(["ink-0", "pane2"]);
-		// The kept ink's file as it stands before the close: after it, only the carried stroke may differ.
 		const keptBefore = v.sidecar(early.id);
 		expect(keptBefore, "precondition: the kept ink's file is written").toBeDefined();
 		await closeSecond(next, second, secondAt);
@@ -596,7 +496,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		await next.store.flush();
 		const keptAfter = v.sidecar(early.id);
 		expect(keptAfter?.strokes.map((x) => x.id).sort(), "the kept ink's file does not hold the second pane's stroke").toEqual(["own", "pane2"]);
-		// The found ink's other page data stays its own: beside the carried stroke, the kept ink's file is as it was.
 		expect({ ...keptAfter, strokes: keptAfter?.strokes.filter((x) => x.id !== "pane2") }, "the kept ink's file changed beyond the carried stroke").toEqual(keptBefore);
 		expect(claimersOnDisk(v, OTHER), "not one ink file claims the copy on disk").toEqual([early.id]);
 		foundInTrashWhole(v, x1, ["ink-0", "pane2"]);
@@ -691,7 +590,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		next.close(second.root);
 		next.plugin.releasePdfId(secondAt);
-		// The harness waits on the leave it keeps; the failure it meets there is this cell's own, and the waits go on.
 		for (let i = 0; i < 3; i++) {
 			try {
 				await movesSettled(next);
@@ -743,7 +641,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 			expect(v.sidecar(x1)?.strokes.map((x) => x.id), "the found ink left with the second pane's stroke while the carry could not land").toEqual(["ink-0", "pane2"]);
 			expect(claimersOnDisk(v, OTHER), "the found ink gave up the copy while the carry could not land").toContain(x1);
 			expect(v.trashInk().length, "an ink file went to the trash while the carry could not land").toBe(trashBefore);
-			// The kept ink's file is whole again (a sync put it back): the leave is still owed, and runs at the next launch.
 			v.adapter.files.set(keptPath, keptBytes as string);
 			await quit(next);
 			const { s } = await relaunchOpen(v, order);
@@ -776,17 +673,14 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		const secondAt = next.plugin.pdfIds.get(second.root) as string;
 		next.draw(secondAt, stroke(61, "pane2"));
 		await next.store.flush();
-		// Every leave started from here on, whatever road starts it.
 		const leave = next.plugin.pairedInkLeaves as (id: string, path: string, from: string) => Promise<void>;
 		const leaves: string[] = [];
-		// Each start logs what the second and twin panes show then, to tell a second owe from a let-go.
 		const panesNow = () => `second=${next.plugin.pdfIds.get(second.root) ?? "none"} twin=${next.plugin.pdfIds.get(twin!.root) ?? "none"}`;
 		next.plugin.pairedInkLeaves = (id: string, path: string, from: string) => (leaves.push(`${id} ${path} ${from} [${panesNow()}]`), leave.call(next.plugin, id, path, from));
 		await next.plugin.onPdfModified(OTHER);
 		await movesSettled(next);
 		const atCheck = leaves.length;
 		console.log(`J change check: leaves started before the let-go ${atCheck}: ${JSON.stringify(leaves)}; after the check ${panesNow()}`);
-		// The rule: a pane already on the found ink keeps it until it closes, through a change check too.
 		expect(next.plugin.pdfIds.get(second.root), "the change check moved the second pane off the found ink").toBe(x1);
 		expect(next.plugin.pdfIds.get(twin!.root), "the change check moved the twin pane off the found ink").toBe(x1);
 		const twinAt = next.plugin.pdfIds.get(twin!.root) as string;
@@ -824,7 +718,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 			vi.useRealTimers();
 			await vi.waitFor(() => expect(claimersOnDisk(v, OTHER), "not one ink file claims the copy on disk").toEqual([early.id]));
 			expect(next.pdfStore.strokes(early.id).map((x) => x.id), "the found ink's own stroke reached the kept ink").toEqual(["own"]);
-			// An ink file left with no stroke is removed without a trash copy (as at base, 85ee8461 run); one with a stroke goes to the trash whole.
 			if (what === "erased") expect(v.sidecar(x1), "the found ink's file is still live").toBeUndefined();
 			else foundInTrashWhole(v, x1, ["ink-0"]);
 			expect(await restartStrokes(v, "name order"), "after a restart the copy does not open on the kept ink alone").toEqual({ id: early.id, strokes: ["own"] });
@@ -875,12 +768,9 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 			const extra = Object.keys(e).filter((k) => !pendingFields.has(k));
 			expect(extra, "a saved deletion carries a field an earlier build does not write").toEqual([]);
 		}
-		// An earlier build reads this list as deletions: each entry is one of the PDFs deleted, once. (FIRST's deletion
-		// ends when its ink is found for the copy, so at this quit only SECOND waits: 85ee8461 run.)
 		const paths = pending.map((e) => e.path as string);
 		expect(paths.filter((p) => p !== FIRST && p !== SECOND), "the saved deletions hold an entry that is not a deletion").toEqual([]);
 		expect(paths.length, "the saved deletions name one PDF twice").toBe(new Set(paths).size);
-		// The same quit with no leave owed (the second pane closed first): the saved deletions are the same list.
 		const control = await owedLeave({ settle: false });
 		await closeSecond(control.next, control.second, control.secondAt);
 		expect(control.next.pdfStore.pendingClaims().size > 0, "precondition: the control's quit comes inside the grace").toBe(true);
@@ -932,10 +822,8 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		await s.pdfStore.settle();
 		await s.store.flush();
 		const atClose = Object.fromEntries(Object.entries(count).map(([k, n]) => [k, n - atOpen[k as keyof typeof count]]));
-		// The open's counts are written out, to be pinned from the run at base; a close lists and reads nothing.
 		const out = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.HANDWRITING_COUNTS_OUT;
 		if (out) (await import("node:fs")).writeFileSync(out, JSON.stringify({ open: atOpen, close: atClose }) + "\n");
-		// Pinned from the run at 85ee8461 (rule6-counts-85ee8461.json), the code under test at base d7f069db.
 		expect(atOpen, "an open with nothing owed lists, reads or loads more than at base").toEqual({ list: 2, read: 2, local: 0, listIds: 1, readPdfPaths: 1 });
 		expect(atClose, "a close with nothing owed lists or reads").toEqual({ list: 0, read: 0, local: 0, listIds: 0, readPdfPaths: 0 });
 		expect(shown, "a notice showed").toEqual([]);
@@ -991,10 +879,8 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 				refusing = false;
 				await quit(next);
 			} else {
-				// The app ends with no save flushed: what landed before is all the next launch has.
 				next.plugin.unloaded = true;
 				next.pdfStore.cancelPendingDeletes();
-				// The dead session's save timers die with it: none may land on the shared clock during the next launch.
 				vi.clearAllTimers();
 				refusing = false;
 				expect(v.sidecar(early.id)?.strokes.map((x) => x.id), "precondition: at the crash the kept ink's file holds only its own stroke").toEqual(["own"]);
@@ -1010,7 +896,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	/** The kept ink's claims read from disk failing once, answered as the store answers a read that fails: null, not a throw. */
 	function readFailsOnce(next: ReturnType<typeof session>, id: string) {
 		const readPdfPaths = next.store.readPdfPaths.bind(next.store);
 		const state = { failed: false };
@@ -1041,7 +926,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 				expect(fail.failed, `precondition: the owed leave's ${fails} failed`).toBe(true);
 				expect([...keptStrokes(v, [x1, x2]), ...(v.sidecar(early.id)?.strokes.map((x) => x.id) ?? [])].sort(), "after the failure, ink was lost").toEqual(expect.arrayContaining(["ink-0", "ink-1", "own"]));
 				expect(liveInkFiles(v).filter((id) => (v.sidecar(id)?.pdfPaths ?? []).length === 0), "after the failure, a live ink file claims nothing").toEqual([]);
-				// Asserted last, so the launch's lines run at base too.
 				const recordAfterFailure = next.pdfStore.generation(x1);
 				await quit(next);
 				const { s } = await relaunchOpen(v, order);
@@ -1083,7 +967,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	/** The leave saved as owed for the found ink and the copy, from the kept ink. */
 	function savedOwed(v: ReturnType<typeof vault>, x1: string, from: string) {
 		const saved = JSON.parse((v.local.get("handwriting-pdf-owed-leaves") as string | undefined) ?? "[]") as { id: string; path: string; from: string }[];
 		return saved.filter((e) => e.id === x1 && e.path === OTHER && e.from === from);
@@ -1098,7 +981,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		next.plugin.releasePdfId(secondAt);
 		await settledPastFailure(next);
 		expect(fail.failed, "precondition: the found ink's move into the trash failed").toBe(true);
-		// The found ink let go once more in this session (no launch): its owed leave runs again, and the move now lands.
 		next.plugin.releasePdfId(x1);
 		await settledPastFailure(next);
 		expect.soft(claimersOnDisk(v, OTHER), "after the second run, not one ink file claims the copy on disk").toEqual([early.id]);
@@ -1114,7 +996,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 	for (const order of ORDERS) {
 		it(`G, a stroke on the found ink still queued at its move into the trash, every try of the live move failing, then a launch, the ink folder in ${order}: the queued page in the trash, the leave stays owed and saved; at the launch the leave runs: the found ink's file in the trash, one claim, every stroke once on the kept ink`, async () => {
 			const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
-			// Not flushed: the stroke is still queued on the found ink when its leave moves it into the trash.
 			next.draw(secondAt, stroke(61, "pane2"));
 			const fail = removeFailsOnce(next, x1, 4);
 			next.close(second.root);
@@ -1165,8 +1046,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		expect(v.trashInk().map((t) => [...t].sort()), "the found ink is not in the trash whole").toContainEqual(["ink-0"]);
 	});
 
-	// The kept ink's file unreadable from the last close to the quit, as a file that cannot be read fails every read:
-	// its claims read and its own read both fail, so the leave stays owed.
 	it("G, the kept ink's file unreadable from the last close (its pane closed first) to the quit, then a launch: the leave stays owed and saved; at the launch the leave runs: the found ink in the trash whole, one claim", async () => {
 		const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
 		next.close(early.root);
@@ -1200,7 +1079,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
 		next.draw(secondAt, stroke(61, "pane2"));
 		await next.store.flush();
-		// A pane comes onto the found ink at the copy while its move into the trash fails: the record is then shown.
 		const pane = { root: { isConnected: true } as unknown as HTMLElement, added: false };
 		const live = `.handwriting/${x1}.json`;
 		const rename = v.adapter.rename.bind(v.adapter);
@@ -1215,12 +1093,10 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 			return rename(from, to);
 		};
 		vi.spyOn(console, "error").mockImplementation(() => {});
-		// Every claim the found ink's file is written with, from here on.
 		const written: (string[] | undefined)[] = [];
 		const write = v.adapter.write.bind(v.adapter);
 		v.adapter.write = async (path: string, data: string) => {
 			await write(path, data);
-			// A save writes its tmp file beside the live one, then renames it over: the tmp write is the claim written.
 			if (path === live || path === `${live}.tmp`) written.push(parsePage(data, x1).data.pdfPaths);
 		};
 		next.close(second.root);
@@ -1254,7 +1130,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		await settledPastFailure(next);
 		expect(next.pdfStore.strokes(early.id).map((x) => x.id).sort(), "the carry did not land on the kept ink").toEqual(["own", "pane2"]);
 		await quit(next);
-		// The next launch: the leave runs again and its remove fails again; the carried stroke is erased in the kept pane.
 		const mid = listInOrder(session(v, { pendingStore: true }), "name order");
 		const midFail = removeFailsOnce(mid, x1);
 		const kept = await mid.open(OTHER);
@@ -1266,7 +1141,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		mid.pdfStore.replaceAll(early.id, mid.pdfStore.strokes(early.id).filter((x) => x.id !== "pane2"));
 		await mid.store.flush();
 		await quit(mid);
-		// A launch with the remove working: the leave runs once more.
 		const { s } = await relaunchOpen(v, "name order");
 		vi.useRealTimers();
 		await vi.waitFor(() => expect(claimersOnDisk(v, OTHER), "after the last launch, not one ink file claims the copy on disk").toEqual([early.id]));
@@ -1291,7 +1165,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		foundInTrashWhole(v, x1, ["ink-0", "pane2"]);
 	});
 
-	/** The device-local key the owed leaves are saved under. */
 	const OWED_KEY = "handwriting-pdf-owed-leaves";
 
 	it("the carry into the kept ink refused when the second pane closes (the kept ink read): nothing goes, the found ink stays live with its stroke and the copy; at the next launch the leave runs", async () => {
@@ -1299,7 +1172,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		next.draw(secondAt, stroke(61, "pane2"));
 		await next.store.flush();
 		const trashBefore = v.trashInk().length;
-		// A fault put in: the store refuses the carry into the kept ink (as it does when that record cannot take it).
 		const carry = next.pdfStore.carryInto.bind(next.pdfStore);
 		const refused = { count: 0 };
 		vi.spyOn(next.pdfStore, "carryInto").mockImplementation(((now: string, ...rest: unknown[]) => {
@@ -1348,7 +1220,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		expect(next.pdfStore.generation(early.id), "precondition: the kept ink's record was let go with its pane").toBeNull();
 		const keptPath = `.handwriting/${early.id}.json`;
 		expect(v.adapter.files.has(keptPath), "precondition: the kept ink's file is written").toBe(true);
-		// Gone as a sync from another device takes it: no file, so nothing keeps the copy but the found ink.
 		v.adapter.files.delete(keptPath);
 		const trashBefore = v.trashInk().length;
 		await closeSecond(next, second, secondAt);
@@ -1363,9 +1234,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		const { v, next, x1, layoutReady } = await renamedThenRelaunchedUnlisted();
 		const early = await next.open(OTHER);
 		layoutReady();
-		// The open meets the first pane only once the found ink is read (moveBlankPanes after its load), so the found ink
-		// is read when that pane's check is set. Before the check runs, the second pane closes and its record is let go;
-		// the copy opens again on the found ink, that read held, so the check owes the leave with the found ink not read.
 		const first = await next.open(OTHER);
 		expect(first.id, "precondition: the second pane opened on the found ink").toBe(x1);
 		expect(next.plugin.pdfIds.get(early.root), "precondition: the first pane is still on its blank").toBe(early.id);
@@ -1376,12 +1244,8 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		await turnsWhile(() => next.pdfStore.generation(x1) !== null, 0);
 		expect(next.pdfStore.generation(x1), "precondition: the found ink's record was let go with its pane").toBeNull();
 		expect(v.local.has(OWED_KEY), "precondition: nothing owed before the check").toBe(false);
-		// Both ink files claim the copy on disk now. The reopen takes the first one listed that claims it
-		// (PdfIdentity.ts:580-581): the found ink only when it is listed before the kept ink, as here; listed after it,
-		// the reopen takes the kept ink and nothing is owed while the found ink is unread.
 		expect(claimersOnDisk(v, OTHER).sort(), "precondition: both ink files claim the copy on disk").toEqual([early.id, x1].sort());
 		listInOrder(next, "reverse name order");
-		// The found ink's read held: the reopened pane has its id, its ink not read yet.
 		const load = next.store.load.bind(next.store);
 		let release!: () => void;
 		const gate = new Promise<void>((done) => (release = done));
@@ -1423,8 +1287,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
 		next.draw(secondAt, stroke(61, "pane2"));
 		await next.store.flush();
-		// A pane comes onto the found ink while the run writes the kept ink (the run's own checks look for one there), and
-		// closes after that leave returned and before the run ends: its let-go comes while the run is going.
 		const pane = { root: { isConnected: true } as unknown as HTMLElement, added: false, closed: false };
 		const flushPage = next.store.flushPage.bind(next.store);
 		next.store.flushPage = (async (id: string, ...rest: unknown[]) => {
@@ -1458,11 +1320,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		foundInTrashWhole(v, x1, ["ink-0", "pane2"]);
 	});
 
-	/**
-	 * The held-load road above, with the owe's own read of the found ink's file (the first read of that file once the
-	 * leave is owed, while the pane's read is held) held as well (`late`), or failing (`fails`). The pane's read is then
-	 * let go and the reopened pane shows the found ink. `releaseRead` lets the held read land.
-	 */
 	async function owedWithOwnReadOut(mode: "late" | "fails") {
 		const { v, next, x1, layoutReady } = await renamedThenRelaunchedUnlisted();
 		const early = await next.open(OTHER);
@@ -1493,7 +1350,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		let releaseRead!: () => void;
 		const readGate = new Promise<void>((done) => (releaseRead = done));
 		v.adapter.read = (async (p: string) => {
-			// The pane's read is held before it reads, so the first read of this file once the leave is owed is the owe's.
 			if (held.load && !held.loadLet && !held.read && v.local.has(OWED_KEY) && p.includes(x1)) {
 				held.read = true;
 				if (mode === "fails") throw new Error("the found ink's file could not be read");
@@ -1553,7 +1409,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		const { v, next, x1, early, second, secondAt } = await owedWithOwnReadOut("fails");
 		next.draw(secondAt, stroke(61, "pane2"));
 		await next.store.flush();
-		// Another device adds a stroke to the found ink's file; the poll's read of a changed file reads it again.
 		const file = `.handwriting/${x1}.json`;
 		const synced = parsePage(v.adapter.files.get(file) as string, x1).data;
 		v.adapter.files.set(file, serializePage({ ...synced, strokes: [...synced.strokes, stroke(62, "dev")] }));
@@ -1571,9 +1426,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		const { v, next, x1, early, second, secondAt, releaseRead } = await owedWithOwnReadOut("late");
 		next.draw(secondAt, stroke(61, "pane2"));
 		await next.store.flush();
-		// Closed as closeSecond closes it, without its waits: they wait on every leave run (session `checked`), and a run
-		// that waited on the read held here would never end. The plugin's own close does not wait on the run
-		// (releasePdfId starts it detached).
 		next.close(second.root);
 		next.plugin.releasePdfId(secondAt);
 		for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(500);
@@ -1586,19 +1438,9 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		foundInTrashWhole(v, x1, ["ink-0", "pane2"]);
 	});
 
-	/** Where the open's listing puts the found ink: before the kept ink, or after it. */
 	const FOUND_AT = ["the found ink listed first", "the kept ink listed first"] as const;
-	/** When the open reads the found ink's claims against its leave run: before the run writes that ink, or after the run's end. */
 	const READ_AT = ["its claims read before the run writes it", "its claims read after the run's end"] as const;
 
-	/**
-	 * An open of the copy that overlaps the end of the found ink's leave run. The open lists the ink files while the leave
-	 * is owed, the found ink where `at` puts it. The run's first write of the found ink (remove, or flushPage when it keeps
-	 * another claim) is held. `read`: the open reads the found ink's claims once the run is at that write, before it lands,
-	 * or only once the run has ended. Either way the open chooses only after the run forgot the leave and ended (its read of
-	 * the found ink is held until then). Real timers: the waits are vi.waitFor's. Returns the open (an open that threw, as
-	 * the plugin's catcher meets it, opened on no ink) and what it read from the found ink's file.
-	 */
 	async function openOverlappingRunEnd(
 		v: ReturnType<typeof vault>,
 		s: ReturnType<typeof session>,
@@ -1608,7 +1450,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		read: (typeof READ_AT)[number],
 		path: string = OTHER
 	) {
-		// The open lists its family's ink files (a scan of every ink file lists "pdf-"): from then on the reads are its own.
 		const held = { listed: false, found: undefined as string[] | null | undefined, read: false, write: false };
 		const list = s.store.listIds.bind(s.store);
 		s.store.listIds = (async (prefix: string) => {
@@ -1668,9 +1509,7 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return { opened: await opening, found: held.found };
 	}
 
-	/** The found ink's own other PDF, which it claims as well (a second claim, as a sync can bring one): the leave keeps it. */
 	const ELSEWHERE = "Elsewhere/A.pdf";
-	/** The found ink's file given the claim on ELSEWHERE, the copy's claim kept; returns the claims it should keep. */
 	function foundClaimsElsewhere(v: ReturnType<typeof vault>, x1: string): string[] {
 		v.files.add(ELSEWHERE);
 		const file = `.handwriting/${x1}.json`;
@@ -1681,7 +1520,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return paths.filter((p) => p !== OTHER);
 	}
 
-	/** The run's end at a launch, as `openOverlappingRunEnd` sets it; `claimsLeft`: the found ink keeps another claim. */
 	async function launchOverlapping(at: (typeof FOUND_AT)[number], read: (typeof READ_AT)[number], claimsLeft = false) {
 		const { v, next, x1, early } = await owedLeave({ settle: true });
 		await quit(next);
@@ -1692,7 +1530,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return { v, s, x1, early, opened, found, keeps };
 	}
 
-	/** The copy on the kept ink with its own stroke, and the only ink file on disk that claims it. */
 	async function onKeptInk(v: ReturnType<typeof vault>, s: ReturnType<typeof session>, early: { id: string }, opened: { id: string }, read: (typeof READ_AT)[number], path: string = OTHER) {
 		expect(
 			opened.id,
@@ -1737,15 +1574,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	/**
-	 * The copy renamed inside the found ink's leave run. A stroke in the second pane while the leave is owed, the first
-	 * pane closed, then the second (H): no pane shows the copy, so the rename's claim move runs for both inks
-	 * (movePdfClaimOnRename), and is held here. `hold`: the run's first read of the found ink, before it owes (its
-	 * claims still on the old name when it goes on), or its first read of the kept ink, for the carry after the owe.
-	 * The rename is made while that read is held; the read is let go and the run goes on; then the claim move lands.
-	 * The ink folder listed in `order`. Counts the most leaves ever saved owed, and the kept ink's strokes on disk when
-	 * the found ink's file is moved to the trash.
-	 */
 	async function renamedInsideRun(hold: "found" | "kept", order: ListOrder) {
 		const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
 		next.draw(secondAt, stroke(61, "pane2"));
@@ -1833,29 +1661,11 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		foundInTrashWhole(v, x1, ["ink-0", "pane2"]);
 	});
 
-	/**
-	 * The copy renamed while a pane holds its claim and a leave is owed: no claim move runs for the inks no pane shows
-	 * (PluginOnload's rename handler moves only the panes' own ids). A stroke in the second pane while the leave is owed.
-	 * `road`:
-	 * - "owed, kept pane open": the leave's run, at the second pane's close, cannot write the kept ink (its flush fails
-	 *   once), so it ends owed; the copy is renamed with the first pane still open; no run going.
-	 * - "run going, kept pane open": owed as the first road, the found ink's record then forgotten (no pane shows it); the
-	 *   found ink let go again, as a launch lets each owed ink go, and that run's read of the found ink's file held; the
-	 *   copy is renamed with the first pane still open, then the read let go.
-	 * - "owed, kept pane closed": the first pane closed and released, the copy renamed with the second pane still open,
-	 *   then the second pane closed.
-	 * - "owed, kept pane open, renamed twice in one read": owed as the first road, the found ink's record forgotten; the
-	 *   copy renamed with the first pane still open, the claim move's read of the found ink's file held, the copy renamed
-	 *   again, then the read let go.
-	 * Every check and wait run out; the leave then has run, in this session, at the copy's last name (returned as `to`).
-	 */
 	async function renamedWhilePaneHolds(road: RenamedRoad) {
 		const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
 		next.draw(secondAt, stroke(61, "pane2"));
 		await next.store.flush();
 		const savedPaths = () => (JSON.parse((v.local.get(OWED_KEY) as string | undefined) ?? "[]") as { path: string }[]).map((e) => e.path);
-		// The found ink's own read of its file (the store's load) held once, from now on; `fileReads` counts the reads of
-		// that file landed (a claim move reads its claims from it).
 		const holdFoundRead = () => {
 			const load = next.store.load.bind(next.store);
 			const gate = { held: false, fileReads: 0, release: (): void => {} };
@@ -1875,8 +1685,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 			}) as typeof v.adapter.read;
 			return gate;
 		};
-		// Fake-clock turns while `waiting` holds, a real 1 ms pause after each: the open's digest lands in real time, so a
-		// count of fake turns alone ran out on a loaded run. Up to `most` turns; the caller checks what it needs after.
 		const turnsWhileHeld = async (waiting: () => boolean, most = 1000) => {
 			for (let i = 0; i < most && waiting(); i++) {
 				await vi.advanceTimersByTimeAsync(0);
@@ -1923,8 +1731,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 					await next.renameFile(NEW, NEWER);
 					to = NEWER;
 					expect(savedPaths(), "precondition: the owed leave followed both renames at once").toEqual([NEWER]);
-					// A second move that reads the found ink's claims at once reads them here; one that waits its turn behind the
-					// first reads nothing yet, and this runs out its few turns.
 					await turnsWhileHeld(() => read.fileReads === before, 100);
 				}
 				read.release();
@@ -1958,15 +1764,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	/**
-	 * The "run going" road above with no pane on the copy (K534-1): the leave owed as that road leaves it, then the first
-	 * pane closed and released, so no pane holds the copy's claim. The found ink let go again, as a launch lets each owed
-	 * ink go, and that run's read of the found ink's file held; the copy renamed then, so the rename's claim move for inks
-	 * no pane shows (movePdfClaimOnRename) runs while that read is out: the found ink's claims are not read yet, its read
-	 * answers at once, and the move passes it over. Then the read let go. Before the cure the run found the new name
-	 * unclaimed by the found ink and forgot the leave: the stroke drawn on it since the owe stayed off the kept ink, and it
-	 * stayed live claiming a name no file has.
-	 */
 	it("bound 8: the copy renamed with no pane on it while the found ink's leave run reads that ink's file: the leave runs on the new name, the stroke on the kept ink, the new name claimed by the kept ink only, the old name by none, the found ink in the trash whole, nothing owed", async () => {
 		const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
 		next.draw(secondAt, stroke(61, "pane2"));
@@ -1993,8 +1790,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		expect(next.pdfStore.generation(early.id), "precondition: the kept ink's record was let go with its pane").toBeNull();
 		expect(savedPaths(), "precondition: the leave is still owed, off the copy, with the first pane closed").toEqual([OTHER]);
 		expect(next.plugin.pdfPaneHoldsClaim(OTHER), "precondition: no pane holds the copy's claim").toBe(false);
-		// The found ink's own read of its file (the store's load) held once; `fileReads` counts the reads of that file landed
-		// (a claim move reads its claims from it).
 		const load = next.store.load.bind(next.store);
 		const gate = { held: false, fileReads: 0, release: (): void => {} };
 		const loadGate = new Promise<void>((done) => (gate.release = done));
@@ -2017,7 +1812,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 			moves.started++;
 			return moveClaim.call(next.plugin, file, oldPath);
 		};
-		// Fake-clock turns while `waiting` holds, a real 1 ms pause after each, up to `most` turns (as the road above).
 		const turnsWhileHeld = async (waiting: () => boolean, most = 1000) => {
 			for (let i = 0; i < most && waiting(); i++) {
 				await vi.advanceTimersByTimeAsync(0);
@@ -2046,7 +1840,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		expect(await restartStrokes(v, "name order", NEW), "after a restart the new name does not open on the kept ink with both strokes").toEqual({ id: early.id, strokes: ["own", "pane2"] });
 	});
 
-	/** The road above, the found ink also claiming another PDF, renamed with no pane while the leave run's read is held. */
 	it("bound 8: another PDF the found ink claims renamed with no pane on it while the ink's leave run reads its file: the found ink claims the new name and not the old, on disk and in the session, and the leave still runs", async () => {
 		const MOVED_ELSEWHERE = "Elsewhere/A2.pdf";
 		const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
@@ -2073,7 +1866,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		expect(next.pdfStore.generation(early.id), "precondition: the kept ink's record was let go with its pane").toBeNull();
 		foundAlsoClaimsElsewhere(v, x1);
 		expect(v.sidecar(x1)?.pdfPaths, "precondition: the found ink's file claims the copy and the other PDF").toEqual([OTHER, ELSEWHERE]);
-		// The found ink's own read of its file, held once; `fileReads` counts the reads of that file landed.
 		const load = next.store.load.bind(next.store);
 		const gate = { held: false, fileReads: 0, release: (): void => {} };
 		const loadGate = new Promise<void>((done) => (gate.release = done));
@@ -2090,7 +1882,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 			if (p.includes(x1)) gate.fileReads++;
 			return text;
 		}) as typeof v.adapter.read;
-		// Fake-clock turns while `waiting` holds, a real 1 ms pause after each, up to `most` turns (as the road above).
 		const turnsWhileHeld = async (waiting: () => boolean, most = 1000) => {
 			for (let i = 0; i < most && waiting(); i++) {
 				await vi.advanceTimersByTimeAsync(0);
@@ -2102,7 +1893,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		expect(gate.held, "precondition: the run's read of the found ink's file is held").toBe(true);
 		expect(next.plugin.pdfLeaving(x1), "precondition: the found ink's leave run is going").toBe(true);
 		const before = gate.fileReads;
-		// Not waited for before the read is let go: the claim move it starts may wait for that read.
 		const renaming = next.renameFile(ELSEWHERE, MOVED_ELSEWHERE);
 		await turnsWhileHeld(() => gate.fileReads === before);
 		expect(gate.fileReads, "precondition: the claim move read the found ink's claims from its file while its read was held").toBeGreaterThan(before);
@@ -2116,23 +1906,11 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		expect(v.local.has(OWED_KEY), "a leave is still owed").toBe(false);
 		expect(claimersOnDisk(v, MOVED_ELSEWHERE), "the found ink does not claim the other PDF's new name on disk").toEqual([x1]);
 		expect(claimersOnDisk(v, ELSEWHERE), "an ink file still claims the other PDF's old name on disk").toEqual([]);
-		// A file with the same bytes put at the old name later, in this session.
 		v.files.add(ELSEWHERE);
 		const put = await next.open(ELSEWHERE);
 		expect(put.id, "a file put at the other PDF's old name opened wearing the found ink").not.toBe(x1);
 	});
 
-	/**
-	 * Bound 8: the copy renamed while a leave is owed and the kept ink's file cannot be read (a sync tool writing it), its
-	 * pane closed and its record let go: the claim move reads no claims for the kept ink. A stroke in the second pane
-	 * while the leave is owed; the first pane closed and released. `road`:
-	 * - "no pane on the copy": the kept ink's file unreadable, then the second pane closed (I's road: the leave stays
-	 *   owed, no pane open); the copy renamed with the file still unreadable; the file whole again, a quit and a launch
-	 *   opening the new name, the ink folder in `order`; that pane kept open, or closed (`launchPane`); or kept open with
-	 *   the launch's leave run held at its read of the kept ink's file until the open chose ("open before the run").
-	 * - "a pane on the found ink": the kept ink's file unreadable, the copy renamed with the second pane open; the file
-	 *   whole again, then the second pane closed, in this session.
-	 */
 	async function renamedKeptUnreadable(
 		road: "no pane on the copy" | "a pane on the found ink",
 		order: ListOrder,
@@ -2151,7 +1929,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		expect(keptBytes, "precondition: the kept ink's file is written").toBeDefined();
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		vi.spyOn(console, "warn").mockImplementation(() => {});
-		// Each read of the kept ink's claims that answered none while its file could not be read.
 		const unreadable = { reads: 0 };
 		const readPdfPaths = next.store.readPdfPaths.bind(next.store);
 		next.store.readPdfPaths = (async (id: string) => {
@@ -2173,8 +1950,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 			v.adapter.files.set(keptPath, keptBytes as string);
 			await quit(next);
 			if (launchPane === "open before the run") {
-				// The launch's leave run reads the kept ink's file first (the leaves are restored before any open); that
-				// read is held until the open of the new name has chosen.
 				const adapter = v.adapter as unknown as { read: (p: string) => Promise<string> };
 				const read = adapter.read.bind(adapter);
 				let letRead!: () => void;
@@ -2249,17 +2024,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	/**
-	 * Bound 8: the copy renamed while a leave is owed and the found ink's file cannot be read (a sync tool writing it), its
-	 * record let go: the claim move reads no claims for the found ink and passes it over, and it still claims the old name.
-	 * A stroke in the second pane while the leave is owed; the second pane closed, the leave's run failing once at its
-	 * write of the kept ink (the leave stays owed, the found ink's record let go). `road`:
-	 * - "kept pane open": the found ink's file unreadable, the copy renamed with the first pane open; the claim move lets
-	 *   the found ink go with its file still unreadable, and its leave stays owed; the file whole again, the found ink let
-	 *   go again, in this session.
-	 * - "no pane on the copy": the first pane closed and released; the found ink's file unreadable, the copy renamed; the
-	 *   file whole again, a quit, a launch opening the new name, that pane then closed.
-	 */
 	async function renamedFoundUnreadable(road: "kept pane open" | "no pane on the copy") {
 		const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
 		next.draw(secondAt, stroke(61, "pane2"));
@@ -2285,7 +2049,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		expect(foundBytes, "precondition: the found ink's file is written").toBeDefined();
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		vi.spyOn(console, "warn").mockImplementation(() => {});
-		// Each read of the found ink's claims that answered none while its file could not be read, and each run of its leave.
 		const unreadable = { reads: 0, runs: 0 };
 		const readPdfPaths = next.store.readPdfPaths.bind(next.store);
 		next.store.readPdfPaths = (async (id: string) => {
@@ -2307,7 +2070,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 			for (let i = 0; i < 3; i++) await movesSettled(next);
 			expect(unreadable.reads, "precondition: the claim move read the found ink's claims while its file could not be read").toBeGreaterThan(before.reads);
 			expect(unreadable.runs, "precondition: the found ink was let go, and its leave ran, while its file could not be read").toBeGreaterThan(before.runs);
-			// Still unreadable when the run reads it: the leave stays owed, and the found ink's file is left as it is.
 			expect(savedPaths(), "a leave run that could not read the found ink forgot the leave").toEqual([NEW]);
 			expect(v.adapter.files.get(foundPath), "a leave run that could not read the found ink moved or wrote its file").toBe("{ not a page");
 			v.adapter.files.set(foundPath, foundBytes as string);
@@ -2350,15 +2112,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	/**
-	 * Bound 8: the copy renamed while a leave is owed and the kept ink's file cannot be read, with the second pane open on
-	 * the found ink: the claim move passes the kept ink over, and it still claims the old name. The file whole again, then a
-	 * file comes to the old name (the same bytes, put back) before the leave's run. `road`:
-	 * - "a file at the old name": it stays there.
-	 * - "a file at the old name deleted in its grace": it goes again (a sync tool's move), and its deletion waits.
-	 * Then the second pane closed, in this session; returned: whether a deletion still waited at the old name once the
-	 * leave's run ended.
-	 */
 	async function renamedKeptUnreadableOldNameTaken(road: "a file at the old name" | "a file at the old name deleted in its grace") {
 		const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
 		next.draw(secondAt, stroke(61, "pane2"));
@@ -2409,18 +2162,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	/**
-	 * The roads back to the old name, the kept ink's file unreadable at the rename (bound 8): the copy renamed while
-	 * a leave is owed, with the second pane open on the found ink; the claim move passes the kept ink over, and it still
-	 * claims the old name. The file whole again, then the copy goes back to the old name before the leave's run. `road`:
-	 * - "renamed back": the copy renamed from the new name to the old one.
-	 * - "moved back as a delete and a create": a sync tool moves it back as a delete at the new name and a create at the
-	 *   old one, not a rename; the new name's deletion waits in its grace.
-	 * - "deleted for real": the copy deleted at the new name, and no file of its bytes comes anywhere since.
-	 * Then the second pane closed, in this session: its let-go runs the leave. On the delete roads every read is made inside
-	 * the new name's grace, before that deletion's retirement (returned: whether it still waited once the run ended), unless
-	 * `past` runs that grace out first (pastGrace).
-	 */
 	async function renamedKeptUnreadableBack(road: "renamed back" | "moved back as a delete and a create" | "deleted for real", past?: Past) {
 		const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
 		next.draw(secondAt, stroke(61, "pane2"));
@@ -2470,13 +2211,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return { v, s: next, x1, early, savedPaths, waiting };
 	}
 
-	/**
-	 * Past the new name's grace, on a delete road: `refuseKept` refuses every write of the kept ink's page from here on
-	 * (the store's own answer, false). `order` lists the ink folder in that order from here on (listInOrder), so the
-	 * retirement reads the claims in it. Then the grace run out, the new name's retirement waited for in real time
-	 * (turnsWhile: its read of the PDF at the old name lands off the fake clock), and each retirement and what it starts
-	 * settled.
-	 */
 	type Past = { refuseKept?: boolean; order?: ListOrder };
 	async function pastGrace(next: ReturnType<typeof session>, kept: string, past: Past) {
 		if (past.order) listInOrder(next, past.order);
@@ -2519,21 +2253,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	/**
-	 * The roads back to the old name on the found ink, its file unreadable at the rename (bound 8): a stroke in the
-	 * second pane while the leave is owed; the second pane closed, the leave's run failing once at its write of the kept
-	 * ink (the leave stays owed, the found ink's record let go); the found ink's file unreadable, the copy renamed with the
-	 * first pane open, so the claim move passes the found ink over and it still claims the old name. The file whole again,
-	 * then before the leave's run, `road`:
-	 * - "moved back as a delete and a create": a sync tool moves the copy back as a delete at the new name (its pane closes
-	 *   with it) and a create at the old one; the new name's deletion waits in its grace.
-	 * - "a file at the old name deleted in its grace": a file comes to the old name and goes again (a sync tool's move),
-	 *   and its deletion waits.
-	 * - "deleted for real": the copy deleted at the new name (its pane closes with it), and no file of its bytes comes
-	 *   anywhere since.
-	 * Then the found ink let go, in this session: the leave runs. Returned: whether the road's deletion still waited once
-	 * that run ended, inside its grace, unless `past` runs the new name's grace out first (pastGrace).
-	 */
 	async function renamedFoundUnreadableBack(
 		road: "moved back as a delete and a create" | "a file at the old name deleted in its grace" | "deleted for real",
 		past?: Past
@@ -2628,7 +2347,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	/** A stroke in the second pane while the leave is owed, then a quit with that pane open: the leave owed and saved. */
 	async function quitOwedWithStroke() {
 		const { v, next, x1, early, secondAt } = await owedLeave({ settle: true });
 		next.draw(secondAt, stroke(61, "pane2"));
@@ -2637,19 +2355,16 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return { v, x1, early };
 	}
 
-	/** The owed leaves as saved under the device-local key. */
 	function savedLeaves(v: ReturnType<typeof vault>): Record<string, unknown>[] {
 		return JSON.parse((v.local.get(OWED_KEY) as string | undefined) ?? "[]") as Record<string, unknown>[];
 	}
 
-	/** The saved leaves rewritten by `edit`, as a quit leaves them (another build's shape, or a claim it saved). */
 	function editSaved(v: ReturnType<typeof vault>, edit: (e: Record<string, unknown>) => void) {
 		const saved = savedLeaves(v);
 		for (const e of saved) edit(e);
 		v.local.set(OWED_KEY, JSON.stringify(saved));
 	}
 
-	/** An open lists the ink file `first` before every other, whatever the folder's order. */
 	function listFirst(s: ReturnType<typeof session>, first: string) {
 		const list = s.store.listIds.bind(s.store);
 		s.store.listIds = (async (prefix: string) => {
@@ -2659,11 +2374,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return s;
 	}
 
-	/**
-	 * The copy renamed by a session that never owed the leave (another device, or a build without owed leaves on this
-	 * one: it never reads the key), then quit. `moves`: "both" with no pane on the copy, so its claim move takes both
-	 * inks; "found" or "kept" with a pane on the copy showing that ink, so only that ink's claim moves.
-	 */
 	async function renamedElsewhere(v: ReturnType<typeof vault>, x1: string, early: { id: string }, moves: "both" | "found" | "kept") {
 		const other = session(v);
 		if (moves === "both") {
@@ -2685,7 +2395,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		expect(v.files.has(OTHER), "precondition: the old name is no file now").toBe(false);
 	}
 
-	/** The next launch of the session that owes the leave, the ink folder in `order`; its leaves run out, no pane open. */
 	async function relaunchRun(v: ReturnType<typeof vault>, order: ListOrder) {
 		const s = listInOrder(session(v, { pendingStore: true }), order);
 		await settleGrace(s);
@@ -2695,7 +2404,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return s;
 	}
 
-	/** The copy opened at its new name: on the kept ink with both strokes, the only claim on it, nothing owed. */
 	async function newNameOnKeptInk(v: ReturnType<typeof vault>, s: ReturnType<typeof session>, early: { id: string }) {
 		const opened = await s.open(NEW);
 		await s.checked();
@@ -2719,13 +2427,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		}
 	}
 
-	/**
-	 * The launch above, but as Obsidian hands the vault at load: the copy at its new name is not listed yet and the
-	 * layout is not ready. The owed leave restored at load runs then; its runs and checks run out before the list is
-	 * full. Then the layout is ready: the vault lists the copy, the workspace flag is set, and the grace start the store
-	 * handed to `afterLayout` runs, if it handed one (this road restores no deletion, so it may hand none). Every grace
-	 * and check run out after that, as `relaunchRun` does. `unlisted` is what the vault held when the layout came.
-	 */
 	async function relaunchRunUnlisted(v: ReturnType<typeof vault>, order: ListOrder) {
 		expect(v.files.has(NEW), "precondition: the copy is a file at its new name").toBe(true);
 		v.files.delete(NEW);
@@ -2754,7 +2455,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return { s, unlisted };
 	}
 
-	// Written red, before their cure: a launch that meets the vault before it lists the renamed copy.
 	for (const [label, moves] of [["(a) both claims moved", "both"], ["(b) only the found ink's claim moved", "found"], ["(c) only the kept ink's claim moved", "kept"]] as const) {
 		for (const order of ORDERS) {
 			it(`a leave owed at a quit, the copy renamed by a session that never owed it, ${label}, then a launch before the vault lists the copy at its new name, the ink folder in ${order}: once the layout is ready, the copy on the kept ink with every stroke, one claim, the found ink in the trash whole, nothing owed`, async () => {
@@ -2762,7 +2462,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 				await renamedElsewhere(v, x1, early, moves);
 				const { s, unlisted } = await relaunchRunUnlisted(v, order);
 				vi.useRealTimers();
-				// What the run left while the copy was unlisted: logged for the read, not asserted.
 				console.info(`unlisted launch, ${label}, ${order}: owed off ${JSON.stringify(unlisted.owed)}; claims on the new name ${JSON.stringify(unlisted.onNew.map((id) => (id === early.id ? "kept" : id === x1 ? "found" : id)))}; grace start handed: ${unlisted.started}`);
 				expect.soft(claimersOnDisk(v, NEW), "1 before the open: not one ink file claims the new name on disk").toEqual([early.id]);
 				expect.soft(v.local.has(OWED_KEY), "2 before the open: a leave is still owed once the layout is ready").toBe(false);
@@ -2779,12 +2478,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		}
 	}
 
-	/**
-	 * A launch, the ink folder in `order`, its layout not ready at first; the file at `late` is listed only once the
-	 * layout is ready, as Obsidian hands the vault at load (relaunchRunUnlisted, for any one path). The launch's runs and
-	 * checks run out before; then the vault lists `late`, the workspace flag is set and the start the store handed to
-	 * `afterLayout` runs, if it handed one. Every grace and check run out after that, as `relaunchRun` does.
-	 */
 	async function relaunchListedLate(v: ReturnType<typeof vault>, order: ListOrder, late: string, early?: (s: ReturnType<typeof session>) => Promise<void>) {
 		expect(v.files.has(late), `precondition: ${late} is a file`).toBe(true);
 		v.files.delete(late);
@@ -2813,10 +2506,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return s;
 	}
 
-	/**
-	 * What a launch left, told by each ink's part (the kept ink, the found ink), not its id: the leaves still saved, each
-	 * ink's file on disk, the trash, and then the ink and strokes an open of `path` shows.
-	 */
 	async function launchEnd(v: ReturnType<typeof vault>, s: ReturnType<typeof session>, x1: string, early: { id: string }, path: string) {
 		const part = (id: string) => (id === early.id ? "kept" : id === x1 ? "found" : "another");
 		const ink = (id: string) => {
@@ -2835,12 +2524,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return { ...end, open: { ink: part(opened.id), strokes: s.pdfStore.strokes(opened.id).map((x) => x.id).sort() } };
 	}
 
-	/**
-	 * The copy renamed while a leave is owed and the kept ink's file cannot be read (renamedKeptUnreadableBack), the second pane
-	 * open on the found ink, then a quit: the leave saved owed off the new name, with the old name it was owed under
-	 * before; the kept ink still claims the old name. Then, the app shut, a sync tool moves the copy back to the old name:
-	 * a file there, none at the new name. Not sure which file is the copy, a launch keeps the leave owed.
-	 */
 	async function quitKeptBehindMovedBack() {
 		const { v, next, x1, early, secondAt } = await owedLeave({ settle: true });
 		next.draw(secondAt, stroke(61, "pane2"));
@@ -2866,11 +2549,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return { v, x1, early };
 	}
 
-	/**
-	 * A leave owed at a quit, the copy renamed by a session that never owed it with a pane there on the kept ink (only
-	 * the kept ink's claim moved), then, the app shut, a file comes to the old name, the leave's own path. A launch is
-	 * not sure where the leave belongs, and keeps it owed.
-	 */
 	async function quitKeptMovedFileAtPath() {
 		const { v, x1, early } = await quitOwedWithStroke();
 		await renamedElsewhere(v, x1, early, "kept");
@@ -2879,7 +2557,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return { v, x1, early };
 	}
 
-	// Written red, before their cure: the same launch, one file listed only at the layout, ends otherwise.
 	for (const [label, setup] of [
 		["the copy renamed while the kept ink's file could not be read, then moved back to the old name with the app shut; the launch lists the old name only at the layout", quitKeptBehindMovedBack],
 		["only the kept ink's claim moved by a rename elsewhere, then a file at the old name; the launch lists the leave's own path only at the layout", quitKeptMovedFileAtPath],
@@ -2908,7 +2585,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		}
 	}
 
-	/** The found ink's file given a claim on ELSEWHERE as well (a sync can bring one), whatever it claims now; ELSEWHERE a file. */
 	function foundAlsoClaimsElsewhere(v: ReturnType<typeof vault>, x1: string) {
 		v.files.add(ELSEWHERE);
 		const file = `.handwriting/${x1}.json`;
@@ -2916,7 +2592,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		v.adapter.files.set(file, serializePage({ ...page, pdfPaths: [...(page.pdfPaths ?? []), ELSEWHERE] }));
 	}
 
-	/** The found ink shown in a pane of its other PDF and let go again, as a pane restored at launch can be. */
 	function letGoOnElsewhere(x1: string) {
 		return async (s: ReturnType<typeof session>) => {
 			const pane = await s.open(ELSEWHERE);
@@ -2926,7 +2601,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		};
 	}
 
-	/** relaunchRun, with `early` run on the session first. */
 	async function relaunchRunEarly(v: ReturnType<typeof vault>, order: ListOrder, early: (s: ReturnType<typeof session>) => Promise<void>) {
 		const s = listInOrder(session(v, { pendingStore: true }), order);
 		await early(s);
@@ -2937,8 +2611,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return s;
 	}
 
-	// Written red, before their cure: the roads above, with the found ink also claiming another PDF that a pane shows and
-	// lets go before the layout is ready. That let-go runs the leave as the launch's restore does.
 	for (const [label, setup] of [
 		["the copy renamed while the kept ink's file could not be read, then moved back to the old name with the app shut", quitKeptBehindMovedBack],
 		["only the kept ink's claim moved by a rename elsewhere, then a file at the old name", quitKeptMovedFileAtPath],
@@ -2969,8 +2641,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		}
 	}
 
-	// A result: passed when written. Nothing on the load's road waits for the layout: the app lists the vault, and so
-	// makes the layout ready, only once every plugin's load has ended.
 	it("the launch's restore of owed leaves and deletions returns at once, the layout never ready: not a promise, and the load does not wait on it or on the layout", async () => {
 		const { v } = await quitOwedWithStroke();
 		const s = session(v, { layoutReady: false, afterLayout: () => {} });
@@ -2986,8 +2656,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		await quit(s);
 	});
 
-	// A result: passed when written. The run at the layout goes through the let-go, as every run does: one run, and the
-	// found ink's record let go at its end, when the run cannot end the leave.
 	for (const order of ORDERS) {
 		it(`a leave owed at a quit, both claims moved by a rename elsewhere, then a launch whose layout is ready before the vault lists the copy at its new name, the ink folder in ${order}: one run of the leave, the found ink's record let go, the leave still owed`, async () => {
 			const { v, x1, early } = await quitOwedWithStroke();
@@ -3019,13 +2687,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	/**
-	 * The app's layout callbacks as Obsidian keeps them, under the afterLayout main.ts hands the store: main.ts gives the
-	 * start to workspace.onLayoutReady and runs nothing once the plugin unloaded. A callback waits in the app's list until
-	 * the first layout; from then on the list is gone for the session and each callback runs at once, whatever the
-	 * workspace's flag says (a saved workspace's load clears the layout and sets the flag false again; the list stays
-	 * gone). `handed` counts the starts the store handed.
-	 */
 	function appLayout() {
 		let waiting: (() => void)[] | null = [];
 		let plugin: { unloaded?: boolean } | undefined;
@@ -3055,15 +2716,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		};
 	}
 
-	/**
-	 * The plugin loaded once the app's first layout came (turned on, or reloaded by an update, mid-session) over one leave
-	 * owed at a quit and no deletion in its grace: nothing at that load waits for the layout, so the store hands
-	 * `afterLayout` no start and its wait stays open all session (waitsForLayout). The leave restored at the load runs at
-	 * once; the kept ink's file unreadable then (a sync still writing it) leaves it owed, and the file is whole again
-	 * after. A session cannot owe a leave of its own unless its launch restored deletions (a blank opened before the list
-	 * is full), and that launch hands a start; so this is the road on which a leave is owed with the wait open. The found
-	 * ink claims another PDF as well, and a pane of that PDF shows it, as a pop-out window can.
-	 */
 	async function loadedAfterLayoutStillOwed() {
 		const { v, x1, early } = await quitOwedWithStroke();
 		expect(JSON.parse((v.local.get(PENDING_KEY) as string | undefined) ?? "[]"), "precondition: no deletion saved in its grace").toEqual([]);
@@ -3093,10 +2745,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return { v, s, x1, early, pane, runs, realLeave, layout, runsOfFound };
 	}
 
-	/**
-	 * The pop-out window with `pane` closed, which lets its ink go (main.ts's window close): while a saved workspace
-	 * loads (the app's layout cleared, its flag false) or with the layout ready. The store's wait is still open then.
-	 */
 	function popOutClosed(o: Awaited<ReturnType<typeof loadedAfterLayoutStillOwed>>, during: "workspace load" | "layout ready") {
 		const workspace = o.s.plugin.app.workspace as { layoutReady: boolean };
 		workspace.layoutReady = during === "layout ready";
@@ -3106,7 +2754,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		o.s.plugin.releasePdfId(o.pane.id);
 	}
 
-	/** Every check and wait run out; the workspace's load over (the flag true again); run out again. */
 	async function loadOver(s: ReturnType<typeof session>) {
 		await movesSettled(s);
 		await movesSettled(s);
@@ -3116,7 +2763,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		await s.store.flush();
 	}
 
-	/** After the close: one run of the leave since `before`, the leave ended, the found ink on its other PDF only, its record let go. */
 	function ranOnceAndEnded(o: Awaited<ReturnType<typeof loadedAfterLayoutStillOwed>>, before: number, label: string) {
 		const after = { runs: o.runsOfFound() - before, owed: savedLeaves(o.v).map((e) => e.path), found: o.v.sidecar(o.x1)?.pdfPaths, held: o.s.pdfStore.inkReady(o.x1), handed: o.layout.handed() };
 		console.info(`pop-out closed, ${label}: ${JSON.stringify(after)}`);
@@ -3129,7 +2775,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 
 	const LOADED_PAST_LAYOUT = "the plugin loaded after the app's first layout over a leave owed at a quit, its run there failing once; a pop-out pane shows the found ink on its other PDF";
 
-	// Written red, before its cure.
 	it(`${LOADED_PAST_LAYOUT}, then a workspace load closes it (the layout flag false, the app's layout callback run at once): one run of the leave, which ends; the found ink keeps its other PDF only, its record let go`, async () => {
 		const o = await loadedAfterLayoutStillOwed();
 		const before = o.runsOfFound();
@@ -3139,7 +2784,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		ranOnceAndEnded(o, before, "workspace load");
 	});
 
-	// A result: passed when written (there the first let-go is lost and the second runs the leave); kept to hold one run.
 	it(`${LOADED_PAST_LAYOUT}, then a workspace load closes it and the found ink is let go again while the leave's run is held: one run while it is held; once it ends, one run in all, nothing owed, the record let go`, async () => {
 		const o = await loadedAfterLayoutStillOwed();
 		const before = o.runsOfFound();
@@ -3161,7 +2805,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		ranOnceAndEnded(o, before, "workspace load, let go again while held");
 	});
 
-	// A control, passed when written: the store's wait open all session, the layout ready at the let-go.
 	it(`${LOADED_PAST_LAYOUT}, then it is closed with the layout ready: one run of the leave, which ends; the found ink keeps its other PDF only, its record let go`, async () => {
 		const o = await loadedAfterLayoutStillOwed();
 		const before = o.runsOfFound();
@@ -3171,7 +2814,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		ranOnceAndEnded(o, before, "layout ready");
 	});
 
-	// A result: passed when written.
 	for (const order of ORDERS) {
 		it(`a leave owed at a quit with a stroke on the found ink since the owe, then a launch that opens the copy before the layout is ready, the ink folder in ${order}: the copy opens on the kept ink; once the layout is ready it holds both strokes, one claim, the found ink in the trash whole, nothing owed`, async () => {
 			const { v, x1, early } = await quitOwedWithStroke();
@@ -3208,8 +2850,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	// Written red, before their cure. `elsewhere`: the found ink claims another PDF as well, which opens on it before the
-	// layout is ready and closes again.
 	for (const elsewhere of [false, true]) {
 		const road = elsewhere ? "the found ink opened in a pane of its other PDF and let go before then" : "no pane open";
 		it(`a leave owed at a quit, then a launch quit again before the layout is ready, ${road}: the saved leaves byte-equal; the next launch runs the leave, the kept ink with both strokes, one claim on the copy, nothing owed`, async () => {
@@ -3240,7 +2880,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	// A result: passed when written.
 	for (const order of ORDERS) {
 		it(`a leave owed at a quit inside the grace with a stroke on the found ink since the owe, then a launch whose layout is ready later, the ink folder in ${order}: the restored deletions wait for the layout and run out after it; one claim, the copy on the kept ink with both strokes, the found ink in the trash whole, nothing owed or waiting`, async () => {
 			const { v, next, x1, early, secondAt } = await owedLeave({ settle: false });
@@ -3286,7 +2925,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 	it("a leave owed at a quit, the found ink claiming the original as well then, the copy renamed by a session that never owed it with a pane there on the found ink, then a launch: the copy on the kept ink, one claim, the found ink live with the original's claim only, the original still on it", async () => {
 		const { v, x1, early } = await quitOwedWithStroke();
 		const keeps = foundClaimsElsewhere(v, x1);
-		// As the owe saves it when the found ink claims the original then.
 		editSaved(v, (e) => (e.foundPaths = [...((e.foundPaths as string[] | undefined) ?? []), ELSEWHERE]));
 		await renamedElsewhere(v, x1, early, "found");
 		expect(v.sidecar(x1)?.pdfPaths?.sort(), "precondition: the found ink claims the original and the new name").toEqual([...keeps, NEW].sort());
@@ -3393,7 +3031,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 	it("rule 6 pin: an open and a close of a PDF with a leave owed for another PDF: the file lists and reads it makes as with nothing owed", async () => {
 		const v = vault();
 		await inked(v, [FIRST]);
-		// A leave owed for another PDF whose kept ink's file does not parse: it stays owed, its run leaves it (rule 2).
 		const kept = "pdf-00000000000000000000000000000000-k";
 		v.adapter.files.set(`.handwriting/${kept}.json`, "{ not ink");
 		v.local.set(OWED_KEY, JSON.stringify([{ id: "pdf-00000000000000000000000000000000-f", path: "Else/Z.pdf", from: kept, keptPaths: ["Else/Z.pdf"], foundPaths: ["Else/Z.pdf"] }]));
@@ -3448,14 +3085,12 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		expect(v.sidecar(early.id)?.strokes.map((x) => x.id), "the kept ink's strokes changed").toEqual(["own"]);
 	});
 
-	/** The two roads the copy goes back to the old name by a delete and a create, past the new name's grace. */
 	const BACK_PAST = {
 		"the kept ink's file unreadable at the rename": (road: "moved back as a delete and a create" | "deleted for real", past: Past) =>
 			renamedKeptUnreadableBack(road, past),
 		"the found ink's file unreadable at the rename": (road: "moved back as a delete and a create" | "deleted for real", past: Past) =>
 			renamedFoundUnreadableBack(road, past),
 	} as const;
-	/** Every stroke of the kept ink's file in the trash, one list per such file. */
 	const keptInTrash = (v: ReturnType<typeof vault>) => v.trashInk().filter((t) => t.includes("own"));
 
 	for (const [roadName, back] of Object.entries(BACK_PAST)) {
@@ -3506,7 +3141,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		});
 	}
 
-	/** Every field of an ink file but the ones each file holds for itself. */
 	const PER_FILE = ["schemaVersion", "pageId", "surface", "coordSpace", "pdfPaths", "strokes"];
 	const rest = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([k]) => !PER_FILE.includes(k)));
 	type FileStroke = { id: string } & Record<string, unknown>;
@@ -3514,14 +3148,8 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 	const fileOf = (v: ReturnType<typeof vault>, id: string) => JSON.parse(v.adapter.files.get(`.handwriting/${id}.json`)!) as InkFile;
 	const strokeIn = (file: InkFile, id: string) => file.strokes.find((x) => x.id === id);
 
-	/** What a later build writes in the found ink's file beside the stroke drawn since the owe. */
 	type FoundExtra = "top" | "pageless" | "hadEntry" | "attachments";
 
-	/**
-	 * The found ink's file as a later build on another device wrote it, synced in: one more stroke drawn on it since the
-	 * owe ("later"), with a stroke key this build does not know and a tool it reads as its own pen, and the `extras`
-	 * named: a top key, a stroke no page places, a key on the stroke it held at the owe, an attachments record.
-	 */
 	function laterFoundFile(v: ReturnType<typeof vault>, x1: string, extras: readonly FoundExtra[] = []): InkFile {
 		const path = `.handwriting/${x1}.json`;
 		const json = JSON.parse(v.adapter.files.get(path)!);
@@ -3541,7 +3169,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return fileOf(v, x1);
 	}
 
-	/** The kept ink's file with its own top key and a key on its own stroke, as a later build wrote them. */
 	function keptOwnExtras(v: ReturnType<typeof vault>, kept: string): InkFile {
 		const path = `.handwriting/${kept}.json`;
 		const json = JSON.parse(v.adapter.files.get(path)!);
@@ -3552,7 +3179,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return fileOf(v, kept);
 	}
 
-	/** At each carry into `kept`: the strokes it adds, the found ink's read entry for "later", and that stroke in memory. */
 	function carriesInto(kept: string, x1: string) {
 		const seen: { added: string[]; entry: unknown; zz: unknown; tool: string | undefined }[] = [];
 		const carryInto = PdfInkStore.prototype.carryInto;
@@ -3571,7 +3197,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return seen;
 	}
 
-	/** An ink file's text with the ids in `names` put as their names, longest id first, and the sha256 of the text. */
 	async function bytesNamed(text: string, names: Record<string, string>) {
 		let named = text;
 		for (const id of Object.keys(names).sort((a, b) => b.length - a.length)) named = named.split(id).join(names[id]);
@@ -3579,8 +3204,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		return { named, digest };
 	}
 
-	// Written red, before their cure: the strokes drawn on the found ink since the owe are carried with the stroke fields a
-	// later build wrote on them, and with nothing else of the found ink's file.
 	it("a leave owed at a quit, the found ink's file then synced in from a later build with a stroke drawn since the owe that holds a stroke key and a tool this build does not know, then a launch: the kept ink's file holds that stroke as the found ink's file wrote it", async () => {
 		const { v, x1, early } = await quitOwedWithStroke();
 		expect(savedLeaves(v).map((e) => e.had), "precondition: the leave saved what the found ink held at the owe").toEqual([["ink-0"]]);
@@ -3613,7 +3236,6 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 		expect(strokeIn(kept, "later"), "the carried stroke lost its later fields").toEqual(strokeIn(found, "later"));
 	});
 
-	// A pin: the bytes are those this road wrote before the stroke fields went with the carry, logged by that run.
 	it("a leave owed at a quit, nothing a later build wrote in either ink file, then a launch: the kept ink's file is the same bytes this road wrote before", async () => {
 		const { v, x1, early } = await quitOwedWithStroke();
 		await relaunchRun(v, "name order");
@@ -3625,23 +3247,15 @@ describe("a leave owed while a second pane shows the ink found for the copy", ()
 	});
 });
 
-/**
- * The copy deleted while its leave is owed, both inks of the leave claiming it, and the same bytes made again at a new
- * name (a sync tool's move as a delete and a create, or a real delete). Written red, before their cure, but the cells
- * marked as held at base (the rival's tie, the real delete, the third copy): those passed when written.
- */
 describe("a leave owed with both its inks on the copy, the copy then deleted and its bytes made at a new name", () => {
-	/** The new name: it scores the same against the copy's old name as against Inbox/A.pdf. */
 	const Q = "Moved/A.pdf";
 	const OWED = "handwriting-pdf-owed-leaves";
 
-	/** The leaves saved as owed for the found ink from the kept ink: their paths. */
 	function owedPaths(v: ReturnType<typeof vault>, x1: string, kept: string): string[] {
 		const saved = JSON.parse((v.local.get(OWED) as string | undefined) ?? "[]") as { id: string; path: string; from: string }[];
 		return saved.filter((e) => e.id === x1 && e.from === kept).map((e) => e.path);
 	}
 
-	/** The ink files in the trash now that were not before, each as its sorted stroke ids. */
 	function trashSince(v: ReturnType<typeof vault>, before: readonly string[][]): string[][] {
 		const left = before.map((t) => [...t].sort().join(","));
 		const out: string[][] = [];
@@ -3653,11 +3267,6 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 		return out;
 	}
 
-	/**
-	 * The G cell's road (a stroke on the found ink, its move into the trash failing once at the let-go): the leave stays
-	 * owed, both inks claim the copy, the kept ink holds both strokes. Then the kept ink's pane closed, as Obsidian closes
-	 * the pane of a file it deletes.
-	 */
 	async function owedAfterFailedRemove(order: ListOrder) {
 		const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
 		listInOrder(next, order);
@@ -3677,10 +3286,6 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 		return { v, next, x1, early, trash: v.trashInk() };
 	}
 
-	/**
-	 * The I cell's road (the kept ink's file unreadable at the let-go, so the carry cannot land): the leave stays owed, the
-	 * found ink holds "pane2" and the kept ink does not. The kept ink's file put back whole before anything else.
-	 */
 	async function owedAfterRefusedCarry(order: ListOrder) {
 		const { v, next, x1, early, second, secondAt } = await owedLeave({ settle: true });
 		listInOrder(next, order);
@@ -3705,7 +3310,6 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 		return { v, next, x1, early, trash: v.trashInk() };
 	}
 
-	/** The copy deleted, its bytes made at `at` (none: a real delete), every grace run out. */
 	async function deletedThenMade(next: ReturnType<typeof session>, at: string | null, open?: (s: ReturnType<typeof session>) => Promise<void>) {
 		await next.deleteFile(OTHER);
 		expect(next.pdfStore.pendingClaims().has(OTHER), "precondition: the copy's deletion waits in its grace").toBe(true);
@@ -3715,7 +3319,6 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 		await settledPastFailure(next);
 	}
 
-	/** The leave has run (the found ink in the trash whole) or is owed off `at`, the found ink live and claiming it. */
 	function ranOrOwedAt(v: ReturnType<typeof vault>, x1: string, kept: string, at: string, found: readonly string[]) {
 		if (v.sidecar(x1) === undefined) {
 			foundInTrashWhole(v, x1, found);
@@ -3732,7 +3335,6 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 			await deletedThenMade(next, Q);
 			expect(claimsIn(next, early.id), "precondition: the first session holds the pairing, the kept ink on the new name").toEqual([Q]);
 			expect(v.sidecar(early.id)?.pdfPaths, "precondition: the pairing's write still waits").not.toEqual([Q]);
-			// The quit: the first session's timers stop with it. The restart stays inside the wait; the disk reads wait it out.
 			vi.useRealTimers();
 			vi.useFakeTimers();
 			const later = listInOrder(session(v, { pendingStore: true }), order);
@@ -3752,7 +3354,6 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 		it(`the copy deleted while the leave is owed after a failed remove, the bytes made at a new name, the grace out, a relaunch inside the claim write's wait, the ink folder in ${order}: the new name opens on the kept ink with its strokes, and after the wait the kept ink's live file claims it and the found ink ends there or in the trash`, async () => {
 			const { v, next, x1, early, trash } = await owedAfterFailedRemove(order);
 			await deletedThenMade(next, Q);
-			// The quit: the first session's timers stop with it.
 			vi.useRealTimers();
 			vi.useFakeTimers();
 			const later = listInOrder(session(v, { pendingStore: true }), order);
@@ -3774,11 +3375,9 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 			await deletedThenMade(next, Q);
 			const keptPath = `.handwriting/${early.id}.json`;
 			const foundPath = `.handwriting/${x1}.json`;
-			// The other device's file of the found ink: its pairing moved that ink to the new name too.
 			const theirs = JSON.stringify({ ...(JSON.parse(v.adapter.files.get(foundPath)!) as Record<string, unknown>), pdfPaths: [Q] });
 			const touches = (l: string) =>
 				[keptPath, foundPath].some((p) => l === `write ${p}` || l === `remove ${p}` || l.startsWith(`rename ${p} ->`) || l.endsWith(`-> ${p}`));
-			// The quit: the first session's timers stop with it.
 			vi.useRealTimers();
 			vi.useFakeTimers();
 			const from = v.adapter.log.length;
@@ -3820,11 +3419,9 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 		it(`as the first with every move of the found ink into the trash failing from the delete on, the ink folder in ${order}: the kept ink live on the new name, the found ink live, the leave still owed`, async () => {
 			const { v, next, x1, early } = await owedAfterFailedRemove(order);
 			const fail = removeFailsOnce(next, x1, 1000);
-			// Not deletedThenMade: a deletion that cannot end waits on, and its grace is run out here without waiting for it.
 			await next.deleteFile(OTHER);
 			await next.createFile(Q);
 			await vi.advanceTimersByTimeAsync(10_001);
-			// The retirement reads the new name's family off the fake clock (the PDF's digest): it is waited for in real time.
 			await turnsWhile(() => next.pdfStore.pendingClaims().has(OTHER));
 			await settledPastFailure(next);
 			next.plugin.releasePdfId(x1);
@@ -3901,7 +3498,6 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 			}
 			await quit(next);
 			const { s } = await relaunchOpen(v, order, Q);
-			// The disk reads wait out the claim write's wait the launch restored.
 			await vi.advanceTimersByTimeAsync(91_000);
 			await movesSettled(s);
 			vi.useRealTimers();
@@ -3916,7 +3512,6 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 			const { v, next, x1, early } = await owedAfterFailedRemove(order);
 			await deletedThenMade(next, Q);
 			await next.createFile("Other/A.pdf");
-			// A fresh blank may be handed the id of an ink whose file left for the trash: only a live file is that ink.
 			const live = { found: v.sidecar(x1) !== undefined, kept: v.sidecar(early.id) !== undefined };
 			const third = await next.open("Other/A.pdf");
 			vi.useRealTimers();
@@ -3927,10 +3522,7 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 
 		it(`the new name opened inside the grace with every move of the found ink into the trash failing from the delete on, the grace out, then a third copy of the bytes made and opened, the ink folder in ${order}: the third copy opens blank, on neither ink of the leave; the found ink live on the new name, the leave owed there`, async () => {
 			const { v, next, x1, early } = await owedAfterFailedRemove(order);
-			// The found ink stays live, so where the open left its claim is read: the open adopts the kept ink, and the found
-			// ink follows it there.
 			const fail = removeFailsOnce(next, x1, 1000);
-			// As the cells above with every move failing: the grace is run out here without waiting for the deletion.
 			await next.deleteFile(OTHER);
 			await next.createFile(Q);
 			const inGrace = await next.open(Q);
@@ -3939,7 +3531,6 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 			await turnsWhile(() => next.pdfStore.pendingClaims().has(OTHER));
 			await settledPastFailure(next);
 			await next.createFile("Other/A.pdf");
-			// A fresh blank may be handed the id of an ink whose file left for the trash: only a live file is that ink.
 			const live = { found: v.sidecar(x1) !== undefined, kept: v.sidecar(early.id) !== undefined };
 			const third = await next.open("Other/A.pdf");
 			vi.useRealTimers();
@@ -4008,8 +3599,6 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 
 		it(`the copy and a third copy with ink of its own deleted together while the leave is owed after a failed remove, every move of the found ink into the trash failing from the deletes on, the bytes made at two new names that each pair by name with one of them, the grace out, the ink folder in ${order}: the kept ink live on its new name with its strokes, the found ink live, the leave owed there`, async () => {
 			const { v, next, x1, early, trash } = await owedAfterFailedRemove(order);
-			// Two waiting claims of the family besides the found ink's, so the kept ink pairs by name: each new name shares
-			// two trailing parts with one deleted name and one with the other.
 			const RIVAL = "Inbox/A.pdf";
 			const NEAR_OTHER = "Box/Archive/A.pdf";
 			const NEAR_RIVAL = "Box/Inbox/A.pdf";
@@ -4021,10 +3610,7 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 			next.close(rival.root);
 			next.plugin.releasePdfId(rival.id);
 			await movesSettled(next);
-			// The found ink stays live, so where its leave is owed is read (a leave that runs at once ends the same wherever
-			// it was owed).
 			const fail = removeFailsOnce(next, x1, 1000);
-			// As the cell above with every move failing: its grace is run out here without waiting for it.
 			await next.deleteFile(OTHER);
 			await next.deleteFile(RIVAL);
 			await next.createFile(NEAR_OTHER);
@@ -4047,8 +3633,6 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 
 		it(`held at base: the copy deleted while the leave is owed after a failed remove, the kept ink's file synced in as a newer version wrote it, the bytes made at a new name, the grace out, the ink folder in ${order}: the kept ink's file left as it was, the found ink not moved onto the new name alone`, async () => {
 			const { v, next, x1, early, trash } = await owedAfterFailedRemove(order);
-			// Its claim readable, the file only shown, never written: the kept ink's walk counts it and cannot move it. The
-			// found ink's walk then counts both claims on the copy, as before the leave was owed.
 			const keptPath = `.handwriting/${early.id}.json`;
 			const page = JSON.parse(v.adapter.files.get(keptPath)!) as Record<string, unknown>;
 			expect(page.pdfPaths, "precondition: the kept ink's file claims the copy").toEqual([OTHER]);
@@ -4074,7 +3658,6 @@ describe("a leave owed with both its inks on the copy, the copy then deleted and
 			await settledPastFailure(s);
 			expect(v.local.has(OWED), "after the launch a leave is still owed").toBe(false);
 			await s.createFile("Desk/A.pdf");
-			// A fresh blank may be handed the id of an ink whose file left for the trash: only a live file is that ink.
 			const live = [x1, early.id].filter((id) => v.sidecar(id) !== undefined);
 			const later = await s.open("Desk/A.pdf");
 			vi.useRealTimers();
@@ -4191,7 +3774,6 @@ describe("an open that adopts a deleted PDF's ink, the file renamed during that 
 	const MADE = "Desk/Paper 2.pdf";
 	const RENAMED = "Desk/Paper 3.pdf";
 
-	/** GONE inked by an earlier session; in a new one, its ink not read yet, GONE deleted and its bytes made at MADE in the grace. */
 	async function deletedThenMadeUnread() {
 		const v = vault();
 		const {
@@ -4205,7 +3787,6 @@ describe("an open that adopts a deleted PDF's ink, the file renamed during that 
 		return { v, s, kept };
 	}
 
-	/** MADE opened, its read of the deleted PDF's ink held while `during` runs; the open's end. */
 	async function openHeld(s: ReturnType<typeof session>, kept: string, during: () => Promise<void>) {
 		const held = holdLoads(s, kept);
 		const opening = s.open(MADE);
@@ -4242,7 +3823,6 @@ describe("an open that adopts a deleted PDF's ink, the file renamed during that 
 		endInSession(s);
 	});
 
-	// The file ends at the deleted name itself: the ink claims that name.
 	it("renamed onto the deleted name while the adopted ink's file is read: the ink claims that name only", async () => {
 		const { s, kept } = await deletedThenMadeUnread();
 		await openHeld(s, kept, () => s.renameDuringOpen(MADE, GONE));
@@ -4261,6 +3841,5 @@ describe("an open that adopts a deleted PDF's ink, the file renamed during that 
 	});
 });
 
-/** The kept ink's file after the leave's run at a launch with nothing unknown, as this road wrote it before, ids named. */
 const KEPT_AFTER_THE_LEAVE =
 	'{"schemaVersion":1,"pageId":"<kept>","surface":"pdf","coordSpace":"page-css@1","pdfPaths":["Archive/A.pdf"],"textBoxes":[],"images":[],"strokes":[{"id":"own","tool":"pen","color":"#111111","width":2,"createdAt":0,"page":1,"pts":[60,10,0.5,0,70,20,0.5,8]},{"id":"pane2","tool":"pen","color":"#111111","width":2,"createdAt":0,"page":1,"pts":[61,10,0.5,0,71,20,0.5,8]}]}';

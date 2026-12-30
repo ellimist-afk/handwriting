@@ -1,8 +1,3 @@
-/**
- * A note's first anchored list (the list before it empty, or every stroke new) is read at the pass that marks it, so
- * the next shown-list build reads none of it again: on a large note that build runs inside a pen release. A layout
- * change after that pass still moves the ink by the new layout. Each cell names the defect that must turn it red.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -21,7 +16,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 
 type Inside = { unsure: Set<InkStroke>; wholeAt: number; epoch: number };
 
-/** Strokes anchored by one surface, then opened on a fresh one whose list was empty first, as a note's ink loads. */
 function setup() {
 	const state = { shift: 0 };
 	const layout = (): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => (n - 1) * 40 + state.shift, pxPerWorld: 1 });
@@ -41,7 +35,6 @@ function setup() {
 
 describe("a note's first anchored list is read at the pass that marks it", () => {
 	it("the next build reads none of it: nothing is left unsure, and the build visits the corrected strokes only", () => {
-		// Defect: the pass marks every stroke unsure and the next build (a pen release) reads them all.
 		const { anchors, list, state, inside } = setup();
 		state.shift = 40;
 		bumpInkRevision();
@@ -54,7 +47,6 @@ describe("a note's first anchored list is read at the pass that marks it", () =>
 	});
 
 	it("a layout change after the pass moves the ink by the new layout", () => {
-		// Defect: the pass's early read is kept past a layout change, so the ink shows where the old layout put it.
 		const { anchors, list, state } = setup();
 		state.shift = 40;
 		bumpInkRevision();

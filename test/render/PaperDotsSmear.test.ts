@@ -1,15 +1,3 @@
-/**
- * DOTS UNDER A FRACTIONAL OFFSET, at DSF 2. The dots take their phase and the text's pan as
- * their tile position, in layout px at 1/64, so a dot can sit a fraction of a device px off the device grid - at rest
- * (the column's left edge and the note's top are rarely whole device px) and on every frame of a pinch. A hard rule
- * smears there; the question for a soft round dot is whether its footprint grows or its peak fades.
- *
- * Read at 50, 30 and 10 percent: the dots as drawn with no pan, then with a pan of half a device px on both axes
- * (the worst fraction), then with a whole device px (the rounded form). Per reading, over every whole dot in the
- * patch: the footprint (device px darker than a quarter of the mark's contrast) and the peak contrast, medians.
- * PASS when the half-px reading's footprint is within 2 device px of the no-pan reading's and its peak within 25
- * percent. Numbers print either way.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -104,18 +92,6 @@ it.each([0.5, 0.3, 0.1])("DOTS AT %s: half a device px of offset neither spreads
 	}
 });
 
-/**
- * RULES UNDER A FRACTIONAL PAN: lined and grid paper carry the pan inside their gradient stops. At 50, 30 and 10
- * percent, a pan of half a device px on both axes against none: the horizontal rules' band thickness (device rows at
- * more than half the rule's contrast, along a strip) and the band count. PASS when the half-px band is at most one
- * device row thicker than the no-pan band (a smear widens a 1-2 row rule to several).
- *
- * The strip is read with the floating toolbar hidden. The rig sets --background-modifier-border to the rule grey, so
- * the toolbar's buttons, over the x strip's top 8 device rows, read as rule there; with grid at 10 percent (pitch 4.8
- * device px, 5 horizontal rules in the 24-row strip) those columns sit at 11 rows of 24, and half a device px of pan
- * moves one rule out from under the toolbar to make 12, the strip median, so a gap reads as rule and two rules join.
- * The shot as the page stands is logged too (shown).
- */
 async function toolbarHidden(p: Page, hidden: boolean): Promise<string[]> {
 	return await p.evaluate(async (hidden) => {
 		document.getElementById("instrument-hide-toolbar")?.remove();
@@ -144,8 +120,6 @@ async function stripBands(p: Page, axis: "y" | "x", clip: { x: number; y: number
 	const d = decodePng(await p.screenshot({ clip }));
 	const n = axis === "y" ? d.height : d.width, other = axis === "y" ? d.width : d.height;
 	const profile: number[] = [];
-	// The MEDIAN across the strip, not the maximum: a crossing rule of the other direction covers a column or two of
-	// the strip and would otherwise make every row read as rule.
 	for (let i = 0; i < n; i++) {
 		const vals: number[] = [];
 		for (let j = 0; j < other; j++) {

@@ -3,11 +3,6 @@ import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
 import { holdKeyboardForEveryPen } from "./InlineFocus";
 import { clearInlinePenTrace, formatInlinePenTrace } from "./InlinePenRouterTrace";
 
-/**
- * Issue 30 trace row: with recording on, each pen-down arms one focusin
- * listener on the editor content and the first focusin writes one row. With
- * recording off, no listener is added and no row is written, by count.
- */
 function rig() {
 	const adds: string[] = [];
 	const removes: string[] = [];

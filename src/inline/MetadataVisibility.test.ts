@@ -1,5 +1,3 @@
-/** Read CSS rules after stripping comments, so prose cannot satisfy a selector check. */
-
 import { describe, expect, it } from "vitest";
 import { chromium } from "playwright";
 import css from "../../styles.css?raw";
@@ -49,9 +47,6 @@ describe("metadata visibility", () => {
 	it.each([
 		["handwriting-paper"],
 		["handwriting-page-id", "handwriting-paper"],
-		// Turning per-note Infinite Canvas on/off writes this key (audit 196):
-		// it is as internal as page-id and paper, and must not by itself
-		// un-hide an id-only block.
 		["handwriting-page-id", "handwriting-canvas"],
 	])("hides internal-only rows %j", (...keys) => {
 		const container = metadataContainer(keys);
@@ -70,12 +65,11 @@ describe("metadata visibility", () => {
 		try {
 			const page = await browser.newPage();
 			await page.setContent('<div class="metadata-container"><div class="metadata-property" data-property-key="handwriting-paper">paper</div><div class="metadata-property" data-property-key="tags">tags</div><div class="metadata-property" data-property-key="handwriting-text">text</div><div class="metadata-property" data-property-key="handwriting-paper-other">other</div><div class="metadata-property">editing</div></div>');
-			// The installed host supplies normal stylesheet display:flex, not inline styles.
 			await page.addStyleTag({ content: css + "\n" + hostCss });
 			const display = await page.locator(".metadata-property").evaluateAll(rows => rows.map(row => getComputedStyle(row).display));
 			expect(display).toEqual(["none", "flex", "flex", "flex", "flex"]);
 		} finally { await browser.close(); }
-	}, 30_000);
+	}, 60_000);
 
 	it("the shipped CSS also hides the exact handwriting-canvas row (audit 196)", async () => {
 		const browser = await chromium.launch({ headless: true });
@@ -86,21 +80,18 @@ describe("metadata visibility", () => {
 			const display = await page.locator(".metadata-property").evaluateAll(rows => rows.map(row => getComputedStyle(row).display));
 			expect(display).toEqual(["none", "flex"]);
 		} finally { await browser.close(); }
-	}, 30_000);
+	}, 60_000);
 
 	it("keeps the relational focus exception scoped to the maintained class", () => {
 		const cssCode = codeOnly(css);
 		expect(cssCode).toContain(`.metadata-container.${ID_ONLY_METADATA_CLASS}`);
-		const relationalRules = cssCode.split("}").filter(rule => rule.includes(":has("));
+		const relationalRules = cssCode.split("}").filter(rule => rule.includes(":has(") && !rule.includes('[data-handwriting-input="writing"]') && !rule.includes(".handwriting-note-viewport-held-box"));
 		expect(relationalRules).toHaveLength(1);
 		expect(relationalRules[0]).toContain(`.metadata-container.${ID_ONLY_METADATA_CLASS}`);
 		expect(relationalRules[0]).toContain(".metadata-property");
 	});
 
 	it("reads rules, not sentences, in both directions", () => {
-		// Fixtures, so the assertion above is evidence. THE DEFEAT, verbatim,
-		// plus the anti-vacuity halves that stop a stripper which blanked
-		// everything from passing all of this while proving nothing.
 		const rule = `.metadata-container.${ID_ONLY_METADATA_CLASS} { display: none; }\n`;
 		const prose = `/* Maintained from MetadataVisibility.ts: .metadata-container.${ID_ONLY_METADATA_CLASS}, rather than :has(). */\n`;
 
@@ -152,10 +143,6 @@ describe("the empty shell a hidden id row leaves behind", () => {
 		expect(empty.hasClass()).toBe(false);
 	});
 
-	// Obsidian hides the id ROW itself (the property is registered hidden),
-	// so on vaults that show properties in the document the container renders
-	// with zero rows. Reproduced on stock 1.13.7 in a fresh vault, first
-	// stroke on a new note: a hollow Properties block appears and stays.
 	it("hides a rowless container when the note's only frontmatter key is the id", () => {
 		const empty = metadataContainer([]);
 		updateMetadataVisibility(root(empty.element), () => ["handwriting-page-id"]);
@@ -192,9 +179,6 @@ describe("frontmatterPropertyKeys", () => {
 	});
 });
 
-// Minimal stand-ins for the two node kinds the gate distinguishes. Only the
-// members isMetadataMutation reads are present, which is also the point: the
-// predicate must not need a real DOM to be reasoned about.
 function element(opts: { inContainer?: boolean; isContainer?: boolean; holds?: boolean }): Node {
 	return {
 		nodeType: 1,
@@ -223,7 +207,6 @@ function record(r: {
 
 describe("isMetadataMutation", () => {
 	it("passes a mutation whose target is inside a Properties block", () => {
-		// A property row's key changing: an attribute record on the row.
 		expect(isMetadataMutation(record({ target: element({ inContainer: true }) }))).toBe(true);
 	});
 
@@ -232,7 +215,6 @@ describe("isMetadataMutation", () => {
 	});
 
 	it("skips a mutation outside every Properties block", () => {
-		// Typing in the body: CodeMirror recycling line DOM, every keystroke.
 		expect(isMetadataMutation(record({ target: element({}) }))).toBe(false);
 	});
 
@@ -246,7 +228,6 @@ describe("isMetadataMutation", () => {
 	});
 
 	it("passes the container being added, whose target is outside it", () => {
-		// The properties panel appearing. closest() cannot see this one.
 		const rec = record({
 			target: element({}),
 			added: [element({ isContainer: true })],

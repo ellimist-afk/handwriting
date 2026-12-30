@@ -75,7 +75,6 @@ describe("PDF reload preserves strokes committed during an unsuccessful read", (
 				const finalDisk = copy(disk);
 				const allSaves = copy(saved);
 
-				// Observe every real host save before any defect assertion can stop the cell.
 				expect(visibleDuringRead).toContainEqual(b);
 				expect(savesDuringRead).toBe(0);
 				expect(diskDuringRead.strokes).toEqual([a]);

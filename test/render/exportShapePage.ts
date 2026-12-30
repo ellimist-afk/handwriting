@@ -1,14 +1,3 @@
-/**
- * The page for ExportShape.test.ts: Alan's canvas note "Untitled 1" in the Export to PDF shape (div.print > view, every
- * block in a div of its own), its ink from a copy of the vault's sidecar, parsed by the plugin's own parser.
- *
- * - `shapeLoad(sidecar)`: parse once; counts.
- * - `shapeMount(lines, column)`: builds the note with one block per text line, wires the canvas, paper and column
- *   providers (column null = no editor column, as when Reading view hides the editor), paints, fires the screen call
- *   (beforeprint at screen media). The test then flips the media to print, which runs the print-media call.
- * - `shapeRead()`: the container's zoom and padding, the layer's box and the export's diagnostic lines.
- * - `shapeEnd()`: afterprint.
- */
 import { attachEmbedInkOnceReady, initEmbedInkColumnWidth, initEmbedInkDiagnostics, initEmbedInkRefresh, teardownEmbedInk } from "../../src/inline/EmbedInk";
 import { initEmbedInkPrintCanvas, initEmbedInkPrintPaper } from "../../src/inline/EmbedInkPrint";
 import * as printModule from "../../src/inline/EmbedInkPrint";
@@ -40,8 +29,6 @@ w.shapeMount = async (lines: string[], column: number | null, reading = false, c
 	document.body.className = "theme-dark";
 	initEmbedInkRefresh(() => STROKES);
 	if (reading) {
-		// The note's own Reading view, shown beside the export as in Obsidian: view > sizer, one div per block, its
-		// column 700 px. The editor is hidden (column null), as Reading view hides it.
 		const view = document.body.createDiv({ cls: "markdown-reading-view" }).createDiv({ cls: "markdown-preview-view markdown-rendered" });
 		const sizer = view.createDiv({ cls: "markdown-preview-sizer markdown-preview-section" });
 		sizer.style.width = "700px";
@@ -57,8 +44,6 @@ w.shapeMount = async (lines: string[], column: number | null, reading = false, c
 	const root = print.createDiv({ cls: "markdown-preview-view markdown-rendered" });
 	for (const line of lines) root.createDiv().createEl("p", { text: line });
 	initEmbedInkRefresh(() => STROKES);
-	// An editor not pinched reads its column off a line, and the print media hides the workspace (app.css :3143): the
-	// print-media call reads null then. A pinched editor holds its measured column box through the print.
 	initEmbedInkColumnWidth(() => (!columnAtPrint && window.matchMedia("print").matches ? null : column));
 	initEmbedInkPrintCanvas(() => true);
 	initEmbedInkPrintPaper(() => LETTER);

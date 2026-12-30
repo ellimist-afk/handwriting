@@ -1,28 +1,3 @@
-/**
- * Lines a document change put in that get their real height only after the change's measure has closed the rebase window.
- * That late height comes with no document change, so the layout read after it reads every correction again, and the ink
- * below rides its line down, though all the user did was edit. The contract: a document change moves no ink
- * (LineAnchor.ts:15, "typing moves no ink"; ink never follows text).
- *
- * The overlay's order (InkOverlayLineAnchors.ts updateLineAnchors, lineWindowMeasured): a change's update takes the change
- * (docChanged) and draws the changed lines (drawn, not whole); the window's measure writes (closeWindow); a later height
- * reaches the measure loop's update, which marks the lines its measure read (drawn, measure) and takes the layout change
- * (layoutChanged "measure").
- *
- * The ink was dropped by the lasso in the blank space under the text, so it rides the note's last line (lineUnder: the last
- * line below the last). The cells:
- *  1. A picture pasted on a new line above the ink's line loads after the window's measure; and the same paste at the
- *     start of the ink's own blank line, as filmed. Both leave the same document.
- *  2. A table typed row by row, two document changes, each row measured as typed; the cursor leaves and the rows are drawn
- *     as a table, taller at that later measure than at their first.
- *  3. After cell 1's paste and late height, the note's anchors written to the page and read back on a fresh surface (the
- *     note opened again, the picture's height known at once): the stroke shows where it was drawn.
- * Guards: a line no edit touched (an old picture that loads late) still moves the ink below it as today
- * (LineAnchorCarriedRead.test.ts:271-286), with no edit and after the paste's window has closed.
- *
- * Bare LineAnchors over a stand-in layout at half an editor px per world unit (LineAnchorBoxReadEdit.test.ts's), with
- * CodeMirror's own Text and ChangeSet, and the page written and read as the file holds it (LineAnchorAbove.test.ts's); no DOM.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, aboveOf, lineKey, newAboveRun, type LayoutUpdate, type LineLayout, type LineRange } from "./LineAnchor";
@@ -33,21 +8,14 @@ import { emptyPage, parsePage, serializePage, type ParseResult } from "../model/
 const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const PX = 0.5;
 const LINE_PX = 20;
-/** The pasted picture's line before the picture loads, editor px: a little taller than the editor's guess. */
 const PRE_PX = 24;
-/** The same line once the picture has loaded, editor px. */
 const LOADED_PX = 150;
-/** What the picture's line gains after the window's measure, world units. */
 const LATE = (LOADED_PX - PRE_PX) / PX;
-/** The line the picture sits on after the paste, in either shape; the ink's line is the one after it. */
 const EMBED = 9;
 const EMBED_TEXT = "![[pic.png]]";
-/** A table row once the cursor has left the table and it is drawn as one, editor px. */
 const TABLE_ROW_PX = 36;
-/** What the two typed rows gain at that later measure, world units. */
 const TABLE_LATE = (2 * (TABLE_ROW_PX - LINE_PX)) / PX;
 
-/** A layout over `doc` whose line n is `heights[n - 1]` editor px tall. */
 function layoutOf(doc: Text, heights: number[]): LineLayout {
 	const tops = [0];
 	for (const h of heights) tops.push(tops.at(-1)! + h);
@@ -59,10 +27,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/**
- * Eight lines of text and a blank last line, every line drawn and measured. One stroke drawn 30 editor px below the last
- * line's bottom, then dropped by the lasso where it is shown (retake): it anchors on the last line and shows no correction.
- */
 function surface(path: string, start?: number[]) {
 	const doc = Text.of([...Array.from({ length: 8 }, (_, i) => `line ${i + 1} words`), ""]);
 	const heights = start ?? Array.from({ length: doc.lines }, () => LINE_PX);
@@ -84,11 +48,6 @@ function surface(path: string, start?: number[]) {
 
 type Surface = ReturnType<typeof surface>;
 
-/**
- * One document change that puts in one line, `line` after it, as the overlay takes it: the update draws the changed lines
- * at the editor's guess (LINE_PX), then the window's measure reads the new line at `measuredPx`. Answers the document and
- * heights after it and what each step showed.
- */
 function typed(s: Surface, doc: Text, heights: number[], changes: ChangeSet, line: number, measuredPx: number) {
 	const { path, state, a, src, ink } = s;
 	const after = changes.apply(doc);
@@ -101,19 +60,12 @@ function typed(s: Surface, doc: Text, heights: number[], changes: ChangeSet, lin
 	const measured = guess.map((h, i) => (i === line - 1 ? measuredPx : h));
 	state.layout = layoutOf(after, measured);
 	a.closeWindow(path, src);
-	// `stored`: the line the stroke's anchor field holds now, for the record only. An anchor takes in the logged changes when
-	// it is next read (resolve), so the field may still name the line before the change.
 	const atClose = { windowOpen: a.windowOpen, stored: ink.lineAnchor?.line ?? null, dy: a.dyOf(ink) };
 	return { after, heights: measured, text: after.line(line).text, atChange, atClose };
 }
 
 type Typed = ReturnType<typeof typed>;
 
-/**
- * The paste: `above` puts a new line holding the picture's embed in after line 8, above the ink's line; `on` puts the embed
- * and a line break in at the start of the ink's own blank line, as filmed. Either way the embed is line 9 and the ink's line
- * is line 10 after it; the window's measure reads the picture's line at PRE_PX, before the picture loads.
- */
 function paste(s: Surface, shape: "above" | "on"): Typed {
 	const { doc } = s;
 	const changes = shape === "above"
@@ -122,7 +74,6 @@ function paste(s: Surface, shape: "above" | "on"): Typed {
 	return typed(s, doc, s.heights, changes, EMBED, PRE_PX);
 }
 
-/** The measure loop's update after `heights` came with no document change: the lines it read marked, then the layout read. */
 function measured(s: Surface, doc: Text, heights: number[]) {
 	s.state.layout = layoutOf(doc, heights);
 	s.a.drawn(1, doc.lines, true, true);
@@ -130,13 +81,11 @@ function measured(s: Surface, doc: Text, heights: number[]) {
 	return { out, dy: s.a.dyOf(s.ink) };
 }
 
-/** The premise of each change: its line went in as typed, it opened the window on the logged path, and no step moved the ink. */
 function typedPremise(t: Typed, text: string, info: string): void {
 	expect([t.text, t.atChange.windowOpen, t.atChange.lazy, t.atChange.dy], `premise: "${text}" went in, the change opened the window on the logged path and moved no ink ${info}`).toEqual([text, true, 1, 0]);
 	expect([t.atClose.windowOpen, t.atClose.dy], `premise: the window's measure closed the window, the ink unmoved ${info}`).toEqual([false, 0]);
 }
 
-/** The picture's line at LOADED_PX, every other line as the paste left it. */
 const loadedAfter = (p: Typed) => p.heights.map((h, i) => (i === EMBED - 1 ? LOADED_PX : h));
 
 describe("a line an edit put in gets its height late: the ink below stays where it was shown", () => {
@@ -157,7 +106,6 @@ describe("a line an edit put in gets its height late: the ink below stays where 
 		const row1 = typed(s, s.doc, s.heights, ChangeSet.of({ from: s.doc.line(8).to, insert: "\n| a | b |" }, s.doc.length), 9, LINE_PX);
 		const d1 = row1.after;
 		const row2 = typed(s, d1, row1.heights, ChangeSet.of({ from: d1.line(9).to, insert: "\n| c | d |" }, d1.length), 10, LINE_PX);
-		// The cursor leaves the table: no document change, and the two rows are drawn as a table, each TABLE_ROW_PX tall.
 		const table = row2.heights.map((h, i) => (i === 8 || i === 9 ? TABLE_ROW_PX : h));
 		const late = measured(s, row2.after, table);
 		const pick = (t: Typed) => ({ text: t.text, atChange: t.atChange, atClose: t.atClose });
@@ -173,14 +121,12 @@ describe("a line an edit put in gets its height late: the ink below stays where 
 		const p = paste(s, "above");
 		const loaded = loadedAfter(p);
 		const late = measured(s, p.after, loaded);
-		// The note closes, and its page is written as the file holds it (serializePage settles every anchor first).
 		s.a.detached();
 		const page = emptyPage("late");
 		page.strokes = s.src;
 		const back = parsePage(serializePage(page), "late").data.strokes[0]!;
 		const doc = p.after, ba = back.lineAnchor;
 		const aboveNow = ba ? aboveOf(newAboveRun(), ba.line, (k) => lineKey(doc.line(k).text)) : null;
-		// The note opened again: a fresh surface, every line drawn and measured, the picture's height known at once.
 		const layout = layoutOf(doc, loaded);
 		const fresh = new LineAnchors(() => layout);
 		fresh.setSignature(SIG);
@@ -216,26 +162,15 @@ describe("a line an edit put in gets its height late: the ink below stays where 
 	});
 });
 
-/**
- * The selection's lines now, as the overlay hands them to the anchors at each update (LineAnchors.selected; on a build without
- * it nothing takes them and the call does nothing).
- */
 function cursorAt(s: Surface, from: number, to = from): void {
 	(s.a as unknown as { selected?(lines: readonly LineRange[]): void }).selected?.([{ from, to }]);
 }
 
-/** A transaction that moves the selection alone: its own read (on a build without that read, a transaction's). */
 const SELECTION = "selection" as string as LayoutUpdate;
 
-/** `heights` with line `n` at `px`. */
 const withLine = (heights: readonly number[], n: number, px: number) => heights.map((h, i) => (i === n - 1 ? px : h));
 const sum = (heights: readonly number[]) => heights.reduce((t, h) => t + h, 0);
 
-/**
- * A layout read with the lines at `heights`: the measure loop's ("measure", the lines it read marked first), a transaction that
- * moves the selection alone ("selection"), or any other transaction, such as a fold or an unfold ("transaction"); a
- * transaction's lines are drawn after its read, at the editor's estimate. Answers `ink`'s correction after it.
- */
 function readAt(s: Surface, doc: Text, heights: number[], kind: "measure" | "selection" | "transaction", ink: InkStroke = s.ink): number {
 	s.state.layout = layoutOf(doc, heights);
 	if (kind === "measure") {
@@ -248,10 +183,6 @@ function readAt(s: Surface, doc: Text, heights: number[], kind: "measure" | "sel
 	return s.a.dyOf(ink);
 }
 
-/**
- * Any document change as the overlay takes it: the update draws the changed lines at `guess` (editor px, one per line after
- * the change), the window's measure reads them at `measured`. Answers the document after it and the ink's correction.
- */
 function edit(s: Surface, doc: Text, changes: ChangeSet, guess: number[], measured: number[]) {
 	const after = changes.apply(doc);
 	s.state.layout = layoutOf(after, guess);
@@ -262,10 +193,6 @@ function edit(s: Surface, doc: Text, changes: ChangeSet, guess: number[], measur
 	return { after, heights: measured, dy: s.a.dyOf(s.ink) };
 }
 
-/**
- * The note closes, its page written as the file holds it, and opens again on a fresh surface with the lines at `heights`,
- * every line drawn and measured. Answers that surface, the ink read back from the page.
- */
 function reopen(s: Surface, doc: Text, heights: number[]): Surface {
 	s.a.detached();
 	const page = emptyPage("late");
@@ -281,7 +208,6 @@ function reopen(s: Surface, doc: Text, heights: number[]): Surface {
 	return { path: s.path, doc, heights, state, a, src, ink: src.find((k) => k.id === s.ink.id)! };
 }
 
-/** Two rows typed below line 8, each a change measured as typed, the cursor on the row typed. */
 function twoRows(s: Surface) {
 	cursorAt(s, 9);
 	const row1 = typed(s, s.doc, s.heights, ChangeSet.of({ from: s.doc.line(8).to, insert: "\n| a | b |" }, s.doc.length), 9, LINE_PX);
@@ -293,7 +219,6 @@ function twoRows(s: Surface) {
 	return row2;
 }
 
-/** An old picture's growth when it loads, editor px. */
 const OLD_GROW = 100;
 
 describe("the late height of lines an edit put in, the cases around it", () => {
@@ -314,7 +239,6 @@ describe("the late height of lines an edit put in, the cases around it", () => {
 		const p1 = typed(s, d0, s.heights, ChangeSet.of({ from: d0.line(3).to, insert: "\n![[a.png]]" }, d0.length), 4, PRE_PX);
 		const d1 = p1.after;
 		const p2 = typed(s, d1, p1.heights, ChangeSet.of({ from: d1.line(6).to, insert: "\n![[b.png]]" }, d1.length), 7, PRE_PX);
-		// Line 5 (line 4 before the pastes) holds an old picture that loads late.
 		const dy = readAt(s, p2.after, withLine(p2.heights, 5, LINE_PX + OLD_GROW), "measure");
 		const info = JSON.stringify({ dy, between: p2.after.line(5).text });
 		typedPremise(p1, "![[a.png]]", info);
@@ -336,7 +260,6 @@ describe("the late height of lines an edit put in, the cases around it", () => {
 		const r1 = typed(s, s.doc, s.heights, ChangeSet.of({ from: s.doc.line(8).to, insert: "\nnew words" }, s.doc.length), 9, LINE_PX);
 		const r2 = typed(s, r1.after, r1.heights, ChangeSet.of({ from: r1.after.line(9).to, insert: "\nmore words" }, r1.after.length), 10, LINE_PX);
 		const doc = r2.after;
-		// The heading on line 4 folds lines 5 to 10, the two typed ones among them.
 		const folded = r2.heights.map((h, i) => (i >= 4 && i <= 9 ? 0 : h));
 		const FOLD = (6 * LINE_PX) / PX;
 		const atFold = readAt(s, doc, folded, "transaction");
@@ -409,7 +332,6 @@ describe("the late height of lines an edit put in, the cases around it", () => {
 		const PUSHED = 40;
 		const L = s.doc.lines;
 		const old = strokeAt("old", 300, s.ink.bbox.y);
-		// Saved by an older build: no lines-above hash, its top PUSHED above its line's, so it shows PUSHED lower than its points.
 		old.lineAnchor = { line: L, top: s.state.layout.lineTop(L) / PX - PUSHED, y: old.bbox.y, key: lineKey(s.doc.line(L).text), width: SIG.width, fontPx: SIG.fontPx };
 		s.src.push(old);
 		const onRead = s.a.dyOf(old);
@@ -438,8 +360,6 @@ describe("the late height of lines an edit put in, the cases around it", () => {
 		expect([...out1, ...in1, ...out2], `the first drawing is the typed rows' own height; after it the rows' source and table heights move the ink ${info}`).toEqual([0, 0, -TABLE_LATE, -TABLE_LATE, 0, 0]);
 	});
 
-	// The new stroke is ink placed after the edit, so it rides as today. Its top was read in the layout epoch before the
-	// picture's height (the epoch's cached tops), so riding moves it by the late height.
 	it("a stroke anchored after the paste, once the picture's height is in the editor but before the read that takes it: the older ink stays where it was shown, the new stroke rides its line as today", () => {
 		const s = surface("late-between.md");
 		const p = paste(s, "above");
@@ -458,7 +378,6 @@ describe("the late height of lines an edit put in, the cases around it", () => {
 		const s = surface("late-join.md");
 		const p = paste(s, "above");
 		const d = p.after;
-		// Backspace at the start of the picture's line.
 		const join = ChangeSet.of({ from: d.line(8).to, to: d.line(9).from }, d.length);
 		const guess = [...p.heights.slice(0, 7), LINE_PX, ...p.heights.slice(9)];
 		const j = edit(s, d, join, guess, withLine(guess, 8, PRE_PX));
@@ -561,7 +480,6 @@ describe("the late height of lines an edit put in, the cases around it", () => {
 			const bAt0 = b.dyOf(s.ink);
 			const cs = ChangeSet.of({ from: d0.line(8).to, insert: `\n${EMBED_TEXT}` }, d0.length);
 			const p = typed(s, d0, s.heights, cs, EMBED, PRE_PX);
-			// The other pane takes the same change: it writes nothing; its lines drawn and read as the first pane's.
 			bState.layout = layoutOf(p.after, p.heights);
 			b.docChanged(s.path, s.src, d0, cs, p.after);
 			b.drawn(b.changedLines.from, b.changedLines.to, false);
@@ -590,10 +508,6 @@ describe("the late height of lines an edit put in, the cases around it", () => {
 	}
 });
 
-/**
- * A stroke's points moved by `dy` world units, as a lasso move or its undo leaves them, then its anchor re-taken where it is
- * shown (retake), as the overlay does at the move's end and at the undo.
- */
 function moved(s: Surface, ink: InkStroke, dy: number): void {
 	ink.points = ink.points.map((p) => ({ ...p, y: p.y + dy }));
 	ink.bbox = computeBBox(ink.points, 2);
@@ -623,7 +537,6 @@ describe("the late height of lines an edit put in: which change armed a line, jo
 		const d1 = p1.after;
 		const p2 = typed(s, d1, p1.heights, ChangeSet.of({ from: d1.line(EMBED).to, insert: "\n![[b.png]]" }, d1.length), EMBED + 1, PRE_PX);
 		const d2 = p2.after;
-		// Backspace at the start of the second picture's line.
 		const join = ChangeSet.of({ from: d2.line(EMBED).to, to: d2.line(EMBED + 1).from }, d2.length);
 		const guess = [...p2.heights.slice(0, EMBED - 1), LINE_PX, ...p2.heights.slice(EMBED + 1)];
 		const j = edit(s, d2, join, guess, withLine(guess, EMBED, PRE_PX));
@@ -637,10 +550,8 @@ describe("the late height of lines an edit put in: which change armed a line, jo
 	it("guard: an old line joined onto the pasted picture's line, whose picture then loads late: that line keeps old text, so the ink moves as today", () => {
 		const s = surface("late-join-old-onto.md");
 		const d0 = s.doc;
-		// The picture on a new line 8, above line 8 of old text (line 9 after it).
 		const p = typed(s, d0, s.heights, ChangeSet.of({ from: d0.line(7).to, insert: `\n${EMBED_TEXT}` }, d0.length), 8, PRE_PX);
 		const d = p.after;
-		// Delete at the end of the picture's line.
 		const join = ChangeSet.of({ from: d.line(8).to, to: d.line(9).from }, d.length);
 		const guess = [...p.heights.slice(0, 7), LINE_PX, ...p.heights.slice(9)];
 		const j = edit(s, d, join, guess, withLine(guess, 8, PRE_PX));
@@ -650,9 +561,6 @@ describe("the late height of lines an edit put in: which change armed a line, jo
 		expect([j.after.line(8).text, j.dy, atLoad], `the joined line's late height moves the ink, as today ${info}`).toEqual([`${EMBED_TEXT}line 8 words`, 0, LATE]);
 	});
 
-	// Named limit, after the release: the undo of a lasso move re-takes the stroke's anchor where it is shown, as the move's
-	// end does (InkOverlayOps.ts applyInkOp, case "move"), so the stroke counts as placed at the undo, after the paste, and
-	// rides the picture's late height. Giving it back the place it had before the move needs the history step to carry it.
 	it.fails("named limit, after the release: the older ink moved by the lasso after the paste and the move undone, then the picture loads late: the ink stays where it was shown (dyOf 0)", () => {
 		const s = surface("late-undo-move.md");
 		const p = paste(s, "above");
@@ -676,13 +584,6 @@ afterEach(() => {
 	overlayPaths.clear();
 });
 
-/**
- * The real updateLineAnchors on a bare overlay instance (LineAnchorEstimates.test.ts's rig), over the same eight lines of
- * text and blank last line, every line one LINE_PX tall at half an editor px per world unit. The note's one stroke loads from
- * its page, is dropped by the lasso 30 editor px below the last line (retake), and shows no correction. `update` hands the
- * overlay an editor update: from the measure loop (no transaction) or from transactions, each with its effects and whether
- * it reconfigured. `measure` is the measure loop's pass: the update, then the window's measure write when one was asked for.
- */
 async function overlaySurface(path: string) {
 	overlayPaths.add(path);
 	const pageId = `${path}-id`;
@@ -731,9 +632,7 @@ async function overlaySurface(path: string) {
 			state: view.state, startState: view.state, ...extra });
 	return {
 		path, a, ink, lay, view,
-		/** Line `n`'s height now, editor px. */
 		setHeight: (n: number, px: number): void => void (lay.heights[n - 1] = px),
-		/** A document change that puts lines in: drawn at LINE_PX, the cursor at the end of line `cursor`. */
 		change: (changes: ChangeSet, at: number, added: number, cursor: number): void => {
 			const startState = view.state, after = changes.apply(lay.doc);
 			lay.doc = after;
@@ -742,14 +641,11 @@ async function overlaySurface(path: string) {
 			view.viewport = { from: 0, to: after.length };
 			update({ docChanged: true, geometryChanged: true, selectionSet: true }, [{}], { changes, startState });
 		},
-		/** A click on line `n`: a transaction that moves the selection alone. */
 		click: (n: number): void => {
 			view.state = { doc: lay.doc, selection: sel(n) };
 			update({ selectionSet: true }, [{}]);
 		},
-		/** A transaction with an effect (a fold or an unfold) whose own update changed no layout. */
 		effect: (): void => update({}, [{ effects: [{}] }]),
-		/** The measure loop's pass: its update (heights read), then the window's measure write when one was asked for. */
 		measure: (): void => {
 			update({ heightChanged: true, geometryChanged: true }, []);
 			if (windowAsked) {
@@ -768,7 +664,6 @@ describe("the late height of lines an edit put in, through the overlay's update"
 		o.setHeight(EMBED, PRE_PX);
 		o.measure();
 		const pasted = { text: o.lay.doc.line(EMBED).text, windowOpen: o.a.windowOpen, settling: o.a.settlingCount, dy: o.a.dyOf(o.ink) };
-		// The cursor on the heading on line 4, whose fold takes lines 5 to 9, the picture's among them.
 		o.click(4);
 		o.effect();
 		const atFold = o.a.dyOf(o.ink);

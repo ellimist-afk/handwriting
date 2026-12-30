@@ -1,17 +1,3 @@
-/**
- * With Infinite Canvas on, a note's text column is held at the width its ink was drawn against (ColumnRef.ts), so a zoom,
- * a window or a sidebar that changes the pane's width no longer re-wraps the text under the ink. With the canvas off, a
- * pane with room for that width shows the column at it; a narrower pane is laid out exactly as it always was.
- *
- * The note: one long paragraph that takes 3 rows at content width 604, 2 at 700 and 4 at 398, then short typed lines with
- * a stroke drawn on the blank line under each. A re-wrap of the paragraph moves every line below it by a row; ink that
- * stays at its page position then sits under the next typed line. Ink is drawn with the pen at 604 and saved; a reload is
- * a fresh page from the saved file.
- *
- * Readout per stroke, in note px, from the anchor it was drawn with: where its line is now (CodeMirror's lineBlockAt, an
- * instrument the overlay does not own) against where the surface shows it (page position plus the overlay's correction).
- * offset = shown - belongs; 0 is the ink on its words.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -25,7 +11,6 @@ body { --font-text: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI 
 .cm-content { font-family: var(--font-text); }
 `;
 
-/** Minimal's readable-width rules, theme.css:1831-1867, as in MinimalResync.test.ts. */
 const MINIMAL_CSS = `
 body { --line-width: 40rem; --max-width: 88%; }
 body { --content-margin: auto; --content-margin-start: max(calc(50% - var(--line-width)/2), calc(50% - var(--max-width)/2)); --content-line-width: min(var(--line-width), var(--max-width)); }
@@ -48,7 +33,6 @@ const TEXT = [
 	"delocalised, stable, flat ring",
 	"",
 ].join("\n");
-/** The blank lines the strokes are drawn on, 1-based. */
 const INKED = [4, 6, 8, 10];
 
 const PAGE = `
@@ -79,7 +63,6 @@ async function idleMeasures(max = 40) {
 }
 async function quietAll() { await settle(8); await idleMeasures(); await wait(900); await settle(8); return idleMeasures(); }
 
-/** The top of a document line's element, in editor px from the document's top: the page itself, not the height map. */
 function lineTop(n) {
 	const { view, overlay } = rig, pos = view.state.doc.line(n).from, at = view.domAtPos(pos).node;
 	const el = (at.nodeType === 1 ? at : at.parentElement)?.closest(".cm-line");
@@ -91,7 +74,6 @@ function read(phase) {
 	const offsets = [];
 	for (const s of inlineInk.strokes(PATH)) {
 		const o = orig[s.id]; if (!o) continue;
-		// Where the line IS, read from the page: CodeMirror's height map is what the overlay reads too, so it cannot judge it.
 		const belongs = lineTop(o.line) / px + (s.bbox.y - o.top);
 		offsets.push(+((s.bbox.y + overlay.lineAnchorDy(s)) - belongs).toFixed(2));
 	}
@@ -123,7 +105,6 @@ window.zim = {
 		for (let i = 0; i < 60 && !overlay; i++) { await frame(); overlay = overlayForPath(PATH); }
 		if (!overlay) throw new Error("no overlay");
 		rig = { pane, view, overlay, orig: o.orig ?? {} };
-		// Every frame from the mount until the ink has been on screen for 30 frames: the open, as it is painted.
 		const frames = [];
 		for (let i = 0, shown = 0; i < 240 && shown < 30; i++) {
 			await frame();
@@ -136,7 +117,6 @@ window.zim = {
 		const { view } = rig, doc = view.state.doc;
 		for (const line of ${JSON.stringify(INKED)}) {
 			const b = view.lineBlockAt(doc.line(line).from), x0 = view.contentDOM.getBoundingClientRect().left + 20;
-			// documentTop is the document's top on screen, so this is the middle of the blank line.
 			const yy = view.documentTop + b.top + b.height / 2;
 			const pen = (type, x, buttons) => document.elementFromPoint(x, yy)?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "pen", pointerId: 7, isPrimary: true, clientX: x, clientY: yy, buttons, pressure: buttons ? 0.5 : 0 }));
 			pen("pointermove", x0, 0); await frame(); pen("pointerdown", x0, 1);
@@ -156,27 +136,17 @@ window.zim = {
 		await quietAll();
 		return [early, read(phase)];
 	},
-	/**
-	 * A pane resize read at the frame it arrives: the second frame's callback runs before anything that frame schedules, so
-	 * it reads what the first frame after the change painted. Then the settled read.
-	 */
 	async resizeArrived(paneW, phase) {
 		rig.pane.style.width = paneW + "px";
 		await frame(); await frame(); const arrived = { ...read(phase + "-arrived"), sizerW: window.zim.room().sizerW };
 		await quietAll();
 		return [arrived, { ...read(phase), sizerW: window.zim.room().sizerW }];
 	},
-	/**
-	 * Tune the note to the scroll-bar edge at a wide pane (capped): one last line just narrower than the stored width, so it
-	 * takes one row capped and two at any narrower column, then blank lines above it up to one row short of the viewport.
-	 */
 	async edgeSetup(stored, wideW) {
 		const { view } = rig, sd = view.scrollDOM;
 		rig.pane.style.width = wideW + "px"; await quietAll();
-		// The bar's width on this scroller: its gutter reserved for one read, then given back.
 		const gutter0 = sd.style.scrollbarGutter;
 		sd.style.scrollbarGutter = "stable"; const sbw = sd.offsetWidth - sd.clientWidth; sd.style.scrollbarGutter = gutter0;
-		// A note whose scroller already overflows with nothing added keeps its bar at every width: recorded, not tuned.
 		const overflowBefore = sd.scrollHeight - sd.clientHeight;
 		const ls = getComputedStyle(view.contentDOM.querySelector(".cm-line"));
 		const pad = parseFloat(ls.paddingLeft) + parseFloat(ls.paddingRight);
@@ -196,7 +166,6 @@ window.zim = {
 		return { sbw, overflowBefore, contentH: view.contentDOM.offsetHeight, scrollH: sd.scrollHeight, clientH: sd.clientHeight, pad, chars: s.length, lineW: ctx.measureText(s).width, added, overflowY: sd.scrollHeight - sd.clientHeight,
 			offset: wideW - sd.clientWidth, capped: rig.pane.classList.contains("handwriting-note-column-capped"), cw: view.contentDOM.clientWidth };
 	},
-	/** From a settled pane at fromW, resize to edgeW and record 60 frames: cap, column, scroll bar, loop errors. */
 	async approach(fromW, edgeW, phase) {
 		const { view, pane } = rig, sd = view.scrollDOM;
 		pane.style.width = fromW + "px"; await quietAll();
@@ -209,7 +178,6 @@ window.zim = {
 			settled: last.every(f => f.capped === last[0].capped && f.cw === last[0].cw && f.sb === last[0].sb), roLoopErrors: roLoopErrors - errors0,
 			trace: frames.map(f => (f.capped ? "C" : "u") + f.cw + (f.sb ? "s" : "")).join(" ") };
 	},
-	/** The canvas turned off or on live, the way the setting does it, for every mounted note. */
 	async setCanvas(on, phase) {
 		setScrollExpansionEnabled(on);
 		await frame(); const early = read(phase + "-first-frame");
@@ -230,13 +198,11 @@ window.zim = {
 		sd.scrollLeft = 0; await quietAll();
 		return { left0, columnRightPastPane: right };
 	},
-	/** With the canvas off: the scroller's sideways overflow, the column's left edge in the pane, and the sizer's width. */
 	room() {
 		const { view, pane } = rig, sd = view.scrollDOM, sizer = view.contentDOM.closest(".cm-sizer");
 		return { overflowX: sd.scrollWidth - sd.clientWidth, left0: view.contentDOM.getBoundingClientRect().left - pane.getBoundingClientRect().left,
 			sizerW: sizer ? sizer.getBoundingClientRect().width : null };
 	},
-	/** Attribute writes on the pane and the editor while the note scrolls: the hold reads and writes nothing per frame. */
 	async scrollWrites() {
 		const { view, pane } = rig, sd = view.scrollDOM;
 		let writes = 0;
@@ -250,7 +216,6 @@ window.zim = {
 `;
 
 let script: string;
-/** The scroll-bar edge records go to this file when it is named (the log keeps only failing tests' output). */
 const RECORD = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HW_ZIH_RECORD ?? "";
 const record = (line: string): void => { console.log(line); if (RECORD) appendFileSync(RECORD, line + String.fromCharCode(10)); };
 let browser: Browser;
@@ -265,7 +230,6 @@ beforeAll(async () => {
 afterAll(async () => { await browser?.close(); });
 
 type Mode = { canvas?: boolean; readable?: boolean; minimal?: boolean; gutterAuto?: boolean; sidecar?: string | null; orig?: Record<string, unknown> };
-/** A theme that drops Obsidian's stable scroll-bar gutter: the bar then takes its width from the content box when it shows. */
 const GUTTER_AUTO_CSS = `\n.markdown-source-view.mod-cm6 .cm-scroller { scrollbar-gutter: auto; }\n`;
 async function open(paneW: number, mode: Mode = {}): Promise<{ page: Page; m: any }> {
 	const page = await (await browser.newContext({ viewport: null })).newPage();
@@ -278,7 +242,6 @@ async function open(paneW: number, mode: Mode = {}): Promise<{ page: Page; m: an
 const ev = (p: Page, fn: string, ...args: unknown[]): Promise<any> => p.evaluate(([f, a]) => (window as any).zim[f as string](...(a as unknown[])), [fn, args] as const);
 const close = (p: Page) => p.context().close();
 
-/** The note inked at content width `cw`: its saved file and each stroke's line as drawn. */
 async function inked(cw: number, mode: Mode = {}): Promise<{ sidecar: string; orig: Record<string, unknown>; drawn: any }> {
 	const o = await open(AT(cw), mode);
 	const d = await ev(o.page, "draw");
@@ -328,7 +291,6 @@ describe("canvas on: the text column holds the width the ink was drawn at", () =
 	}, 180_000);
 
 	it("typing while held does what typing does at the width the ink was drawn at", async () => {
-		// Typed text moves and the ink stays where it was drawn; the reference is the same typing at a 604 pane.
 		const TYPED = "Typed while held at a narrow pane, long enough to add a row to the paragraph. ";
 		const ref = await open(AT(604), { sidecar: note.sidecar, orig: note.orig });
 		const want = await ev(ref.page, "type", TYPED, "typed-604");
@@ -353,7 +315,6 @@ describe("canvas on: the text column holds the width the ink was drawn at", () =
 	}, 180_000);
 
 	it("a save at another width with the canvas off keeps the width the ink was drawn at", async () => {
-		// Canvas off at 398: the anchors are re-taken at 398 and an ordinary save (one more stroke) writes them so.
 		const off = await open(AT(398), { canvas: false, sidecar: note.sidecar, orig: note.orig });
 		expect(off.m.held, "canvas off holds nothing").toBe(false);
 		const d = await ev(off.page, "draw");
@@ -398,7 +359,6 @@ describe("the canvas turned off and on live on a held note", () => {
 		expect(off.capped, "a narrower pane is today's layout: nothing capped").toBe(false);
 		expect(off.holdVar, "a narrower pane is today's layout: no width written").toBe("");
 		expect(off.cw, "column with the canvas off").toBe(398);
-		// The paragraph takes a row more at 398: every line under it moves down a row, and the ink stays at its page position.
 		expect(off.offsets, "offsets with the canvas off").toEqual(INKED.map(() => -24));
 		await close(o.page);
 	}, 180_000);
@@ -448,7 +408,6 @@ describe("canvas off: the column is the smaller of the pane and the width the in
 		expect(narrow.cw, "column at 398").toBe(398);
 		expect(narrow.capped, "capped at 398").toBe(false);
 		expect(narrow.holdVar, "width written at 398").toBe("");
-		// The paragraph takes a row more at 398: every line under it moves down a row, and the ink stays at its page position.
 		expect(narrow.offsets, "offsets at 398").toEqual(INKED.map(() => -24));
 		await close(o.page);
 	}, 180_000);
@@ -467,7 +426,6 @@ describe("canvas off: the column is the smaller of the pane and the width the in
 	}, 180_000);
 
 	it("typing at a pane with the room does what typing does at the width the ink was drawn at", async () => {
-		// With the canvas off, typed text moves and the ink stays where it was drawn; the reference is the same typing at 604.
 		const TYPED = "Typed with the canvas off at a wider pane, long enough to add a row to the paragraph. ";
 		const ref = await open(AT(604), { canvas: false, sidecar: note.sidecar, orig: note.orig });
 		const want = await ev(ref.page, "type", TYPED, "off-typed-604");
@@ -501,9 +459,7 @@ describe("canvas off: the vertical scroll bar at the edge of the stored width", 
 				record("scroll-bar edge setup " + JSON.stringify({ ...c, gutterAuto, ...setup }));
 				expect(setup.sbw, "the rig has a classic scroll bar to test with").toBeGreaterThan(6);
 				expect(setup.capped, "capped at the wide pane").toBe(true);
-				// A scroller that overflows before any tuning keeps its bar at every width; the approaches still run and record.
 				if (setup.overflowBefore <= 0) expect(setup.overflowY, "the tuned note is within one row of the viewport, no scroll bar, capped").toBeLessThanOrEqual(0);
-				// The scroller's content box 4 px wider than the stored width while no scroll bar shows, under it once one does.
 				const edgeW = c.stored + 4 + setup.offset;
 				const wider = await ev(o.page, "approach", c.stored + 100, edgeW, "from-wider");
 				const narrower = await ev(o.page, "approach", c.stored - 100, edgeW, "from-narrower");

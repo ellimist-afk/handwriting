@@ -1,21 +1,3 @@
-/**
- * A NEWER BUILD'S INK FILE THAT ARRIVES WHILE THE NOTE IS OPEN IS KEPT AND LISTED.
- *
- * Opening a note whose ink file was written by a newer build locks it: the ink
- * this build understands is shown, nothing drawn here is written back, and the
- * newer file stays the live file for the build that wrote it.
- *
- * The same file synced in while the note is already open takes a different
- * road, by design: the live-reload poll declines to adopt it, the note stays
- * writable so ink drawn here is not dropped, and the next save keeps the newer
- * file byte for byte in a copy beside the page and writes this build's page.
- * Both revisions are then on disk, and that is a fork. The fix ink de-sync
- * list did not show that copy, because it only scanned adoption pairs, so the
- * newer build's ink sat in a file nothing in Obsidian can reach.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug. The cold
- * open is the control: same bytes, same stroke, same store.
- */
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -59,7 +41,6 @@ function page(strokeIds: string[]): PageData {
 	return p;
 }
 
-/** The same ink, as a build with a newer schema would have written it. */
 function newerBuildFile(strokeIds: string[]): string {
 	const raw = JSON.parse(serializePage(page(strokeIds))) as Record<string, unknown>;
 	raw.schemaVersion = Number.MAX_SAFE_INTEGER;
@@ -72,7 +53,6 @@ interface Device {
 	notices: string[];
 }
 
-/** One device: the real PageStore and InlineInkStore, wired as the plugin wires them. */
 function device(): Device {
 	const store = new PageStore({ vault: { adapter: fake } } as never, ".handwriting", () => 5_000_000);
 	const ink = new InlineInkStore();
@@ -95,7 +75,6 @@ async function drain(): Promise<void> {
 	for (let i = 0; i < 60; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** The plugin's live-reload poll over one open note, one tick per call. */
 function poll(d: Device): () => Promise<void> {
 	let fire!: () => void;
 	let pending = Promise.resolve();
@@ -135,7 +114,6 @@ function poll(d: Device): () => Promise<void> {
 	};
 }
 
-/** The same files through an adapter that can list a folder, as the fork scan needs. */
 function listingView(): FakeAdapter {
 	return Object.assign(Object.create(fake) as FakeAdapter, {
 		async list(dir: string): Promise<{ files: string[]; folders: string[] }> {
@@ -145,7 +123,6 @@ function listingView(): FakeAdapter {
 	});
 }
 
-/** Every file beside the live one that holds this page's bytes under another name. */
 function copiesAside(): string[] {
 	return [...fake.files.keys()].filter((k) => k.startsWith(".handwriting/p1.") && k !== LIVE).sort();
 }
@@ -194,7 +171,6 @@ describe("a newer build's ink file stays reachable whether it is there at open o
 		).toEqual(["a", "local"]);
 		expect(d.store.hasQueuedWrite(PAGE_ID), "precondition: nothing queued").toBe(false);
 
-		// Another device running a newer build saves this note, and sync delivers it.
 		const newer = newerBuildFile(["a", "local", "from-newer-build"]);
 		fake.externalWrite(LIVE, newer);
 		await poll(d)();
@@ -219,8 +195,6 @@ describe("a newer build's ink file stays reachable whether it is there at open o
 		expect(account.needsDecision, "the fork is listed but not put to the user").toBe(true);
 		expect(d.ink.strokes(PATH).map((s) => s.id), "the stroke drawn here left the screen").toContain("drawn-here");
 
-		// Keeping either version is refused for a copy this build cannot read,
-		// and the copy stays listed with its bytes as they were.
 		expect((await applyForkDecision(host, rec!, "keep-mine")).kind, "keeping Version A was not refused").toBe("refused");
 		expect((await applyForkDecision(host, rec!, "take-theirs")).kind, "keeping Version B was not refused").toBe("refused");
 		expect(fake.files.get(rec!.incomingPath), "a refused keep changed the newer build's copy").toBe(newer);

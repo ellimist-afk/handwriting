@@ -1,20 +1,3 @@
-// Flatten and Delete all on a PDF whose opening is still carrying an older version's ink into its new ink id.
-//
-// A PDF that changed while no tab showed it is opened. The open chooses a fresh id for the new bytes, sets it on the pane
-// and loads it (empty, so ready), and only then carries the old version's ink across (carryFromOldContent), which reads
-// the old ink file and may wait once on its load, up to 2 s. In that wait Flatten saw a ready id with no ink and said "no
-// ink on this PDF to flatten"; with a stroke drawn on the blank page first, it wrote a copy holding that stroke alone.
-// Delete all said "no ink on this PDF", or asked to delete the one stroke. A moment later the old ink appeared.
-//
-// Want: while an opening on the path has not ended its carry, both refuse in the words they already say for a PDF still
-// being identified, and neither writes nor opens its dialog. The refusal ends when the opening ends, on every way out:
-// once it has, both act on the carried ink. Pins (green before the fix, and after): an opening that throws leaves no
-// refusal behind; an open of an unchanged PDF whose own ink file is still loading keeps the not-ready words it says now.
-//
-// The rig is PdfChangedWhileOpening.test.ts's, unchanged (copied by tools/gen-cells.sh, lines 35-321 less the constants
-// these cells do not use). The two commands are the real ones, registered by registerExportSelectionCommands on the
-// rig's plugin with the PDF active; the flatten and the delete themselves are recorded, not run, and the confirm
-// dialog records the count it was opened with, as RegisterExportCommandsNotReady.test.ts does.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Platform } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -25,7 +8,6 @@ import { parsePage } from "../model/PageData";
 import { sha256 } from "./Sha256";
 import type { InkStroke } from "../ink/Stroke";
 
-// What the plugin told the user through Obsidian's Notice. The stub's Notice is an empty class, so it is replaced here.
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -39,15 +21,10 @@ vi.mock("obsidian", async (importOriginal) => {
 
 const CARRIED_NOTICE = "Handwriting: this PDF changed on disk. Your ink was carried over to its new version.";
 
-/** One queued vault op, ms on the fake clock. */
 const OP_MS = 5;
-/** One head digest, off the queue, ms on the fake clock. */
 const DIGEST_MS = 1;
-/** Mobile: the whole read of the big changed PDF, one queued op. */
 const WHOLE_A_MS = 80;
-/** Desktop: the changed PDF's ranged head read, outside the queue. */
 const SLOW_HEAD_MS = 300;
-/** Desktop: any other ranged head read. */
 const FAST_HEAD_MS = 1;
 
 const after = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -80,19 +57,16 @@ function stroke(id: string): InkStroke {
 }
 const ids = (strokes: readonly InkStroke[]) => strokes.map((s) => s.id);
 
-/** Run the fake clock far past every op and digest the work can start, then hand back its result. */
 async function drive<T>(work: Promise<T>, ms = 10_000): Promise<T> {
 	work.catch(() => {});
 	await vi.advanceTimersByTimeAsync(ms);
 	return work;
 }
 
-/** Step the fake clock 1 ms at a time until `done` holds, at most `ms`. */
 async function until(done: () => boolean, ms = 2_000): Promise<void> {
 	for (let n = 0; n < ms && !done(); n++) await vi.advanceTimersByTimeAsync(1);
 }
 
-/** Every op waits for the one before it to settle, then takes its time: CapacitorAdapter's `this.promise.then(t, t)`. */
 function oneQueue(opMs: (label: string) => number) {
 	let tail: Promise<unknown> = Promise.resolve();
 	function run<T>(label: string, op: () => Promise<T>): Promise<T> {
@@ -124,7 +98,6 @@ function session(platform: "desktop" | "mobile") {
 		files: [...adapter.files.keys()].filter((p) => p.startsWith(folder + "/") && !p.slice(folder.length + 1).includes("/")),
 		folders: [],
 	});
-	// A is the inked PDF that changes (more than 64 KiB, so its head is a part of it); B is a small un-inked PDF.
 	const pdfs = new Map([["A.pdf", pdf("a", 70000)], ["B.pdf", pdf("b", 3000)]]);
 	const queue = oneQueue((label) => (label === "readBinary A.pdf" ? WHOLE_A_MS : OP_MS));
 	for (const name of ["exists", "read", "write", "rename", "remove", "mkdir", "stat", "list"] as const) {
@@ -132,12 +105,10 @@ function session(platform: "desktop" | "mobile") {
 		(adapter as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => queue.run(`${name} ${String(args[0])}`, () => own(...args));
 	}
 	const readBinary = (file: { path: string }) => queue.run(`readBinary ${file.path}`, async () => pdfs.get(file.path)!.slice().buffer);
-	/** What happened, in order: head reads ended, ink files loaded, identifications ended, switches. */
 	const events: string[] = [];
 	let slowHead: string | null = null;
 	Platform.isDesktopApp = platform === "desktop";
 	if (platform === "desktop") {
-		// The ranged read's node fs, as openRangedFile reaches it through the renderer's require.
 		adapter.getFullPath = (path) => `/vault/${path}`;
 		vi.stubGlobal("require", (mod: string) => {
 			if (mod !== "fs") throw new Error(`no ${mod} here`);
@@ -145,7 +116,6 @@ function session(platform: "desktop" | "mobile") {
 				promises: {
 					open: async (full: string) => {
 						const path = full.slice("/vault/".length);
-						// An open handle reads the file it opened, also after a rename.
 						const file = pdfs.get(path)!;
 						return {
 							read: async (buffer: Uint8Array, offset: number, length: number, position: number) => {
@@ -188,7 +158,6 @@ function session(platform: "desktop" | "mobile") {
 		},
 		store, pdfStore, pdfInk: new Map(), pdfIds: new Map(), pdfFiles: new Map(),
 	});
-	// Every identification, the one the in-place switch starts included, so a cell can wait for each to end.
 	const resolutions: Promise<void>[] = [];
 	const resolve = plugin.resolvePdfId as (...args: unknown[]) => Promise<void>;
 	plugin.resolvePdfId = function (this: unknown, ...args: unknown[]) {
@@ -198,7 +167,6 @@ function session(platform: "desktop" | "mobile") {
 		done.then(() => events.push(`identified ${path}`), () => {});
 		return done;
 	};
-	// Every change check, the one a held pane's settle starts included, with the panes it was asked for.
 	const passes: { panes: ReadonlySet<HTMLElement> | null | undefined; done: Promise<void> }[] = [];
 	const check = plugin.onPdfModified as (...args: unknown[]) => Promise<void>;
 	plugin.onPdfModified = function (this: unknown, ...args: unknown[]) {
@@ -206,7 +174,6 @@ function session(platform: "desktop" | "mobile") {
 		passes.push({ panes: args[1] as ReadonlySet<HTMLElement> | null | undefined, done });
 		return done;
 	};
-	/** A tab opens the file: the plugin's sync mounts a controller and starts the pane's identification (an opening). */
 	function startOpen(path: string): Opening {
 		const root = { isConnected: true } as unknown as HTMLElement;
 		const controller = { refresh() {}, refreshStrip() {}, forgetHistory() {}, idle: true };
@@ -223,7 +190,6 @@ function session(platform: "desktop" | "mobile") {
 		expect(id, "production resolution must bind a PDF identity").toMatch(/^pdf-[0-9a-f]+(?:-\d+)?$/);
 		return { root, leaf, id };
 	}
-	/** The tab closes: syncPdfControllers' sweep of a pane whose view is gone (PdfClaims.ts:329-337). */
 	async function close(pane: Pane) {
 		leaves.splice(leaves.indexOf(pane.leaf), 1);
 		plugin.pdfInk.delete(pane.root);
@@ -232,20 +198,16 @@ function session(platform: "desktop" | "mobile") {
 		plugin.releasePdfId(pane.id);
 		await drive(Promise.resolve());
 	}
-	/** The user opens another file in the same tab: the leaf's file changes, and the plugin's own sync sees it. */
 	function switchTo(pane: { leaf: Leaf }, path: string) {
 		events.push(`switch to ${path}`);
 		pane.leaf.view.file = { path };
 		plugin.syncPdfControllers();
 	}
-	/** The view's file is back at its path: the leaf's file is set again, and the plugin's sync runs, as at the next layout
-	 * change or leaf activation (PluginOnload.ts:398-400). */
 	function fileBack(pane: { leaf: Leaf }, path: string) {
 		events.push(`file back ${path}`);
 		pane.leaf.view.file = { path };
 		plugin.syncPdfControllers();
 	}
-	/** Hold the next load of `id`'s ink file until released: the record waits with its load in flight. */
 	function holdLoad(id: string) {
 		let release: () => void = () => {};
 		const gate = new Promise<void>((r) => (release = r));
@@ -268,14 +230,12 @@ function session(platform: "desktop" | "mobile") {
 }
 type Session = ReturnType<typeof session>;
 
-/** Give A's bytes version `n`: a head byte, so each version is its own ink id, and no two versions here are equal. */
 function version(s: Session, n: number) {
 	const changed = s.pdfs.get("A.pdf")!.slice();
 	changed[100] = 110 + n;
 	s.pdfs.set("A.pdf", changed);
 }
 
-/** A open in one pane with one stroke saved; its id and its ink file's bytes. */
 async function inkedA(s: Session) {
 	const pane = await s.open("A.pdf");
 	s.pdfStore.commit(pane.id, stroke("a-ink"));
@@ -283,7 +243,6 @@ async function inkedA(s: Session) {
 	return { pane, oldId: pane.id, oldFile: s.saved(pane.id) };
 }
 
-/** As inkedA, then the tab closed and its record forgotten: the next open reads A's ink file from disk, as at launch. */
 async function inkedAThenClosed(s: Session) {
 	const { pane, oldId, oldFile } = await inkedA(s);
 	await s.close(pane);
@@ -292,13 +251,11 @@ async function inkedAThenClosed(s: Session) {
 	return { oldId, oldFile };
 }
 
-/** Every check, the held ones' retries included, and every identification, to their ends; then every write. */
 async function settleAll(s: Session) {
 	for (let n = 0; n < 3; n++) await drive(Promise.all([...s.passes.map((p) => p.done), ...s.resolutions]));
 	await drive(s.store.flush());
 }
 
-// The confirm dialog Delete all opens, recorded: the count it would ask about.
 const dialogs = vi.hoisted(() => [] as number[]);
 vi.mock("../ink/DeleteAllInk", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -313,7 +270,6 @@ vi.mock("../ink/DeleteAllInk", async (importOriginal) => {
 	};
 });
 
-/** The shipped words each command says. */
 const IDENTIFYING = "Handwriting: still identifying this PDF - try again in a moment";
 const FLATTEN_NO_INK = "Handwriting: no ink on this PDF to flatten";
 const DELETE_NO_INK = "Handwriting: no ink on this PDF";
@@ -322,8 +278,6 @@ const DELETE_NOT_READY = "Handwriting: this PDF's ink storage is not ready. noth
 
 type Command = { id: string; checkCallback: (checking: boolean) => boolean };
 
-/** Flatten and Delete all as registerExportSelectionCommands registers them, A.pdf the active file; each flatten records
- * the ink ids it would draw, each delete the id it would empty. */
 function commandsOn(s: Session) {
 	const commands = new Map<string, Command>();
 	const flattened: string[][] = [];
@@ -341,8 +295,6 @@ function commandsOn(s: Session) {
 	return { flatten: () => run("flatten-pdf-ink"), deleteAll: () => run("delete-all-pdf-ink"), flattened, deleted };
 }
 
-/** A inked and closed, A changed while no tab showed it, and a tab opening it whose carry waits on the old ink file's
- * load: the tab is on its new id, which is ready and holds nothing yet. */
 async function openingInCarry(s: Session) {
 	const { oldId, oldFile } = await inkedAThenClosed(s);
 	version(s, 1);
@@ -359,8 +311,6 @@ async function openingInCarry(s: Session) {
 	return { oldId, oldFile, hold, opening, fresh: fresh! };
 }
 
-/** Release the held load and run the opening to its end: the carry lands, said once. The words said in the wait were
- * checked by the cell; only what the opening's end says is counted here. */
 async function openingEnds(s: Session, w: Awaited<ReturnType<typeof openingInCarry>>) {
 	shown.length = 0;
 	w.hold.release();

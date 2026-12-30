@@ -17,16 +17,10 @@ describe("flooredHalfWidth", () => {
 	});
 
 	it("floors at backing 0.2, dpr 2", () => {
-		// hw*dpr = 2.64, so `min(0.5, …)` SATURATES and the floor is 0.5/backing.
 		expect(flooredHalfWidth(1.32, 0.2, 2)).toBeCloseTo(2.5, 10);
 	});
 
 	it("floors at backing 0.2, dpr 2 on the NON-saturating branch", () => {
-		// The other side of the `min`, which the case above cannot reach: a hw
-		// thin enough that hw*dpr is under half a device pixel. 0.2*2 = 0.4, so
-		// the floor is 0.4/0.2 = 2.0 rather than 0.5/0.2 = 2.5. Without this the
-		// dpr=2 coverage pins one branch only, and swapping `min` for its left
-		// argument alone would still pass.
 		expect(flooredHalfWidth(0.2, 0.2, 2)).toBeCloseTo(2.0, 10);
 	});
 

@@ -1,8 +1,3 @@
-/**
- * The bug-report header's "os" field. Obsidian's Platform.isMacOS is true on iPhone and iPad as well as on a Mac,
- * so a label that tests isMacOS before isIosApp reports every iOS device as "macos". The function is sliced out of
- * main.ts, compiled, and run against a Platform object that answers the way Obsidian does on each device.
- */
 import { describe, expect, it } from "vitest";
 import { transformSync } from "esbuild";
 import mainSource from "./main.ts?raw";

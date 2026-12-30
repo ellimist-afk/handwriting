@@ -1,13 +1,6 @@
-/**
- * Inline model tests: note isolation for session ink (the v0.9.1 cross-file
- * leak), and the one Markdown write the inline model ever makes (the claim).
- */
-
 import { describe, expect, it } from "vitest";
 import { InkStroke } from "../ink/Stroke";
 
-// The store reaches for window's timers (popout compatibility); the node
-// test environment has no window, so mirror the persistence suites' shim.
 (globalThis as { window?: unknown }).window = globalThis;
 import { parseMarkdownPage } from "../model/MarkdownPage";
 import { emptyPage, parsePage, serializePage } from "../model/PageData";
@@ -43,7 +36,6 @@ describe("inline ink isolation (regression: v0.9.1 cross-file leak)", () => {
 		store.commit("Untitled 1.md", stroke("s1"));
 		store.handleRename("Untitled 1.md", "Lecture.md");
 		expect(store.strokes("Lecture.md")).toHaveLength(1);
-		// The freed path is a fresh name: the NEXT "Untitled 1" starts clean.
 		expect(store.strokes("Untitled 1.md")).toHaveLength(0);
 	});
 
@@ -71,10 +63,6 @@ describe("claimMarkdown (identity rule: the only Markdown write)", () => {
 	it("creates a fence for a note with no frontmatter, body verbatim", () => {
 		const md = "# Shopping\n\n- milk\n- bread\n";
 		const r = claimMarkdown(md, "pid-2");
-		// The closing fence already ends with one eol - the body follows it
-		// directly, with no extra blank line manufactured on top (regression:
-		// the extra term used to add a second eol here, which Obsidian's Live
-		// Preview then showed as a blank first row above the user's text).
 		expect(r.content).toBe(`---\nhandwriting-page-id: pid-2\n---\n${md}`);
 	});
 
@@ -117,10 +105,10 @@ describe("claimMarkdown (identity rule: the only Markdown write)", () => {
 
 	it("survives the malformed-fence corpus without duplication", () => {
 		for (const md of [
-			"---\nprose, not yaml\nmore prose\n", // unterminated leading ---
-			"--- \ntags: x\n---\nbody\n", // fence with trailing space
-			"---\r\ntags: x\r\n---\r\n\r\nwindows body\r\n", // CRLF
-			"# Doc\n\n```\n---\nnot: frontmatter\n---\n```\n", // fenced ---
+			"---\nprose, not yaml\nmore prose\n",
+			"--- \ntags: x\n---\nbody\n",
+			"---\r\ntags: x\r\n---\r\n\r\nwindows body\r\n",
+			"# Doc\n\n```\n---\nnot: frontmatter\n---\n```\n",
 		]) {
 			const r = claimMarkdown(md, "pid-4");
 			const lines = md.replace(/\r\n/g, "\n").split("\n");
@@ -145,15 +133,10 @@ describe("claimMarkdown (identity rule: the only Markdown write)", () => {
 });
 
 describe("claimMarkdown preserves the note's own line ending (5i I5)", () => {
-	// Before this, claiming always reassembled with a hardcoded "\n", so a
-	// Windows-authored (CRLF) note came back with every line ending
-	// rewritten to LF for the sake of one added frontmatter line - a
-	// whole-file diff for a one-line change.
 	it("a CRLF note claims to CRLF, with exactly one line added", () => {
 		const md = "---\r\ntags: x\r\n---\r\n\r\nBody.\r\n";
 		const r = claimMarkdown(md, "pid-crlf");
 		expect(r.changed).toBe(true);
-		// No bare \n slipped in anywhere - every line ending is \r\n.
 		expect(r.content.replace(/\r\n/g, "").includes("\n")).toBe(false);
 		expect(r.content.split("\r\n").length).toBe(md.split("\r\n").length + 1);
 		expect(parseMarkdownPage(r.content).eol).toBe("\r\n");
@@ -168,18 +151,11 @@ describe("claimMarkdown preserves the note's own line ending (5i I5)", () => {
 		expect(parseMarkdownPage(r.content).eol).toBe("\n");
 	});
 
-	it("a mixed note normalizes to CRLF - documented rule, not a per-line preservation", () => {
-		// splitLines collapses every \r\n to \n before anything is split, so
-		// the exact position of each original line ending is not recoverable
-		// on rejoin regardless of how eol is chosen; a genuinely mixed file
-		// is normalized to ONE convention. CRLF wins the tie: it is the
-		// deliberately-added one in a mostly-LF file (pasted from Windows, or
-		// one line touched by a CRLF-only tool), and guessing LF would undo
-		// that on the very next save.
-		const md = "---\ntags: x\n---\n\r\nBody.\n"; // one CRLF line, rest LF
+	it("keeps each line ending when the note mixes LF and CRLF", () => {
+		const md = "---\ntags: x\n---\n\r\nBody.\n";
 		expect(parseMarkdownPage(md).eol).toBe("\r\n");
 		const r = claimMarkdown(md, "pid-mixed");
-		expect(r.content.replace(/\r\n/g, "").includes("\n")).toBe(false);
+		expect(r.content).toBe("---\ntags: x\nhandwriting-page-id: pid-mixed\n---\n\r\nBody.\n");
 	});
 });
 
@@ -194,8 +170,6 @@ describe("reassignMarkdown (duplicate resolution: the copy's new identity)", () 
 	});
 
 	it("NEVER claims: an unclaimed note comes back untouched", () => {
-		// Copying an ordinary Markdown note must not mutate it — reassign on
-		// a note with no id is a no-op, not a claim.
 		const md = "# Shopping\n\n- milk\n";
 		const r = reassignMarkdown(md, "fresh");
 		expect(r.changed).toBe(false);
@@ -250,8 +224,6 @@ describe("sidecar surface field", () => {
 	});
 });
 
-// ---- persistence behind the identity rules (fake host) ---------------------
-
 import type { InlineInkHost } from "./InlineInkStore";
 import type { PageData } from "../model/PageData";
 import { emptyPage as makePage, serializePage as ser, parsePage as par } from "../model/PageData";
@@ -265,7 +237,6 @@ function makeHost(opts: {
 	pageIdInCache?: string | null;
 	sidecars?: Record<string, PageData>;
 	claimResult?: { pageId: string; futureVersion?: number };
-	/** Simulate an unreadable sidecar for this page id. */
 	damaged?: string;
 }): { host: InlineInkHost; log: FakeHostLog; resolveClaim: () => void } {
 	const log: FakeHostLog = { calls: [], scheduled: [] };
@@ -275,7 +246,7 @@ function makeHost(opts: {
 		readPageId: () => opts.pageIdInCache ?? null,
 		claimId: async (_path, proposed) => {
 			log.calls.push("claimId");
-			await gate; // held open until the test releases it
+			await gate;
 			return opts.claimResult ?? { pageId: proposed };
 		},
 		loadSidecar: async (pageId) => {
@@ -320,16 +291,15 @@ describe("inline persistence: the reference exists before the referent", () => {
 		await store.ensureLoaded("a.md");
 
 		store.commit("a.md", stroke("s1"));
-		store.commit("a.md", stroke("s2")); // races the claim
+		store.commit("a.md", stroke("s2"));
 		await settle();
 		expect(log.calls).toContain("claimId");
-		expect(log.scheduled).toHaveLength(0); // id not on disk yet → no sidecar
+		expect(log.scheduled).toHaveLength(0);
 
 		resolveClaim();
 		await settle();
 		expect(log.scheduled.length).toBeGreaterThan(0);
 		const last = log.scheduled[log.scheduled.length - 1]!;
-		// Both strokes ride the write that waited for the id.
 		expect(last.page.strokes.map((s) => s.id)).toEqual(["s1", "s2"]);
 		expect(last.page.surface).toBe("inline");
 	});
@@ -350,8 +320,6 @@ describe("inline persistence: the reference exists before the referent", () => {
 
 describe("inline persistence: an adopted id cannot overwrite its own ink", () => {
 	it("merges the existing sidecar before the first write", async () => {
-		// The cache showed no id, but the FILE had one (cold cache / other
-		// device). The claim adopts it — and must load its strokes first.
 		const { host, log, resolveClaim } = makeHost({
 			pageIdInCache: null,
 			claimResult: { pageId: "theirs" },
@@ -371,7 +339,7 @@ describe("inline persistence: an adopted id cannot overwrite its own ink", () =>
 
 describe("inline persistence: coordinate worlds never mix", () => {
 	it("a legacy canvas sidecar is neither rendered nor overwritten", async () => {
-		const legacy = makePage("legacy-id"); // no surface field = canvas world
+		const legacy = makePage("legacy-id");
 		legacy.strokes.push(stroke("canvas1"));
 		const { host, log, resolveClaim } = makeHost({
 			pageIdInCache: "legacy-id",
@@ -381,12 +349,12 @@ describe("inline persistence: coordinate worlds never mix", () => {
 		store.attachHost(host);
 		const changed = await store.ensureLoaded("old-canvas.md");
 		expect(changed).toBe(false);
-		expect(store.strokes("old-canvas.md")).toHaveLength(0); // not rendered
+		expect(store.strokes("old-canvas.md")).toHaveLength(0);
 
-		store.commit("old-canvas.md", stroke("s1")); // visible this session…
+		store.commit("old-canvas.md", stroke("s1"));
 		resolveClaim();
 		await settle();
-		expect(log.scheduled).toHaveLength(0); // …but NEVER written
+		expect(log.scheduled).toHaveLength(0);
 		expect(log.calls.some((c) => c.startsWith("notify:"))).toBe(true);
 	});
 
@@ -419,7 +387,7 @@ describe("inline persistence: load and reload", () => {
 		expect(store.strokes("note.md").map((s) => s.id)).toEqual(["a", "b"]);
 
 		store.commit("note.md", stroke("c"));
-		resolveClaim(); // no claim should be pending, but release anyway
+		resolveClaim();
 		await settle();
 		const last = log.scheduled[log.scheduled.length - 1]!;
 		expect(last.page.strokes.map((s) => s.id)).toEqual(["a", "b", "c"]);
@@ -430,7 +398,7 @@ describe("inline persistence: load and reload", () => {
 		const store = new InlineInkStore();
 		store.attachHost(host);
 		await store.ensureLoaded("untouched.md");
-		expect(log.calls).toHaveLength(0); // no loadSidecar, no claim, no schedule
+		expect(log.calls).toHaveLength(0);
 	});
 
 	it("unknown sidecar fields survive the inline rewrite", async () => {
@@ -463,8 +431,6 @@ describe("inline persistence: load and reload", () => {
 		expect(written.surface).toBe("inline");
 	});
 });
-
-// ---- M2: eraser / move / history-target correctness -------------------------
 
 describe("store ink operations (eraser / lasso / undo primitives)", () => {
 	it("commits release-separated segments together and lets the eraser remove either one", () => {
@@ -516,17 +482,17 @@ describe("store ink operations (eraser / lasso / undo primitives)", () => {
 		expect(a!.points[0]!.x).toBe(110);
 		expect(a!.points[0]!.y).toBe(60);
 		expect(a!.bbox.x).toBe(108);
-		expect(b!.points[0]!.x).toBe(10); // untouched
+		expect(b!.points[0]!.x).toBe(10);
 	});
 
 	it("a move op with frozen ids ignores strokes added later (target correctness)", () => {
 		const store = new InlineInkStore();
 		store.commit("n.md", stroke("old"));
-		const frozen = ["old"]; // captured at gesture end
-		store.commit("n.md", stroke("newer")); // arrives AFTER the move op existed
-		store.moveStrokes("n.md", frozen, -5, -5); // an undo firing later
+		const frozen = ["old"];
+		store.commit("n.md", stroke("newer"));
+		store.moveStrokes("n.md", frozen, -5, -5);
 		expect(store.strokes("n.md")[0]!.points[0]!.x).toBe(5);
-		expect(store.strokes("n.md")[1]!.points[0]!.x).toBe(10); // never touched
+		expect(store.strokes("n.md")[1]!.points[0]!.x).toBe(10);
 	});
 });
 
@@ -541,21 +507,18 @@ describe("erasing the final stroke preserves page identity", () => {
 		await store.ensureLoaded("note.md");
 		expect(store.strokes("note.md")).toHaveLength(1);
 
-		store.takeLive("note.md", ["s1"]); // the eraser passes over it
-		store.save("note.md"); // pen-up
+		store.takeLive("note.md", ["s1"]);
+		store.save("note.md");
 		await settle();
 
-		expect(log.calls).not.toContain("claimId"); // markdown never touched
+		expect(log.calls).not.toContain("claimId");
 		const last = log.scheduled[log.scheduled.length - 1]!;
-		expect(last.pageId).toBe("keep-me"); // identity survives
+		expect(last.pageId).toBe("keep-me");
 		expect(last.page.strokes).toHaveLength(0);
 		expect(last.page.surface).toBe("inline");
 	});
 
 	it("delete-all wipe persists emptiness under the same id, foreign fields intact", async () => {
-		// The "Delete all ink" command is applyRemove of every id — the store
-		// path must behave exactly like erasing the last stroke: id survives,
-		// markdown untouched, and fields a future Handwriting wrote are carried.
 		const base = inlinePage("keep-me", ["s1", "s2", "s3"]);
 		base.unknownTop = { futureField: "must-survive" };
 		const { host, log } = makeHost({
@@ -583,7 +546,6 @@ describe("erasing the final stroke preserves page identity", () => {
 
 	it("draw-then-erase on an UNCLAIMED note claims nothing, writes nothing", async () => {
 		const { host, log } = makeHost({ pageIdInCache: null });
-		// Claim resolves instantly if ever (wrongly) invoked.
 		host.claimId = async (_p, proposed) => {
 			log.calls.push("claimId");
 			return { pageId: proposed };
@@ -592,22 +554,12 @@ describe("erasing the final stroke preserves page identity", () => {
 		store.attachHost(host);
 		await store.ensureLoaded("fresh.md");
 
-		// The stroke is erased before its first persist can run (host-free
-		// commit path is sync; emulate the in-session draw+erase net-zero).
 		const rec = stroke("s1");
-		store.takeLive("fresh.md", []); // no-op
-		// draw + immediate erase within one session:
-		store.applyAdd("fresh.md", [rec]); // triggers a persist… with a stroke
+		store.takeLive("fresh.md", []);
+		store.applyAdd("fresh.md", [rec]);
 		store.takeLive("fresh.md", ["s1"]);
 		store.save("fresh.md");
 		await settle();
-		// The FIRST applyAdd legitimately started a claim (a stroke existed).
-		// The point under test: the final save with zero strokes and no prior
-		// sidecar does not schedule a *new* claim or a second write beyond the
-		// chained one, and nothing crashes. Identity behavior on true
-		// draw→erase-before-claim races is: note ends claimed+empty, never
-		// corrupted. Assert no schedule with strokes when empty happened
-		// before any claim existed:
 		for (const s of log.scheduled) {
 			expect(s.page.surface).toBe("inline");
 		}
@@ -619,13 +571,11 @@ describe("erasing the final stroke preserves page identity", () => {
 		store.attachHost(host);
 		await store.ensureLoaded("empty.md");
 		store.takeLive("empty.md", ["nothing"]);
-		store.save("empty.md"); // eraser swiped over an empty note
+		store.save("empty.md");
 		await settle();
-		expect(log.calls).toHaveLength(0); // no claim, no load, no schedule
+		expect(log.calls).toHaveLength(0);
 	});
 });
-
-// ---- highlighter on the inline surface --------------------------------------
 
 import { HIGHLIGHTER_PEN } from "../ink/PenStyle";
 import { invertInkOp as invertOp } from "./InkHistory";
@@ -696,14 +646,10 @@ describe("damaged sidecar fails CLOSED (v0.13.6 permanence pass)", () => {
 		const store = new InlineInkStore();
 		store.attachHost(host);
 		await store.ensureLoaded("a.md");
-		// The user can still draw this session…
 		store.commit("a.md", stroke("s1"));
 		store.commit("a.md", stroke("s2"));
 		await settle();
-		// …but NOTHING is scheduled for disk: writing would replace whatever
-		// the damaged file still holds with a blank page plus s1/s2.
 		expect(log.scheduled).toHaveLength(0);
-		// Exactly one human-readable notice, and it promises the file is safe.
 		const notices = log.calls.filter((c) => c.startsWith("notify:"));
 		expect(notices).toHaveLength(1);
 	});
@@ -712,13 +658,12 @@ describe("damaged sidecar fails CLOSED (v0.13.6 permanence pass)", () => {
 		const { host, log } = makeHost({ pageIdInCache: "pg-d", damaged: "pg-d" });
 		const store = new InlineInkStore();
 		store.attachHost(host);
-		await store.ensureLoaded("a.md"); // damaged → locked
+		await store.ensureLoaded("a.md");
 		store.commit("a.md", stroke("locked-era"));
 		await settle();
 		expect(log.scheduled).toHaveLength(0);
 		expect(store.isDamagedLocked("a.md")).toBe(true);
 
-		// The user restores the file from a backup, then reopens the note.
 		host.loadSidecar = async () => ({
 			data: inlinePage("pg-d", ["saved"]),
 			recovered: false,
@@ -728,13 +673,10 @@ describe("damaged sidecar fails CLOSED (v0.13.6 permanence pass)", () => {
 
 		expect(changed).toBe(true);
 		expect(store.isDamagedLocked("a.md")).toBe(false);
-		// Restored ink comes back UNDER the ink drawn while locked…
 		expect(store.strokes("a.md").map((s) => s.id)).toEqual(["saved", "locked-era"]);
-		// …and the locked-era ink finally becomes durable, in one write.
 		const last = log.scheduled[log.scheduled.length - 1]!;
 		expect(last.pageId).toBe("pg-d");
 		expect(last.page.strokes.map((s) => s.id)).toEqual(["saved", "locked-era"]);
-		// Damage notice + recovery notice, nothing more.
 		expect(log.calls.filter((c) => c.startsWith("notify:"))).toHaveLength(2);
 	});
 
@@ -742,11 +684,9 @@ describe("damaged sidecar fails CLOSED (v0.13.6 permanence pass)", () => {
 		const { host, log } = makeHost({ pageIdInCache: "pg-d", damaged: "pg-d" });
 		const store = new InlineInkStore();
 		store.attachHost(host);
-		await store.ensureLoaded("a.md"); // damaged → locked
+		await store.ensureLoaded("a.md");
 		expect(store.isDamagedLocked("a.md")).toBe(true);
 
-		// The user removes the damaged file outright (the notice's own "or
-		// removed" offer), then reopens the note. Nothing is there to read.
 		host.loadSidecar = async () => null;
 		const fullMessages: string[] = [];
 		host.notify = (m) => fullMessages.push(m);
@@ -754,10 +694,8 @@ describe("damaged sidecar fails CLOSED (v0.13.6 permanence pass)", () => {
 		await settle();
 
 		expect(store.isDamagedLocked("a.md")).toBe(false);
-		expect(changed).toBe(false); // nothing read, nothing merged
+		expect(changed).toBe(false);
 		expect(store.strokes("a.md")).toEqual([]);
-		// The unlock notice must not say the file is "readable again" or
-		// that ink "is restored": nothing was read, nothing was restored.
 		expect(fullMessages).toHaveLength(1);
 		expect(fullMessages[0]).not.toContain("readable again");
 		expect(fullMessages[0]).not.toContain("restored");
@@ -769,7 +707,7 @@ describe("damaged sidecar fails CLOSED (v0.13.6 permanence pass)", () => {
 		store.attachHost(host);
 		await store.ensureLoaded("a.md");
 		store.commit("a.md", stroke("s1"));
-		await store.ensureLoaded("a.md"); // reopen: re-read, still damaged
+		await store.ensureLoaded("a.md");
 		await settle();
 		expect(store.isDamagedLocked("a.md")).toBe(true);
 		expect(log.scheduled).toHaveLength(0);
@@ -801,12 +739,10 @@ describe("duplicate page ids fail CLOSED, then resolve (v0.13.6)", () => {
 		const store = new InlineInkStore();
 		store.attachHost(host);
 		store.markDuplicateLocked("copy.md", "original.md");
-		await store.ensureLoaded("copy.md"); // shared ink still renders…
+		await store.ensureLoaded("copy.md");
 		expect(store.strokes("copy.md")).toHaveLength(1);
 		store.commit("copy.md", stroke("drawn-while-locked"));
 		await settle();
-		// …but NOTHING persists: a write here would land in a sidecar that
-		// another note also owns.
 		expect(log.scheduled).toHaveLength(0);
 		expect(log.calls.filter((c) => c.startsWith("notify:"))).toHaveLength(1);
 		expect(store.isDuplicateLocked("copy.md")).toBe(true);
@@ -821,8 +757,37 @@ describe("duplicate page ids fail CLOSED, then resolve (v0.13.6)", () => {
 		store.clearDuplicateLock("copy.md");
 		store.commit("copy.md", stroke("s1"));
 		await settle();
+		expect(store.isDamagedLocked("copy.md")).toBe(true);
+		expect(log.scheduled).toHaveLength(0);
+		expect(store.strokes("copy.md")).toEqual([stroke("s1")]);
+		expect(log.calls.filter(c => c === "loadSidecar:shared")).toHaveLength(2);
+		await store.ensureLoaded("copy.md");
+		await settle();
+		expect(log.calls.filter(c => c === "loadSidecar:shared")).toHaveLength(3);
+		expect(store.isDamagedLocked("copy.md")).toBe(false);
+		expect(log.scheduled.at(-1)?.page.strokes).toEqual([stroke("s1")]);
 		expect(log.scheduled.length).toBeGreaterThan(0);
 		expect(log.calls.filter((c) => c.startsWith("notify:"))).toHaveLength(2);
+	});
+
+	it.each([
+		{ seen: false, says: "no ink file was ever seen for the id: the first stroke is saved at once", held: false, saved: [["s1"]] },
+		{ seen: true, says: "the id's ink file was seen and is missing: it is waited for", held: true, saved: [] },
+	])("clearing the lock on a host that can say: $says", async ({ seen, held, saved }) => {
+		const { host, log } = makeHost({ pageIdInCache: "shared" });
+		const asked: string[] = [];
+		host.sidecarSeen = (id) => { asked.push(id); return seen; };
+		const store = new InlineInkStore();
+		store.attachHost(host);
+		store.markDuplicateLocked("copy.md", "original.md");
+		await store.ensureLoaded("copy.md");
+		store.clearDuplicateLock("copy.md");
+		await settle();
+		store.commit("copy.md", stroke("s1"));
+		await settle();
+		expect(asked).toEqual(["shared"]);
+		expect(store.isDamagedLocked("copy.md")).toBe(held);
+		expect(log.scheduled.map((s) => s.page.strokes.map((x) => x.id))).toEqual(saved);
 	});
 
 	it("reassignPage points the copy at its fresh id and re-asserts the owner", async () => {
@@ -832,22 +797,17 @@ describe("duplicate page ids fail CLOSED, then resolve (v0.13.6)", () => {
 		});
 		const store = new InlineInkStore();
 		store.attachHost(host);
-		// Both duplicates are open in split panes; both loaded the shared ink.
 		await store.ensureLoaded("original.md");
 		await store.ensureLoaded("copy.md");
 		store.commit("copy.md", stroke("copy-scribble"));
 		await settle();
-		// Resolution: the copy was re-identified to fresh-id (clone exists).
 		const verdict = store.reassignPage("copy.md", "fresh-id", "original.md");
 		expect(verdict).toBe("rescheduled-owner");
 		await settle();
-		// The copy's full state landed under ITS id…
 		const copyWrites = log.scheduled.filter((s) => s.pageId === "fresh-id");
 		expect(copyWrites.length).toBeGreaterThan(0);
 		const lastCopy = copyWrites[copyWrites.length - 1]!;
 		expect(lastCopy.page.strokes.map((s) => s.id)).toEqual(["orig-ink", "copy-scribble"]);
-		// …and the OWNER's true state was re-asserted under the old id, so
-		// nothing the copy queued there before resolution can stand.
 		const ownerWrites = log.scheduled.filter((s) => s.pageId === "shared");
 		const lastOwner = ownerWrites[ownerWrites.length - 1]!;
 		expect(lastOwner.page.strokes.map((s) => s.id)).toEqual(["orig-ink"]);
@@ -864,7 +824,6 @@ describe("duplicate page ids fail CLOSED, then resolve (v0.13.6)", () => {
 		await store.ensureLoaded("copy.md");
 		store.reassignPage("copy.md", "fresh-id", "original.md");
 		await settle();
-		// Erase everything in the copy; draw in the original.
 		store.applyRemove("copy.md", store.strokes("copy.md").map((s) => s.id));
 		store.commit("original.md", stroke("orig-new"));
 		await settle();
@@ -898,11 +857,10 @@ describe("duplicate page ids fail CLOSED, then resolve (v0.13.6)", () => {
 		store.attachHost(host);
 		await store.ensureLoaded("copy.md");
 		expect(store.strokes("copy.md")).toHaveLength(1);
-		// The user removed the handwriting-page-id line from this note by hand.
 		store.handleDeclaimed("copy.md");
 		expect(store.strokes("copy.md")).toHaveLength(0);
 		const before = log.scheduled.length;
-		store.save("copy.md"); // nothing to persist, nothing claimed
+		store.save("copy.md");
 		await settle();
 		expect(log.scheduled.length).toBe(before);
 	});

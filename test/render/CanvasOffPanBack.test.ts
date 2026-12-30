@@ -1,60 +1,3 @@
-/**
- * Canvas off while a zoomed note is panned right: can a finger still bring the title and the line numbers back?
- *
- * Alan, on Helios (2026-12-12): "if you zoom into a note on smooth test vault and turn off infinite canvas with
- * button, if you are panned over to the right, it doesn't allow you to pan back over to the left where the title and
- * the line numbers are". Minutes later: "nvm it started working again" - intermittent, cleared by itself.
- * Product rule: a page pulled past its top or left edge eases back to that edge; right and bottom edges are not
- * corrected at lift.
- *
- * Cell A follows CanvasModeZoom.test.ts (its global toggle cell): line numbers on, canvas on, a two-finger pinch to
- * 200 percent through the real router, one-finger drags to the right end, the canvas turned off through the note's own
- * choice (the path the header button and the command take: the override announces the change and the overlay re-reads
- * its mode; the frontmatter write itself is stood in by a map, as in canvasModePage.ts), then one-finger drags to the
- * left as far as they go.
- *
- * Cell B is the same, but the canvas goes off while the pan right is still in flight, then the finger pans left with no
- * pen contact and no resize. Two routes, both driven as real input:
- *   - mid-glide: the last pan right is a flick released without a hold, and the canvas goes off on the first frame the
- *     router's glide is running (router.flingRaf set) - a tap on the button while the page still glides;
- *   - finger down: the canvas goes off while the finger is still on the glass, half way through the last drag right,
- *     and the drag then goes on and lifts.
- * The switch leaves the page past its left edge for one or two frames (no ease runs; a settle takes the offset off before
- * a finger or pen sent the moment the switch returns lands), so no contact inside that window is driven here; every call
- * that moved or cleared the side offset is traced. Two controls mount a note never zoomed and read where its line
- * numbers sit (not judged): one with the canvas off globally, one with the canvas on globally and the note's own choice
- * off, the way the arms turn it off.
- *
- * The fingers are Input.dispatchTouchEvent: the browser hit-tests, the router sees real pointer events, and where the
- * router hands a drag to the host the native scroller carries it. The pinch is the model file's (router.beginPinch /
- * updatePinch / endPinch with two contacts).
- *
- * Host: Obsidian's editor DOM as the desktop rigs build it (sizer, content container, the line-number gutter moved in
- * beside the content, the inline title first in the sizer), Windows desktop app with touch, 1440 x 960 at device scale
- * 2. Arms: readable line length on (Obsidian's default) and off.
- *
- * Readout per phase: scale, scrollLeft and its range, pan x, canvasOffResetPending, and the gutter's and the title's
- * left edge against the pane's left edge (negative = left of the pane). The reset is traced without changing it: each
- * call of the overlay's retry is recorded (its caller, what it returned, pending before and after), and a frame
- * watcher records every change of pending, scale, canvas and glide. Judge: after the left drags the gutter and the
- * title sit inside the pane within 1 px.
- *
- * Cell D asks whether the switch can leave the side offset standing when something gets in before the settle measure.
- * The switch's zoom reset to 100 percent writes the page's side offset first and a measure on the next frame takes it
- * off; each D arm forces one thing in the same task as the switch, before that frame: D0 nothing, D1 a wheel event on
- * the scroller, D2 the scroller's scrollTop moved 1 px, D3 a second commit at the same scale (the call a pane resize
- * makes), D4 a pen down (the frame locks; the pen lifts four frames later). Every run of the overlay's measure after the
- * switch is logged with its time, so the order is on record: an arm counts only if no run came before its forcing.
- * Judge: pan x within 1 px of 0 on the switch frame and one second after it, and the scale 1 at one second. D4 is not
- * run: its pen down runs the overlay's measure itself before the frame locks, so its forcing never comes first.
- * Recorded, not judged: the gutter's and the title's left edges against a fresh note mounted the arms' way (the canvas
- * on globally, the note's own choice off, never zoomed), an older gap with its own fix to come; scrollTop and pan y on
- * the switch frame and at one second; the settle hold's outcome and every retire with its reason, the bound's floor x,
- * the sideways range.
- *
- * A measure only: it names no cause. Run: npm run test:render -- test/render/CanvasOffPanBack.test.ts
- * HW_CANVAS_OFF_PAN_OUT=<file> also writes every row and trace as JSON.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -65,7 +8,6 @@ import REAL_OBSIDIAN_CSS from "./obsidianReadableWidth";
 
 declare const process: { env: Record<string, string | undefined> };
 
-/** Obsidian's gutter rule, verbatim from obsidian-1.15.0.asar as ColumnCapGutter.test.ts carries it. */
 const OBSIDIAN_GUTTER_CSS = `
 .markdown-source-view.mod-cm6 .cm-gutters{flex:0 0 auto;background-color:transparent;color:var(--text-faint)!important;border-right:none!important;margin-inline-end:var(--file-folding-offset);font-size:var(--font-ui-smaller);z-index:1;font-variant:tabular-nums}
 `;
@@ -96,7 +38,6 @@ const save = (id, page) => { sidecars.set(id, serializePage(page)); };
 inlineInk.attachHost({ readPageId: p => ids.get(p) ?? null, claimId: async (p, id) => { ids.set(p, id); return { pageId: id }; },
 	loadSidecar: async id => (sidecars.has(id) ? parsePage(sidecars.get(id), id) : null), scheduleSidecar: save, scheduleSidecarNow: async (id, p) => save(id, p), notify: () => {} });
 
-// The note's own choice: a map of path to choice and the two entry points the overlay reads, installed before the mount.
 const overrides = new Map(), listeners = new Set();
 setCanvasNoteOverrideForTest({
 	canvasForNote: (path, globalDefault) => (path !== null && overrides.has(path) ? overrides.get(path) : globalDefault),
@@ -105,7 +46,6 @@ setCanvasNoteOverrideForTest({
 
 const frame = () => new Promise(r => requestAnimationFrame(() => r()));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
-// Counts frames until ms have passed, at most 240 frames; no timer.
 const wait = async ms => { const t = performance.now(); for (let n = 0; n < 240 && performance.now() - t < ms; n++) await frame(); };
 const quiet = async () => { await settle(8); await wait(900); await settle(8); };
 const PANE_W = 1100, PANE_H = 800, HOST_LEFT = 300, HOST_TOP = 60, PATH = "smooth-test.md";
@@ -128,7 +68,6 @@ function read(phase) {
 		preview: !!overlay.pinchPreview, strokes: inlineInk.strokes(PATH).length };
 }
 
-/** Observe the reset without changing it: every retry call through the instance, with its caller and its answer. */
 function traceRetry(overlay) {
 	const real = overlay.retryCanvasOffReset;
 	overlay.retryCanvasOffReset = function (...args) {
@@ -139,7 +78,6 @@ function traceRetry(overlay) {
 			inUpdate: !!this.inUpdate, container: !!this.container, locked: !!(this.frame && this.frame.locked), builder: this.builder !== null && this.builder !== undefined, gliding: gliding() });
 		return result;
 	};
-	// After the switch: the calls that move or clear the page's side offset, each with its caller and pan x around it.
 	const callerOf = () => (new Error().stack || "").split("\\n").slice(3, 6).map(s => s.trim().replace(/^at /, "").split(" ")[0]).join(" < ");
 	for (const name of ["clearViewportPan", "startOverscrollBounce", "cancelOverscrollBounce", "retirePanSettle", "commitCameraScale", "zoomAroundCenter"]) {
 		const fn = overlay[name];
@@ -174,7 +112,6 @@ function off() {
 	return read("switch-frame");
 }
 
-// Cell D: the settle hold the switch made, every run of the overlay's measure after the switch, and the pen point.
 const measures = [];
 let holdRef = null, penAt = null;
 const since = () => (switchAt === null ? null : +(performance.now() - switchAt).toFixed(2));
@@ -189,7 +126,6 @@ window.cop = {
 		setPenInk(true); setScrollExpansionEnabled(canvas);
 		setInlineTool("pen"); setInkColorHex("pen", "#ff00ff"); setInkSizeMult("pen", 4);
 		overrides.clear();
-		// The note's own choice off before the editor is built: the note opens with its canvas off under a global on.
 		if (noteOff) overrides.set(PATH, false);
 		const pane = document.body.appendChild(document.createElement("div"));
 		pane.className = "markdown-source-view mod-cm6" + (readable ? " is-readable-line-width" : "");
@@ -198,8 +134,6 @@ window.cop = {
 		const view = new EditorView({ parent: pane, state: EditorState.create({ doc, extensions: [history(), EditorView.lineWrapping, lineNumbers(),
 			editorInfoField.init(() => ({ app: { commands: { executeCommandById: () => false } }, file: { path: PATH }, editor: {} })), inkOverlayExtension(),
 			EditorView.theme({ "&": { width: PANE_W + "px", height: PANE_H + "px" }, ".cm-scroller": { overflowY: "auto", overflowX: "hidden" }, ".cm-content": { fontFamily: "monospace", fontSize: "16px", lineHeight: "24px" } })] }) });
-		// Obsidian's editor view: the sizer, the content container with the gutter beside the content (stock CodeMirror
-		// re-inserts its gutter on a viewport refresh, so that insertion point is adapted here), the inline title first.
 		const sizer = document.createElement("div"); sizer.className = "cm-sizer";
 		const container = document.createElement("div"); container.className = "cm-contentContainer";
 		view.contentDOM.parentElement.insertBefore(sizer, view.contentDOM); sizer.appendChild(container); container.appendChild(view.contentDOM);
@@ -217,14 +151,12 @@ window.cop = {
 		if (!overlay) throw new Error("no overlay for " + PATH);
 		rig = { pane, view, overlay };
 		traceRetry(overlay);
-		// One pen stroke on a text line: the note is a handwriting page and the device has seen a pen, so a finger pans.
 		const line = view.contentDOM.querySelectorAll(".cm-line")[6], lr = line.getBoundingClientRect(), x = lr.left + 80, y = (lr.top + lr.bottom) / 2;
 		const pen = (type, px, py, buttons) => document.elementFromPoint(px, py)?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "pen", pointerId: 901, isPrimary: true, clientX: px, clientY: py, buttons, pressure: buttons ? 0.5 : 0 }));
 		pen("pointerdown", x, y, 1); for (let i = 1; i <= 6; i++) pen("pointermove", x + 30 * i, y, 1); pen("pointerup", x + 180, y, 0);
 		await quiet();
 		return read("mounted");
 	},
-	/** The model file's pinch: two contacts about the pane centre, spread over 20 frames, lifted; then the settle. */
 	async pinchTo(to) {
 		mark = "pinch";
 		const { pane, overlay } = rig, router = overlay.router, from = overlay.pinchScaleNow;
@@ -239,11 +171,8 @@ window.cop = {
 		await quiet();
 		return read("zoomed");
 	},
-	/** The note's button: this note's own choice set to off, announced the way the override module announces it. */
 	async canvasOff() { const at = off(); mark = "after-switch"; await quiet(); return { at, after: read("canvas-off") }; },
-	/** Canvas off now, whatever is in flight; no settle (the caller's finger may still be down). */
 	offNow() { off(); mark = "after-switch"; return window.cop.readNow("switch-frame"); },
-	/** Canvas off on the first frame the router's glide runs, up to maxFrames; reports whether a glide was caught. */
 	async offWhenGliding(maxFrames) {
 		let waited = 0;
 		while (!gliding() && waited < maxFrames) { await frame(); waited++; }
@@ -251,7 +180,6 @@ window.cop = {
 		const at = off(); mark = "after-switch";
 		return { caught, waited, vx, before, at };
 	},
-	/** A row read now, with whether the overscroll ease is playing, its offset, and the time since the switch. */
 	readNow(phase) {
 		const o = rig.overlay, b = typeof o.overscrollBounceReadout === "function" ? o.overscrollBounceReadout() : null;
 		return { ...read(phase), easing: b ? !!b.active : null, bx: o.bounceOffset ? o.bounceOffset.x : Number.NaN, sinceSwitch: switchAt === null ? null : +(performance.now() - switchAt).toFixed(1) };
@@ -259,7 +187,6 @@ window.cop = {
 	stopTraj() { trajOn = false; return true; },
 	mark(m) { mark = m; return true; },
 	async quiet(phase) { await quiet(); return read(phase); },
-	/** Observe the overlay's own measure (key = the overlay) without changing it: each request, read and write after the switch. */
 	traceMeasures() {
 		const { view, overlay } = rig;
 		if (view.copMeasures) return true;
@@ -276,7 +203,6 @@ window.cop = {
 		};
 		return true;
 	},
-	/** Canvas off, then one forcing in the same task, before any frame: D0 nothing, D1 wheel, D2 scrollTop + 1, D3 same-scale commit, D4 pen down. */
 	offForced(kind) {
 		const o = rig.overlay, sd = rig.view.scrollDOM, p = rig.pane.getBoundingClientRect();
 		const at = off(); mark = "after-switch";
@@ -298,7 +224,6 @@ window.cop = {
 		forced.endSince = since(); forced.runsBefore = runsBefore;
 		return { at, hold, holdAfterForce: holdInfo(holdRef), panXAfterForce: panXNow(), floorX, forced };
 	},
-	/** D4: the pen lifts after n frames, with four short moves first. */
 	async penUpAfter(n) {
 		await settle(n);
 		if (!penAt) return null;
@@ -308,7 +233,6 @@ window.cop = {
 		penAt = null;
 		return { since: since(), lockedBefore, lockedAfter: !!(o.frame && o.frame.locked) };
 	},
-	/** A row ms after the switch (frames counted, no timer), with the hold, the floor and the hold now standing. */
 	async atSince(ms, phase) {
 		const left = ms - (performance.now() - switchAt);
 		if (left > 0) await wait(left);
@@ -344,7 +268,6 @@ const call = (page: Page, fn: string, ...args: unknown[]): Promise<any> => page.
 const touch = (cdp: CDPSession, type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) =>
 	cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y, id: 1, radiusX: 4, radiusY: 4, force: 0.5 }] } as never);
 
-/** One finger, real input: down, 24 moves 16 ms apart, held still 150 ms (no glide), lifted, then the settle. */
 async function drag(r: Rig, x0: number, dx: number, phase: string): Promise<Row> {
 	await call(r.page, "mark", phase);
 	await touch(r.cdp, "touchStart", x0, r.y);
@@ -359,7 +282,6 @@ const COLS = ["phase", "k", "canvas", "pending", "gliding", "scrollLeft", "range
 const cell = (r: Row, c: (typeof COLS)[number]) => { const v = r[c]; return typeof v === "number" ? (Number.isInteger(v) ? String(v) : v.toFixed(2)) : String(v); };
 const table = (rows: Row[]) => [COLS.join(" | "), ...rows.map(r => COLS.map(c => cell(r, c)).join(" | "))].join("\n");
 
-/** What the trace says about the reset: did it stand pending, and what cleared it. */
 function pendingStory(trace: Trace): string {
 	const w = trace.watch, firstOn = w.findIndex(e => e.pending);
 	if (firstOn < 0) return "the reset never stood pending (applied at the switch, or nothing owed)";
@@ -386,7 +308,6 @@ async function open(readable: boolean, canvas = true, noteOff = false): Promise<
 	return { r: { context, page, cdp, errors, g, y: g.top + g.height / 2 }, mounted };
 }
 
-/** Finger moving right pans the view left, as far as it goes: stop when a drag moves nothing (20 at most). */
 async function panLeft(r: Rig, from: Row, rows: Row[]): Promise<Row> {
 	let last = from;
 	for (let i = 1; i <= 20; i++) {
@@ -396,7 +317,6 @@ async function panLeft(r: Rig, from: Row, rows: Row[]): Promise<Row> {
 	return { ...last, phase: "panned-left" };
 }
 
-/** After the switch: where the side offset went, frame by frame, and every call that moved or cleared it. */
 function panStory(trace: Trace): string {
 	const t = trace.traj ?? [], c = trace.calls ?? [];
 	const rest = t.find((e, i) => i > 0 && Math.abs(e.panX) < 1 && Math.abs(e.bx) < 1 && t.slice(i).every(f => Math.abs(f.panX) < 1 && Math.abs(f.bx) < 1));
@@ -404,13 +324,11 @@ function panStory(trace: Trace): string {
 	return `page at its rest (pan x and ease x under 1 px, and staying) from +${rest ? rest.since : "NEVER"} ms after the switch (${rest ? rest.mark : "-"}); ${t.length} frames traced\n${lines.join("\n")}`;
 }
 
-/** Run one arm: the drive returns its last row with the canvas off; the judge reads the row after the shared left drags. */
 async function arm(name: string, readable: boolean, drive: (r: Rig, rows: Row[], summary: Row[]) => Promise<Row>): Promise<void> {
 	const { r, mounted } = await open(readable);
 	const rows: Row[] = [mounted], summary: Row[] = [mounted];
 	try {
 		const zoomed = await call(r.page, "pinchTo", 2) as Row; rows.push(zoomed); summary.push(zoomed);
-		// Premises: a premise that fails makes the arm invalid, not red.
 		if (Math.abs(zoomed.k - 2) > 0.02) throw new Error("premise: the pinch did not settle at 200 percent: " + JSON.stringify(zoomed));
 		const after = await drive(r, rows, summary);
 		if (after.canvas) throw new Error("premise: the note still reads canvas on after its button: " + JSON.stringify(after));
@@ -420,7 +338,6 @@ async function arm(name: string, readable: boolean, drive: (r: Rig, rows: Row[],
 		const trace = await call(r.page, "trace") as Trace, story = pendingStory(trace), pans = panStory(trace);
 		console.log(`\n[${name}] summary (judged row: ${judged.phase})\n${table(summary)}\n[${name}] reset: ${story}\n[${name}] side offset: ${pans}\n[${name}] every row\n${table(rows)}\n[${name}] page errors: ${r.errors.length ? r.errors.join(" ; ") : "none"}`);
 		all[name] = { summary, rows, trace, story, pans, judged: judged.phase, errors: r.errors };
-		// The judge: the line numbers and the title sit inside the pane within 1 px.
 		expect.soft(judged.gutterDx, `[${name}] the line-number gutter is left of the pane ${where}: ${table(summary)}`).toBeGreaterThanOrEqual(-1);
 		expect.soft(judged.gutterDx, `[${name}] the line-number gutter is right of the pane ${where}`).toBeLessThan(judged.paneW);
 		expect.soft(judged.titleDx, `[${name}] the title is left of the pane ${where}: ${table(summary)}`).toBeGreaterThanOrEqual(-1);
@@ -437,7 +354,6 @@ async function arm(name: string, readable: boolean, drive: (r: Rig, rows: Row[],
 	}
 }
 
-/** Finger moving left pans the view right; `max` drags at most, stopping when one moves nothing (the right end). */
 async function panRight(r: Rig, from: Row, rows: Row[], max: number): Promise<Row> {
 	let last = from;
 	for (let i = 1; i <= max; i++) {
@@ -464,7 +380,6 @@ for (const readable of [true, false]) {
 	it(`${name}: zoomed 200 percent, panned right, and the canvas turned off while the last pan right still glides; no pen, no resize; finger drags left bring the line numbers and the title back inside the pane`, async () => {
 		await arm(name, readable, async (r, rows, summary) => {
 			const right = await panRight(r, rows[rows.length - 1]!, rows, 2); summary.push({ ...right, phase: "panned-right" });
-			// The flick: six quick moves left and a lift with no hold, so the router's glide starts at the lift.
 			await call(r.page, "mark", "flick");
 			const x0 = r.g.left + r.g.width * 0.8;
 			await touch(r.cdp, "touchStart", x0, r.y);
@@ -496,7 +411,6 @@ it("B finger down, readable on: zoomed 200 percent, panned right, and the canvas
 	});
 }, 240_000);
 
-/** Control, not judged: where the line numbers sit in a note mounted with the canvas off and never zoomed. */
 for (const readable of [true, false]) {
 	const name = `control, readable ${readable ? "on" : "off"}`;
 	it(`${name}, not judged: a note mounted with the canvas off and never zoomed - where the line numbers and the title sit`, async () => {
@@ -518,8 +432,6 @@ type Forced = { at: Row; hold: Hold; holdAfterForce: Hold; panXAfterForce: numbe
 	forced: { kind: string; startSince: number; endSince: number; runsBefore: number; notCancelled?: boolean; scrollTop?: number[]; k?: number; committed?: boolean; target?: string | null; locked?: boolean } };
 type AtSince = { row: Row & { sinceSwitch: number }; hold: Hold; standing: Hold; floorX: number };
 
-/** Where a fresh note mounted the arms' way (the canvas on globally, the note's own choice off, never zoomed) puts its
- * line numbers and its title: one mount per readable setting. */
 const fresh = new Map<boolean, Row>();
 async function freshOff(readable: boolean): Promise<Row> {
 	const have = fresh.get(readable);
@@ -536,7 +448,6 @@ async function freshOff(readable: boolean): Promise<Row> {
 	return mounted;
 }
 
-/** Control, not judged: the same, read on its own so its numbers are on record before the arms use them. */
 for (const readable of [true, false]) {
 	const name = `control, note off, readable ${readable ? "on" : "off"}`;
 	it(`${name}, not judged: a note mounted with the canvas on globally and its own choice off, never zoomed - where the line numbers and the title sit`, async () => {
@@ -558,7 +469,6 @@ const FORCING = {
 for (const readable of [true, false]) {
 	for (const kind of Object.keys(FORCING) as Array<keyof typeof FORCING>) {
 		const name = `${kind}, readable ${readable ? "on" : "off"}`;
-		// D4 is not run: its pen down runs the overlay's measure itself before the frame locks (the order premise).
 		const arm = kind === "D4" ? it.skip : it;
 		arm(`${name}: zoomed 200 percent, panned to the right end, the canvas turned off by the note's button with ${FORCING[kind]} before the settle measure; no side offset on the switch frame or one second later, at 100 percent`, async () => {
 			const control = await freshOff(readable);
@@ -566,7 +476,6 @@ for (const readable of [true, false]) {
 			const rows: Row[] = [mounted];
 			try {
 				const zoomed = await call(r.page, "pinchTo", 2) as Row; rows.push(zoomed);
-				// Premises: a premise that fails makes the arm invalid, not red.
 				if (Math.abs(zoomed.k - 2) > 0.02) throw new Error("premise: the pinch did not settle at 200 percent: " + JSON.stringify(zoomed));
 				const right = await panRight(r, zoomed, rows, 6);
 				await call(r.page, "traceMeasures");
@@ -592,13 +501,11 @@ for (const readable of [true, false]) {
 				console.log(`\n[${name}] ${FORCING[kind]}\n${table([right, sw.at, plus.row])}\n[${name}] fresh note-off note: gutter dx ${control.gutterDx}, title dx ${control.titleDx}; at one second gutter gap ${record.edges.gutterGap}, title gap ${record.edges.titleGap} (recorded, not judged)\n[${name}] record ${JSON.stringify(record)}\n[${name}] measure runs after the switch ${JSON.stringify(trace.measures ?? [])}\n[${name}] side offset: ${pans}\n[${name}] every row\n${table(rows)}\n[${name}] page errors: ${r.errors.length ? r.errors.join(" ; ") : "none"}`);
 				all[name] = { record, rows, trace, pans, control, errors: r.errors };
 				if (sw.at.canvas) throw new Error("premise: the note still reads canvas on after its button: " + JSON.stringify(sw.at));
-				// The order: an arm counts only if its forcing ran before the overlay's measure did.
 				if (f.runsBefore !== 0) throw new Error(`premise: the overlay's measure ran ${f.runsBefore} time(s) before the forcing`);
 				if (kind === "D1" && !retires.some(s => s.includes(" wheel "))) throw new Error("premise: the wheel event did not reach the overlay's wheel listener");
 				if (kind === "D2" && (!f.scrollTop || f.scrollTop[1] === f.scrollTop[0])) throw new Error("premise: scrollTop did not move: " + JSON.stringify(f));
 				if (kind === "D3" && f.committed !== true) throw new Error("premise: the same-scale commit was refused: " + JSON.stringify(f));
 				if (kind === "D4" && f.locked !== true) throw new Error("premise: the pen down did not lock the frame: " + JSON.stringify(f));
-				// The judge: no side offset on the switch frame and one second after it, the scale back at 100 percent.
 				expect.soft(Math.abs(sw.at.panX), `[${name}] the side offset on the switch frame: ${JSON.stringify(record.panX)}`).toBeLessThanOrEqual(1);
 				expect.soft(plus.row.k, `[${name}] the scale one second after the switch`).toBeCloseTo(1, 6);
 				expect.soft(Math.abs(plus.row.panX), `[${name}] the side offset one second after the switch: ${JSON.stringify(record.panX)}`).toBeLessThanOrEqual(1);

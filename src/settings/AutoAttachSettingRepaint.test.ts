@@ -1,5 +1,3 @@
-// Automatic ink attaching: the settings row, or a value synced in from another device, turns it on and off live and asks every overlay to repaint, so the link icons hide or show at once.
-// It does not ship in this release: each flip still repaints, and the feature stays off (AUTO_ATTACH_SHIPS).
 import { afterEach, expect, it, vi } from "vitest";
 import { AUTO_ATTACH_SHIPS } from "./HandwritingSettingTab";
 
@@ -19,7 +17,6 @@ const proto = HandwritingPlugin.prototype as unknown as {
 	onExternalSettingsChange(this: unknown): Promise<void>;
 };
 
-// The same stand-in plugin as InkReadableOnScreenSetting.test.ts.
 async function loaded(): Promise<Record<string, unknown>> {
 	const g = globalThis as unknown as { document?: unknown; window?: unknown };
 	g.document ??= { body: { classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: (c: string) => c === "theme-dark" } } };
@@ -72,7 +69,6 @@ it("the settings row turns automatic attaching on and off live, and each flip as
 	expect(vi.mocked(repaintAllInkOverlays).mock.calls.length, "turning it off repaints the overlays").toBeGreaterThan(0);
 });
 
-// The same stand-in as SettingsSyncRepaint.test.ts: data.json on a fake disk that another device rewrites.
 function synced(disk: Record<string, unknown>): Record<string, unknown> {
 	const g = globalThis as unknown as { document?: unknown; window?: unknown };
 	g.document ??= { body: { classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } } };
@@ -105,8 +101,6 @@ function synced(disk: Record<string, unknown>): Record<string, unknown> {
 	return p;
 }
 
-// Another device's flip arrives through onExternalSettingsChange; the control for a synced key that asks no repaint is
-// SettingsSyncRepaint.test.ts, "a synced change that does not shape ink (the toolbar corner) redraws nothing".
 it("a flip synced in from another device turns automatic attaching on and off live, and each flip asks every overlay to repaint", async () => {
 	vi.useFakeTimers();
 	try {

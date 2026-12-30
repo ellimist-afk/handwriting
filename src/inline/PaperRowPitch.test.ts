@@ -1,24 +1,3 @@
-/**
- * Paper lines take the text's row height. The product shape: the lines follow the text spacing for
- * everyone, no setting, text never moves.
- *
- * The pitch is the height of one plain body row in layout px: the editor content's computed line height, read where
- * the font is read (the refresh path, InkOverlayLayout handleResize; the camera sync on a font change, InkOverlayCamera
- * syncCamera). CodeMirror's default line height stands in when the computed value is not a px length ("normal"), and
- * 28 x font / 16 only when both fail. A line height that changes with no font change (a theme, a snippet) reaches the
- * refresh path from the editor's geometry update (InkOverlayReload updateInner), the same way a font change does.
- *
- * Cells (unit; the render cells C2 to C4 read the real engine):
- * - C1: the plan's pitch is the row height given; with none, the old formula. Rule, dot and phase do not move.
- * - The refresh path writes the row height as the pitch: 24 at 16/24, 30 at 20/30, CodeMirror's default line height
- *   under "normal", 28 x font / 16 with neither.
- * - The camera sync's font change writes the new row height in the same task, before any refresh.
- * - C5: a geometry update whose line height moved with the font unchanged runs the refresh path.
- * - That refresh re-plans the paper even while a stroke owns the frame: nothing later asks again.
- *
- * Rigs: the real InkOverlayPlugin off its prototype, as FontRefPerNote.test.ts (handleResize) and
- * GridPaperBoxFollowsContent.test.ts (syncCamera) build it; the host's style records every paper property written.
- */
 import { describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -76,7 +55,6 @@ function el(extra: Fields = {}): Fields {
 	};
 }
 
-/** The real handleResize over FontRefPerNote's rig; the content's font and line height are what the test sets. */
 function resizeRig(defaultLineHeight?: number) {
 	const o = Object.create(InkOverlayPlugin.prototype) as Fields;
 	const content = { fontSize: "16px", lineHeight: "24px" };
@@ -124,12 +102,10 @@ function resizeRig(defaultLineHeight?: number) {
 			(InkOverlayPlugin.prototype as unknown as { handleResize: Call }).handleResize.call(o);
 			return styles[PITCH];
 		},
-		/** A stroke in flight owns the frame (frame.locked), or lets go of it. */
 		lock(on: boolean): void { (o.frame as { locked: boolean }).locked = on; },
 	};
 }
 
-/** The real syncCamera over GridPaperBoxFollowsContent's rig, layout readers fixed; the content style is set per test. */
 function cameraRig() {
 	const styles: Record<string, string> = {};
 	const H = (globalThis as unknown as { HTMLElement: { prototype: object } }).HTMLElement;
@@ -185,7 +161,6 @@ function cameraRig() {
 	o.requestLineSignature = () => undefined; o.scheduleRepaint = () => undefined;
 	return {
 		o, styles,
-		/** The content's font and line height move together, then one camera sync runs. */
 		sync(fontSize: string, lineHeight: string): string | undefined {
 			o.contentStyle = { fontSize, lineHeight, paddingTop: "0px" };
 			(o.syncCamera as Call).call(o);
@@ -194,10 +169,10 @@ function cameraRig() {
 	};
 }
 
-/** The real updateInner with every route before the geometry branch stubbed to pass: the open note, no ink op, no hold. */
 function updateRig() {
 	const o = Object.create(InkOverlayPlugin.prototype) as Fields;
 	let resizes = 0;
+	o.view = { scrollDOM: { scrollLeft: 0, scrollTop: 0 } };
 	o.selection = { isEmpty: true };
 	o.ownsMarkdownEditorRoot = () => true;
 	o.panAnchorHold = null;
@@ -213,7 +188,6 @@ function updateRig() {
 	o.updateLineAnchors = () => undefined;
 	return {
 		o,
-		/** One geometry update from the editor with the content style as given; how many refreshes it ran. */
 		geometry(fontSize: string, lineHeight: string): number {
 			o.contentStyle = { fontSize, lineHeight };
 			const before = resizes;
@@ -233,7 +207,6 @@ describe("paper lines take the text's row height", () => {
 		const withRow = paperPlan(20, 37, 2, 11, 30)!, without = paperPlan(20, 37, 2, 11)!;
 		expect(withRow.rule, "rule").toBe(without.rule);
 		expect(withRow.dot, "dot").toBe(without.dot);
-		// The phase is the origin mod the pitch, so it is read at the new pitch: 37 mod 30 is 7.
 		expect(withRow.phase, "phase at the row pitch").toBe(7);
 		expect(withRow.phaseX, "x phase at the row pitch").toBe(11);
 	});
@@ -243,7 +216,6 @@ describe("paper lines take the text's row height", () => {
 		expect(rig.resize("16px", "24px"), "Obsidian's default: 16 px text, line height 1.5").toBe("24px");
 		expect(rig.resize("20px", "30px"), "quick font size to 20").toBe("30px");
 		expect(rig.resize("16px", "25.6px"), "a theme at 1.6").toBe("25.59375px");
-		// CodeMirror's default line height is measured from a drawn line, and a heading can be the one it measured.
 		expect(resizeRig(31).resize("16px", "24px"), "a heading's 31 px row measured by CodeMirror does not set the pitch").toBe("24px");
 	});
 
@@ -272,8 +244,6 @@ describe("paper lines take the text's row height", () => {
 		const rig = resizeRig();
 		expect(rig.resize("16px", "24px"), "at rest, 16/24").toBe("24px");
 		rig.lock(true);
-		// The refresh records the new line height, so no later geometry update asks again, and the font did not
-		// change, so the camera sync does not either: this refresh is the paper's one chance.
 		expect(rig.resize("16px", "28px"), "a snippet sets 28 px rows mid-stroke").toBe("28px");
 		expect(rig.resize("16px", "28px"), "control: the same rows again, mid-stroke").toBe("28px");
 		rig.lock(false);

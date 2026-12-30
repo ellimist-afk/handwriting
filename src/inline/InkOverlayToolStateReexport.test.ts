@@ -1,27 +1,3 @@
-/**
- * The note surface's module tool and setting state lives in
- * InkOverlayToolState.ts and InkOverlay.ts re-exports it, so every importer
- * keeps its import line. Four things a type check cannot see are held here,
- * in the way the install tests of the other split files hold theirs for a
- * prototype install.
- *
- * LOAD. The two modules form a cycle: InkOverlayToolState.ts imports
- * `instances`, `refreshAllStrips` and `prepareFingerInkEverywhere` back from
- * InkOverlay.ts. This file imports the tool-state module first, so InkOverlay.ts
- * loads in full before the tool-state module's own body runs, and a top-level
- * read of a tool-state name in InkOverlay.ts fails here, at load. Every other
- * test imports InkOverlay.ts first and so checks the other direction.
- *
- * ONE COPY. Each moved name must be the very same function or binding from
- * both files, not a second definition that happens to behave alike. The `let`
- * bindings are checked live: a write through one file is read through the other.
- *
- * NO BODY LEFT BEHIND. InkOverlay.ts holds no declaration of a moved name, and
- * the new file holds exactly one of each.
- *
- * LISTED. The note row of the ink-surface ledger names the new file, so every
- * rule that reads the note surface's files reads this one too.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import * as toolState from "./InkOverlayToolState";
@@ -33,7 +9,6 @@ import { DEFAULT_ERASER_RADIUS_PX, clampEraserRadius } from "../ink/EraserSize";
 import { clampInkSize } from "../ink/InkSize";
 import { DEFAULT_TOOLBAR_CORNER } from "./ToolbarCorner";
 
-/** Exported by the new file and re-exported, under the same name, by InkOverlay.ts. */
 const MOVED = [
 	"inlineTool",
 	"getInkSizeMult",
@@ -75,7 +50,6 @@ const MOVED = [
 	"applyInkSize",
 ] as const;
 
-/** Exported by the new file for InkOverlay.ts's own code, and never re-exported from it. */
 const SHARED = [
 	"toolbarCorner",
 	"repaintSurfaces",
@@ -88,7 +62,6 @@ const SHARED = [
 	"scribbleEraseOn",
 ] as const;
 
-/** Declared in the new file and used by nothing outside it. */
 const PRIVATE = ["inkSizeMult", "persistEraserRadius", "stripSurfaces", "tipModeSurfaces", "persistToolbarCorner"] as const;
 
 function declarations(source: string, name: string): number {
@@ -102,10 +75,8 @@ function count(source: string, needle: string): number {
 
 describe("the note surface's tool and setting state lives in InkOverlayToolState.ts", () => {
 	it("loads with the new file imported first, and runs one real call per group", () => {
-		// The nib, read before anything here writes it.
 		expect(toolState.inlineTool).toBe("pen");
 
-		// Nib and ink size.
 		toolState.setInlineTool("highlighter");
 		expect(overlay.getInlineTool()).toBe("highlighter");
 		toolState.setInlineTool("pen");
@@ -118,7 +89,6 @@ describe("the note surface's tool and setting state lives in InkOverlayToolState
 		toolState.setPersistInkSize(null);
 		toolState.setInkSizeMult("pen", 1);
 
-		// Tip-mode wrappers.
 		toolState.setInlineLassoMode(true);
 		expect(overlay.getInlineLassoMode()).toBe(true);
 		expect(overlay.tipModeHeld()).toBe(true);
@@ -126,7 +96,6 @@ describe("the note surface's tool and setting state lives in InkOverlayToolState
 		expect(overlay.getInlineLassoMode()).toBe(false);
 		expect(overlay.tipModeHeld()).toBe(false);
 
-		// Eraser radius and its persist hook.
 		const persistRadius = vi.fn();
 		toolState.setPersistEraserRadius(persistRadius);
 		toolState.setEraserRadiusPx(200);
@@ -135,7 +104,6 @@ describe("the note surface's tool and setting state lives in InkOverlayToolState
 		toolState.setPersistEraserRadius(null);
 		toolState.setEraserRadiusPx(DEFAULT_ERASER_RADIUS_PX);
 
-		// Toolbar corner and the strip surfaces it refreshes.
 		expect(overlay.getToolbarCorner()).toBe(DEFAULT_TOOLBAR_CORNER);
 		const refresh = vi.fn();
 		const remove = toolState.addStripSurface(refresh);
@@ -146,7 +114,6 @@ describe("the note surface's tool and setting state lives in InkOverlayToolState
 		toolState.setToolbarCorner(DEFAULT_TOOLBAR_CORNER);
 		expect(refresh).toHaveBeenCalledTimes(1);
 
-		// Flags.
 		toolState.setEraserWholeStrokes(false);
 		expect(overlay.getEraserWholeStrokes()).toBe(false);
 		toolState.setEraserWholeStrokes(true);

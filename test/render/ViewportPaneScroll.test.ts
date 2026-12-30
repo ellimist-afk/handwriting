@@ -1,37 +1,3 @@
-/**
- * THE OWNED PANE MUST NEVER CARRY A SCROLL OFFSET OF ITS OWN.
- *
- * At 10% the note viewport counter-sizes the editor host to 10x the pane and
- * scales it back down, so the pane's scrollable overflow - the host's LAYOUT
- * box - is 10x the pane on both axes. Under `overflow: hidden` the pane is a
- * scroll container that script and the browser's scroll-into-view walks can
- * still scroll, and one such write shifts the whole editor surface up and
- * left inside the pane: bare pane on the right and bottom with no scroller
- * under the pen, no ink layer, no finger scroll, and a stroke crossing the
- * edge clipped there (the device report of 2026-09-14 at 10% far right and
- * bottom). The stylesheet now makes the owned pane a clip (`overflow: clip`),
- * which nobody can scroll, and `applyViewportBox` resets any offset an engine
- * without `clip` lets through.
- *
- * Pen input here is REAL: CDP `Input.dispatchMouseEvent` with pointerType
- * "pen" at page coordinates, hit-tested by the browser. The first contact is
- * the pane's bottom-right corner, before anything focuses the editor: a focus
- * scroll-into-view of the content resets an offset pane to 0 on its own, and
- * a contact that lands on the editor focuses it, so a contact on the editor
- * first would hide the offset this file is about.
- *
- * Harness engine supports CSS zoom; hostZoom pinned true; the transform
- * fallback in applyViewportBox has no harness coverage.
- *
- * Arms: FIXED (the shipped rule: a written offset reads back 0, the host is
- * the pane, the corner claims, stores and paints, the crossing stroke paints
- * to the end); two REGIME GUARDS under the pre-fix rule restored by an injected
- * stylesheet. They are not a plant and cannot show the fix working: css zoom
- * shrinks the counter-sized host to the pane, so in this cell the pre-fix rule
- * leaves nothing to scroll, and they assert that precondition set. The plant
- * and self-heal that could fail belonged to the transform host and were
- * removed with its arms.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -53,7 +19,7 @@ beforeAll(async () => {
 	const b = await build({
 		entryPoints: [fileURLToPath(new URL("./scrollColumnAnchorPage.ts", import.meta.url))],
 		bundle: true, write: false, format: "iife", platform: "browser",
-		alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) },
+		alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) },
 	});
 	script = b.outputFiles[0]!.text;
 	browser = await chromium.launch({ headless: true });
@@ -90,7 +56,6 @@ async function open(plant: boolean) {
 
 const read = (page: Page, points: { label: string; x: number; y: number }[] = []) => page.evaluate(p => (window as any).scrollColumnAnchor.runPaneScrollRead(p), points);
 
-/** The corner contact and the crossing stroke, with the pane offset written first. */
 async function cornerAndCrossing(page: Page) {
 	const written = await page.evaluate(o => (window as any).scrollColumnAnchor.runPaneScrollWrite(o.left, o.top), OFFSET);
 	const g = await read(page);
@@ -120,9 +85,6 @@ it("FIXED: at 10% far right+bottom a scroll offset written onto the owned pane r
 		const r = await cornerAndCrossing(page);
 		// eslint-disable-next-line no-console
 		console.log(`PANESCROLL fixed ${JSON.stringify(r)}`);
-		// Behaviour first, mechanism last: on the parent source the red is
-		// "the host ends short and the corner is dead", not "the pane is not
-		// a clip".
 		expect(r.geo.rects.host, "the host box is the pane box after the write").toEqual(r.geo.rects.pane);
 		expect(r.cornerInScroller, `corner contact lands on the scroller, not ${r.cornerTarget.join(" > ")}`).toBe(true);
 		expect(r.cornerClaimed, "the router claimed the corner contact").toBe(1);
@@ -142,16 +104,11 @@ it("REGIME GUARD, pre-fix rule restored: at 10% far right+bottom the zoom host l
 	try {
 		expect(errors, `page errors: ${errors.join(" | ")}`).toEqual([]);
 		expect(geo.paneOverflow, "the injected rule restored the scroll container").toBe("hidden");
-		// The zoom host is the form under test: the harness engine has css zoom and the overlay's gate agrees with it (file header).
 		expect(geo.engineZoom, "the harness engine supports css zoom").toBe(true);
 		expect(geo.hostZoom, "the overlay's host-form gate agrees with the engine").toBe(geo.engineZoom);
 		const r = await cornerAndCrossing(page);
 		// eslint-disable-next-line no-console
 		console.log(`PANESCROLL regime-guard ${JSON.stringify(r)}`);
-		// css zoom shrinks the counter-sized host to the pane, so even with the scroll container restored there is nothing to scroll
-		// and the pre-fix defect cannot occur. This cannot show the fix working. It asserts the whole precondition set that makes the
-		// fix redundant, in this one cell only (10%, the far host, this pane size): it goes red if the zoom host overflows this pane
-		// under the pre-fix rule, and says nothing about other scales or panes. If it does go red, the zoom host needs a real plant.
 		expect(r.geo.paneOverflow, "regime guard: the pre-fix rule is in force").toBe("hidden");
 		expect(r.geo.pane.sw, "regime guard: no horizontal overflow under the pre-fix rule").toBe(r.geo.pane.cw);
 		expect(r.geo.pane.sh, "regime guard: no vertical overflow under the pre-fix rule").toBe(r.geo.pane.ch);
@@ -166,13 +123,10 @@ it("REGIME GUARD, pre-fix rule restored: through a box application the zoom host
 	const { page, errors, geo } = await open(true);
 	try {
 		expect(errors, `page errors: ${errors.join(" | ")}`).toEqual([]);
-		// The zoom host is the form under test (file header).
 		expect(geo.engineZoom, "the harness engine supports css zoom").toBe(true);
 		expect(geo.hostZoom, "the overlay's host-form gate agrees with the engine").toBe(geo.engineZoom);
 		const written = await page.evaluate(o => (window as any).scrollColumnAnchor.runPaneScrollWrite(o.left, o.top), OFFSET);
 		const before = await read(page);
-		// Under the pre-fix rule the pane has no overflow to carry an offset (see the first regime guard); the same precondition set,
-		// held through a box application, in this one cell only.
 		expect(before.paneOverflow, "regime guard: the pre-fix rule is in force").toBe("hidden");
 		expect(before.pane.sw, "regime guard: no horizontal overflow under the pre-fix rule").toBe(before.pane.cw);
 		expect(before.pane.sh, "regime guard: no vertical overflow under the pre-fix rule").toBe(before.pane.ch);

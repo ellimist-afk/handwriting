@@ -1,9 +1,3 @@
-/**
- * Attach with the selection drawn below the last text line. The layout clamps a height below the last line to that line,
- * so the selection's centre must also sit inside the block it lands on, as the attach pick checks it. Ink drawn under
- * all the text does not attach to the last paragraph. A selection on the last line still attaches. Bare overlay, fake
- * layout, no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -22,7 +16,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** A note of three lines, the last one ending at the document's end; the selection box is in note px. */
 function rig(path: string, box: { x: number; y: number; width: number; height: number }) {
 	const rec = inlineInk.record(path);
 	rec.pageId = `page-${path}`;
@@ -30,7 +23,6 @@ function rig(path: string, box: { x: number; y: number; width: number; height: n
 	rec.strokes = [strokeAt("s1", 10, 36)];
 	Object.defineProperty(inlineInk, "persist", { value: () => {}, configurable: true });
 	const doc = Text.of(LINES);
-	// As CodeMirror's layout reads it: a height below the last line lands on the last line.
 	const lineBlockAtHeight = (h: number) => {
 		const n = Math.min(LINES.length, Math.max(1, Math.floor(h / LH) + 1));
 		const line = doc.line(n);
@@ -52,17 +44,13 @@ function rig(path: string, box: { x: number; y: number; width: number; height: n
 
 describe("attach with the selection below the last text line", () => {
 	it("a selection whose centre is below the last block does not attach", () => {
-		// Defect: the layout clamps the height to the last line, and the attach takes that line as the target.
 		const path = "attach-below-last-block.md";
-		// The box runs 160..180: 70 under the last line, past the two-line reach (60).
 		const overlay = rig(path, { x: 10, y: 160, width: 40, height: 20 });
 		expect(overlay.attachSelected()).toBe(false);
 	});
 
 	it("a selection whose centre is above the first block does not attach", () => {
-		// The layout clamps a height above the first line to that line, as it clamps one below the last.
 		const path = "attach-above-first-block.md";
-		// The box runs -100..-80: 80 over the first line, past the two-line reach (60).
 		const overlay = rig(path, { x: 10, y: -100, width: 40, height: 20 });
 		expect(overlay.attachSelected()).toBe(false);
 	});

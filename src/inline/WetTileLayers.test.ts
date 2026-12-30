@@ -1,14 +1,3 @@
-/**
- * Arm E: the wet tile is a sixth ink canvas, and every place that walks the
- * ink canvases as a list must see it. A pinch hides blank layers and
- * restores them; an unmount releases every backing. A tile missed by
- * either list stays visible over a pinch preview, or keeps its backing
- * after a note switch.
- *
- * Contract: the overlay holds the tile canvas as `wetTileCanvas`, and the
- * wet renderer reports its blankness through `provenBlank`, as the other
- * layers do.
- */
 import { describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -45,7 +34,6 @@ function rig() {
 	o.highlightCanvas = layers.highlight;
 	o.highlightWetCanvas = layers.highlightWet;
 	o.wetTileCanvas = layers.wetTile;
-	// Every layer blank: a pinch hides all of them.
 	o.committedBlank = true;
 	o.highlightBlank = true;
 	o.wet = { provenBlank: true };
@@ -60,8 +48,6 @@ function rig() {
 
 describe("arm E: the wet tile is in every ink canvas list", () => {
 	it("the overlay has a wet tile canvas once mounted", () => {
-		// Read from the prototype's own source: a field that nothing assigns
-		// cannot be the sixth layer.
 		const src = String(Object.getOwnPropertyNames(InkOverlayPlugin.prototype)
 			.map(k => { try { return String((InkOverlayPlugin.prototype as unknown as Fields)[k]); } catch { return ""; } }).join("\n"));
 		expect(src.includes("wetTileCanvas"), "no method of the overlay touches wetTileCanvas").toBe(true);

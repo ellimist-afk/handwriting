@@ -1,27 +1,3 @@
-/**
- * Pointer hit probe. Answers "what did the PAGE see at this spot when the
- * pen misbehaved", for regions where pen contact appears to do nothing.
- *
- * While enabled it keeps a small ring of samples:
- *
- *   hover   throttled elementFromPoint stacks under the hovering pen, deduped
- *           by (top element, ~20px cell), so sweeping the pen across a dead
- *           region records what is under it without flooding the ring.
- *   down    every pen pointerdown the router sees (claimed or ignored), with
- *           the event's composedPath, its target, whether a window-capture
- *           listener saw the same contact, and the overlay's own coordinate
- *           context (note-space point, granted extent, scroll position).
- *
- * The report prints, per sample, the element stack with pointer-events /
- * touch-action / z-index / position / overflow (the properties that make a
- * region eat, deflect, or re-arbitrate input; a nested scroll container
- * re-enables panning under the standing guard), plus `inside=YES/NO`
- * against the granted surface extent.
- *
- * RECONSTRUCTION NOTE (2026-08-21): rebuilt from the deployed 2026-08-20
- * hardware build (source lost with its session container); behavior matches.
- */
-
 export interface HitProbeContext {
 	noteX: number;
 	noteY: number;
@@ -36,7 +12,6 @@ interface StackedEl {
 	desc: string;
 	rect: string;
 	pointerEvents: string;
-	/** Computed touch-action: a nested scroller re-enables pan here (RC3). */
 	touchAction: string;
 	zIndex: string;
 	position: string;
@@ -64,25 +39,14 @@ const HOVER_THROTTLE_MS = 200;
 
 type ContextProvider = (clientX: number, clientY: number) => HitProbeContext | null;
 
-/**
- * One provider per pane, keyed by the overlay's editor root (audit 176). A
- * single slot let every mount overwrite another pane's context and every
- * unmount clear it for all.
- */
 const contextProviders = new Map<Element, ContextProvider>();
 
-/**
- * Each overlay registers a provider for its own root, so probe rows carry its
- * coordinate context, and passes null to remove its own; another pane's
- * entry is never touched.
- */
 export function setHitProbeContext(fn: ContextProvider | null, root: Element): void {
 	if (fn) contextProviders.set(root, fn);
 	else contextProviders.delete(root);
 	if (fn && enabled) listenOn(windowOf(root));
 }
 
-/** The provider of the pane the event happened in, if one is registered. */
 function contextFor(e: PointerEvent, within?: Element): HitProbeContext | null {
 	const node = (within ?? e.target) as Node | null;
 	for (const [root, fn] of contextProviders) {
@@ -99,9 +63,7 @@ const entries: HitEntry[] = [];
 let enabled = false;
 let lastHoverAt = 0;
 let lastHoverKey = "";
-/** Window-capture pointerdown seen and not yet matched to a router down. */
 let pendingGlobalDown: { id: number; at: number } | null = null;
-/** The capture listener, per window: the main one and any popout a pane lives in. */
 const windowDownFns = new Map<Window, (e: Event) => void>();
 
 function listenOn(win: Window): void {
@@ -163,7 +125,6 @@ function describeStacked(el: Element): StackedEl {
 	};
 }
 
-/** Read in the event's own document: a popout's elements are not in the main one. */
 function stackAt(e: PointerEvent): { top: string; stack: StackedEl[] } {
 	const doc = (e.target as Node | null)?.ownerDocument ?? document;
 	const top = doc.elementFromPoint(e.clientX, e.clientY);
@@ -176,7 +137,6 @@ function record(entry: HitEntry): void {
 	if (entries.length > MAX_ENTRIES) entries.splice(0, entries.length - MAX_ENTRIES);
 }
 
-/** Throttled hover sampler; call from the router's pen-hover path. */
 export function hitProbeHover(e: PointerEvent): void {
 	if (!enabled) return;
 	const now = performance.now();
@@ -203,7 +163,6 @@ export function hitProbeHover(e: PointerEvent): void {
 	});
 }
 
-/** Every pen pointerdown the router received; `claimed` says what it did. */
 export function hitProbeDown(e: PointerEvent, claimed: boolean, scrollEl: Element): void {
 	if (!enabled) return;
 	const { top, stack } = stackAt(e);
@@ -227,7 +186,6 @@ export function hitProbeDown(e: PointerEvent, claimed: boolean, scrollEl: Elemen
 	lastHoverKey = "";
 }
 
-/** A window-capture down the router never received is itself the finding. */
 function flushOrphanDown(): void {
 	if (!enabled || !pendingGlobalDown) return;
 	record({

@@ -1,5 +1,3 @@
-// The list's has-ink check: a row whose own note or PDF holds ink when the list opens shows no Restore and says so. The check only hides
-// the button: a press still runs every refusal and the question it ran, also when the note gains ink after the list opened.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("obsidian", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
@@ -60,18 +58,15 @@ function disk(files: Record<string, string> = {}): ReplaceDisk {
 }
 
 const rigOn = (d: ReplaceDisk, opts: RigOptions = {}): Rig => rig(d, F, () => NOW, opts);
-/** The rig's host, built over a real page store, as Replace's own host type. */
 const host = (r: Rig): ReplaceHost => r.host as unknown as ReplaceHost;
 const pdfPage = (id: string, names: string[], claims: string[]): string => pageText(id, names, { surface: "pdf", coordSpace: PDF_COORD_SPACE, pdfPaths: claims });
 
-/** The list's sources for its check, over the rig: the press's own has-ink rule. */
 const sources = (r: Rig): LookSources => ({ lookups: r.look, holdsInk: (id) => holdsAnything(host(r), id), newNoteName: async () => null });
 
 async function listRow(r: Rig, path: string): Promise<FoundRow> {
 	return rowFor(await runFind(r.disk, FOLDERS, r.look), path);
 }
 
-/** The list drawn on one row with the look it read; Restore's press runs the real Replace on the rig and hands back its result. */
 function drawn(row: FoundRow, look: RowLook, r: Rig): { buttons: string[]; stop: string | null; press: () => Promise<ReplaceResult | null> } {
 	let pressed: Promise<ReplaceResult> | null = null;
 	const replace = (x: FoundRow): Promise<boolean> => {
@@ -96,7 +91,6 @@ function drawn(row: FoundRow, look: RowLook, r: Rig): { buttons: string[]; stop:
 	};
 }
 
-/** What the note's live page holds when the list opens, and whether the press's rule counts it as ink. */
 const STATES: [what: string, files: Record<string, string>, opts: RigOptions, hasInk: boolean][] = [
 	["strokes", { [`${F}/X.json`]: pageText("X", ["x1"]) }, {}, true],
 	["a text box", { [`${F}/X.json`]: pageText("X", [], { textBoxes: [BOX] } as never) }, {}, true],

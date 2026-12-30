@@ -1,22 +1,3 @@
-/**
- * Flatten a flattened copy again: the new highlights multiply, as the first
- * copy's did.
- *
- * The copy lays a page's highlights under multiply only when the page's own
- * content reads light (`pageShade`). A flattened copy carries the plugin's
- * own output on the page: this version's highlight group drawn with `Do`, or
- * the plain wash 1.5.1 wrote under a transparency state, with pen ink beside
- * either. Read as content, that output is something the reader cannot judge,
- * so the second flatten fell back to the plain wash over the text.
- *
- * A page this reader cannot judge is judged as it was before that output.
- * What counts as ours is proven from the objects themselves, never from their
- * names, and the page must still read light without it: a picture, a form of
- * somebody else's, or a stream in a place the copy never writes keeps the
- * wash. A page it already judges, light or dark, keeps that answer, whatever
- * shape its content has, and so does every copy flattened from it.
- */
-
 import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "../ink/Stroke";
 import { appendInkToPdf } from "../ink/InkPdfAppend";
@@ -56,11 +37,6 @@ function bytes(src: string): Uint8Array {
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
-/**
- * The copy, checked against the file as it was before the call: the reader is
- * handed the caller's own array, so a check taken after it could not see a
- * change made to that array in place.
- */
 function flattenBytes(src: Uint8Array, strokes: readonly InkStroke[]): Uint8Array {
 	const before = hex(sha256(src));
 	const r = appendInkToPdf(src, strokes, "darken");
@@ -76,7 +52,6 @@ function read(b: Uint8Array | string): PdfDoc {
 	return doc.value;
 }
 
-/** The shade the copy asks for, of page 1. */
 function shadeOf(b: Uint8Array | string): string {
 	const doc = read(b);
 	const pages = pdfPages(doc);
@@ -84,7 +59,6 @@ function shadeOf(b: Uint8Array | string): string {
 	return pageShade(doc, pages.value[0]!);
 }
 
-/** The data of an uncompressed stream object, as written. */
 function streamData(doc: PdfDoc, num: number): string {
 	const off = doc.offsets.get(num);
 	if (off === undefined) throw new Error(`object ${num} has no offset`);
@@ -95,16 +69,10 @@ function streamData(doc: PdfDoc, num: number): string {
 	return from.slice(start + "stream\n".length, end);
 }
 
-/** Names used with an operator in a content stream, in order. */
 function named(content: string, op: "gs" | "Do"): string[] {
 	return [...content.matchAll(new RegExp(`(/[^\\s/\\[\\]<>()]+)\\s+${op}(?=\\s|$)`, "g"))].map((m) => m[1]!);
 }
 
-/**
- * What page 1 (object 3) draws its newest highlights with: the last stream in
- * its content list, its state and its form, each followed through the page's
- * final /Resources to the object a reader lands on.
- */
 function newest(doc: PdfDoc) {
 	const contents = dictEntries(objectBody(doc, 3)!).get("/Contents")!;
 	const refs = contents.match(/\d+ 0 R/g) ?? [];
@@ -128,18 +96,14 @@ function newest(doc: PdfDoc) {
 	};
 }
 
-/** The blend the newest highlights are drawn with; undefined is the plain wash. */
 function blendOf(b: Uint8Array): string | undefined {
 	const g = newest(read(b));
 	expect(g.forms.length, `premise: one group drawn, ink ${g.ink}`).toBe(1);
 	return dictEntries(g.state ?? "<< >>").get("/BM");
 }
 
-/** The page's own light content: a line of text and a pale grey bar. */
 const OWN = "BT /F1 12 Tf 72 720 Td (Hello) Tj ET 0.9 g 72 600 200 20 re f";
-/** A black page drawn by somebody else. */
 const DARK = "0 0 0 rg 0 0 612 792 re f";
-/** One black pixel. */
 const IMAGE =
 	"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\n" +
 	`stream\n${String.fromCharCode(0)}\nendstream`;
@@ -177,16 +141,6 @@ describe("a copy this version flattened, flattened again", () => {
 	});
 });
 
-/*
- * Bytes the shipped 1.5.1 writer appended, made by running that release's
- * own source on the fixture pages here (one highlight, and one highlight with
- * pen ink on a page with its own content), the plain wash under a 0.35 state.
- * Two more are pages the way most real files write them: resources reached by
- * reference, and graphics states in one object two pages share. 1.5.1 put its
- * state into that object, not onto the page. Pinned by hash of the whole copy.
- * Each cross-reference row ends in a space, written `\x20` so it cannot be
- * trimmed away unseen.
- */
 const TAIL_BARE = `3 0 obj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [5 0 R] /Resources << /ExtGState << /HwAlpha 4 0 R >> >> >>
 endobj
@@ -337,10 +291,8 @@ startxref
 %%EOF
 `;
 
-/** A page reaching its resources by reference, with its own content. */
 const resRef = (): string =>
 	document(1, () => "/Contents 5 0 R /Resources 4 0 R ", "", ["<< /ProcSet [/PDF /Text] >>", streamObject(OWN)]);
-/** Two pages whose graphics states are one object they share; page 1 is inked. */
 const gsShared = (): string =>
 	document(2, () => "/Contents 7 0 R /Resources << /ExtGState 5 0 R >> ", "", [
 		"<< /GS0 6 0 R >>",
@@ -419,21 +371,15 @@ describe("whatever else is on the page keeps the wash", () => {
 	});
 });
 
-/** What this version writes for one highlight on a bare light page: the draw, its state and its group, as read back. */
 function ours(): { draw: string; state: string; form: string; formData: string } {
 	const g = newest(read(flattenBytes(bytes(bare()), [hl()])));
 	expect(g.ink, "premise: the draw this version writes").toBe("q /HwAlpha gs /HwHighlights Do Q");
 	return { draw: g.ink, state: g.state!, form: g.form!, formData: g.formData! };
 }
 
-/** A form object: `dict` with its /Length set to `data`. */
 const formObject = (dict: string, data: string): string =>
 	`${dict.replace(/\/Length \d+/, `/Length ${data.length}`)}\nstream\n${data}\nendstream`;
 
-/**
- * Page 1 with these content streams and resources. `first` objects take the
- * numbers from 4 up, so the rest can point at them.
- */
 function page(
 	contents: readonly string[],
 	states: Readonly<Record<string, string>>,
@@ -526,7 +472,6 @@ describe("ours is proven from the objects, never their names", () => {
 	});
 });
 
-/** A black page written in the shape of our own pen ink: the flip, one colour, one closed path, one fill. */
 const BLACK_LIKE_PEN = "q 1 0 0 -1 0 792 cm 0 0 0 rg 0 0 m 612 0 l 612 792 l 0 792 l h f Q";
 
 describe("a page this reader already judges keeps its answer", () => {
@@ -556,7 +501,6 @@ describe("a page this reader already judges keeps its answer", () => {
 	});
 });
 
-/** Page 1 with the page's own light content, these extra page keys, and this media box. */
 const ownWith = (keys: string, box?: string): string => document(1, () => `${keys}/Contents 4 0 R `, "", [streamObject(OWN)], box);
 
 describe("a copy of a turned, cornered or scaled page, and of a dark page, flattened again", () => {
@@ -586,7 +530,6 @@ describe("a copy of a turned, cornered or scaled page, and of a dark page, flatt
 	});
 });
 
-/** Parts written by hand in the writer's shape: a multiply state, a plain one, a group's fills, the draw and a wash. */
 const MULTIPLY_STATE = "<< /Type /ExtGState /ca 0.35 /CA 0.35 /BM /Multiply >>";
 const PLAIN_STATE = "<< /Type /ExtGState /ca 0.35 /CA 0.35 >>";
 const FILLS = "q 1 0 0 -1 0 792 cm 1 0.84 0.04 rg 100 200 m 200 200 l 200 220 l 100 220 l h f Q";
@@ -596,7 +539,6 @@ const HAND_DRAW = "q /A gs /G Do Q";
 const BLACK_PATH = "0 0 m 612 0 l 612 792 l 0 792 l h f";
 const HAND_WASH = "q 1 0 0 -1 0 792 cm q /A gs 1 0.84 0.04 rg 100 200 m 200 200 l 200 220 l 100 220 l h f Q";
 
-/** Page 1 with these content streams, state /A, and group /G holding `fills` (none when null). */
 function handPage(contents: readonly string[], state: string, fills: string | null, groupKeys = ""): string {
 	const objs: string[] = [];
 	const num = (o: string): number => {

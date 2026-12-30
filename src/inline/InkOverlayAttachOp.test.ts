@@ -1,8 +1,3 @@
-/**
- * The attach step through the overlay's undo and redo: applied only where the step left the
- * group and written as a real edit; a spent step changes and writes nothing; a detach re-takes its members where they are
- * shown. A bare overlay: no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { InkOverlayPlugin } from "./InkOverlay";
 import { inlineInk } from "./InkOverlayRegistry";
@@ -41,7 +36,6 @@ function rig(path: string) {
 
 describe("the attach step through undo and redo", () => {
 	it("applies where the step left the group and writes once; the same step again is spent and writes nothing", () => {
-		// Defect: the step is ignored (Attach never undoes or redoes), or applied over a record another pane changed.
 		const { overlay, record, writes, op, path } = rig("attach-op-apply.md");
 		overlay.applyInkOp(op(null, record));
 		expect(inlineInk.attachments(path)).toEqual([record]);
@@ -52,7 +46,6 @@ describe("the attach step through undo and redo", () => {
 	});
 
 	it("a detach removes the record and re-takes its members where they are shown", () => {
-		// Defect: a detach drops the group and leaves members with no anchor this surface honours, so they jump.
 		const { overlay, record, writes, retaken, op, path } = rig("attach-op-detach.md");
 		overlay.applyInkOp(op(null, record));
 		overlay.applyInkOp(op(record, null));
@@ -62,7 +55,6 @@ describe("the attach step through undo and redo", () => {
 	});
 
 	it("a redo of an attach on the pane showing the note paints the group on the first frame, not pending", () => {
-		// Defect: the redone group has no reference point until the next measure and blinks out for a frame.
 		const { overlay, record, op, path } = rig("attach-op-redo.md");
 		Object.assign(overlay, {
 			filePath: () => path,

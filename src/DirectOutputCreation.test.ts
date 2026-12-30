@@ -1,37 +1,3 @@
-/**
- * THE THREE CREATE SITES THAT STILL BYPASS THE TURN.
- *
- * `concurrent-export-preservation` (14d772f) corrected `createFreshFile` so
- * that choosing a name and creating it happen inside one turn. That fixed the
- * callers which already went through the helper. It could not reach the three
- * that never did: `snipNote`, `snipPdf` and `DiagnosticTextModal.saveToVault`
- * each ran `firstFreePath` (or their own scan) and then wrote, so two
- * overlapping snips still chose the same `.snip-N.png`, wrote different bytes,
- * and BOTH reported success. The predecessor test file says exactly that in
- * its own header: those sites "are NOT repaired by this slice and are not
- * exercised here". This file exercises them.
- *
- * WHAT IS REAL HERE. The `snipNote`, `snipPdf` and `firstFreePath` bodies are
- * lifted out of `export/Snips.ts` source and transpiled, so the code under test is the
- * shipped code rather than a restatement of it; the modal method is imported.
- * The helper is the REAL `createFreshFile` - reached through a transparent
- * wrapper that only records entry - so every caller in this file shares the one
- * module-wide queue, which is the entire claim. Nothing about naming, writing
- * or notices is re-implemented here.
- *
- * THE HOST FIXTURE IS DELIBERATELY NOT ATOMIC. It awaits an existence check and
- * then awaits an overwrite-capable write, which is what Obsidian was measured
- * doing. Making create an exclusive insertion would manufacture a rejection the
- * real host never produces and would prove the opposite of what is claimed
- * here: nothing was ever rejected, which is why a bounded retry could not have
- * caught this.
- *
- * WHAT THIS DOES NOT COVER: another process, another device, a sync client, a
- * second copy of the plugin, or a real mobile clipboard. The guarantee is
- * between in-process callers sharing this module instance. Queue waiting can
- * affect user activation on hardware, and no synthetic control here shows that
- * an iPad clipboard write survives it.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => ({ messages: [] as string[] }));
@@ -58,7 +24,6 @@ import { tl } from "./i18n/tl";
 
 const source = snipsSource.replace(/\r\n/g, "\n");
 
-/** A source slice, with both ends proven present and unique. */
 function slice(startMarker: string, endMarker: string): string {
 	expect(source.split(startMarker), `start marker not unique: ${startMarker}`).toHaveLength(2);
 	const start = source.indexOf(startMarker);
@@ -84,8 +49,6 @@ const SNIP_PDF_BLOCK = slice(
 	"\n\t}"
 );
 
-// Fail closed if the shapes these tests assume ever move. The counted name and
-// the clipboard-before-write order are the two things this slice must not change.
 expect(FIRST_FREE_PATH_BLOCK).toContain("adapter.exists");
 expect(SNIP_NOTE_BLOCK).toContain(".snip-${n}.png");
 expect(SNIP_PDF_BLOCK).toContain(".snip-${n}.png");
@@ -108,10 +71,6 @@ type SnipHost = {
 	snipPdf(file: unknown, controller: unknown): Promise<void>;
 };
 
-/**
- * The real method bodies installed on one prototype, as main.ts installs them,
- * so `this.firstFreePath` is the real loop.
- */
 const holderFor = (deps: Deps): { prototype: SnipHost } =>
 	build(
 		`"use strict";\n${FIRST_FREE_PATH_BLOCK}\n${SNIP_BACKLINK_BLOCK}\n${SNIP_NOTE_BLOCK}\n${SNIP_PDF_BLOCK}\n` +
@@ -119,7 +78,6 @@ const holderFor = (deps: Deps): { prototype: SnipHost } =>
 		{ stripMarkdownExtension, installMethods, ...deps }
 	) as { prototype: SnipHost };
 
-/** Bytes as an exact latin1 string and back, so a payload can be compared whole. */
 const toLatin1 = (bytes: Uint8Array): string => {
 	let out = "";
 	for (const b of bytes) out += String.fromCharCode(b);
@@ -128,7 +86,6 @@ const toLatin1 = (bytes: Uint8Array): string => {
 const textOf = (v: unknown): string =>
 	typeof v === "string" ? v : toLatin1(new Uint8Array(v as ArrayBuffer));
 
-/** Distinct, independently known payloads. Neither is read back from a destination. */
 const PNG_A = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xaa, 0x01]);
 const PNG_B = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xbb, 0x02]);
 const PAYLOAD_A = toLatin1(PNG_A);
@@ -151,14 +108,6 @@ const settleMicrotasks = async (rounds = 30): Promise<void> => {
 	for (let i = 0; i < rounds; i++) await Promise.resolve();
 };
 
-/**
- * An overwrite-capable vault, faithful to the observed host contract: an
- * awaited existence check, then an awaited write that will happily replace.
- * Every view is tagged, so which caller reached a name scan or a create is
- * recorded from the HOST side too - the unrouted baseline never enters the
- * helper at all, and a test that waited for its helper admission would wait
- * forever and prove nothing.
- */
 function makeHost(seed: Record<string, string> = {}, folders: string[] = []) {
 	const files = new Map<string, string>(Object.entries(seed));
 	const dirs = new Set<string>(folders);
@@ -171,10 +120,8 @@ function makeHost(seed: Record<string, string> = {}, folders: string[] = []) {
 		const write = async (path: string, data: unknown): Promise<{ path: string }> => {
 			log.push(`${tag}:create`);
 			createEntries.push(`${tag}:${path}`);
-			// exists first...
 			await Promise.resolve();
 			files.has(path);
-			// ...then the write, which is where a held turn is observed.
 			const held = holds.get(tag);
 			if (held) {
 				holds.delete(tag);
@@ -220,12 +167,6 @@ function makeHost(seed: Record<string, string> = {}, folders: string[] = []) {
 	};
 }
 
-/**
- * A transparent forwarding wrapper: it records entry into choose and create and
- * then delegates to the ONE real helper, so every caller here still shares a
- * single module-wide queue. It never decides anything, and nothing in these
- * tests is unlocked by it.
- */
 function watchedHelper(tag: string, log: string[]) {
 	return <T,>(
 		choose: () => Promise<string>,
@@ -252,11 +193,8 @@ type SnipOpts = {
 	bytes: Uint8Array;
 	refuseClipboard?: boolean;
 	ambiguous?: boolean;
-	/** Paths of OTHER files in the vault, so the model link generator can qualify a duplicate name. */
 	siblings?: string[];
-	/** Every generateMarkdownLink call: the file it was asked for, and the rest of the arguments. */
 	linkCalls?: { file: unknown; args: unknown[] }[];
-	/** When set, the model generator returns this instead of its own link, to see it written verbatim. */
 	linkReturns?: string;
 	existsThrows?: boolean;
 	clips?: string[];
@@ -296,9 +234,6 @@ function snipInstance(o: SnipOpts): SnipHost {
 			getFirstLinkpathDest: (name: string) => (o.ambiguous ? { path: `elsewhere/${name}` } : null),
 		},
 		fileManager: {
-			// Models Obsidian's own generator for the one behaviour these cells
-			// need: the shortest name that is unambiguous, the path when it is
-			// not, no .md on a note, the subpath and alias appended.
 			generateMarkdownLink: (file: { path: string; name: string }, ...args: unknown[]): string => {
 				o.linkCalls?.push({ file, args });
 				if (o.linkReturns !== undefined) return o.linkReturns;
@@ -325,7 +260,6 @@ const fireSnipPdf = (o: SnipOpts, pageNumber = 7): Promise<void> =>
 		snipSelection: async () => ({ ok: true, bytes: o.bytes, pageNumber }),
 	});
 
-/** The diagnostic modal, with the stub `Modal` given the app it never sets; save() is the write behind the box's Create. */
 function makeModal(
 	host: ReturnType<typeof makeHost>,
 	tag: string,
@@ -345,7 +279,6 @@ function makeModal(
 	};
 }
 
-/** The fixed second both diagnostic saves land in - the collision the receipt describes. */
 const FIXED_STAMP = "20260908-024405";
 const DIAG_BASE = `handwriting-diagnostics-${FIXED_STAMP}`;
 const freezeClock = (): void => {
@@ -386,17 +319,12 @@ describe("two overlapping outputs keep both snapshots", () => {
 			const b = fire({ tag: "B", log, host, bytes: PNG_B });
 			b.catch(() => {});
 			try {
-				// THE DEFECT: B looking for a name here means it is handed the one A
-				// is about to occupy, and the overwrite-capable write lets both think
-				// they won. Recorded from the host side as well as the helper side,
-				// because the unrouted baseline never enters the helper.
 				await settleMicrotasks();
 				expect(
 					log.filter((l) => l.startsWith("B:")),
 					`B chose or created while A was held: ${JSON.stringify(log)}`
 				).toEqual([]);
 			} finally {
-				// Released unconditionally, never as a reward for B behaving.
 				held.resolve();
 			}
 
@@ -411,7 +339,6 @@ describe("two overlapping outputs keep both snapshots", () => {
 			for (const [path, bytes] of before) {
 				expect(host.files.get(path), `pre-existing ${path} was overwritten`).toBe(bytes);
 			}
-			// Each notice names the path that call actually got, not one predicted early.
 			const stemName = stem.split("/").pop();
 			const named = notices.messages.map((m) => m.replace("Handwriting: snipped to ", "").split(";")[0]);
 			expect(new Set(named)).toEqual(new Set([`${stemName}.snip-2.png`, `${stemName}.snip-3.png`]));
@@ -582,8 +509,6 @@ describe("serial controls: what already worked keeps working", () => {
 		const b = second.save();
 		b.catch(() => {});
 		await settleMicrotasks();
-		// The report is edited after its save began. The file must still be the
-		// snapshot the reader asked to save.
 		second.setText("MUTATED AFTER THE SAVE BEGAN");
 		held.resolve();
 
@@ -604,16 +529,11 @@ describe("a failed create is reported honestly and does not block the next calle
 		await Promise.all([a, b]);
 		await settleMicrotasks();
 
-		// One create attempt, not eight: this slice must not add retry semantics
-		// with clipboard side effects to callers that only ever tried once.
 		expect(host.createEntries.filter((e) => e.startsWith("A:"))).toHaveLength(1);
 		expect(log.filter((l) => l === "A:clip")).toHaveLength(1);
 		expect(notices.messages).toContain(
 			"Handwriting: the snip could not be written; the embed on your clipboard has nowhere to point"
 		);
-		// Exactly one success and one failure. The name cannot separate them - A
-		// failed at `snip-1.png` without occupying it, so B is entitled to it and
-		// says so - but the counts can, and a second success would be the lie.
 		expect(notices.messages.filter((m) => m.startsWith("Handwriting: snipped to "))).toHaveLength(1);
 		expect(
 			notices.messages.filter((m) => m.startsWith("Handwriting: the snip could not be written"))

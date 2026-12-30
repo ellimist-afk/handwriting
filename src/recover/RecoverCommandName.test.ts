@@ -1,4 +1,3 @@
-// The recover command's palette name and its window's title: the palette shows the new name under the old id; the window keeps its title.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const seen = vi.hoisted(() => ({ opened: [] as unknown[] }));
@@ -31,7 +30,6 @@ type BarePlugin = {
 	registerCommands(deps: Deps): void;
 };
 
-/** Runs the real registerCommands on a bare plugin and gives each command's id and name, in order. */
 function registered(): { id: string; name: string }[] {
 	const plugin = Object.create(HandwritingPlugin.prototype) as BarePlugin;
 	const out: { id: string; name: string }[] = [];

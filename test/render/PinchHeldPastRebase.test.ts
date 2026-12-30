@@ -1,19 +1,3 @@
-/**
- * FINGERS HELD PAST THE PINCH WATCHDOG'S RE-ANCHOR STILL ZOOM.
- *
- * A pinch whose preview is still up after PINCH_MEASURE_HOLD_MAX_MS (10 s) is settled in place by the watchdog
- * (rebasePinch): the pinch is ended at the current scale and started again at once at the same target, so fingers still on
- * the glass carry on from the new anchor. The new start returns early when the note reads busy (InkOverlayPinch.ts:85). If
- * the settle left it busy, no anchor is taken, every later move returns at the anchor check, and the fingers do nothing
- * until a new gesture.
- *
- * One cell: mount at 100 percent, open a pinch to 200 percent and keep the fingers down, wait past the watchdog with the
- * fingers still, then move them on toward 300 percent. Premises: the watchdog's rebasePinch ran once, and the scale held at
- * 200 percent through it. Pass: after the moves the scale has gone past 250 percent. What the re-anchor saw (the note's busy
- * read and whether an anchor was taken) is logged.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/PinchHeldPastRebase.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -30,10 +14,8 @@ const PANE = { w: 1184, h: 824 };
 const DSF = 2;
 const PATH = "Untitled 1.md";
 const MOUNT_ZOOM = 1;
-/** Where the held pinch rests, and where the fingers move on to after the re-anchor. */
 const HOLD_ZOOM = 2;
 const MOVE_ZOOM = 3;
-/** Past the watchdog's PINCH_MEASURE_HOLD_MAX_MS (10 s), with room for a slow frame. */
 const HOLD_MS = 11_000;
 
 function seeded(seed: number): () => number {
@@ -57,8 +39,6 @@ function syntheticInk(count: number): string {
 }
 const FIXTURE = syntheticInk(COUNT);
 
-// The shared page rig, plus a two-finger pinch driven through the router with the fingers kept down, and a record of the
-// watchdog's rebasePinch calls with the note's state right before and after each.
 const ENTRY = `import "./panBakeRepaintPage.ts";
 import { overlayForPath } from "../../src/inline/InkOverlay";
 const PATH = ${JSON.stringify(PATH)};
@@ -74,13 +54,11 @@ const held: any = {
 		return { scale: o.pinchScaleNow, cssScale: o.cssScale, pinchHeld: !!o.pinchHeld(), anchor: o.pinchAnchor != null,
 			refScale: o.pinchRefScale ?? null, ratioBase: o.pinchRatioBase ?? null, busy: !!o.getNoteViewportState().busy };
 	},
-	/** Record each rebasePinch the watchdog's timer calls, with what the note read right before and after it. */
 	watchRebase() {
 		const o: any = overlayForPath(PATH), rebase = o.rebasePinch;
 		o.rebasePinch = function () { const before = held.read(); const r = rebase.call(this); held.rebases.push({ before, after: held.read() }); return r; };
 		return true;
 	},
-	/** Fingers down at the pane centre, 100 px apart. */
 	begin() {
 		const router = (overlayForPath(PATH) as any).router;
 		const r = (document.body.querySelector(":scope > div") as HTMLElement).getBoundingClientRect();
@@ -89,7 +67,6 @@ const held: any = {
 		router.beginPinch(new PointerEvent("pointerdown", { pointerId: 912, pointerType: "touch" }));
 		return true;
 	},
-	/** Spread the fingers to "to" times their first spread, one move a frame over "steps" frames, fingers kept down. */
 	spreadTo(to: number, steps: number) {
 		const router = (overlayForPath(PATH) as any).router, from = touch.s, s1 = 100 * to;
 		return new Promise<boolean>(done => {

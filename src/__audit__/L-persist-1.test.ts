@@ -1,12 +1,3 @@
-/**
- * Audit probe L-persist-1 (1.4.21, 1a05f62c). Read-only probe of the REAL
- * PageStore: does a background/freeze flush (flushDispatch) leave the newest
- * ink recoverable when the page ALREADY had a saved sidecar?
- *
- * Asserts the CORRECT behaviour (next launch shows the strokes drawn before
- * the freeze), so a red means the bug is real. The FakeAdapter is copied from
- * src/persistence/PageStore.test.ts (test scaffolding, not logic under test).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -88,7 +79,6 @@ function pageWithLabels(id: string, labels: string[]): PageData {
 	return p;
 }
 
-/** The disk exactly as the freeze left it, on a fresh adapter (next launch). */
 function copyDisk(src: FakeAdapter): FakeAdapter {
 	const disk = new FakeAdapter();
 	for (const [p, t] of src.files) disk.files.set(p, t);
@@ -118,9 +108,7 @@ describe("L-persist-1: freeze flush on a page that already has a sidecar", () =>
 		const fake = new FakeAdapter();
 		const s = newStore(fake);
 		s.schedule("p1", pageWithLabels("p1", ["fresh"]));
-		s.flushDispatch(); // freeze: no await
-		// The freeze writes its own carrier,
-		// <sidecar>.flush = { flushBase, page }, not the shared .tmp.
+		s.flushDispatch();
 		expect([...fake.files.keys()]).toEqual([".handwriting/p1.json.flush"]);
 		const r = await newStore(copyDisk(fake)).load("p1");
 		expect(r?.damaged).toBeFalsy();
@@ -128,7 +116,6 @@ describe("L-persist-1: freeze flush on a page that already has a sidecar", () =>
 	});
 
 	it("existing sidecar -> next launch shows the strokes drawn before the freeze", async () => {
-		// Session 1: the page gets saved ink normally.
 		const fake = new FakeAdapter();
 		const s1 = newStore(fake);
 		s1.schedule("p1", pageWithLabels("p1", ["old"]));
@@ -137,19 +124,13 @@ describe("L-persist-1: freeze flush on a page that already has a sidecar", () =>
 		expect(fake.files.has(".handwriting/p1.json")).toBe(true);
 		expect(fake.files.has(".handwriting/p1.json.tmp")).toBe(false);
 
-		// Session 2: open the page (load pins the live path), draw one more
-		// stroke, then the app is backgrounded inside the debounce window.
 		const s2 = newStore(fake);
 		const loaded = await s2.load("p1");
 		expect(loaded?.data.strokes.map((x) => x.id)).toEqual(["old"]);
 		s2.schedule("p1", pageWithLabels("p1", ["old", "new"]));
-		s2.flushDispatch(); // visibilitychange hidden -> flushOnHide; the freeze lands here
+		s2.flushDispatch();
 
-		// PRECONDITION of the claim: on disk sit the OLD valid live file and
-		// a COMPLETE newer tmp beside it, and nothing else was written.
 		const disk = copyDisk(fake);
-		// The freeze writes its own carrier,
-		// <sidecar>.flush = { flushBase, page }, not the shared .tmp.
 		expect(fake.writeStarts.at(-1)).toBe(".handwriting/p1.json.flush");
 		expect(JSON.parse(disk.files.get(".handwriting/p1.json")!).strokes.map((x: { id: string }) => x.id)).toEqual([
 			"old",
@@ -159,11 +140,9 @@ describe("L-persist-1: freeze flush on a page that already has a sidecar", () =>
 			"new",
 		]);
 
-		// Next launch (app was killed while suspended).
 		const s3 = newStore(disk);
 		const r = await s3.load("p1");
 		expect(r?.damaged).toBeFalsy();
-		// CORRECT behaviour: the stroke drawn before backgrounding is shown.
 		expect(r?.data.strokes.map((x) => x.id)).toEqual(["old", "new"]);
 	});
 
@@ -180,7 +159,6 @@ describe("L-persist-1: freeze flush on a page that already has a sidecar", () =>
 		const disk = copyDisk(fake);
 		expect(disk.files.get(".handwriting/p1.json.flush")).toContain('"new"');
 
-		// Next launch: load what load() gives, add one stroke to it, save.
 		const s3 = newStore(disk);
 		const r = await s3.load("p1");
 		const ids = r!.data.strokes.map((x) => x.id);
@@ -188,7 +166,6 @@ describe("L-persist-1: freeze flush on a page that already has a sidecar", () =>
 		await s3.flush();
 		await drain();
 
-		// CORRECT behaviour: stroke "new" survives somewhere on disk.
 		const holders = [...disk.files.entries()].filter(([, t]) => t.includes('"new"')).map(([p]) => p);
 		expect(holders.length, `files holding stroke "new": ${JSON.stringify([...disk.files.keys()])}`).toBeGreaterThan(0);
 	});

@@ -1,10 +1,3 @@
-/**
- * The marks (held tags, link icons) are worked out again on a committed paint only when something they show moved: a
- * group's correction, a member stroke, the selection, which groups are held, or a held group's kept correction. A
- * keystroke that hands over a new list object, every record mapped to new offsets with nothing a mark shows changed, leaves
- * them as they are, a following group's newly stamped kept correction included. Each other change still marks them stale.
- * Bare overlay stand-ins: no DOM, no layout.
- */
 import { describe, expect, it } from "vitest";
 import { heldTagsStale, refreshHeldTags, staleTagsOnPaint, type ChromeOverlay } from "./AttachDecoration";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
@@ -25,7 +18,6 @@ function record(id: string, from: number, strokeIds: string[]): AttachmentRecord
 	};
 }
 
-/** A keystroke above every group: each record mapped one place on, a new list object, nothing a mark shows changed. */
 const typed = (list: readonly AttachmentData[]): AttachmentData[] =>
 	list.map((a) => ("opaque" in a ? a : { ...a, target: { ...a.target, from: a.target.from + 1, to: a.target.to + 1 } }));
 
@@ -56,7 +48,6 @@ function rig(list: AttachmentData[]) {
 		refreshStrip: () => {},
 		scheduleRepaint: () => {},
 	} as unknown as ChromeOverlay;
-	/** One committed paint: the check, then the refresh it may ask for. Answers whether the check found the marks stale. */
 	const paint = (l: readonly AttachmentData[], gen = 0): boolean => {
 		staleTagsOnPaint(o, l, strokes, gen);
 		const stale = heldTagsStale(o);

@@ -1,4 +1,3 @@
-// Undo and Redo on the strip show the new answer by the next frame after a hotkey step, with no further press.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorSelection, EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -6,7 +5,6 @@ import { editorInfoField } from "obsidian";
 import { history, isolateHistory, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import type { FakeDoc, FakeEl } from "../testUtils/fakeDom";
 
-// The real strip, built on a fake pane in place of the host element each surface passes.
 const rig = vi.hoisted(() => ({ panes: [] as unknown[] }));
 vi.mock("./MobileTools", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("./MobileTools")>();
@@ -40,7 +38,6 @@ g.MutationObserver ??= NoopObserver;
 const PATH = "undo-grey.md";
 const noop = (): void => undefined;
 
-/** The strip's buttons as a user sees them: greyed or lit, by class and by aria-disabled. */
 function stripOf(pane: FakeEl) {
 	const doc = pane.ownerDocument as FakeDoc;
 	const button = (label: string): FakeEl => {
@@ -51,7 +48,6 @@ function stripOf(pane: FakeEl) {
 	};
 	return {
 		doc,
-		/** One frame: the callbacks queued so far run, and none queued by them. */
 		frame(): number {
 			const due = doc.frames.splice(0, doc.frames.length);
 			for (const cb of due) cb();
@@ -77,7 +73,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** A note's overlay with its real strip, and an editor whose every transaction runs the real update. */
 function note() {
 	const zoomChrome = () => ({ createEl: () => ({ addEventListener: noop, textContent: "", disabled: false }), toggleClass: noop, remove: noop });
 	const dom = {
@@ -122,7 +117,6 @@ function note() {
 		strip,
 		dispatch,
 		state: () => state,
-		/** A letter typed at the end, its own undo step. */
 		type(text: string): void {
 			const at = state.doc.length;
 			dispatch({ changes: { from: at, insert: text }, selection: EditorSelection.cursor(at + text.length), userEvent: "input.type", annotations: isolateHistory.of("full") });
@@ -130,7 +124,6 @@ function note() {
 		moveCursor(to: number): void {
 			dispatch({ selection: EditorSelection.cursor(to), userEvent: "select" });
 		},
-		/** Ctrl+Z or Ctrl+Y: the overlay's key handler first, then the editor's own keymap command when it passes the key on. */
 		hotkey(redoKey: boolean): boolean {
 			const ev = {
 				key: redoKey ? "y" : "z", code: redoKey ? "KeyY" : "KeyZ", repeat: false, altKey: false, ctrlKey: true, metaKey: false, shiftKey: false,
@@ -140,7 +133,6 @@ function note() {
 			if (!taken) (redoKey ? redo : undo)({ state, dispatch });
 			return taken;
 		},
-		/** What any press on the strip does after it runs: a strip repaint. */
 		press(): void {
 			overlay.mobileTools.refresh();
 			strip.doc.flushFrames();

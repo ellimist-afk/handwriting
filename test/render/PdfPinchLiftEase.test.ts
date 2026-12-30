@@ -1,22 +1,3 @@
-/**
- * PDF pinch lift ease: a pinch out that ends where no scroll can hold the point under the fingers. The page stays where
- * the fingers left it at the lift, then eases to where the clamped scroll holds it; nothing jumps at the commit.
- *
- * The page (test/render/pdfPinchLiftEasePage.ts) is the real controller and pinch bridge over a stand-in viewer whose
- * zoom is our model of pdf.js. Cell 3 pinches out from 100% to about 40% near the foot of page 1, right of its centre,
- * scrolled 300 px down: at 40% no scroll holds that point. Cell 3b makes the same pinch on page 3's centre column,
- * scrolled 1700 px down, where the scroll can hold it. Frames are read at the paint point.
- *
- * 1. Cell 3: the point moves at most 2 px in the first frame after the lift.
- * 2. Cell 3: it then rests where the clamped scroll holds, within 1 px, with no transform left, by 700 ms after the
- *    lift; no frame is more than 0.5 px farther from rest than the one before.
- * 3. Cell 3b: the point stays within 0.1 px of the fingers' centre after the lift, and no frame after it is eased.
- * 4. Cell 3 with ink drawn first: in every eased frame our ink shows within 1 px of its page points.
- * 5. Cell 3, then a pen stroke, a finger or a wheel while the ease runs: the page is at rest when the contact arrives
- *    and when a pen sample is mapped, and the stroke's ink shows within 1 px of where the pen touched.
- *
- * PDF_LIFT_EASE_EVIDENCE names a folder for each cell's full frame log (JSON).
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { writeFileSync } from "node:fs";
@@ -31,9 +12,7 @@ type Log = { frames: FrameRead[]; liftAt: number | null; probes: Array<{ type: s
 
 const CELL3 = { c: { x: 650, y: 430 }, top: 300 };
 const CELL3B = { c: { x: 500, y: 430 }, top: 1700 };
-/** The note page's bounce plus 200 ms. */
 const REST_BY_MS = 700;
-/** Inside page 1 both where the ease holds it and where it rests, in cell 3 at about 40%. */
 const PEN = { a: { x: 480, y: 250 }, b: { x: 540, y: 250 } };
 
 let browser: Browser, bundle: string;
@@ -71,7 +50,6 @@ async function open(startTop: number): Promise<{ page: Page; cdp: CDPSession; er
 const frame = (p: Page, n = 1) => p.evaluate((k) => window.pdfLiftEase.frames(k), n);
 const dist = (a: Pt | null, b: Pt | null): number => (a && b ? Math.hypot(a.x - b.x, a.y - b.y) : Infinity);
 
-/** Two fingers from `from` px apart to `to` about c (400 to 160 by default), a frame a move, then lifted. The reader runs from before the touch. */
 async function pinchLift(p: Page, cdp: CDPSession, c: Pt, from = 400, to = 160): Promise<void> {
 	const pts = (sp: number) => [
 		{ x: c.x - sp / 2, y: c.y, id: 1, radiusX: 4, radiusY: 4, force: 0.5 },
@@ -95,7 +73,6 @@ async function settleAndStop(p: Page): Promise<Log> {
 	return (await p.evaluate(() => window.pdfLiftEase.stop())) as Log;
 }
 
-/** Index of the first frame painted after the lift. */
 function firstAfter(log: Log): number {
 	expect(log.liftAt, "premise: the lift was heard").not.toBeNull();
 	const i = log.frames.findIndex((f) => f.t > log.liftAt!);
@@ -103,7 +80,6 @@ function firstAfter(log: Log): number {
 	return i;
 }
 
-/** The point's move in the first frame after the lift, and the largest move between any two frames. */
 function moves(log: Log): { first: number; most: number } {
 	const i = firstAfter(log);
 	let most = 0;
@@ -187,7 +163,6 @@ it("4, cell 3 with ink: in every eased frame the ink shows within 1 px of its pa
 		const mid = pts.slice(1, -1);
 		const before = (await s.page.evaluate((q) => window.pdfLiftEase.inkAt(q), mid)) as number;
 		const n = (await s.page.evaluate((q) => window.pdfLiftEase.track(q), mid)) as number;
-		// The pen gate refuses a new touch for 300 ms after the pen (src/input/PalmGate.ts HOVER_TAIL_MS).
 		await s.page.waitForTimeout(500);
 		await pinchLift(s.page, s.cdp, CELL3.c);
 		const log = await settleAndStop(s.page);
@@ -228,7 +203,6 @@ it.each(["pen", "finger", "wheel"] as const)("5, cell 3: a %s during the ease fi
 		await frame(s.page, 2);
 		const log = (await s.page.evaluate(() => window.pdfLiftEase.stop())) as Log;
 		const type = { pen: "pointerdown", finger: "touchstart", wheel: "wheel" }[kind];
-		// Only the contact's own: the pinch's touches and the landing's wheels came before the mark.
 		const probe = log.probes.find((q) => q.type === type && q.t >= mark.t) ?? null;
 		const mapped = log.mapped.filter((q) => q.t >= mark.t);
 		keep(`b5-${kind}`, { mark, probe, mapped: mapped.slice(0, 3), ink, strokes: log.strokes, errors: s.errors }, log);
@@ -246,12 +220,6 @@ it.each(["pen", "finger", "wheel"] as const)("5, cell 3: a %s during the ease fi
 	}
 }, 120_000);
 
-/**
- * The far end: a lift whose scroll the browser clamps at its END (bottom or right), so the hold moves the page up or
- * left. Cell 3c: the cell 3 pinch at the foot of the document, scrolled to the end. Cell 3d: a pinch in from 100% to
- * about 250% right of page 1's centre, where the page outgrows the pane and the scroll stops at its right end. Same
- * measures as 1 and 2: held in the first frame, then at rest where the clamped scroll holds, the scroll never moved.
- */
 const FAR = {
 	"3c": { c: { x: 650, y: 430 }, top: 99_999, from: 400, to: 160 },
 	"3d": { c: { x: 750, y: 430 }, top: 300, from: 160, to: 400 },
@@ -274,6 +242,15 @@ it.each(["3c", "3d"] as const)("far end, cell %s: held at the lift, then at rest
 		const wander = restAt >= 0 ? Math.max(...after.slice(restAt).map((f) => dist(f.p, rest.p))) : null;
 		const held = dist(log.frames[i]!.p, log.frames[i - 1]!.p);
 		const lifted = log.frames[i - 1]!;
+		if (cell === "3d") {
+			const limit = await s.page.evaluate(() => {
+				const host = document.querySelector(".pdf-viewer-container")!;
+				return host.scrollWidth - host.clientWidth;
+			});
+			console.info("far pinch at rest", { left: rest.left, limit });
+			expect(limit).toBeGreaterThan(500);
+			expect(Math.abs(rest.left - limit)).toBeLessThanOrEqual(2);
+		}
 		keep(`far-${cell}`, { held, restMs, wander, worse, scrolls: [...scrolls], easedFrames: after.filter(eased).length, liftScroll: `${lifted.top},${lifted.left}`, liftAtFingers: dist(lifted.p, k.c), endScale: rest.scale, restOff: dist(rest.p, k.c), errors: s.errors }, log);
 		expect(s.errors).toEqual([]);
 		expect(held, `the point moved ${held} px in the first frame after the lift`).toBeLessThanOrEqual(2);
@@ -287,7 +264,6 @@ it.each(["3c", "3d"] as const)("far end, cell %s: held at the lift, then at rest
 	}
 }, 120_000);
 
-/** Cell 3e: the pinch out low on the last page, scrolled to the end, with ink drawn first. */
 const CELL3E = { c: { x: 650, y: 720 }, top: 99_999, a: { x: 610, y: 690 }, b: { x: 700, y: 690 } } as const;
 
 it("7, cell 3e: held up at the document's end, the point and the ink stay put, then rest with nothing added to the scroller", async () => {
@@ -299,7 +275,6 @@ it("7, cell 3e: held up at the document's end, the point and the ink stay put, t
 		const before = (await s.page.evaluate((q) => window.pdfLiftEase.inkAt(q), mid)) as number;
 		const n = (await s.page.evaluate((q) => window.pdfLiftEase.track(q), mid)) as number;
 		const atStart = await children();
-		// The pen gate refuses a new touch for 300 ms after the pen (src/input/PalmGate.ts HOVER_TAIL_MS).
 		await s.page.waitForTimeout(500);
 		await pinchLift(s.page, s.cdp, CELL3E.c);
 		await frame(s.page, 3);

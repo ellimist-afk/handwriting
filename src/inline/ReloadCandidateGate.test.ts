@@ -2,8 +2,6 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { InlinePenRouter } from "./InlinePenRouter";
 import { InkOverlayPlugin, inlineReloadCandidates, captureInlineReloadAdmission, setInlineInkEnabled } from "./InkOverlay";
 
-// Reduced DOM fixture, real overlay binding/quiet predicate and registry.
-// Explicitly attach a stable container; unmounted overlays are ineligible.
 beforeAll(() => setInlineInkEnabled(false));
 
 const noop = (): void => {};
@@ -32,11 +30,6 @@ afterEach(() => {
 	while (live.length > 0) live.pop()!.destroy();
 });
 
-/**
- * `path` of `null` means a view whose editor-info field is absent - a real
- * state (a view not backed by a file), and the one the gate's third branch
- * answers `null` for.
- */
 function makeOverlay(path: string | null): Record<string, unknown> {
 	const win = {
 		setTimeout: () => 1,
@@ -81,8 +74,6 @@ function makeOverlay(path: string | null): Record<string, unknown> {
 			clientWidth: 800,
 			clientHeight: 600,
 		},
-		// The real `filePath()` reads this. Left to run rather than overridden,
-		// so the branch that returns the path is the shipped one.
 		state: { field: () => info },
 	};
 	const overlay = new InkOverlayPlugin(view as never) as unknown as Record<string, unknown>;
@@ -92,7 +83,6 @@ function makeOverlay(path: string | null): Record<string, unknown> {
 	return overlay;
 }
 
-/** Anything non-null stands for a stroke in progress; the gate only tests for null. */
 const LIVE_STROKE = {} as never;
 
 const PATH = "notes/quiet.md";
@@ -115,8 +105,6 @@ describe("the reload gate offers a path only when the editor is quiet", () => {
 		const overlay = makeOverlay(PATH);
 		overlay.builder = null;
 		overlay.mode = "ink";
-		// The paired reading: this is what the same overlay answers when quiet.
-		// Without it, a gate that refused everything would pass this case.
 		expect(gate(overlay)).toBe(PATH);
 
 		overlay.builder = LIVE_STROKE;
@@ -142,8 +130,6 @@ describe("the reload gate offers a path only when the editor is quiet", () => {
 		overlay.builder = null;
 		overlay.mode = "ink";
 
-		// Not a refusal by the gate's two conditions - both are satisfied. This
-		// is the third branch: there is no path to offer.
 		expect(gate(overlay)).toBeNull();
 	});
 
@@ -249,7 +235,7 @@ describe("attachment lifetime and navigation qualification", () => {
  it.each(["guardTouches","pinchLive","assistPointerId","flingRaf","activePenId"])("holds the router's %s lifetime", field => {
   const pane=makeOverlay(PATH);
   const router=Object.assign(Object.create(InlinePenRouter.prototype),{
-   guardTouches:new Set(),pinchLive:false,assistPointerId:null,flingRaf:0,activePenId:null,dispose:noop,
+   guardTouches:new Set(),pinchLive:false,assistPointerId:null,flingRaf:0,activePenId:null,dispose:noop,settleHeldLift:()=>false,
   });pane.router=router;
   expect(gate(pane)).toBe(PATH);const before=router[field];
   router[field]=field==="guardTouches"?new Set([1]):1;
@@ -259,7 +245,7 @@ describe("attachment lifetime and navigation qualification", () => {
   const pane=makeOverlay(PATH);
   pane.router=Object.assign(Object.create(InlinePenRouter.prototype),{
    guardTouches:new Set(),pinchLive:false,assistPointerId:null,flingRaf:0,activePenId:null,
-   swallowedTouches:new Set([1]),penHoverLive:true,dispose:noop,
+   swallowedTouches:new Set([1]),penHoverLive:true,dispose:noop,settleHeldLift:()=>false,
   });
   expect(gate(pane)).toBe(PATH);
  });

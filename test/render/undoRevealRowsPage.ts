@@ -1,4 +1,3 @@
-// Page side of UndoRevealRows.test.ts: one mounted note, rows of one height or of two, one change, then reads of where the page sits.
 import { EditorState, StateField, Transaction, type Range } from "@codemirror/state";
 import { Decoration, EditorView, keymap, type DecorationSet } from "@codemirror/view";
 import { history, historyKeymap, insertNewlineAndIndent, undoDepth } from "@codemirror/commands";
@@ -21,9 +20,7 @@ type Box = { left: number; top: number; right: number; bottom: number };
 type Kind = "ink" | "letter" | "enter" | "attached" | "word";
 const WORD = "Wordy ";
 const PATH = "undo-rows.md";
-// Tall rows: every third line away from the work spot is drawn 60 px high; the editor guesses 24 px for a row it has not drawn.
 const TALL_TEXT = "tall row, drawn sixty px high";
-// The word cell's line: long enough that its end is right of the pane's middle at zoom 1, short enough to stay one row.
 const WORD_LINE_TAIL = "words words words words words words";
 const tallDeco = Decoration.line({ class: "hw-tall-row" });
 function tallRows(state: EditorState): DecorationSet {
@@ -34,17 +31,12 @@ function tallRows(state: EditorState): DecorationSet {
 const tallField = StateField.define<DecorationSet>({ create: tallRows, update: (d, tr) => tr.docChanged ? tallRows(tr.state) : d, provide: f => EditorView.decorations.from(f) });
 
 let view: EditorView, overlay: any, kind: Kind, tall = false, LINE = 60;
-// The change's box in page px from the content's top-left corner, taken while the change is showing.
 let docBox: Box | null = null;
-// Text: where the change sits in the document.
 let changeAt = -1;
 let afterChange: { doc: string; strokes: string } | null = null;
 let before: { doc: string; strokes: string } | null = null;
-// The page's place with the work spot on the middle of the pane.
 let workTop = 0;
-// Row heights the editor holds, read just before a step, with the row at the page's place then.
 let preHeights: number[] = [], preAnchorLine = 0;
-// Each write to the scroller's place, with the calls that made it; the last 30 are kept.
 const writes = { count: 0, sets: [] as string[] };
 function watchScroller(s: HTMLElement) {
  const who = () => (new Error().stack ?? "").split("\n").slice(3, 8).map(l => l.trim().replace(/^at /, "").split(" ")[0]).join("<");
@@ -69,11 +61,8 @@ function heights() { const d = view.state.doc, out: number[] = []; for (let n = 
 const oracle = () => { const o = (view as any).viewState?.heightOracle; return o ? { lineHeight: o.lineHeight, lineLength: o.lineLength } : null; };
 function drawnTall() { const el = view.contentDOM.querySelector(".cm-line.hw-tall-row"); return el ? el.getBoundingClientRect().height / unit() : null; }
 
-// The stroke of the change, kept: after an undo takes it out of the store, its place is still read from this object.
 let inkStroke: any = null;
 const isInk = () => kind === "ink" || kind === "attached";
-// Where the stroke shows now, in page px from the content's top-left corner: its stored place plus the correction the
-// surface shows it at (an attached group's, in both axes; a free stroke's line's, down).
 function inkShown(): { box: Box; dx: number; dy: number } | null {
  if (!inkStroke) return null;
  const s = inlineInk.strokes(PATH).find((x: any) => x.id === inkStroke.id) ?? inkStroke;
@@ -81,8 +70,6 @@ function inkShown(): { box: Box; dx: number; dy: number } | null {
  const k = overlay.cssScale * overlay.fontZoom;
  return { box: { left: (s.bbox.x + dx) * k, top: (s.bbox.y + dy) * k, right: (s.bbox.x + s.bbox.width + dx) * k, bottom: (s.bbox.y + s.bbox.height + dy) * k }, dx, dy };
 }
-// Ink: where it shows. Text on rows of one height: its place in the document. Text among tall rows: across, its place in the
-// document; down, the row as the editor draws it now, or the row's guessed place when the row is not drawn.
 function changeBox(): { box: Box; drawn: boolean | null } {
  if (isInk()) { const sh = inkShown(); if (sh) docBox = sh.box; }
  const o = origin(), b = docBox!, doc = { left: o.x + b.left, top: o.y + b.top, right: o.x + b.right, bottom: o.y + b.bottom };
@@ -125,7 +112,6 @@ async function setup(k: Kind, withTall: boolean, paneHeight: number) {
 }
 
 function anchorPoint() { const c = view.coordsAtPos(anchorPos()); return c ? { x: c.left, y: (c.top + c.bottom) / 2 } : null; }
-// The work spot: the end of the anchor line on the middle of the pane; a line not drawn yet is brought in by the editor first.
 async function centreAnchor() {
  const tries: { p: { x: number; y: number } | null; top: number; viewport: number[] }[] = [];
  for (let i = 0; i < 8; i++) {
@@ -139,7 +125,6 @@ async function centreAnchor() {
  return tries;
 }
 
-// The change at the work spot; a letter or an Enter is typed by the test's keyboard after this returns.
 async function change() {
  const c = view.coordsAtPos(anchorPos())!;
  if (!isInk()) { changeAt = anchorPos(); view.dispatch({ selection: { anchor: changeAt } }); return { at: changeAt, caret: { x: c.left, y: (c.top + c.bottom) / 2 } }; }
@@ -156,7 +141,6 @@ async function change() {
  return { drawn: inlineInk.strokes(PATH).length, box: b, penMidInBox: m.x >= b.left - 3 && m.x <= b.right + 3 && m.y >= b.top - 3 && m.y <= b.bottom + 3 };
 }
 
-// Text: what was typed at the work spot, and its box from the caret places on both sides of each of its characters.
 function typedBox() {
  const was = before!.doc, now = view.state.doc.toString(), n = now.length - was.length;
  const typed = n > 0 && now.slice(0, changeAt) === was.slice(0, changeAt) && now.slice(changeAt + n) === was.slice(changeAt) ? now.slice(changeAt, changeAt + n) : null;
@@ -167,7 +151,6 @@ function typedBox() {
  return { at: changeAt, typed, box: box ? changeBox().box : null, history: undoDepth(view.state) };
 }
 
-// Far from the change: rows of one height, the page at its start (the change is below it); tall rows, the page far below the work spot.
 async function place() {
  if (tall) await scrollTo(view.scrollDOM.scrollLeft, workTop + 3000);
  else await scrollTo(0, 0);
@@ -176,7 +159,6 @@ async function place() {
  return { ...read(), anchorLine: preAnchorLine };
 }
 
-// While far from the change: zoom in and back out, so the editor guesses again every row it does not draw.
 async function zoomInAndOut() {
  const steps: { asked: number; took: boolean; zoom: number; oracle: unknown; scaleY: number; tallDrawn: number | null }[] = [];
  for (const f of [2, 0.5]) {
@@ -188,21 +170,18 @@ async function zoomInAndOut() {
  return steps;
 }
 
-// The stroke attached to the work spot's line, with no history step, as Attach makes it.
 async function attach() {
  const line = view.state.doc.line(LINE), s = inkStroke;
  const target = targetAt(view.state.doc.toString(), line.from, line.to, "paragraph"), ref = overlay.followRefAt(line.from);
  overlay.attachAt(PATH, "undo-rows-group", [s.id], target, ref, false); await rest();
  return { ref, groups: inlineInk.attachments(PATH).length, member: !!overlay.lineAnchors.follow.offsetOf(s.id), shown: inkShown() };
 }
-// Lines typed above the work spot with no history step: an attached group follows its line down.
 async function typeAbove(n: number) {
  const at = view.state.doc.line(10).from;
  view.dispatch({ changes: { from: at, insert: "typed line\n".repeat(n) }, annotations: Transaction.addToHistory.of(false) });
  LINE += n; await rest(); await rest();
  return { shown: inkShown(), line: LINE };
 }
-// The ink step on the stroke: a new colour, one history step. Before and after are kept for the checks.
 async function recolour() {
  before = { doc: view.state.doc.toString(), strokes: strokesJson() };
  const s = inlineInk.strokes(PATH).find((x: any) => x.id === inkStroke.id);
@@ -211,7 +190,6 @@ async function recolour() {
  afterChange = { doc: view.state.doc.toString(), strokes: strokesJson() };
  return { took, history: undoDepth(view.state), shown: inkShown() };
 }
-// The page scrolled so the change's middle is on the pane's middle.
 async function centreChange() {
  for (let i = 0; i < 6; i++) {
   const r = read(), k = r.unit, dx = (r.mid.x - r.paneMid.x) / k, dy = (r.mid.y - r.paneMid.y) / k;
@@ -220,12 +198,10 @@ async function centreChange() {
  }
  return read();
 }
-// The note zoomed to a factor, from where it is.
 async function zoomTo(z: number) {
  for (let i = 0; i < 6 && Math.abs(overlay.getNoteViewportState().zoom - z) > 1e-6; i++) { overlay.zoomNoteBy(z / overlay.getNoteViewportState().zoom); await rest(); for (let f = 0; f < 30 && overlay.getNoteViewportState().busy; f++) await frame(); await rest(); }
  return { zoom: overlay.getNoteViewportState().zoom, unit: unit(), scroll: scroll() };
 }
-// The page at a place: across as a share of its room, down by scroll px from where it is (held in its room).
 async function placeAt(acrossShare: number, downBy: number) {
  const s = scroll(); await scrollTo(s.maxLeft * acrossShare, Math.max(0, Math.min(s.maxTop, s.top + downBy)));
  preHeights = heights();
@@ -235,7 +211,6 @@ async function placeAt(acrossShare: number, downBy: number) {
 
 function focusEditor() { view.focus(); return document.activeElement === view.contentDOM; }
 
-// The caret to the document's end by a selection-only step kept out of the undo history, then a rest; the text and the undo depth read on both sides.
 async function caretToEnd() {
  const text = view.state.doc.toString(), depth = undoDepth(view.state), end = view.state.doc.length;
  view.dispatch({ selection: { anchor: end }, annotations: Transaction.addToHistory.of(false) });
@@ -243,13 +218,11 @@ async function caretToEnd() {
  return { head: view.state.selection.main.head, end, sameText: view.state.doc.toString() === text, depthBefore: depth, depthAfter: undoDepth(view.state) };
 }
 
-// The word cell's premises at the key press: whether the editor draws the change's place (its own answer: coordinates there or none), and whether the note's text spans the pane across.
 function premises() {
  const p = pane(), c = view.contentDOM.getBoundingClientRect(), { from, to } = view.viewport, at = Math.min(changeAt, view.state.doc.length), l = view.state.doc.lineAt(at);
  return { viewport: [from, to], caret: view.state.selection.main.head, at: changeAt, row: [l.from, l.to], rowDrawn: view.coordsAtPos(at, -1) !== null, content: { left: c.left, right: c.right }, pane: p, spans: c.left <= p.left && c.right >= p.right };
 }
 
-// Scroll places frame by frame after the step, the settled read, and the rows above the earlier place whose height the step changed.
 async function after() {
  const frames: { left: number; top: number }[] = [];
  for (let i = 0; i < 20; i++) { await frame(); frames.push({ left: view.scrollDOM.scrollLeft, top: view.scrollDOM.scrollTop }); }
@@ -259,7 +232,6 @@ async function after() {
  return { frames, ...read(), rowsAbove: { anchorLine: preAnchorLine, count: moved.length, first: moved.slice(0, 8) } };
 }
 
-// Frames until the pen guard's tail after the last stroke has run out.
 async function guardTailOver() {
  const r = overlay.router, t0 = performance.now();
  const over = () => !r || (r.activePenId === null && performance.now() >= r.ownershipTailUntil);

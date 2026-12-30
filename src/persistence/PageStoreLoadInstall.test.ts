@@ -1,26 +1,3 @@
-/**
- * The page store's load and recovery methods live in PageStoreLoad.ts and are
- * installed on PageStore.prototype when PageStore.ts loads. Four things a type
- * check cannot see are held here, as the install tests of the other split files
- * hold them for theirs.
- *
- * LOAD ORDER. PageStore.ts imports the install function, and the load file
- * imports values back (contentStamp, folderOf, stripJson), so the two modules
- * form a cycle. Every other test imports PageStore.ts first. This file imports
- * the load file first, so a cycle that only works in the usual order fails here,
- * at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the
- * descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when that
- * load or recovery path ran on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * load file declares each once, so a half-finished move cannot pass with the
- * old copy still shadowing the new one.
- *
- * ONE DOOR. The load file names nothing of the store beyond the list below.
- */
 import { describe, expect, it } from "vitest";
 
 import { installPageStoreLoad } from "./PageStoreLoad";
@@ -42,13 +19,11 @@ const MOVED = [
 	"freeKeptPath",
 ] as const;
 
-/** Every name the load file takes from the store, and nothing else. */
 const FROM_STORE = ["LoadResult", "PageStore", "contentStamp", "folderOf", "stripJson"];
 
 const storeSrc = storeRaw.replace(/\r\n/g, "\n");
 const loadSrc = loadRaw.replace(/\r\n/g, "\n");
 
-/** A store with no vault, as the other install tests build theirs: the prototype and the fields a method reads. */
 function bareStore(): PageStore {
 	return Object.create(PageStore.prototype) as PageStore;
 }

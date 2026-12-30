@@ -1,16 +1,3 @@
-/**
- * A FORK CHOICE ON A PAGE THE STORE SERVES FROM ANOTHER FOLDER.
- *
- * The page is in both well-known ink folders. The copy in the other folder holds every stroke of the one beside the fork
- * and one more, so the store serves that copy. A fork choice judges, and reads back, the page beside the fork; a write
- * lands on the page the store serves. So a choice that would write is refused before anything is copied, written,
- * renamed or removed: the open note keeps its strokes, the fork stays listed, and the next stroke still lands on the
- * page the store serves.
- *
- * With the page in one folder, keep mine and take the other still write the chosen side and retire the fork.
- *
- * In-memory adapter, fake timers, the real PageStore, InlineInkStore and fork host; no Obsidian and no sync tool.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -27,15 +14,11 @@ import { applyForkDecision, forkHostFor, resetForks, type ForkHost, type ForkRec
 const DEBOUNCE_MS = 700;
 const PATH = "note.md";
 const ID = "p1";
-/** The configured ink folder, and the other well-known one. */
 const CONFIGURED = ".handwriting";
 const OTHER_FOLDER = "handwriting";
-/** The page beside the fork, in the configured folder. */
 const BESIDE = `${CONFIGURED}/p1.json`;
-/** The page in the other well-known folder. */
 const OTHER = `${OTHER_FOLDER}/p1.json`;
 
-/** A stroke whose geometry follows its id, so the same id is the same stroke in every page that holds it. */
 function stroke(id: string): InkStroke {
 	const x = 1 + (id.charCodeAt(id.length - 1) % 10) * 20;
 	return {
@@ -64,12 +47,10 @@ let fake: FakeAdapter;
 interface Device {
 	store: PageStore;
 	ink: InlineInkStore;
-	/** Pages handed to the open surface by the fork host. */
 	restoredOpen: string[][];
 	host: ForkHost;
 }
 
-/** One device: its PageStore and InlineInkStore over the fake adapter, and the fork host the plugin builds over them. */
 function device(): Device {
 	const store = new PageStore({ vault: { adapter: fake } } as never, CONFIGURED, () => 5_000_000);
 	const ink = new InlineInkStore();
@@ -105,7 +86,6 @@ function put(path: string, text: string): void {
 	fake.mtimes.set(path, ++fake.clock);
 }
 
-/** A preserved pair beside the page in `folder`, as an adoption would have left it. */
 function pairOnDisk(folder: string, outgoing: string[], incoming: string[]): ForkRecord {
 	const o = `${folder}/p1.conflict-external-00000000000000a1-outgoing.json`;
 	const i = `${folder}/p1.conflict-external-00000000000000a1-incoming.json`;
@@ -114,14 +94,12 @@ function pairOnDisk(folder: string, outgoing: string[], incoming: string[]): For
 	return { pageId: ID, path: PATH, outgoingPath: o, incomingPath: i, at: 1 };
 }
 
-/** A copy the save guard kept beside the page in the configured folder. */
 function keptCopyOnDisk(ids: string[]): ForkRecord {
 	const copy = `${CONFIGURED}/p1.conflict-1701.json`;
 	put(copy, bytes(ids));
 	return { pageId: ID, path: ID, outgoingPath: BESIDE, incomingPath: copy, at: 1, kept: true };
 }
 
-/** Every ink file on the adapter with the ids of the strokes it holds, by path. */
 function strokeIdsByFile(): Record<string, string[]> {
 	const out: Record<string, string[]> = {};
 	for (const [path, text] of fake.files) {

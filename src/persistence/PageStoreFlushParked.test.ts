@@ -1,22 +1,3 @@
-/**
- * A FLUSH WAKES A PARKED SAVE.
- *
- * A timer's save (writePending with yieldToPen) parks while a pen is down, in
- * the middle of its serialization or at the pen gate right before its tmp
- * write, and goes on after the last lift or at its MAX_DIRTY_MS ceiling.
- * flush, flushPage and keepAsideUnder wait on the page's write chain, which
- * holds that parked save, so they must end the park: a page switch, a view
- * close or an unload with the pen on the glass otherwise waits up to 5 s for
- * the page to be written, and on unload the write lands after teardown began.
- * Waking alone is not enough, since the park loop parks again while the pen
- * stays down, so a save of a page being flushed goes on with the pen down.
- * A save of another page still parks while the flushed page's own parked
- * save is written, and once the flush ends the page's next save parks again.
- *
- * Each case enters the park by calling writePending with the pen already
- * down, which stands for a pen that comes down during the save's awaits; the
- * park itself is the production path SaveStallPenDown drives.
- */
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -30,7 +11,6 @@ import { PageData, emptyPage, parsePage, serializePage } from "../model/PageData
 const g = globalThis as { window?: unknown };
 g.window ??= globalThis;
 
-/** The store's own fields and steps this cell drives. */
 type Inner = {
 	pending: Map<string, PageData>;
 	pendingWriter: Map<string, unknown>;
@@ -60,14 +40,12 @@ function pageOf(id: string, ...strokeIds: string[]): PageData {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Waits, a few ms at a time, up to `ms` for `cond`; answers whether it held. */
 async function waitFor(cond: () => boolean, ms = 2000): Promise<boolean> {
 	const end = Date.now() + ms;
 	while (!cond() && Date.now() < end) await sleep(5);
 	return cond();
 }
 
-/** "done" when `p` settles first, "ceiling" when half of MAX_DIRTY_MS passes first (the ceiling is what woke it). */
 async function beforeCeiling(p: Promise<unknown>): Promise<"done" | "ceiling"> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const ceiling = new Promise<"ceiling">((resolve) => {
@@ -80,7 +58,6 @@ async function beforeCeiling(p: Promise<unknown>): Promise<"done" | "ceiling"> {
 	}
 }
 
-/** Page X on disk with one stroke; a timer's save of X with a second stroke, parked with pen 7 down. */
 async function parkedSave(): Promise<{ store: PageStore; inner: Inner; fake: FakeAdapter; save: Promise<void> }> {
 	const fake = new FakeAdapter();
 	fake.dirs.add(".handwriting");

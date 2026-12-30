@@ -1,16 +1,3 @@
-/**
- * Audit probe main-2-4 (1.4.21, tag 1a05f62c). Asserts the CORRECT behavior:
- * after an ambiguous startup duplicate (two notes, same handwriting-page-id,
- * no owner memory) is resolved by EDITING the copy's id value (not deleting
- * the line), the original is the only carrier of the id, so its duplicate
- * lock must lift and its new ink must be written. Red here means the lock
- * survives and the original's strokes are never scheduled for a write.
- *
- * Drives the REAL HandwritingPlugin.prototype methods (buildPageIdIndex,
- * checkPageIdentity - exactly what the "resolved" and "changed" listeners
- * call), the REAL PageIdIndex and the REAL inlineInk singleton that main.ts
- * imports. Only the vault / metadata cache and the store host are faked.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -64,7 +51,6 @@ afterEach(() => {
 
 describe("main-2-4: ambiguous duplicate fixed by editing the copy's id value", () => {
 	it("lifts the original's duplicate lock and saves its new ink", async () => {
-		// ---- vault: two notes carrying the same id, no owner memory -------------
 		const fm = new Map<string, string>([
 			[ORIG, SHARED],
 			[COPY, SHARED],
@@ -84,7 +70,6 @@ describe("main-2-4: ambiguous duplicate fixed by editing the copy's id value", (
 			},
 		};
 
-		// ---- the real inline store, with a recording host -----------------------
 		const saved = emptyPage(SHARED);
 		saved.surface = "inline";
 		saved.strokes = [stroke("saved-1")];
@@ -103,7 +88,6 @@ describe("main-2-4: ambiguous duplicate fixed by editing the copy's id value", (
 		await inlineInk.ensureLoaded(COPY);
 		expect(inlineInk.pageIdOf(ORIG)).toBe(SHARED);
 
-		// ---- the real plugin methods --------------------------------------------
 		const plugin = Object.assign(Object.create(HandwritingPlugin.prototype) as object, {
 			app,
 			settings: { pageOwners: {} as Record<string, string> },
@@ -123,37 +107,26 @@ describe("main-2-4: ambiguous duplicate fixed by editing the copy's id value", (
 			pageIds: PageIdIndex;
 		};
 
-		// Startup census ("resolved"): the ambiguous branch, both notes locked.
 		plugin.buildPageIdIndex();
 
-		// PRECONDITIONS: the trigger state the claim describes.
 		expect(plugin.ambiguousIds.get(SHARED)).toEqual([ORIG, COPY]);
 		expect(inlineInk.isDuplicateLocked(ORIG)).toBe(true);
 		expect(inlineInk.isDuplicateLocked(COPY)).toBe(true);
 		expect(said.some((m) => m.includes("carry the same handwriting-page-id"))).toBe(true);
-		// ...and the lock really withholds writes while the duplicate stands.
 		inlineInk.commit(ORIG, stroke("while-locked"));
 		await vi.advanceTimersByTimeAsync(0);
 		expect(writes).toEqual([]);
 
-		// ---- the user edits ONE character of the copy's id value ---------------
-		// Each keystroke is a metadata "changed" event on the copy; every
-		// intermediate value is a readable, safe id (so no declaim is armed).
 		fm.set(COPY, "shared-page-i");
 		plugin.checkPageIdentity(COPY);
 		fm.set(COPY, "shared-page-ix");
 		plugin.checkPageIdentity(COPY);
-		// The user then keeps working in the original (body edits fire
-		// "changed" for it too).
 		plugin.checkPageIdentity(ORIG);
-		// Let every grace timer that could be pending run out.
 		await vi.advanceTimersByTimeAsync(10_000);
 
-		// The duplicate IS resolved on disk: exactly one note carries SHARED.
 		const carriers = [...files.keys()].filter((p) => fm.get(p) === SHARED);
 		expect(carriers).toEqual([ORIG]);
 
-		// ---- CORRECT behavior ----------------------------------------------------
 		writes.length = 0;
 		inlineInk.commit(ORIG, stroke("after-fix"));
 		await vi.advanceTimersByTimeAsync(0);

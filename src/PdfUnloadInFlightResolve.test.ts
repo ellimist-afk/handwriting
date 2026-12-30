@@ -1,13 +1,3 @@
-/**
- * A PDF IDENTIFICATION STILL RUNNING WHEN THE PLUGIN UNLOADS DOES NOTHING AFTER onunload RETURNS.
- *
- * resolvePdfId awaits the PDF head, the sidecar list and the sidecar load. If the plugin is disabled across one of those awaits,
- * the continuation must not register a path claim in the store or write, and the plugin must not leave a timer or listener
- * behind it. Claims are session memory, so nothing needs releasing at unload; the oracle is only "no new effect after return".
- *
- * Loads the real onload, starts the real resolvePdfId, holds it at the sidecar load, unloads, then lets it settle.
- * movePdfClaimOnRename, the path that moves a claim for a PDF no pane shows, is held and unloaded the same way below.
- */
 import { describe, expect, it } from "vitest";
 import { TFile } from "obsidian";
 import { installFakeWindow } from "../test/routerHarness";
@@ -115,7 +105,6 @@ async function loadPlugin() {
 
 const pdf = (path: string) => Object.assign(new TFile(), { path, extension: "pdf" });
 
-/** Starts the real resolvePdfId and holds it at the sidecar load (the last await before the claim). */
 async function startHeldResolve(plugin: Plugin, path: string) {
 	const file = pdf(path);
 	const root = { isConnected: true } as unknown as HTMLElement;
@@ -160,7 +149,6 @@ describe("a PDF identification in flight at unload", () => {
 		const { plugin, writes } = await loadPlugin();
 		const { release, settled } = await startHeldResolve(plugin, "Lecture.pdf");
 		plugin.onunload();
-		// Let the unload's own persistence finish first, so only what the late continuation adds is counted.
 		await new Promise((r) => setTimeout(r, 20));
 		const before = writes.length;
 		release();
@@ -196,17 +184,11 @@ describe("a PDF identification in flight at unload", () => {
 });
 
 
-/**
- * The same shape on the other path that moves a PDF's claim: a PDF renamed while no pane shows it. movePdfClaimOnRename
- * awaits the head, the hash, the sidecar list, each sidecar's claims and the sidecar load before it moves the claim and
- * releases the record. Unloaded across one of those, it must move no claim and release nothing after onunload returns.
- */
 async function startHeldMove(plugin: Plugin, oldPath: string, newPath: string) {
 	const id = "held-instance";
 	const claims: string[] = [];
 	const released: string[] = [];
 	const store = plugin.pdfStore;
-	// The session already holds a claim on the old name, which is how the move finds the instance to move.
 	store.claimedInstances = () => [{ id, paths: [oldPath] }];
 	store.renamePath = (i: string, a: string, b: string) => { claims.push(`rename ${i} ${a} ${b}`); };
 	const releasePdfId = plugin.releasePdfId.bind(plugin);
@@ -261,11 +243,9 @@ describe("a PDF claim move in flight at unload", () => {
 	});
 });
 
-/** Two instances claim the old name; the move is held at the first one's sidecar load. */
 async function startHeldTwoMove(plugin: Plugin) {
 	const held = [{ id: "held-a", paths: ["Old.pdf"] }, { id: "held-b", paths: ["Old.pdf"] }];
 	const store = plugin.pdfStore;
-	// By id, the one instance asked for; the family scan matches no test id, so it gets both.
 	store.claimedInstances = (match: (i: string) => boolean) => {
 		const found = held.filter((h) => match(h.id));
 		return found.length > 0 ? found : held;

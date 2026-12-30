@@ -1,29 +1,3 @@
-/**
- * Two panes on one note. An erase is held in pane B (the pen still down) while pane A takes strokes off the note:
- * Delete all ink, a lasso delete, or the note read again from disk. Then pane B's erase is torn down with no lift.
- *
- * The teardown puts the note back as the erase found it (rollbackLiveGesture, InkOverlayGestureEnd.ts): the pieces it
- * cut come out and its originals go back in. Before this file, that put back what pane A had just taken off, and saved
- * it: Delete all ink in A, then a note switch in B, and the wiped strokes were on the note again, on screen and on disk.
- *
- * The contract checked here, in both eraser modes (whole stroke, the default, and the reticle that cuts pieces):
- * - no stroke comes back that a wipe or a lasso delete took off the note since the erase's pen-down;
- * - a stroke the erase cut and nobody deleted is on the note once, whole or as pieces, never both;
- * - every teardown that reaches the rollback: a note switch, the pane closed, Ctrl+Z in B with the pen down, the
- *   plugin turned off; each with a control showing the same teardown does put the note back when nothing was taken;
- * - the wipe's undo brings back what the wipe took, once each;
- * - through the command itself: the trash copy holds what the wipe's undo brings back; an erase begun in B during the
- *   copy refuses the wipe in the approved words and leaves the ink as it was; a damaged note's session-only wipe holds
- *   too; a pen stroke held in B is not dropped by the wipe.
- * Guards: a lasso drag or an insert-space drag held in B moves nothing back after the wipe, at teardown or at the lift.
- *
- * Rig: two REAL InkOverlayPlugin instances (the constructor registers each, mount stays inert), the REAL inlineInk store
- * with a host that keeps the last page written, the REAL eraseAt, lassoMove, lassoUp, deleteSelectedInk, applyInkOp,
- * clearAllInk, deleteAllInkOn, resetGestureState, destroy, setInlineInkEnabled and the plugin's deleteAllInk. Each
- * pane's editor dispatch is recorded instead of applied; an undo in A applies the inverse of the step A recorded, as
- * the editor history does. The erase fields pen-down sets are set as pen-down sets them. Same rig shape as
- * LiveGestureRollback.test.ts; the command half as InlineDeleteAllRouting.test.ts drives it.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOverlayPlugin, inlineInk, deleteAllInkOn, setInlineInkEnabled } from "./InkOverlay";
 import { invertInkOp, type InkOp } from "./InkHistory";
@@ -40,7 +14,7 @@ vi.mock("obsidian", async (importOriginal) => {
 		...actual,
 		Notice: class {
 			constructor(message: string) { notices.list.push(message); }
-			hide(): void { /* no-op */ }
+			hide(): void { }
 		},
 	};
 });
@@ -61,7 +35,7 @@ beforeEach(() => {
 afterEach(() => {
 	setInlineInkEnabled(true);
 	for (const o of made.splice(0)) {
-		try { (o.destroy as () => void)(); } catch { /* inert rig: teardown of unmounted parts */ }
+		try { (o.destroy as () => void)(); } catch { }
 	}
 	for (const p of paths) inlineInk.handleDelete(p);
 	paths.clear();
@@ -100,7 +74,6 @@ function pane(path: () => string) {
 		refreshStrip: noop,
 		retirePanSettle: noop,
 		indexDirty: true,
-		// The wet layers and the tail a contact that ends without a lift clears (contactEndedWithoutLift).
 		wet: { clear: noop }, highlightWet: { clear: noop }, highlightWetCanvas: { setCssStyles: noop },
 		tail: { clearAll: noop, clear: noop, prepareLive: noop }, cssWidth: 800, cssHeight: 600,
 	});
@@ -139,7 +112,6 @@ async function rig() {
 		ids: () => inlineInk.strokes(path).map((s) => s.id),
 		saved: () => (written ? (written as PageData).strokes.map((s) => s.id) : null),
 		switchB: (p: string) => { currentB = p; },
-		/** The page another device wrote: what the next read from disk finds. */
 		setDisk(list: readonly InkStroke[]) {
 			const page = emptyPage(pageId);
 			page.surface = "inline";
@@ -157,7 +129,6 @@ const ORIGINALS = Array.from({ length: 12 }, (_, i) => `s${i}`);
 type EraserMode = "stroke" | "reticle";
 const MODES: EraserMode[] = ["stroke", "reticle"];
 
-/** An erase held in B, as pen-down sets it, then a pass through the middle of s1 and s5. */
 function eraseInB(r: Rig, mode: EraserMode): void {
 	const o = r.b.o;
 	(o.erasePieces as Set<string>).clear();
@@ -176,13 +147,11 @@ function eraseInB(r: Rig, mode: EraserMode): void {
 	else expect(pieces, "precondition: the reticle cut pieces").toBeGreaterThan(0);
 }
 
-/** Every piece on the note that was cut from `id`, by the store's own record of where each piece came from. */
 function piecesOnNote(r: Rig, id: string): string[] {
 	const rec = inlineInk.record(r.path);
 	return r.ids().filter((x) => x !== id && cutSource(rec, x) === id);
 }
 
-/** The bound for one stroke B's erase cut: on the note once, whole or as pieces, never both; or gone with nothing of it. */
 function onceWholeOrPieces(r: Rig, id: string, want: "kept" | "gone"): void {
 	const whole = r.ids().filter((x) => x === id).length;
 	const pieces = piecesOnNote(r, id).length;
@@ -200,43 +169,35 @@ function noIdTwice(r: Rig): void {
 	expect(new Set(ids).size, `a stroke id twice on the note: ${ids.join(",")}`).toBe(ids.length);
 }
 
-/** Delete all ink, from pane A: the command's own call into the registry with A as the pane it started in. */
 function wipeInA(r: Rig): void {
 	expect(deleteAllInkOn(r.path, r.a.o as unknown as InkOverlayPlugin), "Delete all ran in A").not.toBeNull();
 	expect(r.ids(), "precondition: Delete all emptied the note").toEqual([]);
 }
 
-/** The note's last stroke, the one B drew last. */
 const LAST = ORIGINALS[ORIGINALS.length - 1]!;
 
-/** B's previous history step, which Ctrl+Z in B undoes: B drew the last stroke. */
 function bLastStep(r: Rig): InkOp {
 	const last = inlineInk.strokes(r.path).find((s) => s.id === LAST) ?? stroke(LAST, 180, 80);
 	return { type: "remove", path: r.path, strokes: [last], indices: [ORIGINALS.length - 1] };
 }
 
-/** Every way B's erase is torn down with the pen still down. */
 const teardowns: { name: string; run(r: Rig, undoStep: InkOp): void; controlLoses: string[] }[] = [
 	{
-		// What update()'s path-change branch runs when B's pane opens another note (InkOverlayReload.ts).
 		name: "B's note switched",
 		run(r) { r.switchB("another-note.md"); r.b.o.resetGestureState(); },
 		controlLoses: [],
 	},
 	{
-		// The editor plugin's destroy: the pane closed (unmount).
 		name: "B's pane closed",
 		run(r) { r.b.o.destroy(); },
 		controlLoses: [],
 	},
 	{
-		// Undo applied in B with the pen still down: applyInkOp ends the live gesture first.
 		name: "Ctrl+Z in B with the pen down",
 		run(r, undoStep) { r.b.o.applyInkOp(undoStep); },
 		controlLoses: [LAST],
 	},
 	{
-		// The plugin turned off: every pane unmounts.
 		name: "the plugin turned off",
 		run() { setInlineInkEnabled(false); },
 		controlLoses: [],
@@ -443,7 +404,6 @@ describe("through the Delete all ink command, with an erase in another pane", ()
 	const TRASH = ".handwriting/trash/kept.json";
 	type Deleter = { deleteAllInk(target: unknown): Promise<void> };
 
-	/** The plugin as the command sees it: a vault holding the note, and a trash copy written where preserve says. */
 	function plugin(r: Rig, duringCopy?: () => void) {
 		const file = { path: r.path, extension: "md" };
 		const files = new Map<string, string>();
@@ -451,7 +411,6 @@ describe("through the Delete all ink command, with an erase in another pane", ()
 			unloaded: false,
 			store: {
 				preserve: async () => {
-					// The copy is what the file holds as preserve reads it.
 					const page = emptyPage(r.pageId);
 					page.surface = "inline";
 					page.strokes = [...inlineInk.strokes(r.path)];

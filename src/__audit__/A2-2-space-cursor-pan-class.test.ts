@@ -1,11 +1,3 @@
-// The Insert-space reticle drops the pan styling after a pan hover.
-//
-// Hover with the Pan tool, pick Insert space, hover again: the seam reticle should be the dashed line, but the
-// space branch of paintPenCursor never removes the pan class, and styles.css puts the pan rule after the space
-// rule at the same specificity, so the reticle keeps the pan ring's solid border and shadow.
-//
-// Drives the real paintPenCursor on an overlay built with Object.create and a fake reticle element that records
-// its classes. Expected: red until the space branch drops the pan class.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { InkOverlayPlugin } from "../inline/InkOverlay";
 import { resetTipModeForTest, setTipMode } from "../inline/TipMode";

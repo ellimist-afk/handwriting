@@ -1,9 +1,3 @@
-/**
- * Undoing a second erase over an attached piece keeps the piece in its group. A piece made by one erase gesture and cut
- * again by the next is in the first gesture's history step, so the second gesture's undo puts it back as a member, shown
- * with its group, not as free ink. Within one gesture a piece cut again still leaves the group (a long drag lists no
- * intermediate piece). The real eraseAt on a bare overlay, pen-up as it clears the gesture; no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -17,7 +11,6 @@ import { targetAt, type AttachmentRecord } from "./InkAttachments";
 const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const doc = Text.of(Array.from({ length: 40 }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
-/** The group is read 40 right and 12 down of its record: a wrong return shows as a jump in x and y. */
 const READ = { x: 40, y: 92 };
 
 function line(id: string, x0: number, x1: number, y: number): InkStroke {
@@ -48,19 +41,16 @@ function rig(path: string) {
 		scheduleRepaint: () => {}, repaintPath: () => {}, camera: { screenToWorld: (x: number, y: number) => ({ x, y }) },
 	});
 	const ids = () => inlineInk.strokes(path).map((s) => s.id);
-	/** One erase gesture at stored x: the ring where the group shows that point. Returns the gesture's history step. */
 	const gesture = (x: number) => {
 		const before = new Set(ids());
 		(overlay as unknown as { eraseAt(s: unknown): void }).eraseAt({ x: x + READ.x, y: 100 + READ.y - 80, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 });
 		const erased = (overlay.erased as Array<{ stroke: InkStroke; index: number }>).slice();
 		const pieces = inlineInk.strokes(path).filter((s) => !before.has(s.id));
-		// Pen-up, as InkOverlayPenPath clears the gesture.
 		overlay.erased = [];
 		overlay.eraseFrom = [];
 		(overlay.erasePieces as Set<string>).clear();
 		return { erased, pieces };
 	};
-	/** The gesture's replace op undone: its pieces out, what it erased back where it was. */
 	const undo = (step: { erased: Array<{ stroke: InkStroke; index: number }>; pieces: InkStroke[] }) => {
 		inlineInk.takeLive(path, step.pieces.map((p) => p.id));
 		inlineInk.applyAddLive(path, step.erased.map((e) => e.stroke), step.erased.map((e) => e.index));
@@ -75,8 +65,6 @@ function rig(path: string) {
 
 describe("undoing a second erase over an attached piece keeps the piece in its group", () => {
 	it("erase cuts the member in two, a second erase cuts the left piece, undo of the second: the piece is a member, shown with its group", () => {
-		// Defect: the second gesture drops the piece from its group because some earlier gesture made it, so its undo brings
-		// the piece back as free ink, shown 40 left and 12 up of the group.
 		const path = "attach-erase-twice.md";
 		const r = rig(path);
 		const first = r.gesture(90);

@@ -83,7 +83,6 @@ class Viewer {
 		}) as unknown as HTMLElement;
 	}
 
-	/** A ctrl wheel reaching the viewer (the bridge's, or the user's own). */
 	wheel(deltaY: number, cx: number, cy: number, deltaMode = 0): void {
 		const before = this.scale;
 		let next = before;
@@ -95,7 +94,7 @@ class Viewer {
 			if (pinchPath) {
 				next = Math.round(before * o * 100) / 100;
 			} else {
-				const t = -deltaY / 30; // normalizeWheelEventDirection for deltaX 0
+				const t = -deltaY / 30;
 				if ((this.unusedTicks > 0 && t < 0) || (this.unusedTicks < 0 && t > 0)) this.unusedTicks = 0;
 				this.unusedTicks += t;
 				let steps = Math.trunc(this.unusedTicks);
@@ -130,7 +129,6 @@ class Viewer {
 		});
 	}
 
-	/** Fingers at y = CY around x = 400, spread 100. */
 	fingersDown(): void {
 		this.fire("touchstart", [
 			[1, 350, CY],
@@ -148,7 +146,6 @@ class Viewer {
 		this.fire("touchend", [], [1, 2]);
 	}
 
-	/** Screen y where a document point (unscaled units) draws right now, preview included. */
 	drawnY(docY: number): number {
 		const contentY = docY * this.scale;
 		const base = PANE.top - this.sy;
@@ -162,7 +159,7 @@ class Viewer {
 }
 
 const CY = 300;
-const START_SCROLL = 20000; // about page 19-20 of a letter PDF at 100%
+const START_SCROLL = 20000;
 
 describe("PDF the preview origin holds with no wheel mid-pinch", () => {
 	beforeEach(() => vi.useFakeTimers());
@@ -178,7 +175,6 @@ describe("PDF the preview origin holds with no wheel mid-pinch", () => {
 		);
 		bridge.attach(v.el);
 		v.fingersDown();
-		// The document point under the pinch centre at touchdown.
 		const docY = (v.sy + CY - PANE.top) / v.scale;
 		return { v, docY, bridge };
 	}
@@ -205,7 +201,6 @@ describe("PDF the preview origin holds with no wheel mid-pinch", () => {
 	it("a tick leftover from an earlier user ctrl+wheel moves nothing during the preview", () => {
 		const v = new Viewer("pdfjs");
 		v.el.scrollTop = START_SCROLL;
-		// The user's own ctrl+wheel zoom-in of 24 px: 0.8 tick, truncated to no zoom, 0.8 carried.
 		v.wheel(-24, 400, CY);
 		expect(v.scale).toBe(1);
 		expect(v.unusedTicks).toBeCloseTo(0.8, 9);

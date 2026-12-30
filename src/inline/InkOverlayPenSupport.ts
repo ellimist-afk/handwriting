@@ -1,9 +1,4 @@
-/**
- * The note surface's pen-path support: the pen probe, the pan readers, the overscroll cancel and stranded-pan resume, the frame ticker,
- * the empty-page notice, the pan drag, and the strip and tail dressing. They are methods of InkOverlayPlugin, installed on its prototype
- * when InkOverlay.ts loads.
- */
-import { EditorView } from "@codemirror/view";
+import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { Notice } from "obsidian";
 import { tipMode } from "./TipMode";
 import { HIGHLIGHTER_ALPHA } from "../ink/PenStyle";
@@ -15,6 +10,15 @@ import { isPenProbeEnabled, markMappedTip, recordProbe } from "./PenProbe";
 import { scrollProbeExtent } from "./ScrollProbe";
 import { recordPresentAge } from "../ink/LatencyEstimate";
 import { installMethods } from "./InstallMethods";
+import { canvasNearX, pannedPages, regularPanBounds, regularRestX, writeLivePan } from "./InkOverlayPanSettle";
+import { settleAnchorLines } from "./InkOverlayPinch";
+import { keepPictures, picturesGoOn, pictureUnderPen } from "./SeenPicture";
+import { slideHeldBack, slideWaitOver } from "./SlideWaits";
+import { heldLineTop, listOff } from "./HeldLineTop";
+import { canGrow, rowLetGo, rowsCanGrow, rowUnder, type Row } from "./PageUnderPen";
+import { linesUntold, tellLines } from "./ToldLines";
+import { paintBeforeFrame } from "./InkOverlayReload";
+import { markContentForMeasure } from "./InkOverlayViewportBox";
 import { toolbarCorner } from "./InkOverlayToolState";
 import { consumeViewportScroll, inlineInk, metrics, type InkOverlayPlugin } from "./InkOverlay";
 
@@ -33,11 +37,12 @@ declare module "./InkOverlay" {
 		resumeStrandedPan(): boolean;
 		firstSettleConsumer(): boolean;
 		retirePanSettle(reason: string): void;
+		drawOwedLines(): void;
 		startFrameTicker(): void;
 		stopFrameTicker(): void;
 		sayIfPageEmpty(path: string | null, kind: EmptyPageTool): void;
-		panMove(ev: PointerEvent): void;
-		penOnlyGlideStart(penOnly: boolean): void;
+		panMove(ev: PointerEvent, samples?: readonly PenSample[]): void;
+		penOnlyGlideStart(penOnly: boolean, marginFrom?: { x: number; y: number }): void;
 		penOnlyGlideEnd(ev: PointerEvent | undefined): void;
 		applyToolbarCorner(): void;
 		refreshStrip(): void;
@@ -45,11 +50,6 @@ declare module "./InkOverlay" {
 	}
 }
 
-	/**
-	 * Record the newest sample's full chain, and map the DRAWN endpoint back
-	 * out to client space so the round-trip error is measured against the real
-	 * transforms rather than asserted.
-	 */
 	function probeSample(
 		this: InkOverlayPlugin,
 		sample: PenSample,
@@ -63,16 +63,12 @@ declare module "./InkOverlay" {
 		const rect = this.container?.getBoundingClientRect();
 		if (!rect) return;
 		const head = this.activeWet?.head();
-		// The endpoint actually submitted for drawing. Falls back to the
-		// accepted point when the head has not formed yet (first sample).
 		const headX = head?.to.x ?? point?.x ?? 0;
 		const headY = head?.to.y ?? point?.y ?? 0;
-		// …mapped back out through the production camera + scale.
 		const screen = this.camera.worldToScreen(headX, headY);
 		const backX = rect.left + noteToVisual(screen.x, this.cssScale);
 		const backY = rect.top + noteToVisual(screen.y, this.cssScale);
 		const noteWorld = this.camera.screenToWorld(sample.x, sample.y);
-		// Where the raw pointer itself maps to, for the tip-gap measure.
 		const rawScreen = this.camera.worldToScreen(noteWorld.x, noteWorld.y);
 		const rawBackX = rect.left + noteToVisual(rawScreen.x, this.cssScale);
 		const rawBackY = rect.top + noteToVisual(rawScreen.y, this.cssScale);
@@ -91,25 +87,20 @@ declare module "./InkOverlay" {
 			headY,
 			backX,
 			backY,
-			// Round-trip fidelity of the raw pointer through every transform.
 			errPx: Math.hypot(rawBackX - ev.clientX, rawBackY - ev.clientY),
-			// How far the drawn tip sits behind the raw pointer.
 			tipGapPx: Math.hypot(backX - ev.clientX, backY - ev.clientY),
 		});
 		markMappedTip(backX, backY);
 	}
 
-	/** The live focal pan on x, in painted px. Zero when there is none. */
 	function panX(this: InkOverlayPlugin): number {
 		const bounce = this.bounceOffset;
 		return this.restPanX() + (bounce && Number.isFinite(bounce.x) ? bounce.x : 0);
 	}
-	/** The live focal pan on y, in painted px. Zero when there is none. */
 	function panY(this: InkOverlayPlugin): number {
 		const bounce = this.bounceOffset;
 		return this.restPanY() + (bounce && Number.isFinite(bounce.y) ? bounce.y : 0);
 	}
-	/** The pan without a playing overscroll bounce: where the page rests. */
 	function restPanX(this: InkOverlayPlugin): number {
 		const pan = this.viewportPan;
 		return pan && Number.isFinite(pan.x) ? pan.x : 0;
@@ -118,39 +109,18 @@ declare module "./InkOverlay" {
 		const pan = this.viewportPan;
 		return pan && Number.isFinite(pan.y) ? pan.y : 0;
 	}
-	/** Only the pan not already represented by the raster camera moves pixels. */
 	function inkPanX(this: InkOverlayPlugin): number { return this.panX() - (this.rasterPan?.x ?? 0) * this.cssScale; }
 	function inkPanY(this: InkOverlayPlugin): number { return this.panY() - (this.rasterPan?.y ?? 0) * this.cssScale; }
-	/**
-	 * WHERE THE INK IS PAINTED, for a pen sample. The ink layer's transform carries one more term
-	 * than the pan: the preview offset (column re-centring under a live pinch preview, note px), which the pen's
-	 * client point must also be read against or a stroke drawn under a live preview lands off by exactly that
-	 * offset (measured: 115 note px, x only, on a paused cap ease). Zero outside a preview, so the settled path
-	 * is byte-identical.
-	 */
 	function inkInputPanX(this: InkOverlayPlugin): number { return this.inkPanX() + this.previewInkOffset * this.cssScale; }
 	function inkInputPanY(this: InkOverlayPlugin): number { return this.inkPanY() + (this.previewInkOffsetY || 0) * this.cssScale; }
 
-	/** Put the page on its rest now, ending a bounce wherever it is: before an input is mapped, a new gesture, a teardown. */
 	function cancelOverscrollBounce(this: InkOverlayPlugin): void {
 		const offset = this.bounceOffset, state = this.bounceState;
 		if (!offset || (!state && offset.x === 0 && offset.y === 0)) return;
 		if (state?.raf) this.winRef.cancelAnimationFrame(state.raf);
 		this.bounceState = null;
-		// The spring's will-change comes off with it (startOverscrollBounce put it on).
 		this.inkLayer?.setCssStyles({ willChange: "" });
 		this.panSizer()?.setCssStyles({ willChange: "" });
-		// A CANCELLED EASE LEAVES THE PAGE WHERE IT IS. What the viewer sees is
-		// `pan + offset`, so zeroing the offset on its own drops the page by whatever the ease still had
-		// to run - measured, the seed release arrived at -225.20 and -244.50 against the -300.00 it owed,
-		// and on that arm no ease ever reached its last frame because the next gesture cancels it. The
-		// remainder folds into the pan here, which moves nothing on screen and leaves the page under the
-		// fingers that grabbed it. Every cancel site inherits it.
-		// Infinite Canvas ON keeps 3578f29e's drop, byte-identical.
-		// BOTH SETTINGS, by direct decision. The fold is what keeps a page from
-		// jumping when an ease is cut, and that is as true with Infinite Canvas on as off; the earlier
-		// byte-identical rule is relaxed for this one site by that decision. Everything else on the IC-on
-		// path stays 3578f29e.
 		if (offset.x !== 0 || offset.y !== 0) {
 			this.viewportPan.x += offset.x; this.viewportPan.y += offset.y;
 		}
@@ -158,29 +128,23 @@ declare module "./InkOverlay" {
 		this.writeViewportPan();
 	}
 
-	/**
-	 * EVERY CONTACT IS GONE AND NOTHING CLAIMED THE VIEWPORT. A tap, a palm or a pen stroke calls
-	 * `onViewportInput` at its own pointerdown (InlinePenRouter.pointerDown, before it knows what the
-	 * contact is), which cancels a playing ease; the fold leaves the difference sitting in
-	 * `viewportPan` rather than dropping it, so the page is exactly where it was, just no longer easing
-	 * anywhere. A real gesture's own settle already drives the page to its rest before this fires, so in
-	 * that case there is nothing left to do here - this only ever finds work behind a contact that owned
-	 * nothing. The rest is not always 0: a page bigger than its room keeps the far-end floor,
-	 * read off the last settle's own numbers (`boundReadout`, no scale change since) rather than
-	 * recomputed here. Park the standing pan at that bound and ease the difference back in as the bounce
-	 * offset, so the page keeps painting exactly where it stood and glides on from there.
-	 */
 	function resumeStrandedPan(this: InkOverlayPlugin): boolean {
 		if (this.bounceState || this.pinchPreview || this.frame.locked) return false;
 		const pan = this.viewportPan;
-		// SCROLL BEYOND THE LEFT RESERVE IS PAID FIRST. A pan standing right of the ceiling while the scroller holds scroll
-		// past the reserve is the same world place as less pan and less scroll, so that much is paid into the scroll in this
-		// frame and the screen does not move. The reserve's own scroll is never paid: it is room for ink left of the page,
-		// reached by scrolling, so the rest of the pan eases back below and the page slides to its edge with the margin ink
-		// off-screen left. A scroll already inside the reserve (the user scrolled there) pays nothing and is kept.
-		if (pan.x > 0) {
+		const hold = this.panAnchorHold, at = hold ? this.view.scrollDOM : null;
+		const settles = !!hold && !!at && hold.outcome === "pending" && this.ownsPanSettle(hold) && at.scrollLeft === hold.left && at.scrollTop === hold.top;
+		const paid = (): void => { if (settles && hold && at) { hold.left = at.scrollLeft; hold.top = at.scrollTop; } };
+		const page = regularPanBounds(this);
+		if (page && (pan.x || pan.y)) {
+			const x = page.left - pan.x, y = page.top - pan.y;
+			this.setViewportScroll(Math.max(0, x / page.scale), Math.max(0, y / page.scale));
+			const now = regularPanBounds(this)!;
+			pan.x = now.left - x;
+			pan.y = now.top - y;
+			this.writeViewportPan();
+			paid();
+		} else if (pan.x > 0) {
 			const scroller = this.view.scrollDOM, scale = this.cssScale > 0 ? this.cssScale : 1;
-			// Where the page is painted: the kept scroll plus the residual the host transform carries for it.
 			const painted = (): { x: number; y: number } => {
 				const r = this.scrollResidual;
 				return { x: scroller.scrollLeft + (r?.x ?? 0), y: scroller.scrollTop + (r?.y ?? 0) };
@@ -190,17 +154,17 @@ declare module "./InkOverlay" {
 			const want = Math.min(pan.x, Math.max(0, before.x - reserve) * scale);
 			if (want > 0) {
 				this.setViewportScroll(before.x - want / scale, before.y);
-				// What the painted place actually moved, not what was asked: scrollLeft rounds and the residual takes the rest.
 				pan.x -= (before.x - painted().x) * scale;
 				this.writeViewportPan();
+				paid();
 			}
 		}
-		// The bound the last settle left standing, at the scale still in force (no zoom since): a ceiling of 0
-		// always, and IC off only, a floor too - byte-identical to 3578f29e with it on.
-		const targetX = this.canvasMode ? Math.min(pan.x, 0) : Math.max(this.boundReadout.floorX, Math.min(pan.x, 0));
-		const targetY = this.canvasMode ? Math.min(pan.y, 0) : Math.max(this.boundReadout.floorY, Math.min(pan.y, 0));
+		const bounds = regularPanBounds(this);
+		const targetX = bounds ? regularRestX(this, bounds, pan.x) : this.canvasMode ? Math.min(pan.x, canvasNearX(this)) : Math.max(this.boundReadout.floorX, Math.min(pan.x, 0));
+		const targetY = bounds ? bounds.y(pan.y) : this.canvasMode ? Math.min(pan.y, 0) : Math.max(this.boundReadout.floorY, Math.min(pan.y, 0));
 		const dx = pan.x - targetX, dy = pan.y - targetY;
-		if (dx === 0 && dy === 0) return false;
+		if (dx === 0 && dy === 0) { slideWaitOver(this); return false; }
+		if (slideHeldBack(this)) return false;
 		pan.x = targetX; pan.y = targetY;
 		if (!this.startOverscrollBounce({}, dx, dy)) { pan.x += dx; pan.y += dy; return false; }
 		this.writeViewportPan();
@@ -211,9 +175,8 @@ declare module "./InkOverlay" {
 		return this.view.state.facet(EditorView.scrollHandler)[0] === consumeViewportScroll;
 	}
 
-	/** `reason` names the caller; a hold retired while still pending is logged
-	 * with it through the scroll probe, so a cancelled settle is never silent. */
 	function retirePanSettle(this: InkOverlayPlugin, reason: string): void {
+		if (reason === "a scroll request the overlay did not issue") { lateLooks.get(this)?.end(); rowLetGo(this); }
 		const hold = this.panAnchorHold;
 		if (this.bouncedHold === hold) this.bouncedHold = null;
 		if (hold?.outcome === "pending") {
@@ -221,19 +184,159 @@ declare module "./InkOverlay" {
 			scrollProbeExtent(`settle hold cancelled while pending: ${reason}`);
 		}
 		this.panAnchorHold = null;
+		if (hold?.request) {
+			if (hold.toScale !== hold.fromScale) { rowsCanGrow(this, LATE_MS); keepPictures(this, LATE_MS); fingerKeeps(this); }
+			const look = lineKeeper(this, hold), fresh = { hold, look };
+			freshLooks.set(this, fresh);
+			queueMicrotask(() => { if (freshLooks.get(this) === fresh) freshLooks.delete(this); look(); });
+			this.winRef.requestAnimationFrame(look);
+		}
+		if (reason !== "viewport input") return;
+		lookAsPenLands(this);
+		lateLooks.get(this)?.end();
+		try { pictureUnderPen(this); }
+		catch (e) { console.error("Handwriting: the page was not put back under the pen", e); }
 	}
 
-	/**
-	 * Feed StrokeMetrics.recordFrame while a stroke is live.
-	 *
-	 * That recorder had exactly ONE caller - the canvas page view's ticker -
-	 * so every stroke drawn in a note reported `frame 0/0ms`. Not "the frames
-	 * were perfect": nothing ever measured them. It cost a flicker hunt the
-	 * one number that would have located it (hardware, 2026-08-30).
-	 *
-	 * Runs only between pen-down and pen-up, and does nothing per frame but
-	 * read a timestamp, so the latency path pays a rAF callback and no work.
-	 */
+	const freshLooks = new WeakMap<InkOverlayPlugin, { hold: NonNullable<InkOverlayPlugin["panAnchorHold"]>; look: () => void }>();
+	function lookAsPenLands(o: InkOverlayPlugin): void {
+		const ended = freshLooks.get(o);
+		if (!ended || (o.router?.claimY ?? null) === null || ended.hold.toScale === ended.hold.fromScale || !linesUntold(o.view)) return;
+		freshLooks.delete(o);
+		try { (ended.hold.outcome === "cancelled" ? lineKeeper(o, ended.hold, true) : ended.look)(); }
+		catch (e) { console.error("Handwriting: the page was not put right as the pen came down", e); }
+	}
+
+	interface LateLook { left: number | null; until: number; asked: boolean; measured: boolean; busy: boolean; readonly look: () => void; readonly end: () => void }
+	const lateLooks = new WeakMap<InkOverlayPlugin, LateLook>(), LATE_MS = 3000;
+	export function linesGrewLate(o: InkOverlayPlugin, u: ViewUpdate): void {
+		const late = lateLooks.get(o);
+		if (!late || late.busy || late.left === null) return;
+		if (performance.now() > late.until || (!late.measured && o.view.scrollDOM.scrollTop !== late.left)) { late.end(); return; }
+		if (u.transactions.length === 0) late.measured = true;
+		if (late.asked) return;
+		late.asked = true;
+		queueMicrotask(late.look);
+	}
+	function fingerKeeps(o: InkOverlayPlugin): void {
+		const router = o.router, view = o.view, at = view.scrollDOM;
+		if (!router) return;
+		let row: Row | null = null, place = 0, doc = view.state.doc, taken = "";
+		const stands = (): number => (row ? heldLineTop(o, row).top - at.scrollTop : place);
+		const gives = (px: number): boolean => Math.abs(px) >= 0.5;
+		const free = (): boolean => o.retiring || !o.container || !canGrow(o) || at.clientHeight === 0 || !!o.panAnchorHold || !!o.pinchPreview || penIsDown(o) || gives(router.overscrollPullY) || gives(o.bounceOffset?.y ?? 0);
+		const frame = (): string => [o.viewportGeneration, o.canvasMode, at.offsetWidth, at.offsetHeight].join();
+		const late: LateLook = {
+			left: null, until: Infinity, asked: false, measured: false, busy: false,
+			look: () => {
+				const moved = late.measured ? Math.abs(editorScroll(view) - at.scrollTop * view.scaleY) > 1 : at.scrollTop !== late.left, shown = o.shownMoves;
+				const over = (): boolean => moved || free() || taken !== frame() || view.state.doc !== doc || lateLooks.get(o) !== late;
+				late.busy = true;
+				try {
+					for (let round = 0, off = 0; round < 5 && !over() && Math.abs(off = stands() - place) * o.cssScale > 1; round++) {
+						if (round > 0) {
+							const top = at.scrollTop;
+							o.setViewportScroll(at.scrollLeft + (o.scrollResidual?.x ?? 0), Math.max(0, top + (o.scrollResidual?.y ?? 0) + off));
+							if (at.scrollTop === top) break;
+							drawUndrawnLines(o, true);
+						}
+						view.requestMeasure();
+						view.elementAtHeight(0);
+						if (o.regularPage) o.syncRegularPage(true);
+					}
+				} finally { late.asked = late.measured = late.busy = false; }
+				if (over()) { late.end(); return; }
+				late.left = at.scrollTop;
+				if (o.shownMoves !== shown) paintBeforeFrame(o);
+			},
+			end: () => { if (lateLooks.get(o) === late) lateLooks.delete(o); at.removeEventListener("wheel", late.end, true); },
+		};
+		const lead = (): void => {
+			if (canGrow(o)) picturesGoOn(o, LATE_MS);
+			if (free()) { late.end(); if (!canGrow(o)) router.fingerLeads = undefined; return; }
+			if (lateLooks.get(o) !== late) {
+				lateLooks.get(o)?.end();
+				lateLooks.set(o, late);
+				at.addEventListener("wheel", late.end, { capture: true, passive: true });
+				row = null; doc = view.state.doc; taken = frame();
+			}
+			const pane = at.getBoundingClientRect(), r = row?.el.isConnected ? row.el.getBoundingClientRect() : null;
+			if (!r || r.bottom < pane.top || r.top > pane.bottom) row = rowUnder(o, router.assistPointerId === null ? (pane.top + pane.bottom) / 2 : Math.min(pane.bottom, Math.max(pane.top, router.assistLastY)));
+			if (!row) { late.end(); return; }
+			place = stands();
+			late.left = at.scrollTop;
+		};
+		router.fingerLeads = () => { try { lead(); } catch (e) { late.end(); console.error("Handwriting: the row under the finger was not read", e); } };
+	}
+	const editorScroll = (view: EditorView): number => (view as unknown as { viewState?: { scrollTop?: number } }).viewState?.scrollTop ?? view.scrollDOM.scrollTop * view.scaleY;
+
+	function lineKeeper(o: InkOverlayPlugin, hold: NonNullable<InkOverlayPlugin["panAnchorHold"]>, lands = false): () => void {
+		const view = o.view, at = view.scrollDOM, doc = view.state.doc, mode = o.canvasMode, zoomed = (lands || hold.outcome !== "cancelled") && hold.toScale !== hold.fromScale, line = zoomed ? settleAnchorLines.get(hold) : undefined;
+		const stands = (): number => (line ? heldLineTop(o, line).top : 0) - at.scrollTop;
+		const measure = (): void => { view.requestMeasure(); view.elementAtHeight(0); };
+		const place = stands();
+		let looks = 0;
+		const late: LateLook = {
+			left: null, until: 0, asked: false, measured: false, busy: false, look: () => guarded(true),
+			end: () => { if (lateLooks.get(o) === late) lateLooks.delete(o); at.removeEventListener("wheel", late.end, true); late.measured = false; },
+		};
+		const look = (): void => {
+			if (line && looks === 0) {
+				lateLooks.get(o)?.end();
+				late.until = performance.now() + LATE_MS;
+				lateLooks.set(o, late);
+				at.addEventListener("wheel", late.end, { capture: true, passive: true });
+			}
+			guarded(false);
+		};
+		const guarded = (called: boolean): void => {
+			late.busy = true;
+			try { run(called); } finally { late.asked &&= !called; late.measured = late.busy = false; }
+		};
+		const run = (called: boolean): void => {
+			const moved = late.left !== null && (late.measured ? Math.abs(editorScroll(view) - at.scrollTop * view.scaleY) > 1 : at.scrollTop !== late.left), shown = o.shownMoves;
+			const over = (): boolean => !zoomed || moved || o.retiring || at.clientHeight === 0 || !!o.panAnchorHold || !!o.pinchPreview || penIsDown(o) || hold.generation !== o.viewportGeneration || o.canvasMode !== mode || view.state.doc !== doc || (called && (!o.container || lateLooks.get(o) !== late));
+			if (called && over()) { late.end(); return; }
+			let again = true;
+			for (let round = 0; again && round < 4; round++) {
+				again = drawUndrawnLines(o, !over());
+				if (over()) return;
+				if (!again && linesUntold(view) && tellLines(view)) { view.dispatch({}); again = true; }
+				const reads = looks + round === 0 && ((!!line && heldLineTop(o, line).off) || listOff(o));
+				if (!line && !reads) return;
+				if (reads) { markContentForMeasure(view); o.measureOutOfPane(); again = true; }
+				if (again || (called && round === 0)) measure();
+				if (called && over()) return;
+				const off = stands() - place, top = at.scrollTop;
+				if (Math.abs(off) * o.cssScale > 1) {
+					o.setViewportScroll(at.scrollLeft + (o.scrollResidual?.x ?? 0), Math.max(0, top + (o.scrollResidual?.y ?? 0) + off));
+					if (at.scrollTop !== top) { again = true; measure(); }
+				}
+				again &&= !!line;
+			}
+			if (o.regularPage) o.syncRegularPage(true);
+			late.left = at.scrollTop;
+			if (o.shownMoves !== shown) paintBeforeFrame(o);
+			if (looks++ > 0 && again && looks < 12) o.winRef.requestAnimationFrame(look);
+		};
+		return look;
+	}
+
+	function drawUndrawnLines(o: InkOverlayPlugin, tell = false): boolean {
+		if (o.retiring) return false;
+		if (penIsDown(o)) { owedLines.add(o); return false; }
+		const view = o.view;
+		for (let room = view.contentDOM.firstElementChild; room; room = room.nextElementSibling) {
+			if (!room.classList.contains("cm-gap")) continue;
+			const next = room.nextElementSibling, end = next ? view.posAtDOM(next) - 1 : view.state.doc.length;
+			if (view.posAtDOM(room) <= view.viewport.to && end >= view.viewport.from) { if (tell) tellLines(view); view.dispatch({}); return true; }
+		}
+		return false;
+	}
+	const owedLines = new WeakSet<InkOverlayPlugin>();
+	const penIsDown = (o: InkOverlayPlugin): boolean => !!o.frame?.locked || (!!o.router?.isStroking && (o.router.claimY ?? null) === null);
+	function drawOwedLines(this: InkOverlayPlugin): void { if (owedLines.delete(this)) queueMicrotask(() => drawUndrawnLines(this)); }
+
 	function startFrameTicker(this: InkOverlayPlugin): void {
 		if (this.frameTicking) return;
 		this.frameTicking = true;
@@ -244,8 +347,6 @@ declare module "./InkOverlay" {
 			this.snapPreview?.check();
 			if (this.frameTickToken !== token) return;
 			metrics.recordFrame(ts);
-			// The present probe's frame, read here rather than from a second
-			// callback of its own (schedulePresentProbe).
 			const probeTs = this.presentProbeTs;
 			if (typeof probeTs === "number") {
 				this.presentProbeTs = null;
@@ -261,13 +362,9 @@ declare module "./InkOverlay" {
 
 	function stopFrameTicker(this: InkOverlayPlugin): void {
 		this.frameTicking = false;
-		// A new pen-down may precede the old callback. Cancel its frame and
-		// invalidate its closure so consecutive strokes cannot multiply tickers.
 		this.frameTickToken = null;
 		if (this.frameRaf) this.winRef.cancelAnimationFrame(this.frameRaf);
 		this.frameRaf = 0;
-		// A probe still waiting on the ticker gets its own frame, as it would
-		// have before it rode the ticker, so the last batch's age is recorded.
 		const held = this.presentProbeTs;
 		if (typeof held === "number") {
 			this.presentProbeTs = null;
@@ -276,29 +373,6 @@ declare module "./InkOverlay" {
 		}
 	}
 
-	/**
-	 * The empty-page refusal, for whichever tool discovered it - the ONE
-	 * place either of them is allowed to say it.
-	 *
-	 * Three things happen here that the two call sites each used to get
-	 * wrong on their own:
-	 *
-	 * 1. CERTAINTY FIRST. An empty stroke list is not evidence the page is
-	 *    empty; it is the store's cache, and until `ensureLoaded` has read
-	 *    the sidecar the cache is empty for every note in the vault. On
-	 *    "unknown" this says nothing and kicks the read instead - which is
-	 *    also what puts the ink on screen, so the user gets their page back
-	 *    rather than a sentence denying it exists.
-	 * 2. ONCE PER EPISODE. `EmptyPageNoticeGate` remembers what has been
-	 *    said, so an eraser scrub's second through twentieth contacts are
-	 *    silent. Cleared when the note's ink changes, or the note does.
-	 * 3. NO PALETTE COMMAND. This raises a Notice and returns. It does not
-	 *    reach `app.commands`, and a source guard
-	 *    (EraserContactSource.test.ts) holds the whole eraser branch to
-	 *    that - the original 1.4.12 report was filed against
-	 *    `delete-all-ink`'s toast, and the first thing worth being able to
-	 *    prove is that a pen contact cannot run a palette command at all.
-	 */
 	function sayIfPageEmpty(this: InkOverlayPlugin, path: string | null, kind: EmptyPageTool): void {
 		if (!path) return;
 		const presence = inlineInk.inkPresence(path);
@@ -310,86 +384,110 @@ declare module "./InkOverlay" {
 		if (text !== null && this.emptyNotice.claim(path, kind)) new Notice(text);
 	}
 
-	/**
-	 * The scroll a pan drag asked for and the scroller did not move, in scroll px, keyed by the `panLast` point the
-	 * write left behind. Pen down puts a fresh point there, so each drag starts owing nothing.
-	 */
 	const panOwed = new WeakMap<object, { x: number; y: number }>();
 
-	/** A Pen only scroll drag's recent moves in client px with the clock, from its pen down to its lift. */
 	const penOnlyGlide = new WeakMap<object, VelocitySample[]>();
 
-	/** A pan begins: a Pen only one keeps its moves; any other drops what an earlier one left. */
-	function penOnlyGlideStart(this: InkOverlayPlugin, penOnly: boolean): void {
+	const MARGIN_PICK_PX = 8;
+
+	const MARGIN_PICK_SLACK_PX = 1e-6;
+
+	const marginWay = new WeakMap<object, { from: { x: number; y: number }; way: "unpicked" | "upDown" | "free" }>();
+
+	function penOnlyGlideStart(this: InkOverlayPlugin, penOnly: boolean, marginFrom?: { x: number; y: number }): void {
 		if (penOnly) penOnlyGlide.set(this, []);
 		else penOnlyGlide.delete(this);
+		if (penOnly && marginFrom) marginWay.set(this, { from: marginFrom, way: "unpicked" });
+		else marginWay.delete(this);
 	}
 
-	/** The pen left the glass: a pointerup, or the hover row of a lift that sent no pointerup. A cancel is not a lift. */
+	function marginPoints(o: InkOverlayPlugin, ev: PointerEvent, samples: readonly PenSample[]): Array<{ x: number; y: number }> {
+		const router = o.router;
+		const back = router && typeof router.clientPointForSample === "function" ? samples.map((s) => router.clientPointForSample(s)) : [];
+		return [...back, { x: ev.clientX, y: ev.clientY }];
+	}
+
 	function penLifted(ev: PointerEvent | undefined): boolean {
 		if (ev?.type === "pointerup") return true;
 		return (ev?.type === "pointermove" || ev?.type === "pointerrawupdate") && silentLift(ev);
 	}
 
-	/** A pan lifts: a Pen only one lifted at speed hands its speed to the router's glide; a cancel never glides. */
 	function penOnlyGlideEnd(this: InkOverlayPlugin, ev: PointerEvent | undefined): void {
 		const moves = penOnlyGlide.get(this);
 		penOnlyGlide.delete(this);
+		const way = marginWay.get(this)?.way ?? "free";
+		marginWay.delete(this);
 		if (!moves || !penLifted(ev)) return;
-		const v = releaseVelocity(moves, performance.now());
-		if (v) this.router?.startFling(v.vx, v.vy);
+		const v = releaseVelocity(way === "free" ? moves : moves.map((m) => ({ ...m, x: 0 })), performance.now());
+		if (!v || !this.router) return;
+		this.router.scrollCarryX = null;
+		this.router.scrollCarryY = null;
+		this.router.startFling(v.vx, v.vy);
 	}
 
-	/**
-	 * Drag the scroller by the pen's travel. Client coordinates, like the
-	 * touch assist pan: they are viewport-absolute, so scrolling the surface
-	 * cannot feed back into the next delta the way overlay-relative ones
-	 * would (the page would accelerate away under the nib).
-	 *
-	 * The travel is screen px; the scroller counts its own px, and one of them
-	 * paints as `cssScale` screen px, so the step is divided by the scale, as
-	 * the finger pan does when it pays pan into the scroll. The scroller
-	 * rounds what it is given, which at a high zoom would eat a small step
-	 * whole, every time; so what a write did not move is owed to the next.
-	 * More than a px left over is the end of the range holding the page, not
-	 * rounding, and is dropped, so a reversal there moves the page at once.
-	 * At 100 percent the step is written as it is.
-	 */
-	function panMove(this: InkOverlayPlugin, ev: PointerEvent): void {
-		const last = this.panLast;
-		if (!last) return;
+	function panMove(this: InkOverlayPlugin, ev: PointerEvent, samples: readonly PenSample[] = []): void {
+		if (!this.panLast) return;
+		slideWaitOver(this);
 		const moves = penOnlyGlide.get(this);
 		if (moves) {
 			moves.push({ t: performance.now(), x: ev.clientX, y: ev.clientY });
 			if (moves.length > 12) moves.shift();
 		}
-		const dx = ev.clientX - last.x;
-		const dy = ev.clientY - last.y;
+		const m = marginWay.get(this);
+		if (!m) {
+			panStep(this, ev.clientX, ev.clientY, true);
+			return;
+		}
+		for (const p of marginPoints(this, ev, samples)) {
+			if (m.way === "unpicked") {
+				const tx = p.x - m.from.x;
+				const ty = p.y - m.from.y;
+				if (Math.hypot(tx, ty) >= MARGIN_PICK_PX - MARGIN_PICK_SLACK_PX) m.way = Math.abs(ty) >= Math.abs(tx) - MARGIN_PICK_SLACK_PX ? "upDown" : "free";
+			}
+			panStep(this, p.x, p.y, m.way === "free");
+		}
+	}
+
+	function panStep(o: InkOverlayPlugin, x: number, y: number, sideways: boolean): void {
+		const last = o.panLast;
+		if (!last) return;
+		const dx = x - last.x;
+		const dy = y - last.y;
 		if (dx === 0 && dy === 0) return;
-		const next = { x: ev.clientX, y: ev.clientY };
-		this.panLast = next;
-		const el = this.view.scrollDOM;
-		const scale = this.cssScale > 0 ? this.cssScale : 1;
+		const next = { x, y };
+		o.panLast = next;
+		const el = o.view.scrollDOM, b = sideways && dx ? regularPanBounds(o) : null;
+		if (b?.shiftX) {
+			const at = b.left - o.panX(), to = Math.max(Math.min(-b.nearX, at), Math.min(Math.max(b.farX - b.gx, at), at - dx));
+			pannedPages.add(o.regularPage!);
+			writeLivePan(o, o.viewportPan.x + at - to, o.viewportPan.y, el.scrollLeft, el.scrollTop, b.scale);
+			o.noteCameraMoved();
+			o.scheduleRepaint("scroll");
+			sideways = false;
+		}
+		const scale = o.cssScale > 0 ? o.cssScale : 1;
 		if (scale === 1) {
-			el.scrollLeft -= dx;
+			if (sideways) el.scrollLeft -= dx;
 			el.scrollTop -= dy;
 			return;
 		}
 		const owed = panOwed.get(last);
-		const wantX = el.scrollLeft - dx / scale + (owed ? owed.x : 0);
-		const wantY = el.scrollTop - dy / scale + (owed ? owed.y : 0);
-		el.scrollLeft = wantX;
-		el.scrollTop = wantY;
 		const kept = (left: number): number => (Math.abs(left) < 1 ? left : 0);
-		panOwed.set(next, { x: kept(wantX - el.scrollLeft), y: kept(wantY - el.scrollTop) });
+		const wantY = el.scrollTop - dy / scale + (owed ? owed.y : 0);
+		let owedX = 0;
+		if (sideways) {
+			const wantX = el.scrollLeft - dx / scale + (owed ? owed.x : 0);
+			el.scrollLeft = wantX;
+			owedX = kept(wantX - el.scrollLeft);
+		}
+		el.scrollTop = wantY;
+		panOwed.set(next, { x: owedX, y: kept(wantY - el.scrollTop) });
 	}
 
-	/** Move this editor's strip to the configured corner. */
 	function applyToolbarCorner(this: InkOverlayPlugin): void {
 		this.mobileTools?.setCorner(toolbarCorner);
 	}
 
-	/** The strip's active-tool marks are stale; recompute them. */
 	function refreshStrip(this: InkOverlayPlugin): void {
 		if(tipMode()!=="space")this.clearSpaceFeedback();
 		this.snapPreview?.check();
@@ -397,23 +495,12 @@ declare module "./InkOverlay" {
 		this.noteZoomControls?.refresh();
 	}
 
-	/**
-	 * The tail canvas carries a live highlighter's tip and, between strokes,
-	 * selection chrome. The tip is a wash like the trail under it (what the
-	 * PDF head canvas does); the chrome is UI and stays opaque.
-	 */
 	function dressTail(this: InkOverlayPlugin, highlighter: boolean): void {
 		if (this.tailWashed === highlighter) return;
 		this.tailWashed = highlighter;
-		// Optional-chained for the harnesses that build this off the prototype.
 		this.tailCanvas?.setCssStyles({ opacity: highlighter ? String(HIGHLIGHTER_ALPHA) : "1" });
 	}
 
-/**
- * The disc a live highlighter's tip must keep clear of on a note, or undefined for no cut: the strip's end disc, while the stroke is on the highlighter's wet layer and the tail is dressed as washed,
- * so both canvases carry the wash. A pen never dresses the tail. No strip painted yet (the pen-down dot, a resting tap,
- * smoothing off): no disc, no cut.
- */
 export function washedStripEnd(o: InkOverlayPlugin): Readonly<{ x: number; y: number; hw: number }> | undefined {
 	if (!o.tailWashed || o.builder === null || o.activeWet !== o.highlightWet) return undefined;
 	return o.activeWet.stripEnd();
@@ -434,6 +521,7 @@ export function installPenSupport(proto: InkOverlayPlugin): void {
 		resumeStrandedPan,
 		firstSettleConsumer,
 		retirePanSettle,
+		drawOwedLines,
 		startFrameTicker,
 		stopFrameTicker,
 		sayIfPageEmpty,

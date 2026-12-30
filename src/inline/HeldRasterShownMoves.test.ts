@@ -1,11 +1,3 @@
-/**
- * A zoom preview's held raster (putUpHeldRaster) shows a kept picture of the ink: the extent raster or the zoom stand-in. A shown move
- * (lineAnchorsMoved) keeps the strokes and the store generation, so only shownMoves tells that the picture holds the old places. The
- * extent branch already compares it (extentHolds); the stand-in branch of heldRasterSource and the held raster's own check in
- * writeHeldRaster must compare it too, strictly: a held picture one move behind is never put up and never kept up.
- *
- * Runs the real heldRasterSource, writeHeldRaster, takeDownHeldRaster and lineAnchorsMoved on a bare overlay holding one stand-in.
- */
 import { describe, expect, it } from "vitest";
 
 import { InkOverlayPlugin, inkLookKey, inlineInk } from "./InkOverlay";
@@ -37,12 +29,10 @@ function overlay() {
 	o.container = { style: { left: "0px", top: "0px", transform: "" } };
 	o.frontierCache = { invalidate: () => {} };
 	o.scheduleRepaint = () => {};
-	// No move yet. The line anchors report no size for a move, and the ring of recent moves starts empty.
 	o.shownMoves = 0;
 	o.lineAnchors = { takeStep: () => null };
 	o.shownSteps = Array.from({ length: 16 }, () => ({ step: 0, bound: null }));
 	const plugin = o as unknown as InkOverlayPlugin;
-	// The stand-in a landing kept, painted at the shown places of move 0, picturing exactly the strokes the layer paints.
 	o.standIn = {
 		path: PATH, pen: canvas(), hl: null, at: { ...CAM }, backing: 2, dpr: 1, look: inkLookKey(), strokes, count: strokes.length,
 		generation: inlineInk.generation(PATH), mark: null, shownMoves: 0, store: inlineInk.strokes(PATH),
@@ -50,7 +40,6 @@ function overlay() {
 	return { o, plugin, strokes };
 }
 
-/** The held raster putUpHeldRaster leaves over the stand-in, read when its source was picked at move `moves`. */
 function holdStandIn(o: Record<string, unknown>, moves: number) {
 	const st = o.standIn as NonNullable<InkOverlayPlugin["standIn"]>;
 	o.heldRaster = {

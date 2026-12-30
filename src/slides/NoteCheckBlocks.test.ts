@@ -1,12 +1,3 @@
-/**
- * The note check reads a first slide that opens with a callout or a fenced
- * code block as the presenter shows it.
- *
- * The rendered slide shows a callout's title (or, with none, its type as a
- * word) and never the `[!type]` marker; it shows a code block's code and never
- * the fence or its language tag (the copy button is an icon, no text). The
- * note's Markdown is reduced the same way before the two are compared.
- */
 import { describe, expect, it } from "vitest";
 import { noteMatchesDeck } from "./SlidesInkSurface";
 
@@ -45,8 +36,6 @@ describe("the note check reads a slide past something the reduction does not kno
 	const body = "The quarterly numbers came in above the plan for every region this year.";
 
 	it("a first slide opening with something the reduction does not know still matches on the text after it", () => {
-		// Inline HTML: the slide shows none of the tag's letters. The reduction
-		// drops tags; keeping them, this slide covers less than 3 in 4.
 		expect(check(`<span class="big">Welcome</span> ${body}`, `Welcome ${body}`)).toBe(true);
 	});
 
@@ -60,9 +49,6 @@ describe("the note check reads a slide past something the reduction does not kno
 	});
 });
 
-// Every section counts, and the note is the deck's when at least 3 in 4 of the
-// letters of every section's opening turn up on its slide, in 20-letter runs.
-// Each name carries the case's coverage of its own first slide.
 describe("the note check needs most of every slide's opening on the slide", () => {
 	it("a different note from the same template (53 shared letters, 61.6%) fails", () => {
 		expect(
@@ -185,9 +171,6 @@ describe("the note check keeps a plain < or > as text; only a tag is dropped", (
 	});
 });
 
-// Code shows its text literally: a `<span>` or a `$x$` inside a fence or a code
-// span is on the slide, so it stays on the note side. Tags and math outside
-// code are still dropped. Each note is short, so one missing run fails the check.
 describe("the note check keeps tag-like and math-like text inside code", () => {
 	it("a fenced <span> stays on the note side", () => {
 		expect(check("# Use\n\n```\n<span>\n```\n\nhere", "Use<span>here")).toBe(true);

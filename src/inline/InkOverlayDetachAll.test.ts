@@ -1,9 +1,3 @@
-/**
- * Detach on a lasso over two groups or more: the lasso's Detach is on, and one tap detaches every group the selection
- * touches, each whole. Every record goes, nothing shown moves, and the editor history grows by one step: one undo puts
- * every group back, one redo detaches them all again. Loose ink in the same lasso stays loose. A group needing
- * reattachment detaches like any other. A bare overlay, a fake view: no DOM, no layout read.
- */
 import { describe, expect, it } from "vitest";
 import { Text, type TransactionSpec } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -18,7 +12,6 @@ const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const LINES = 60;
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
-/** Each group is read 6 right and 12 down of its record; the members' own anchors read 80 down. */
 const READ = { x: 6, y: 12 };
 const OWN_SHIFT = 80;
 const FREE_LINE = 50;
@@ -30,7 +23,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** Group n (from 1): two strokes on line 4n - 1, attached to that line's words. */
 function group(n: number): { record: AttachmentRecord; strokes: InkStroke[] } {
 	const line = 4 * n - 1, top = topOf(line), l = doc.line(line), id = `g${n}`;
 	const strokes = [strokeAt(`${id}a`, 10, top + 5), strokeAt(`${id}b`, 40, top + 10)];
@@ -72,7 +64,6 @@ function pane(path: string, state: { shift: number }) {
 	return { overlay, anchors, sent, selection };
 }
 
-/** `n` groups stored and read, a loose stroke on line 50; `held` groups need reattachment (read before they were held). */
 function rig(path: string, n: number, held: readonly string[] = []) {
 	const groups = Array.from({ length: n }, (_, i) => group(i + 1));
 	const records = groups.map((g) => g.record);
@@ -107,7 +98,6 @@ const close = (got: { id: string; x: number; y: number }[], want: { id: string; 
 };
 const freePoints = (path: string) => inlineInk.strokes(path).find((s) => s.id === "free")!.points.map((p) => [p.x, p.y]);
 
-/** One tap, then its one history step undone and redone as the editor's history does: each effect inverted, in order. */
 function tapUndoRedo(r: ReturnType<typeof rig>) {
 	const before = r.shown(), free = freePoints(r.path);
 	expect(r.a.overlay.detachSelected(), "the tap detached").toBe(true);
@@ -127,7 +117,6 @@ function tapUndoRedo(r: ReturnType<typeof rig>) {
 
 describe("Detach on a lasso over two groups or more", () => {
 	it("is on for two groups, loose ink in the lasso or not, beside Attach; one group plus loose ink as before", () => {
-		// Defect: two groups turn Detach off, or one loose stroke in the lasso hides it.
 		const { records } = rig("detach-all-chips.md", 2);
 		expect(attachmentSelection(records, ["g1a", "g1b", "g2a", "g2b"])).toMatchObject({ attach: true, detach: true, groupIds: ["g1", "g2"] });
 		expect(attachmentSelection(records, ["g1a", "g2a", "free"])).toMatchObject({ attach: true, detach: true, groupIds: ["g1", "g2"] });
@@ -135,14 +124,12 @@ describe("Detach on a lasso over two groups or more", () => {
 	});
 
 	it("two groups: one tap detaches both whole, nothing moves, one history step; one undo puts both back, one redo detaches both", () => {
-		// Defect: the tap detaches the first group only, or sends one history step per group (one undo puts back one).
 		const r = rig("detach-all-two.md", 2);
 		r.select(r.all);
 		tapUndoRedo(r);
 	});
 
 	it("three groups, one needing reattachment: the tap detaches all three the same way", () => {
-		// Defect: the held group is skipped, so its record stays and its ink stays attached.
 		const r = rig("detach-all-held.md", 3, ["g2"]);
 		expect(r.a.anchors.follow.followsText("g2"), "premise: g2 needs reattachment").toBe(false);
 		r.select(r.all);
@@ -150,7 +137,6 @@ describe("Detach on a lasso over two groups or more", () => {
 	});
 
 	it("two groups and loose ink: both groups detach, the loose stroke stays loose and where it is", () => {
-		// Defect: loose ink in the lasso turns Detach off, or the loose stroke is moved by a group's correction.
 		const r = rig("detach-all-loose.md", 2);
 		r.select(["g1a", "g2b", "free"]);
 		tapUndoRedo(r);

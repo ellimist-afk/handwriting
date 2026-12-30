@@ -1,5 +1,3 @@
-
-/** Extend the existing cursor fixture with its owned clipping parent. */
 function cursorChildren(createCursor: () => any): (options?: { cls?: string }) => any {
 	return (options) => {
 		const cursor = createCursor();
@@ -15,44 +13,6 @@ function cursorChildren(createCursor: () => any): (options?: { cls?: string }) =
 		return viewport;
 	};
 }
-/**
- * "Product ruling: hide the mouse reticle when a finger or pen is active."
- * (Alan, 1.4.12.) `MouseReticleUnderHand.test.ts` (src/inline/) is this rule
- * on the note surface; this is the PDF half, closed by this brief
- * (pdf-ring-under-hand) rather than left "found-not-fixed".
- *
- * THE SYMPTOM, on the current (pre-fix) code. `PdfInkController` builds its
- * stroke handling on the SAME `InlinePenRouter` the note surface does
- * (`this.router = new InlinePenRouter(...)`, PdfInkController.ts) and reads
- * `penReticleShown` from the same PenCursor.ts module - but it never asked
- * `router.handOnGlass()`, and `onHandOnGlass` was left `undefined` in the
- * callbacks object it hands the router (an OPTIONAL, note-only member,
- * InkSurfaces.ts's docstring on `onHandOnGlass?`). An undefined member reads
- * as "this surface has no reticle to stand down", so with mouse ink armed a
- * parked mouse's ring floated over a PDF the whole time a finger flung the
- * page or a pen wrote on it - the note's own defect, one release later, on
- * the other surface.
- *
- * THE FIX, reusing the door the note surface already built: `showCursor`
- * (the pdf's mouse-hover-reticle decision, mirroring `InkOverlay.showPenCursor`)
- * now reads `this.router?.handOnGlass?.()` and refuses to paint while a hand
- * is on the glass; the callbacks object's `onHandOnGlass` now stands the ring
- * down (`hideCursor`) on the edge a stale ring needs. No second notion of
- * "a hand is on the glass" - `handOnGlass()` is the note's own derived
- * boolean, read here rather than recomputed.
- *
- * WHAT THIS FILE DRIVES. A REAL `PdfInkController` bound (`bindTo`) to the
- * shared element fake (`test/routerHarness.ts`), so touch/pen pointerdown and
- * pointerup go through the router's own touch branch, palm gate and
- * `activePenId` bookkeeping before anything of this surface runs - the same
- * idiom `PdfInkController.test.ts`'s "an armed mouse leaving the pane" suite
- * (src/pdf/PdfInkController.test.ts:2954) uses for the same reason. The mouse
- * reticle itself is painted with a direct `showCursor` call, exactly as that
- * suite does: `onPenHover` reaching a mouse sample at all requires
- * `mouseActsAsPen` (mouse ink armed AND a lit tool AND a device that has
- * seen a pen), machinery this file has no need to stand up when the thing
- * under test is what `showCursor` does once a mouse sample already arrived.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PenSample } from "../input/PointerRouter";
 import { resetTipModeForTest } from "../inline/TipMode";
@@ -135,9 +95,6 @@ describe("PdfInkController reticle - the mouse stands down while a hand is on th
 		};
 		const win = {
 			devicePixelRatio: 1,
-			// Desktop, non-Apple: the palm shield and the pinch bridge both
-			// attach, and both take only touch events, so neither can shadow
-			// the router's pointer handlers on this one-handler-per-type fake.
 			navigator: { userAgent: "", platform: "", maxTouchPoints: 0 },
 			setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, ms),
 			clearTimeout: (id: unknown) => clearTimeout(id as ReturnType<typeof setTimeout>),
@@ -167,9 +124,6 @@ describe("PdfInkController reticle - the mouse stands down while a hand is on th
 		priv.showCursor(sample(10, 10), "mouse");
 		expect(cursorStyle.display, "the mouse reticle never painted to begin with").toBe("block");
 
-		// A real touch contact, through the router's own pointerdown branch -
-		// this is `InlinePenRouter.handOnGlass()`'s FINGER term
-		// (`guardTouches`), and the edge that fires `onHandOnGlass`.
 		fire(penEvent("pointerdown", 1, { pointerType: "touch", x: 120, y: 300, buttons: 1 }));
 
 		expect(
@@ -202,13 +156,6 @@ describe("PdfInkController reticle - the mouse stands down while a hand is on th
 		priv.showCursor(sample(10, 10), "mouse");
 		expect(cursorStyle.display).toBe("block");
 
-		// A real claimed pen contact - `handOnGlass()`'s CLAIMED-PEN term
-		// (`activePenId` + `activeIsPen`). `penDown`'s own
-		// `if (!this.mouseStroke) this.hideCursor()` already takes the ring
-		// down here on UNMODIFIED code too - that line predates this brief
-		// and is not what is under test - so the case that actually
-		// discriminates old code from new is the wrist-bump below: a stray
-		// mouse sample arriving while the pen is still down.
 		fire(penEvent("pointerdown", 1, { pointerType: "pen", x: 120, y: 300, buttons: 1 }));
 		expect(
 			cursorStyle.display,
@@ -227,11 +174,6 @@ describe("PdfInkController reticle - the mouse stands down while a hand is on th
 		priv.showCursor(sample(10, 10), "mouse");
 		expect(cursorStyle.display).toBe("block");
 
-		// A pen approaching, never touching down - `handOnGlass()`'s
-		// HOVERING-PEN term (the `HOVER_GHOST_MS` window off `penHoverAt`).
-		// This paints the pen's own ring too (onPenHover -> showCursor
-		// pointerType "pen"), so re-paint a mouse sample directly afterward
-		// to ask what the MOUSE gets, same as the two suites above.
 		fire(penEvent("pointermove", 1, { pointerType: "pen", x: 120, y: 300, buttons: 0 }));
 		const outcome = priv.showCursor(sample(10, 10), "mouse");
 

@@ -21,7 +21,6 @@ const MIN_SCALE = 0.1;
 
 class FakePane {
 	scale = 1;
-	/** One constant true gain per direction: the only variable is the clamp. */
 	trueKIn = 0.004;
 	trueKOut = 0.002;
 	clamps = 0;
@@ -76,7 +75,6 @@ class FakePane {
 			dispatchEvent: (e: { ctrlKey?: boolean; deltaY?: number }) => {
 				if (e.ctrlKey && typeof e.deltaY === "number") {
 					self.wheels.push({ deltaY: e.deltaY });
-					// Small wheels move nothing here, so every landing goes the one-wheel road.
 					if (Math.abs(e.deltaY) <= 5) return true;
 					const gain = e.deltaY < 0 ? self.trueKIn : self.trueKOut;
 					const want = self.scale * Math.exp(-e.deltaY * gain);
@@ -113,7 +111,6 @@ class FakePane {
 
 let pane: FakePane;
 
-/** Fingers down at spread 100, apart to 100*ratio, off; then the 120 ms learn window. */
 function pinch(ratio: number): void {
 	pane.fire("touchstart", [
 		[1, 350, 300],
@@ -146,13 +143,11 @@ describe("PDF a zoom-limit-clamped landing must not poison the next pinch", () =
 		return bridge;
 	};
 
-	/** Warm up: one ordinary pinch in, far from the limit, so kIn is measured and exact. */
 	function warm(): void {
 		pinch(2);
 		expect(pane.clamps).toBe(0);
 		const s = pane.scale;
 		pinch(1.5);
-		// Precondition: the learned gain is the true one - an ordinary pinch lands on its preview.
 		expect(pane.scale).toBeCloseTo(s * 1.5, 6);
 		expect(pane.clamps).toBe(0);
 	}
@@ -160,7 +155,7 @@ describe("PDF a zoom-limit-clamped landing must not poison the next pinch", () =
 	it("control: without a clamped landing, zoom out then a x1.5 pinch lands on its preview", () => {
 		bind();
 		warm();
-		pane.scale = 2; // zoom out by other means (toolbar / menu)
+		pane.scale = 2;
 		pinch(1.5);
 		expect(pane.clamps).toBe(0);
 		expect(pane.scale).toBeCloseTo(3, 6);
@@ -169,20 +164,15 @@ describe("PDF a zoom-limit-clamped landing must not poison the next pinch", () =
 	it("after a x6 pinch that the viewer stops at max zoom, the next x1.5 pinch still lands near its preview", () => {
 		bind();
 		warm();
-		// Pinch in x6 from 5x: the viewer can only honour x2 (to MAX_SCALE=10).
 		pane.scale = 5;
 		pinch(6);
-		// Precondition: the landing moved PART way and stopped at the limit.
 		expect(pane.clamps).toBe(1);
 		expect(pane.scale).toBe(MAX_SCALE);
-		// Zoom out by other means, then an ordinary x1.5 pinch.
 		pane.scale = 2;
 		const wheelsBefore = pane.wheels.length;
 		pinch(1.5);
-		expect(pane.wheels.length).toBe(wheelsBefore + 3); // two small wheels, one learned wheel
-		expect(pane.clamps).toBe(1); // this landing itself was not clamped
-		// Correct behaviour: the page lands where the preview showed it (x1.5 -> 3x),
-		// within 10%. The bug lands it at ~5.7x.
+		expect(pane.wheels.length).toBe(wheelsBefore + 3);
+		expect(pane.clamps).toBe(1);
 		const landedRatio = pane.scale / 2;
 		expect(landedRatio, `landed at ${pane.scale.toFixed(3)}x for a x1.5 preview`).toBeGreaterThan(1.5 * 0.9);
 		expect(landedRatio, `landed at ${pane.scale.toFixed(3)}x for a x1.5 preview`).toBeLessThan(1.5 * 1.1);
@@ -192,7 +182,7 @@ describe("PDF a zoom-limit-clamped landing must not poison the next pinch", () =
 		bind();
 		warm();
 		pane.scale = 5;
-		pinch(3); // wants 15x, viewer stops at 10x (x2 of x3)
+		pinch(3);
 		expect(pane.clamps).toBe(1);
 		expect(pane.scale).toBe(MAX_SCALE);
 		pane.scale = 1;

@@ -1,9 +1,3 @@
-/**
- * The note's list replaced by shallow copies of the same strokes while line breaks are on the shift log. A copy shares its
- * anchor object with the stroke it was copied from (a page answered from a queued write is copied so), so the two must not
- * both apply the log to it: a line break applied twice moves the anchor a line too far, and the stroke shows off its words.
- * The control keeps the same objects.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -25,11 +19,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 
 const lines = (n: number) => Text.of(Array.from({ length: n }, (_, i) => `line ${i + 1} words`));
 
-/**
- * The list is replaced by shallow copies of the same strokes (`{ ...st }`, which shares the lineAnchor object), then a second
- * line break is logged and the log folded. Returns line 10's correction plus 1000 times its anchor line; each logged line
- * break must be applied once.
- */
 function run(replace: boolean): number {
 	const heights = Array.from({ length: 20 }, () => 40);
 	const before = lines(20);
@@ -59,7 +48,6 @@ function run(replace: boolean): number {
 	if (anchors.changePaths.eager !== 0 || anchors.pendingShifts === 0) throw new Error(`premise: on the log, got ${JSON.stringify(anchors.changePaths)}`);
 	const list = replace ? both.map((x) => ({ ...x })) : both;
 	anchors.strokesFor(PATH, list);
-	// A second line break, logged after the replace: the copies share their anchors with the objects they replaced.
 	const before2 = after;
 	const changes2 = ChangeSet.of({ from: before2.line(1).to, insert: String.fromCharCode(10) }, before2.length);
 	const after2 = changes2.apply(before2);

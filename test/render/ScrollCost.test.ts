@@ -1,45 +1,3 @@
-/**
- * WHAT A SCROLL EVENT COSTS ON A HEAVY NOTE: A HORIZONTAL FLING AND A TOP BOUNCE, WITH THE INFINITE CANVAS ON AND OFF.
- *
- * What it looks like: on Orion (package-1b22f759, a note of 1462 strokes) the left flings are laggy and the top bounce a
- * little laggy. The scroll probe reads +10 to +13 ms on every repaint inside a left fling, and +0.3 to +0.7 ms inside a top
- * fling, where the camera is constant in both. A repaint ends in updateExtent, which on a scrolled frame that demands
- * room reads layout twice, the column and the origin, and then writes the extent spacer's left and top; a read after a
- * write flushes the layout of the whole document. The top bounce draws nothing (BounceCanvasWrites.test.ts) but the
- * compositor takes a resource per non-empty canvas on every frame.
- *
- * THIS CELL IS THE INSTRUMENT, NOT THE FIX. One rig page with 1500 strokes on the pane, the canvas on and off, drives a
- * horizontal finger fling of 300 px each way (towards the room the scroll demands, and away from it) and a vertical fling
- * into the top edge with its bounce, and reads, for every repaint in the window:
- *   - the repaint's own time, and the time spent inside updateExtent;
- *   - every layout-forcing read (getBoundingClientRect, scrollWidth, scrollHeight, clientWidth, offsetWidth, scrollLeft,
- *     scrollTop and the rest) that took 0.3 ms or more, with the last DOM write it followed, and the call stack's top frames;
- *   - the attribute and style writes made under the scroller during that repaint (a MutationObserver's records);
- *   - the draw, size and state calls on every canvas on the page (the context spy of BounceCanvasWrites.test.ts).
- * With HW_SCROLLCOST_TRACE=<dir> it also records a Chromium trace and reports, per phase, the Layout and UpdateLayoutTree
- * events (count and total ms), the display frames, and the canvas resources produced. Tracing slows the page, so the
- * repaint times are read from an untraced run.
- *
- * THE CLAIMS, per arm:
- *   - a repaint inside the horizontal fling takes at most 2 ms, except a repaint that moves the ink band (it writes the
- *     overlay's left), which takes under 5 ms: the band carries its pixels and draws only the strip it uncovers, and the
- *     first move of a fling can meet a strip of a hundred or more strokes. Priced on a GPU canvas, the launch below.
- *     One stray per fling is let through: a single repaint over its bound, under 5 ms (a band move under 10), whose
- *     slow reads follow no write. On Paladin the 1.4.23 release and the 1.4.24 tip both put one such repaint over in
- *     about half their flings, at the same rate (10 runs each, 2026-10-16), and the probes name no writer for it. A second
- *     repaint over, or any over repaint whose slow read follows a write, stays red.
- *     The let-through row prints on every run (SCROLLCOST-STRAY), so the stray stays visible when the cell is green;
- *   - no canvas takes a draw or a size write on any frame of the top bounce.
- * A red names the writer: the repaints over 2 ms, each with its slow reads, the write before it, and the method that made it.
- *
- * Arms: "device": vault test 2's Untitled 1 in Minimal 9.0.2 at base font 19 with the host offsets of the Orion trace,
- * device pixel ratio 2, 1500 four-point strokes injected across the pane. The canvas arms set the global Infinite Canvas
- * switch, which is what a note's own setting resolves to; Alan's own note resolves its canvas from its frontmatter, so
- * the arm's mode is the note's effective mode, not the stored flag.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/ScrollCost.test.ts
- * HW_SCROLLCOST_OUT=<file> writes the per-event tables as JSON.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -51,7 +9,6 @@ import { timingBound } from "../ciBounds";
 
 declare const process: { env: Record<string, string | undefined>; platform: string };
 
-/** Minimal 9.0.2's theme.css, verbatim (the fixture MinimalCameraScale.test.ts loads): vault test 2's theme. */
 const MINIMAL_CSS = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
 
 const PAGE = `
@@ -68,7 +25,6 @@ import { parsePage, serializePage } from "../../src/model/PageData";
 
 installObsidianDom();
 
-// ---- the probes: installed before anything mounts --------------------------------------------------------------------
 const rs = { on: false, cur: null, dirty: null };
 const where = () => {
 	const out = [];
@@ -80,7 +36,6 @@ const where = () => {
 	return out.join(" < ");
 };
 
-// Layout-forcing reads, timed. A read that follows a DOM write since the last read is what flushes the layout.
 const SLOW_MS = 0.3;
 function noteRead(api, t0) {
 	const ms = performance.now() - t0;
@@ -104,7 +59,6 @@ for (const method of ["getBoundingClientRect", "getClientRects"]) {
 const origGCS = window.getComputedStyle.bind(window);
 window.getComputedStyle = (...a) => { const t0 = performance.now(); const v = origGCS(...a); noteRead("getComputedStyle", t0); return v; };
 
-// DOM writes, noted as the last thing that dirtied layout.
 const dirtied = (what) => { rs.dirty = what; };
 for (const prop of ["left", "top", "width", "height", "transform", "translate", "display", "visibility", "position", "cssText", "margin", "marginLeft", "marginTop", "paddingLeft", "paddingTop"]) {
 	const d = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, prop);
@@ -120,7 +74,6 @@ for (const [proto, methods] of [[Element.prototype, ["setAttribute", "removeAttr
 	}
 }
 
-// The context spy of BounceCanvasWrites.test.ts: every 2D method, every canvas size write, keyed by the canvas element.
 const DRAW = new Set(["clearRect", "fillRect", "strokeRect", "fillText", "strokeText", "fill", "stroke", "drawImage", "putImageData"]);
 const READ = new Set(["constructor", "getImageData", "getContextAttributes", "getLineDash", "getTransform", "isContextLost", "isPointInPath", "isPointInStroke",
 	"measureText", "createLinearGradient", "createRadialGradient", "createConicGradient", "createPattern", "createImageData"]);
@@ -190,7 +143,6 @@ function delta(prev, cur) {
 }
 const cssProps = v => { const o = {}; for (const part of String(v || "").split(";")) { const i = part.indexOf(":"); if (i > 0) o[part.slice(0, i).trim()] = part.slice(i + 1).trim(); } return o; };
 const tagOf = t => t instanceof HTMLCanvasElement ? nameOf(t) : (t.className && typeof t.className === "string" ? t.tagName.toLowerCase() + "." + t.className.split(" ").filter(c => c.startsWith("handwriting") || c.startsWith("cm-")).slice(0, 2).join(".") : t.tagName.toLowerCase());
-/** The attribute and style writes under the scroller since the last take, as { target: { property: count } }. */
 function takeWrites(mo) {
 	const out = {};
 	for (const m of mo.takeRecords()) {
@@ -224,8 +176,6 @@ window.scrollCost = {
 		const overlay = overlayForPath(path);
 		if (!overlay) throw new Error("no overlay for " + path);
 		rig = { pane, view, overlay, path };
-		// 1500 four-point strokes, injected (1500 pointer sequences would be 1500 commits), spread over the pane and a little past it
-		// on both axes, the size a pen leaves. Every one of them is on screen, as in the probe (1462 drawn).
 		const PATH = [[0, 0], [9, 7], [18, 0], [27, 7]];
 		const ink = [];
 		for (let k = 0; k < STROKES; k++) {
@@ -234,19 +184,12 @@ window.scrollCost = {
 				points: PATH.map(([dx, dy], j) => ({ x: ox + dx, y: oy + dy, pressure: 0.5, t: j * 8 })) });
 		}
 		inlineInk.applyAdd(path, ink);
-		// Room to scroll sideways: a grant of 1500 note px, so the scroller has a range and the demand rule has an edge to meet.
 		surfaceExtents.grow(path, { x: 1500, y: 0 });
 		overlay.updateExtent(true);
 		await settle(12);
 		return { strokes: inlineInk.strokes(path).length, canvasMode: !!overlay.canvasMode, scrollWidth: view.scrollDOM.scrollWidth, clientWidth: view.scrollDOM.clientWidth,
 			scrollHeight: view.scrollDOM.scrollHeight, clientHeight: view.scrollDOM.clientHeight, dpr: window.devicePixelRatio };
 	},
-	/**
-	 * One finger on the scroller. axis "x": \`start\` is the scrollLeft to begin at, dir +1 drags the finger to the right (the page
-	 * moves right, scrollLeft falls), -1 to the left (scrollLeft rises). Sixteen moves of 18.75 px, 16 ms apart, a lift at speed,
-	 * then every frame until the fling ends plus four. axis "y" at the top edge: the T1 drive, a pull into the top and its spring.
-	 * Every repaint from the first move is one row, with what the probes saw during it.
-	 */
 	async fling(axis, dir, start, plant) {
 		const { view, overlay } = rig, router = overlay.router, sd = view.scrollDOM;
 		setPenInk(false);
@@ -263,15 +206,12 @@ window.scrollCost = {
 				target: sd, preventDefault() {}, stopPropagation() {} };
 			if (type === "pointerdown") router.pointerDown(e); else if (type === "pointermove") router.pointerMove(e); else router.pointerUpOrCancel(e);
 		};
-		// Wrappers: the repaint, and updateExtent inside it.
 		const mo = new MutationObserver(() => {});
 		mo.observe(sd, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["style", "class", "width", "height", "hidden"] });
 		const rows = [], scrolls = [], extras = [];
 		let phase = "down", prevSnap = {}, pendingAt = null, repaintN = 0;
 		const origRepaint = overlay.repaint, origExtent = overlay.updateExtent, origSchedule = overlay.scheduleRepaint;
-		// The scroll probe's "+ms" is the wait from the request to the run, not the cost of the repaint: the first request since the last run starts it.
 		overlay.scheduleRepaint = function (...a) { if (pendingAt === null) pendingAt = performance.now(); return origSchedule.apply(this, a); };
-		// updateExtent, timed wherever it is called from. Inside a repaint it adds to that repaint's row; outside one it is a row of its own.
 		overlay.updateExtent = function (...a) {
 			const t0 = performance.now();
 			const own = rs.cur === null ? { phase, kind: "extent", t: Math.round(t0), ms: 0, extentMs: 0, reads: 0, readMs: 0, slow: [], writes: {}, canvases: {}, scrollLeft: sd.scrollLeft, scrollTop: sd.scrollTop, waited: 0 } : null;
@@ -286,13 +226,10 @@ window.scrollCost = {
 			const cur = { phase, kind: "repaint", t: Math.round(t0), ms: 0, extentMs: 0, reads: 0, readMs: 0, slow: [], writes: {}, canvases: {}, scrollLeft: 0, scrollTop: 0, waited: pendingAt === null ? 0 : t0 - pendingAt };
 			pendingAt = null;
 			rs.cur = cur; rs.dirty = null;
-			// Writes made before this repaint (by the scroll handler, the pointer handler) are not this repaint's: keep them as their own record.
 			const before = takeWrites(mo); if (Object.keys(before).length) extras.push({ phase, t: Math.round(t0), before: "repaint", writes: before });
 			try { return origRepaint.apply(this, a); } finally {
-				// The plant: a style write that restyles the page, then a layout read, at the end of every repaint, as a stand-in for the suspect.
 				if (plant === "layout") plantLayout();
 				else if (plant) {
-					// The stray plants, on the fling's fourth repaint (and the seventh for stray2): see PLANT below.
 					const at4 = repaintN === 3, at7 = repaintN === 6;
 					if (plant === "stray1" && at4) spin(3);
 					if (plant === "stray2" && (at4 || at7)) spin(3);
@@ -347,8 +284,6 @@ window.scrollCost = {
 };
 `;
 
-/** The lag rig's flags (LazyHighlightPairTrace.test.ts): a GPU canvas, the kind the device draws with. Without them the
- * canvases are CPU-backed and a blit is a full-surface memory copy, a price the device does not pay. */
 const GPU_ARGS = process.platform === "win32" ? ["--ignore-gpu-blocklist", "--enable-gpu-rasterization", "--use-angle=d3d11"] : [];
 let browser: Browser, script: string;
 const record: unknown[] = [];
@@ -382,7 +317,6 @@ type Row = { phase: string; kind?: string; waited?: number; t: number; ms: numbe
 	canvases: Record<string, { draw: number; state: number; size: number; methods: Record<string, number> }>; planted?: string };
 
 const f2 = (n: number) => Math.round(n * 100) / 100;
-/** One line per repaint: its time, the time inside updateExtent, the layout reads that cost 0.3 ms or more with what dirtied layout before them and who called, the writes, the draws. */
 function table(rows: Row[]) {
 	return rows.map((r, i) => `${String(i).padStart(2)} ${r.phase.padEnd(5)} ${String(r.t).padStart(6)} x=${Math.round(r.scrollLeft)} y=${Math.round(r.scrollTop)} ${r.kind === "extent" ? "updateExtent alone" : "repaint"} ${f2(r.ms)} ms (waited ${f2(r.waited ?? 0)} ms from the request), in updateExtent ${f2(r.extentMs)}, ${r.reads} layout reads ${f2(r.readMs)} ms` +
 		(r.slow.length ? ` SLOW: ${r.slow.map(s => `${s.api} ${s.ms} ms after [${s.after ?? "no write"}] at ${s.where}`).join(" | ")}` : "") +
@@ -392,14 +326,6 @@ function table(rows: Row[]) {
 const SCROLL_PHASES = ["down", "drag", "coast", "tail"];
 const inFling = (rows: Row[]) => rows.filter(r => SCROLL_PHASES.includes(r.phase));
 
-/**
- * HW_SCROLLCOST_PLANT=layout: a font-size style write and a scrollWidth read at the end of every repaint; the claim must go
- * red naming that read. The stray plants act on the fling's fourth repaint (and seventh), a drag frame, with no write:
- * stray1 spins 3 ms there (one stray, let through: green, printed); stray2 spins 3 ms on the fourth and the seventh (two
- * over: red); stray6 spins 6 ms on the fourth (over the stray's 5 ms ceiling: red); write1 writes the font size and reads
- * scrollWidth until a read is slow, puts the font size back (so the next repaint pays nothing for it), then spins
- * until the repaint has run 3 ms, on the fourth only (one over, under the 5 ms ceiling, naming a write: red).
- */
 const PLANT = process.env.HW_SCROLLCOST_PLANT || null;
 const HORIZONTAL = [
 	{ name: "towards the room the scroll asks for (finger left, scrollLeft rises)", dir: -1, where: "near the right edge of the range" },
@@ -410,8 +336,6 @@ for (const canvas of [true, false]) for (const h of HORIZONTAL) {
 		const { page, errors, mounted } = await open(`h-${canvas}-${h.dir}`, canvas);
 		try {
 			const range = mounted.scrollWidth - mounted.clientWidth;
-			// Rising: begin 300 px short of the far end of the range, so the fling runs into the last quarter of a viewport,
-			// where the demand rule asks for room. Falling: begin where a 300 px fall stays inside the range.
 			const start = h.dir < 0 ? Math.max(0, range - 300) : Math.min(range, 600);
 			const traceDir = process.env.HW_SCROLLCOST_TRACE;
 			if (traceDir) await browser.startTracing(page, { categories: ["blink", "blink.user_timing", "cc", "gpu", "viz", "devtools.timeline", "disabled-by-default-devtools.timeline"] });
@@ -421,8 +345,6 @@ for (const canvas of [true, false]) for (const h of HORIZONTAL) {
 			const rows = inFling(r.rows as Row[]);
 			const bandMove = (x: Row) => !!x.writes["div.handwriting-ink-overlay"]?.left;
 			const over = rows.filter(x => x.ms > (bandMove(x) ? timingBound(5) : timingBound(2)));
-			// The stray: the one repaint over its bound, when it is the only one, its slow reads follow no write, and it stays
-			// under 5 ms (a band move under 10). It is let through and printed; anything else over is red, the stray with it.
 			const namesWrite = (x: Row) => x.slow.some(s => s.after !== null);
 			const lone = over.length === 1 ? over[0]! : null;
 			const stray = lone && !namesWrite(lone) && lone.ms < (bandMove(lone) ? timingBound(10) : timingBound(5)) ? lone : null;
@@ -434,15 +356,12 @@ for (const canvas of [true, false]) for (const h of HORIZONTAL) {
 			console.log(`SCROLLCOST-STRAY canvas ${canvas ? "on" : "off"} dir ${h.dir}: ${over.length} over; let through: ${stray ? overLine(stray) : "none"}${PLANT ? `; plant ${PLANT}: ${planted.join(", ") || "not fired"}` : ""}`);
 			const brief = `\nrange ${range}, began at ${start}, ended at ${r.end.left}, ${rows.length} repaints, ${r.scrolls.length} scroll events, worst ${f2(worst)} ms, ${over.length} over 2 ms, let through ${stray ? f2(stray.ms) + " ms" : "none"}\n${table(r.rows)}`;
 			expect(errors).toEqual([]);
-			// PREMISES: 1500 strokes; the mode is the arm's; the scroller has a range; the fling moved it; repaints ran.
 			expect(mounted.strokes, "premise: 1500 strokes").toBe(1500);
 			expect(mounted.canvasMode, "premise: the arm's mode").toBe(canvas);
 			expect(range, `premise: the scroller has a horizontal range${brief}`).toBeGreaterThan(400);
 			expect(Math.abs(r.end.left - r.scrollAtStart.left), `premise: the fling moved the scroller${brief}`).toBeGreaterThan(100);
 			expect(r.scrolls.length, `premise: scroll events fired${brief}`).toBeGreaterThanOrEqual(10);
 			expect(rows.length, `premise: the fling repainted${brief}`).toBeGreaterThanOrEqual(5);
-			// THE CLAIM: every repaint in the fling, updateExtent included, takes at most 2 ms; a band move under 5 ms; one stray
-			// let through, as above.
 			expect(red.map(overLine), `repaints over 2 ms (a band move: over 5 ms), past the one stray${brief}`).toEqual([]);
 		} finally { await page.close(); }
 	}, 240_000);
@@ -464,7 +383,6 @@ for (const canvas of [true, false]) {
 			expect(errors).toEqual([]);
 			expect(mounted.strokes, "premise: 1500 strokes").toBe(1500);
 			expect(mounted.canvasMode, "premise: the arm's mode").toBe(canvas);
-			// With the canvas off the page has no edge give: no pull and no spring, so the premises of a bounce hold for the canvas arm only.
 			if (canvas) {
 				expect(r.held.engaged, "premise: the assist carried the drag").toBe(true);
 				expect(Math.abs(r.held.pull), "premise: the drag pulled against the top edge").toBeGreaterThan(10);
@@ -476,7 +394,6 @@ for (const canvas of [true, false]) {
 	}, 240_000);
 }
 
-/** The Chromium trace, per phase between the cell's performance marks: Layout and UpdateLayoutTree (count, total ms), display frames, canvas resources. */
 function phaseReport(json: string) {
 	const ev = (JSON.parse(json).traceEvents ?? []) as { name?: string; ph?: string; ts: number; dur?: number }[];
 	const marks: Record<string, number> = {};

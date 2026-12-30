@@ -1,58 +1,10 @@
-/**
- * The `.cm-content` observer, pinned - a WIRING guard, not a behaviour one.
- *
- * WHAT BROKE. Until a8209dc the overlay's only `ResizeObserver` watched
- * `view.dom`, the `.cm-editor`. Obsidian's "Readable line length" is a pure
- * CSS cap on `.cm-content`'s max-width: the editor keeps filling the leaf,
- * the scroller keeps its size, and the overlay container's own box - written
- * by `syncBand` from scroller dimensions - does not move either. So toggling
- * it resized the TEXT COLUMN and nothing else. No observer fired,
- * `handleResize` never ran, `syncCamera` never re-read `contentDOM`'s left
- * edge, `cam.x` kept its pre-toggle value, and every committed stroke painted
- * against a stale content origin. That is the ink drift users reported for
- * three release cycles: samuelbits by screenshot, then Alan first-hand on
- * 2026-09-03 once the toggle rather than the sidebar was the variable moved.
- *
- * `handleResize` could not be reused as the callback. Its `unchanged` guard
- * early-returns when the canvas box has not moved, which is exactly this
- * case - it would have returned without repainting and the fix would have
- * been a no-op that looked landed. The callback goes to `onContentResize`,
- * which re-syncs the camera and schedules a repaint itself.
- *
- * RUN, NOT READ. This file used to read `InkOverlay.ts` as text, because
- * fixturing `mount()` for one `observe()` call looked too heavy. The mount
- * rig (`mountRig.test.util.ts`) now builds a real overlay and runs `mount()`
- * to its last line, so every cell here mounts one with recording observers in
- * place of the browser's, and asks the observers what production did: which
- * element was observed, what the callback runs when it fires, and whether
- * unmount let it go. A split that moves this wiring to another file changes
- * nothing here.
- *
- * SO BE HONEST ABOUT THE TRADE, which has not changed. This file proves the
- * wiring is present, points at the right element, and that its callback goes
- * to the camera. It does NOT prove the browser delivers the callback or that
- * the repaint lands - a real editor is the only thing that shows those, and
- * Alan's hardware is what confirmed them on 2026-09-03. What it buys is the
- * thing that was actually missing: deleting the observer, or pointing it at
- * the wrong element, fails a test instead of silently restoring a
- * three-cycle bug.
- *
- * `PaneWidthGeometry.test.ts` is the other half and its header says so. That
- * suite drives `syncCamera` by hand, so it proves the MATH is right once the
- * camera syncs and is structurally blind to whether anything syncs it. Both
- * files passed green through the entire life of this defect. Neither was
- * wrong; the pair had a seam, and this file is the seam.
- */
-
 import { describe, expect, it, vi } from "vitest";
 
 import { type MountedOverlay, type RecordingObserver, mountOverlay, recordObservers } from "./mountRig.test.util";
 
 interface Watched {
 	m: MountedOverlay;
-	/** Every ResizeObserver the mount built, in order. */
 	resize: RecordingObserver[];
-	/** The one watching `contentDOM`. Throws in the cell if there is none. */
 	content(): RecordingObserver;
 	done(): void;
 }
@@ -84,7 +36,6 @@ function mountWatched(path: string): Watched {
 	};
 }
 
-/** The overlay's camera sync, repaint and resize entry points, spied on the instance. */
 function spyCamera(m: MountedOverlay) {
 	const o = m.o as Record<string, unknown> & { syncCamera(): void; scheduleRepaint(via?: string): void };
 	const handleResize = vi.fn();
@@ -98,10 +49,6 @@ function spyCamera(m: MountedOverlay) {
 
 describe("the .cm-content resize observer", () => {
 	it("observes contentDOM, the element Readable line length actually resizes", () => {
-		// The whole fix in one line. `view.dom` is already observed by the
-		// older observer; what was missing is this one. Re-pointing it at the
-		// host - the mutation that would restore the bug while leaving every
-		// symbol in the file - leaves no observer on contentDOM.
 		const w = mountWatched("content-resize-observes.md");
 		try {
 			const content = w.content();
@@ -112,10 +59,6 @@ describe("the .cm-content resize observer", () => {
 	});
 
 	it("re-syncs the camera rather than routing through handleResize", () => {
-		// The callback must reach syncCamera. Routing this through
-		// handleResize instead would hit its `unchanged` early-return on
-		// exactly the case this exists for, and land a no-op that reads like
-		// a fix.
 		const w = mountWatched("content-resize-syncs.md");
 		try {
 			const content = w.content();
@@ -130,9 +73,6 @@ describe("the .cm-content resize observer", () => {
 	});
 
 	it("holds its own frame guard, so a stroke in flight keeps its coordinates", () => {
-		// `syncCamera` already no-ops while `frame.locked`, but the callback
-		// checks too: without it a mid-stroke content resize would schedule a
-		// repaint against the frozen pen-down camera.
 		const w = mountWatched("content-resize-locked.md");
 		try {
 			const content = w.content();
@@ -150,10 +90,6 @@ describe("the .cm-content resize observer", () => {
 	});
 
 	it("is disconnected on unmount, like the observer beside it", () => {
-		// A leaked observer on a detached contentDOM keeps the overlay
-		// reachable. The older observer is torn down beside it; this one has
-		// to be, or unmount half-cleans and the leak is the kind that only
-		// shows up after a long session of opening panes.
 		const w = mountWatched("content-resize-unmount.md");
 		let content: RecordingObserver | undefined;
 		try {
@@ -163,5 +99,82 @@ describe("the .cm-content resize observer", () => {
 			w.done();
 		}
 		expect(content?.disconnects, "unmount left the contentDOM observer connected").toBeGreaterThan(0);
+	});
+});
+
+describe("a zoom has landed and a soft copy stands for the sharp picture", () => {
+	const LANDED = 100_000;
+	interface Landed {
+		asked(): number;
+		at(ms: number): void;
+		box(by?: number): void;
+		measured(also?: { docChanged?: boolean; viewportChanged?: boolean }): void;
+		scroll(): void;
+	}
+	function landed(path: string, soft: boolean, oneForm: boolean, cell: (l: Landed) => void): void {
+		const w = mountWatched(path);
+		let now = LANDED;
+		const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+		try {
+			const o = w.m.o as Record<string, unknown> & { lastScrollAskAt: number; scrollFn(): void; updateInner(u: unknown): void };
+			Object.assign(o, { standIn: soft ? {} : null, liveFormOff: oneForm, pinchScaleNow: 0.57, pinchScrollAt: LANDED, contentWidthSeen: 1170.15625,
+				lastScrollAskAt: -Infinity, updateLineAnchors: () => {} });
+			const doc = {};
+			cell({
+				asked: () => o.lastScrollAskAt - LANDED,
+				at: (ms) => { now = LANDED + ms; },
+				box: (by = 1 / 64) => w.content().fire([{ contentRect: { width: 1170.15625 + by } }]),
+				measured: (also = {}) => o.updateInner({ transactions: [], docChanged: false, viewportChanged: false, geometryChanged: true, startState: { doc }, state: { doc }, ...also }),
+				scroll: () => o.scrollFn(),
+			});
+		} finally {
+			clock.mockRestore();
+			w.done();
+		}
+	}
+
+	it("the plugin's own watcher of the text's box starts no new wait: nobody scrolled", () => {
+		landed("landed-box.md", true, false, (l) => {
+			l.at(40);
+			l.box();
+			expect(l.asked(), "the text's own change was taken for a scroll").toBe(-Infinity);
+		});
+	});
+
+	it("CodeMirror's late measure starts no new wait: nobody scrolled", () => {
+		landed("landed-measure.md", true, false, (l) => {
+			l.at(216);
+			l.measured();
+			expect(l.asked(), "the text's own change was taken for a scroll").toBe(-Infinity);
+		});
+	});
+
+	it("600 ms after the landing both count as before", () => {
+		landed("landed-late-box.md", true, false, (l) => { l.at(600); l.box(); expect(l.asked()).toBe(600); });
+		landed("landed-late-measure.md", true, false, (l) => { l.at(600); l.measured(); expect(l.asked()).toBe(600); });
+	});
+
+	it("a pane edge dragged by 40 px, 600 ms after the landing, counts as before", () => {
+		landed("landed-drag-box.md", true, false, (l) => { l.at(600); l.box(-40); expect(l.asked()).toBe(600); l.at(650); l.measured(); expect(l.asked()).toBe(650); });
+	});
+
+	it("typed text and other lines in view count as before", () => {
+		landed("landed-typed.md", true, false, (l) => { l.at(150); l.measured({ docChanged: true }); expect(l.asked()).toBe(150); });
+		landed("landed-lines.md", true, false, (l) => { l.at(150); l.measured({ viewportChanged: true }); expect(l.asked()).toBe(150); });
+	});
+
+	it("a real scroll starts the wait anew", () => {
+		landed("landed-scroll.md", true, false, (l) => {
+			l.at(130);
+			l.scroll();
+			expect(l.asked()).toBe(130);
+		});
+	});
+
+	it("with no soft copy, and on an iPad or iPhone, both count as before", () => {
+		for (const [name, soft, oneForm] of [["sharp", false, false], ["one-form", true, true]] as const) {
+			landed(`landed-${name}-box.md`, soft, oneForm, (l) => { l.at(40); l.box(); expect(l.asked()).toBe(40); });
+			landed(`landed-${name}-measure.md`, soft, oneForm, (l) => { l.at(150); l.measured(); expect(l.asked()).toBe(150); });
+		}
 	});
 });

@@ -1,27 +1,9 @@
-/**
- * Ink written while a note's ink file is still loading keeps its place on screen and on disk.
- *
- * A note whose ink was drawn at a 20 px editor font (stored reference 20) is opened at 16 px, and the user writes
- * while the note's ink file is still being read. Until the read lands the overlay has no stored reference, so it
- * latches the editor's 16 px (handleResize) and the new stroke is drawn and stored in that frame. When the read
- * lands, adoptStoredFontRef switches the note to the stored 20, and the stroke drawn a moment ago is now painted at
- * 16/20 of where the pen put it, and saved in the 20 frame at its 16-frame coordinates. That is an ink jump after
- * the stroke landed (zero-snap contract) and ink saved in the wrong place.
- *
- * Rig: the Object.create overlay of FontRefPerNote.test.ts, driving the real handleResize (the measurement that
- * latches the font) and the real loadInk/adoptStoredFontRef, over the real inlineInk store. The sidecar read is
- * held open by the test so the stroke lands inside the read window. The stroke enters through inlineInk.applyAdd,
- * the store call a committed pen stroke makes, at note coordinates equal to its screen coordinates (cssScale 1,
- * fontZoom 1, no scroll). Where it is painted is note x times the overlay's fontZoom, the factor repaint draws
- * committed ink with.
- *
- * Expected: red until ink drawn inside the read window keeps its place on screen and on disk.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
 
 import { InkOverlayPlugin, inlineInk } from "../inline/InkOverlay";
+import { RigWin } from "../inline/mountRig.test.util";
 import { WheelZoomRun } from "../inline/WheelZoom";
 import { emptyPage } from "../model/PageData";
 import type { PageData } from "../model/PageData";
@@ -38,9 +20,7 @@ const EDITOR_FONT = 16;
 let releaseRead: (() => void) | null = null;
 const saved = new Map<string, PageData>();
 const savedFor = (id: string): PageData | undefined => saved.get(id);
-/** The font reference stored in each note's sidecar, by page id. */
 const storedRef = new Map<string, number>();
-/** The strokes each note's sidecar holds, by page id (none when absent). */
 const fileStrokes = new Map<string, InkStroke[]>();
 
 const host: InlineInkHost = {
@@ -77,7 +57,6 @@ function el(extra: Fields = {}): Fields {
 	};
 }
 
-/** FontRefPerNote.test.ts's rig, unchanged apart from the open note being fixed. */
 function makeRig() {
 	const o = Object.create(InkOverlayPlugin.prototype) as Fields;
 	const contentHost = { fontSize: "16px" };
@@ -90,9 +69,11 @@ function makeRig() {
 		scrollLeft: 0, scrollTop: 0, clientWidth: 800, clientHeight: 600, scrollWidth: 800, scrollHeight: 600,
 		addEventListener: () => undefined, removeEventListener: () => undefined,
 	});
+	const frames = new RigWin();
 	const win = {
 		devicePixelRatio: 1,
 		getComputedStyle: () => ({ get fontSize() { return contentHost.fontSize; } }),
+		requestAnimationFrame: frames.requestAnimationFrame.bind(frames),
 		cancelAnimationFrame: () => undefined,
 		clearTimeout: () => undefined,
 	};
@@ -158,6 +139,7 @@ function makeRig() {
 		},
 		openNow(path: string) {
 			openPath = path;
+			o.lastPath = path;
 			proto.loadInk.call(o, path);
 		},
 		refFontPx: () => o.refFontPx as number,
@@ -179,18 +161,15 @@ const settle = async () => {
 	for (let i = 0; i < 10; i++) await Promise.resolve();
 };
 
-/** Open `note` (sidecar stored at `ref`) in an editor at EDITOR_FONT, write one stroke inside the read window, let
- * the read land, and report where that stroke is painted now and where a reopen at EDITOR_FONT would paint it. */
 async function writeDuringLoad(note: string, ref: number) {
 	storedRef.set(`pg-${note}`, ref);
 	releaseRead = null;
 	const rig = makeRig();
-	rig.resize(EDITOR_FONT); // mount measures the editor first
-	rig.openNow(note); // the read starts and is held open
+	rig.resize(EDITOR_FONT);
+	rig.openNow(note);
 	expect(releaseRead, "precondition: the sidecar read is in flight").not.toBeNull();
 	expect(rig.fontZoom(), "precondition: before the read lands the stroke is drawn in the editor's own frame").toBe(1);
 
-	// The pen lands at screen x 100 inside the read window; with fontZoom 1 that is note x 100.
 	inlineInk.applyAdd(note, [stroke("during-load", SCREEN_X / rig.fontZoom(), 50)]);
 
 	releaseRead!();
@@ -200,7 +179,6 @@ async function writeDuringLoad(note: string, ref: number) {
 
 	const after = inlineInk.strokes(note).find((s) => s.id === "during-load")!;
 	const paintedX = after.points[0]!.x * rig.fontZoom();
-	// On disk: the last page saved for this note, reopened in an editor at the same 16 px.
 	const page = savedFor(`pg-${note}`);
 	expect(page, "precondition: the stroke was saved after the read").toBeDefined();
 	const onDisk = page!.strokes.find((s) => s.id === "during-load")!;
@@ -232,21 +210,16 @@ it("a stroke in flight when the ink file lands is stored and painted where its w
 	rig.openNow(note);
 	expect(releaseRead, "precondition: the sidecar read is in flight").not.toBeNull();
 
-	// The pen goes down: the contact owns the frame. The wet ink is drawn at fontZoom 1, so note x 100 shows at
-	// screen x 100.
 	const frame = { locked: true, end() { frame.locked = false; }, cancel: () => undefined };
 	o.frame = frame;
 	const wetZoom = rig.fontZoom();
 	const inFlight = { ...stroke("in-flight", SCREEN_X / wetZoom, 50) };
-	inFlight.points = [inFlight.points[0]!]; // one sample: the paint path draws nothing, the position is the question
+	inFlight.points = [inFlight.points[0]!];
 
-	// The read lands while the pen is still down.
 	releaseRead!();
 	await inlineInk.ensureLoaded(note);
 	await settle();
 
-	// The lift: the real endPenGesture ink branch, its collaborators stubbed. The committed paint records the font
-	// zoom it paints with.
 	let paintZoom = Number.NaN;
 	const noop = () => undefined;
 	Object.assign(o, {
@@ -281,7 +254,6 @@ it("a stroke in flight when the ink file lands is stored and painted where its w
 	const wetX = SCREEN_X;
 	const committedX = committed.points[0]!.x * paintZoom;
 	expect(committedX, `wet at screen x ${wetX}, committed painted at ${committedX}`).toBeCloseTo(wetX, 6);
-	// After the lift the note reads in its stored frame, and so does every later repaint.
 	const settled = fontZoomFactor(EDITOR_FONT, STORED_REF);
 	expect(rig.fontZoom(), "after the lift the note reads in its stored frame").toBeCloseTo(settled, 10);
 	expect(committed.points[0]!.x * settled, "where every later repaint paints it").toBeCloseTo(wetX, 6);
@@ -297,7 +269,7 @@ it("ink drawn while the ink file loads keeps its drawn width on screen after the
 	expect(releaseRead, "precondition: the sidecar read is in flight").not.toBeNull();
 	const drawnZoom = rig.fontZoom();
 	const drawn = stroke("width-during-load", SCREEN_X / drawnZoom, 50);
-	const DRAWN_WIDTH = drawn.width * drawnZoom; // what the pen showed: base width times the font zoom then
+	const DRAWN_WIDTH = drawn.width * drawnZoom;
 	inlineInk.applyAdd(note, [drawn]);
 
 	releaseRead!();

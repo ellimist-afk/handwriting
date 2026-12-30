@@ -1,8 +1,3 @@
-/**
- * The lasso's resize and rotate on the note surface, through the overlay: the grab on a handle, the step, the lift, its one
- * history step and that step's undo and redo, on free ink and on ink attached to text. A bare overlay with the real selection
- * model, the real line anchors and a fake view: no DOM, no layout read, no paint.
- */
 import { describe, expect, it } from "vitest";
 import { Text, type TransactionSpec } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -21,7 +16,6 @@ const LINES = 40;
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
 const word = "line 3 words";
-/** The group is read 6 right and 12 down of its record. */
 const READ = { x: 6, y: 92 };
 
 function strokeAt(id: string, x: number, y: number, tool: "pen" | "highlighter" = "pen"): InkStroke {
@@ -94,7 +88,6 @@ function rig(path: string, attached = true, cssScale = 1) {
 		return anchors.strokesFor(path, inlineInk.strokes(path)).map((s) => ({ id: s.id, points: s.points.map((p) => ({ x: p.x, y: p.y })) }));
 	};
 	const stored = () => inlineInk.strokes(path).map((s) => ({ id: s.id, width: s.width, points: s.points.map((p) => ({ ...p })) }));
-	/** Grab the handle `handle` of the selection `ids`, move the pen to `to(handle centre, box)`, lift. */
 	const gesture = (ids: string[], handle: "se" | "rotate", to: (at: { x: number; y: number }) => { x: number; y: number }, input: "pen" | "touch" = "pen") => {
 		selection.selectExactly(ids);
 		const box = overlay.selectionBounds()!;
@@ -113,10 +106,8 @@ const ops = (spec: TransactionSpec): InkOp[] => [spec.effects ?? []].flat().map(
 const apply = (overlay: InkOverlayPlugin, list: InkOp[]) => {
 	for (const op of list) overlay.applyInkOp(op, false);
 };
-/** The pivot of a pull on the se corner: the ink box's nw corner as selected before the grab, not the nw handle. */
 const nwOf = (overlay: InkOverlayPlugin) => { const b = overlay.selectionBounds()!; return { x: b.x, y: b.y }; };
 const half = (at: { x: number; y: number }, pivot: { x: number; y: number }, k: number) => ({ x: pivot.x + (at.x - pivot.x) * k, y: pivot.y + (at.y - pivot.y) * k });
-/** Each selected stroke's shown points after, against the preview's matrix applied to its shown points before. */
 const landsWherePreviewed = (before: ReturnType<ReturnType<typeof rig>["shown"]>, after: ReturnType<ReturnType<typeof rig>["shown"]>, ids: string[], t: TransformParams) => {
 	for (const id of ids) {
 		const was = before.find((s) => s.id === id)!, now = after.find((s) => s.id === id)!;
@@ -130,7 +121,6 @@ const landsWherePreviewed = (before: ReturnType<ReturnType<typeof rig>["shown"]>
 
 describe("a resize or rotate of free ink", () => {
 	it("a corner pull lands where the preview showed it and records one transform step", () => {
-		// Defect: the handle is not grabbed (the box moves instead), or the lift lands somewhere the preview did not show.
 		const { overlay, shown, gesture, sent } = rig("transform-free.md", false);
 		const before = shown();
 		const { accepted } = gesture(["free"], "se", (at) => half(at, nwOf(overlay), 1.5));
@@ -142,7 +132,6 @@ describe("a resize or rotate of free ink", () => {
 	});
 
 	it("one undo puts the points and widths back byte-equal; redo gives the after copy", () => {
-		// Defect: the undo inverts the turn in floats, so a point comes back a bit off; or redo writes something else.
 		const { overlay, stored, gesture, sent } = rig("transform-undo.md", false);
 		const was = stored();
 		gesture(["free"], "rotate", (at) => ({ x: at.x + 30, y: at.y + 25 }));
@@ -156,7 +145,6 @@ describe("a resize or rotate of free ink", () => {
 	});
 
 	it("a step whose stroke another pane erased since applies nothing", () => {
-		// Defect: the undo rewrites the strokes still there and leaves the group half turned back.
 		const { overlay, stored, gesture, sent, path } = rig("transform-stale.md", false);
 		gesture(["s1", "s2"], "se", (at) => ({ x: at.x + 20, y: at.y + 20 }));
 		inlineInk.applyRemove(path, ["s2"]);
@@ -166,7 +154,6 @@ describe("a resize or rotate of free ink", () => {
 	});
 
 	it("a lift with no step records nothing", () => {
-		// Defect: a tap on a handle writes an empty transform into the history.
 		const { stored, gesture, sent } = rig("transform-tap.md", false);
 		const was = stored();
 		gesture(["free"], "se", (at) => at);
@@ -177,8 +164,6 @@ describe("a resize or rotate of free ink", () => {
 
 describe("a resize or rotate of ink attached to text", () => {
 	it("the group lands where previewed against its words, and its probe is its probe stroke's first point", () => {
-		// Defect: the rewrite is made in stored places and the group shows 6 right and 12 down of the preview, or the probe
-		// stays where the ink was.
 		const { shown, gesture, sent, path } = rig("transform-attached.md");
 		const before = shown();
 		const { accepted } = gesture(["s1", "s2"], "rotate", (at) => ({ x: at.x + 40, y: at.y + 30 }));
@@ -195,7 +180,6 @@ describe("a resize or rotate of ink attached to text", () => {
 	});
 
 	it("one undo puts points, probe and shown place back together, byte-equal; redo gives the after state", () => {
-		// Defect: the undo turns the ink back and leaves the probe at the turned place, so the group is read off its ink.
 		const { overlay, shown, stored, gesture, sent, path } = rig("transform-attached-undo.md");
 		const was = { stored: stored(), shown: shown() };
 		gesture(["s1", "s2"], "se", (at) => ({ x: at.x + 18, y: at.y + 18 }));
@@ -212,7 +196,6 @@ describe("a resize or rotate of ink attached to text", () => {
 	});
 
 	it("a transform of free ink beside a group writes no attach step and leaves the record", () => {
-		// Defect: every transform carries an attach step, or rewrites a record whose ink it did not touch.
 		const { gesture, sent, path } = rig("transform-beside.md");
 		gesture(["free"], "se", (at) => ({ x: at.x + 10, y: at.y + 10 }));
 		expect(ops(sent[0]!).map((op) => op.type)).toEqual(["transform"]);
@@ -222,7 +205,6 @@ describe("a resize or rotate of ink attached to text", () => {
 
 describe("the handles", () => {
 	it("a finger takes the knob from 15 px off its centre, a pen there lassos", () => {
-		// Defect: a finger has the pen's 12 px target, so a touch beside the knob starts a loop.
 		for (const [input, grabs] of [["touch", true], ["pen", false]] as const) {
 			const { overlay, selection } = rig(`transform-touch-${input}.md`, false);
 			selection.selectExactly(["free"]);
@@ -234,7 +216,6 @@ describe("the handles", () => {
 	});
 
 	it("a selection with a text box shows no handles: the knob's place lassos and the grab moves", () => {
-		// Defect: a mixed selection gets handles, and a resize would leave its text box behind.
 		const { overlay, selection } = rig("transform-mixed.md", false);
 		const loop = [{ x: 0, y: 190 }, { x: 60, y: 190 }, { x: 60, y: 230 }, { x: 0, y: 230 }];
 		const boxes = [{ id: "b1" } as TextBoxData];
@@ -249,13 +230,9 @@ describe("the handles", () => {
 
 describe("the handles at a canvas zoom below 1", () => {
 	it.each([0.5, 0.25])("a pen 4.9 screen px off the nw corner's centre at a css scale of %s grabs nw", (cssScale) => {
-		// Defect: the hit square is sized in note px at the camera's zoom alone, so the canvas zoom shrinks it on screen
-		// (about 3 px across at 0.25) and the contact lands in the grab pad: the ink moves instead of resizing.
 		const { overlay, selection } = rig(`transform-zoomed-${cssScale}.md`, false, cssScale);
 		selection.selectExactly(["free"]);
 		const nw = handlePoints(overlay.selectionBounds()!, 1).nw;
-		// Samples and world units are note px here (camera zoom 1); one screen px is 1 / cssScale of them. 3.5 screen px a
-		// side is past the old 6 px pen square at either scale (7 and 14 note px against 6) and inside a 12 screen px one.
 		const off = 3.5 / cssScale;
 		overlay.lassoDown(sample({ x: nw.x - off, y: nw.y - off }), "pen");
 		const handle = overlay.spaceSnapshot?.transform?.gesture.handle ?? null;
@@ -272,7 +249,6 @@ describe("the frame drawn during a turn", () => {
 		const h = handlePoints(grabBox, 1);
 		overlay.lassoDown(sample(h.rotate), "pen");
 		const pivot = overlay.spaceSnapshot!.transform!.gesture.pivot;
-		// A quarter turn clockwise about the pivot: the pen goes from over the pivot to its right.
 		overlay.lassoMove([sample({ x: pivot.x + (pivot.y - h.rotate.y), y: pivot.y })], false);
 		const accepted = { ...overlay.spaceSnapshot!.transform!.gesture.accepted };
 		expect(Math.abs(accepted.angle), "precondition: the step turns").toBeGreaterThan(1);

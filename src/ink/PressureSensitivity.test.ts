@@ -40,7 +40,6 @@ describe("pressure sensitivity", () => {
 
 	it("off preserves the 1.4.12 width at every pressure and base width", () => {
 		setPressureSensitivity(false);
-		// The historical law evaluated at NO_PRESSURE (0.5).
 		const historical = 0.7364923123758843;
 		for (const style of [DEFAULT_PEN, { ...DEFAULT_PEN, baseWidth: 4.75 }]) {
 			for (const pressure of [0, 0.06, NO_PRESSURE, 0.959, 1]) {
@@ -51,15 +50,12 @@ describe("pressure sensitivity", () => {
 
 	it("off at the 2.2 base matches the saved ink's historical width", () => {
 		setPressureSensitivity(false);
-		// The literal width on screen, so a factor change that keeps the
-		// arithmetic self-consistent but moves the ink still fails here.
 		expect(DEFAULT_PEN.baseWidth).toBe(2.2);
 		expect(widthForPressure(DEFAULT_PEN, NO_PRESSURE)).toBeCloseTo(1.6202830872269456, 12);
 	});
 
 	it("the explicit OFF factor remains independent of ON fields", () => {
 		setPressureSensitivity(false);
-		// Keep the explicit style API used by uniform-width callers.
 		const moved: PenStyle = {
 			...DEFAULT_PEN,
 			minWidthFactor: 0.5,

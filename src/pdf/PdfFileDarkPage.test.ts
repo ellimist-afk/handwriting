@@ -1,20 +1,3 @@
-/**
- * PDF highlights on pages the PDF file itself draws dark.
- *
- * No class marks such a page, so the plugin reads the viewer's whole-page
- * canvas: once per canvas element, at sync, only when the page has finished
- * drawing, only for pages that hold a highlight (or every live page while the
- * highlighter is the tool), and never while the app's own dark-page classes
- * decide. A dark page keeps the plain wash on the pen canvas, as a page the app
- * made dark does; a light page keeps the highlight layer.
- *
- * Driven through the controller's own sync, paint, pen, snip and root observer
- * callbacks over a small element fake that keeps a child list and writes the
- * records a browser would. The viewer probe's page list is injected and the
- * pixel read is stubbed to the shade each fake canvas is given: the cells here
- * prove which canvas is read, when, and what the answer does. What a real
- * canvas reads as is PdfPageShadeBrowser.test.ts.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOp } from "../inline/InkHistory";
 import { computeBBox, InkStroke } from "../ink/Stroke";
@@ -39,7 +22,6 @@ vi.mock("./PdfViewerProbe", async (importOriginal) => {
 	return {
 		...real,
 		probeViewer: () => probe.current,
-		// The pixel read, stubbed to the shade the fake canvas carries; every call logged.
 		readCanvasDark: (canvas: { shade?: string }) => {
 			probe.reads.push(canvas);
 			return canvas.shade === "unreadable" ? null : canvas.shade === "dark";
@@ -63,14 +45,11 @@ import { PdfInkController } from "./PdfInkController";
 import { applyOp } from "./PdfInkHistory";
 import { OVERLAY_CLASS, setViewTurnSource } from "./PdfInkBand";
 import { HIGHLIGHTER_ALPHA } from "../ink/PenStyle";
-// The plugin class cannot be built here, so its wiring is read as source (C24).
 import onloadSrc from "../PluginOnload.ts?raw";
 
 const PAGE_W = 600;
 const PAGE_H = 800;
 const GAP = 10;
-
-// ---- records, delivered as a browser delivers them ----
 
 interface Rec {
 	type: "childList" | "attributes";
@@ -86,7 +65,6 @@ interface Watch {
 }
 let watches: Watch[] = [];
 
-/** The browser's MutationObserver as far as the root observer uses it: options honoured, one batch per microtask. */
 class FakeObserver {
 	private pending: Rec[] | null = null;
 	constructor(private readonly cb: (records: MutationRecord[]) => void) {}
@@ -133,14 +111,10 @@ function emit(rec: Rec): void {
 		w.mo.deliver(rec);
 	}
 }
-/** Let every queued microtask run, as the browser does between two tasks. */
 async function settle(): Promise<void> {
 	for (let i = 0; i < 6; i++) await Promise.resolve();
 }
 
-// ---- one canvas's 2d context, logged ----
-
-/** One fill or stroke a canvas took, with the state it was taken in. */
 interface Paint {
 	op: string;
 	alpha: number;
@@ -212,8 +186,6 @@ class Ctx {
 	}
 }
 
-// ---- an element fake with a real child list and the records a browser writes ----
-
 interface Doc {
 	body: El;
 }
@@ -238,9 +210,7 @@ class El {
 	offsetLeft = 0;
 	offsetTop = 0;
 	ctx: Ctx | null = null;
-	/** A canvas with no 2d context to give, as a browser at its canvas memory cap. */
 	noContext = false;
-	/** For a viewer canvas: what its pixels are, as the stubbed read reports them. */
 	shade: "dark" | "light" | "unreadable" = "light";
 	constructor(readonly tag: string, cls?: string | string[]) {
 		for (const c of cls === undefined ? [] : Array.isArray(cls) ? cls : cls.split(" ")) if (c) this.classes.add(c);
@@ -273,7 +243,6 @@ class El {
 	instanceOf(): boolean {
 		return true;
 	}
-	/** Class selectors only (".a" or ".a, .b"), which is all the controller asks. */
 	closest(selector: string): El | null {
 		const want = selector.split(",").map((s) => s.trim());
 		if (!want.every((s) => /^\.[\w-]+$/.test(s))) throw new Error(`the fake's closest takes class selectors, got ${selector}`);
@@ -336,12 +305,10 @@ class El {
 	toBlob(done: (blob: Blob | null) => void): void {
 		done(new Blob(["png"]));
 	}
-	/** The scroller's page lookup by number, the one selector the controller hands it. */
 	querySelector(sel: string): El | null {
 		const n = /data-page-number="(\d+)"/.exec(sel)?.[1];
 		return n === undefined ? null : (this.all().find((c) => c.attrs["data-page-number"] === n) ?? null);
 	}
-	/** `canvas:not(.handwriting-pdf-ink)`, as the viewer probe asks it: every canvas under here that is not ours. */
 	querySelectorAll(sel: string): El[] {
 		if (sel !== `canvas:not(.${OVERLAY_CLASS})`) return [];
 		return this.all().filter((c) => c.tag === "canvas" && !c.classes.has(OVERLAY_CLASS));
@@ -349,7 +316,6 @@ class El {
 	getBoundingClientRect() {
 		return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight, right: this.clientWidth, bottom: this.clientHeight };
 	}
-	/** Listeners by type, as the router, the pinch bridge and the palm shield add them; `fire` delivers to them. */
 	readonly listeners = new Map<string, Array<(ev: unknown) => void>>();
 	addEventListener(type: string, fn: (ev: unknown) => void): void {
 		if (typeof fn !== "function") return;
@@ -359,7 +325,6 @@ class El {
 		const list = this.listeners.get(type);
 		if (list) this.listeners.set(type, list.filter((f) => f !== fn));
 	}
-	/** One event to every listener of its type, in the order they were added, as a browser dispatches it. */
 	fire(ev: { type: string }): void {
 		for (const fn of [...(this.listeners.get(ev.type) ?? [])]) fn(ev);
 	}
@@ -371,13 +336,10 @@ class El {
 	get style() {
 		return this.css;
 	}
-	/** Every element under this one, depth first. */
 	all(): El[] {
 		return this.children.flatMap((c) => [c, ...c.all()]);
 	}
 }
-
-// ---- strokes ----
 
 function stroke(id: string, tool: "pen" | "highlighter", cx: number, cy: number, color: string, page = 1): InkStroke {
 	const points = [-20, 0, 20].map((d, i) => ({ x: cx + d, y: cy, pressure: 0.5, t: i * 8 }));
@@ -390,8 +352,6 @@ const saved = () => [penAt("a", 300, 200), highlightAt("h", 300, 200)];
 function sample(x: number, y: number, t: number): PenSample {
 	return { x, y, pressure: 0.5, timestamp: t, tiltX: 0, tiltY: 0 };
 }
-
-// ---- the rig ----
 
 interface Priv {
 	mounted: boolean;
@@ -412,9 +372,7 @@ interface Priv {
 }
 
 interface Look {
-	/** Obsidian's mark on the viewer's container: "Adapt to theme" is on. */
 	themed: boolean;
-	/** The body class of the window the PDF is in. */
 	dark: boolean;
 	assumption?: PdfPageAssumption;
 }
@@ -424,25 +382,19 @@ interface Rig {
 	look: Look;
 	container: El;
 	scroller: El;
-	/** Page 1's div. */
 	page: El;
 	pageEl(n: number): El;
-	/** The viewer's whole-page canvas on page n, as it is now. */
 	viewer(n?: number): El;
-	/** The viewer draws page n again: its canvas replaced by a new element with these pixels. */
 	rerender(n: number, shade: El["shade"]): El;
 	strokes(): InkStroke[];
 	setStrokes(ink: InkStroke[]): void;
 	sync(): void;
-	/** Run every timer and animation frame the controller asked for, until none is left; how many ran. */
 	drain(): number;
-	/** Run the timers and frames queued now, once, as one frame passing; not the ones they queue. How many ran. */
 	tick(): number;
 }
 
 const cleanups: Array<() => void> = [];
 
-/** A canvas of the viewer's own, spanning its page div, as pdf.js places one. */
 function viewerCanvas(page: El, shade: El["shade"]): El {
 	const c = new El("canvas");
 	c.shade = shade;
@@ -582,28 +534,20 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** How many times this canvas's pixels were read. */
 const reads = (canvas: El) => probe.reads.filter((c) => c === canvas).length;
 
-/** The page's highlight layer: a div of ours directly under the page, holding a canvas. */
 function layerOf(page: El): { group: El; canvas: El } | null {
 	const group = page.children.find((c) => c.tag === "div" && c.classes.has(OVERLAY_CLASS));
 	const canvas = group?.children.find((c) => c.tag === "canvas" && c.classes.has(OVERLAY_CLASS));
 	return group && canvas ? { group, canvas } : null;
 }
-/** The saved pen canvas: the page's own overlay. */
 function penCanvasOf(r: Rig, n = 1): El {
 	const a = r.priv.overlays.get(n);
 	if (!a) throw new Error(`no saved-ink canvas on page ${n}`);
 	return a.canvas;
 }
 const fillsOf = (el: El) => (el.ctx?.paints ?? []).filter((p) => p.op === "fill");
-/** The group's inline blend as last written to it: "" leaves the stylesheet's multiply. */
 const blendOf = (group: El) => group.css["mixBlendMode"] ?? "";
-/**
- * A page read as dark since F1: a group on the page blending exactly normal, the highlight opaque inside it,
- * nothing at the wash on the pen canvas, and the pen ink painted there at full strength.
- */
 function normalLayer(r: Rig, what: string, n = 1): void {
 	const layer = layerOf(r.pageEl(n));
 	expect(layer, `${what}: no highlight group on the page`).not.toBeNull();
@@ -613,7 +557,6 @@ function normalLayer(r: Rig, what: string, n = 1): void {
 	expect(fills.some((p) => p.alpha === HIGHLIGHTER_ALPHA), `${what}: a highlight is at the wash on the pen canvas`).toBe(false);
 	expect(fills.some((p) => p.alpha === 1), `${what}: the pen ink was not painted`).toBe(true);
 }
-/** The highlight layer: a group on the page, the highlight opaque inside it, nothing translucent on the pen canvas. */
 function layered(r: Rig, what: string, n = 1): void {
 	const layer = layerOf(r.pageEl(n));
 	expect(layer, `${what}: no highlight group on the page`).not.toBeNull();
@@ -621,21 +564,11 @@ function layered(r: Rig, what: string, n = 1): void {
 	expect(fillsOf(layer!.canvas).some((p) => p.alpha === 1), `${what}: the highlight is not painted in the group`).toBe(true);
 	expect(fillsOf(penCanvasOf(r, n)).every((p) => p.alpha === 1), `${what}: a highlight is still at the wash on the pen canvas`).toBe(true);
 }
-/** A stroke on page 1, the highlighter's unless named: down, moved; the caller lifts it. */
 function down(r: Rig, tool: "pen" | "highlighter" = "highlighter"): void {
 	setInlineTool(tool);
 	r.priv.penDown(sample(150, 400, 0), { pointerType: "pen" } as PointerEvent);
 	r.priv.penRaw([sample(200, 400, 16), sample(250, 400, 32), sample(300, 400, 48)]);
 }
-/**
- * A tool picked the way the app picks one, as an open PDF hears it: the tool
- * state, then the strip fan-out every pick command ends in, reaching this
- * controller through the five callbacks PluginOnload registers for each open
- * PDF; then the microtasks and frames a hand takes between a tap on the strip
- * and pen-down. No sync is asked for here but the one the strip refresh asks
- * for, as PluginOnload's does (C24 holds that the two agree). Returns how many
- * times the fan-out reached this PDF's strip.
- */
 async function pick(r: Rig, tool: "pen" | "highlighter"): Promise<number> {
 	const c = r.priv as unknown as PdfInkController;
 	let reached = 0;
@@ -661,16 +594,6 @@ async function pick(r: Rig, tool: "pen" | "highlighter"): Promise<number> {
 	}
 	return reached;
 }
-/**
- * A pick the way every pick entry makes it: the Highlighter command
- * (RegisterCommands), a colour command (PluginApply pickUpNib, then
- * setInkColor) and a preset chip or hotkey (InkPresetHost pickUpNibFor, then
- * its own refresh) each set the tool, put every tip mode away, then run the
- * strip fan-out. Reaches this controller through the same five callbacks as
- * `pick`, which stay registered for the whole call. With `inTask` the pen
- * comes down in the pick's own task: no microtask, timer or frame runs.
- * Returns how many times the fan-out reached this PDF's strip.
- */
 async function entryPick(r: Rig, tool: "pen" | "highlighter", inTask = false): Promise<number> {
 	const c = r.priv as unknown as PdfInkController;
 	let reached = 0;
@@ -685,10 +608,6 @@ async function entryPick(r: Rig, tool: "pen" | "highlighter", inTask = false): P
 		() => c.hideCursor(),
 		(preserveMouse = false) => c.endLiveStroke(preserveMouse)
 	);
-	// The app's tip-mode listener (InkOverlayToolState) runs the same fan-out
-	// when a pick puts a tip mode away, and then, unless the tip is left on the
-	// lasso, dissolves every open PDF's selection (PluginOnload's tip-mode
-	// callback); the rig's reset clears it, so it is put back for the pick.
 	setTipModeListener(() => {
 		refreshAllStrips();
 		if (tipMode() !== "lasso") c.dissolveSelection();
@@ -711,7 +630,6 @@ async function entryPick(r: Rig, tool: "pen" | "highlighter", inTask = false): P
 	}
 	return reached;
 }
-/** Run `act` with this PDF's strip on the fan-out, then let everything queued run; how many syncs it cost. */
 async function syncsDuring(r: Rig, act: () => void): Promise<number> {
 	const c = r.priv as unknown as PdfInkController;
 	const undo = addStripSurface(
@@ -738,7 +656,6 @@ async function syncsDuring(r: Rig, act: () => void): Promise<number> {
 		undo();
 	}
 }
-/** Where the live pair sits: on the page div, in the page's highlight group, or elsewhere. */
 function wherePair(r: Rig): string {
 	const pair = r.priv.pair;
 	if (!pair) return "no pair";
@@ -758,7 +675,6 @@ describe("C1: a page still drawing is not read; the sync after its draw ends rea
 		r.drain();
 		expect(reads(canvas), "C1 the page was read while it was still drawing").toBe(0);
 		layered(r, "C1 light while the page draws");
-		// The last pixels land in the same element; then the viewer takes the class off.
 		canvas.shade = "dark";
 		r.page.classList.remove("loadingIcon");
 		await settle();
@@ -831,7 +747,6 @@ describe("C3: a gesture's page keeps its answer from pen-down to the lift", () =
 });
 
 describe("C14: no pixel is read while a pen or finger is down; the lift's own sync reads the page", () => {
-	/** The page was drawing at pen-down and finishes its draw, dark, before the lift; then a sync. */
 	function finishMidStroke(r: Rig, canvas: El): void {
 		expect(r.priv.frame, "precondition: no contact is open").not.toBeNull();
 		canvas.shade = "dark";
@@ -918,13 +833,11 @@ describe("C4: the snip never reads pixels; it takes the answer the page has", ()
 		expect(reads(old), "precondition: the page was read at the sync").toBe(1);
 		normalLayer(r, "precondition");
 		penCanvasOf(r).ctx!.paints = [];
-		// The viewer puts a new canvas on the page and marks the page drawing; its pixels are not final yet.
 		const fresh = r.rerender(1, "light");
 		r.page.classList.add("loadingIcon");
 		r.sync();
 		expect(r.viewer(), "precondition: the new canvas is the page's canvas").toBe(fresh);
 		expect(reads(fresh), "precondition: the new canvas was read while it was still drawing").toBe(0);
-		// One rig state for both: what the screen shows here is what the snip composes.
 		notMultiplied(r, "C4 the page being drawn again");
 		const made = await snip(r);
 		expect(probe.reads.length, "C4 the snip read the page").toBe(1);
@@ -1015,7 +928,6 @@ describe("C16: the first highlighter stroke after a pick, with no viewer change 
 	});
 });
 
-/** The live highlighter on a page read as dark since F1: in the page's group, the group blending exactly normal, the pair at full opacity. */
 function pairInNormalGroup(r: Rig, what: string): void {
 	expect(wherePair(r), `${what}: where the live highlighter is`).toBe("group");
 	expect(blendOf(layerOf(r.page)!.group), `${what}: the live highlighter's group does not blend normal`).toBe("normal");
@@ -1051,7 +963,6 @@ describe("C17: the first highlighter stroke after a pick, whatever the pick puts
 		const r = rig({ themed: false, dark: false }, [penAt("a", 300, 200)], { shade: "dark" });
 		r.sync();
 		r.drain();
-		// A sync just now: a fix that waits out a gap since the last sync would not have run by pen-down.
 		r.sync();
 		expect(await entryPick(r, "highlighter", true), "precondition: the pick reached this PDF's strip").toBe(1);
 		down(r);
@@ -1060,7 +971,6 @@ describe("C17: the first highlighter stroke after a pick, whatever the pick puts
 });
 
 describe("C18: a pick while a stroke is open changes nothing that stroke has", () => {
-	// A stroke keeps asking for frames until it lifts: no drain while it is open, one frame at a time (tick).
 	it("a highlighter stroke open on a page read dark; the pen picked; more samples; the lift: a highlighter stroke, and the live highlighter stayed in the group blending normal at full opacity", async () => {
 		const r = rig({ themed: false, dark: false }, saved(), { shade: "dark" });
 		setInlineTool("highlighter");
@@ -1266,8 +1176,6 @@ describe("C23: where no page is read, a pick reads none", () => {
 
 describe("C24: the plugin's strip refresh for open PDFs is the one the cells above drive", () => {
 	it("PluginOnload's first strip-surface callback refreshes each PDF's strip and then asks it for a tool sync", () => {
-		// Bounded at both ends by anchors asserted to exist: the registration,
-		// and its second callback (the tip-mode one) that closes the first.
 		const src = onloadSrc.replace(/\r\n/g, "\n");
 		const from = src.indexOf("addStripSurface(");
 		expect(from, "PluginOnload registers no strip surface").toBeGreaterThan(-1);
@@ -1282,12 +1190,6 @@ describe("C24: the plugin's strip refresh for open PDFs is the one the cells abo
 });
 
 describe("C25: a sync while a pen or finger is down does not count as the pages asked under the tool", () => {
-	// Every lift asks the pages again under the tool when they were not asked
-	// under it: a sync under the contact that marked the tool asked would make
-	// that ask, and the second pick's, find nothing to do, and the page would go
-	// unread. Written when a pan's lift ran no sync, and held a precondition that
-	// it ran none; the lift's ask is the change that made that untrue, so the
-	// precondition went with it, and the cell's question is the same.
 	it("a finished dark page with pen ink only, last synced while the pen was the tool; a pan down; the highlighter picked during the pan; a sync before the lift; the pan lifts; the highlighter picked again, pen-down in that task: the page read once, the live highlighter in the group blending normal at full opacity", async () => {
 		const r = rig({ themed: false, dark: false }, [penAt("a", 300, 200)], { shade: "dark" });
 		r.sync();
@@ -1309,13 +1211,6 @@ describe("C25: a sync while a pen or finger is down does not count as the pages 
 });
 
 describe("C26: a pick made while a contact that is not a stroke is down; that contact lifts; the first highlighter stroke, no second pick", () => {
-	// The pick's tool sync stands down while a contact is open, and none of these
-	// four lifts is a stroke's, whose own sync asks again: the lift has to ask
-	// (penUp). Each contact: its mode on, pen-down, a few samples, everything the
-	// controller queued run while the pen is still down; then the highlighter
-	// picked in that task; the lift; everything queued run; highlighter pen-down.
-	// The eraser runs a frame ticker while down, as a stroke does, so that start
-	// steps one frame at a time (tick) while the pen is down, as C18 does.
 	const contacts: Array<[string, () => void, PenSample, PenSample[], boolean]> = [
 		["a pan", () => setInlinePanMode(true), sample(150, 400, 0), [sample(150, 420, 16), sample(150, 440, 32)], false],
 		[
@@ -1352,7 +1247,6 @@ describe("C26: a pick made while a contact that is not a stroke is down; that co
 	});
 });
 
-/** The saved pen stroke at (300, 200) selected by a lasso loop round it; lasso mode stays on, as the app leaves it. */
 function selectInk(r: Rig): void {
 	setInlineLassoMode(true);
 	r.priv.penDown(sample(240, 160, 0), { pointerType: "pen" } as PointerEvent);
@@ -1362,11 +1256,6 @@ function selectInk(r: Rig): void {
 	expect(r.priv.selected, "precondition: the lasso selected the pen stroke").toEqual(["a"]);
 }
 
-/**
- * Every contact whose lift is not a stroke's: its setup, its mode, pen-down,
- * samples, and whether it asks for a frame every frame while down (then it is
- * stepped one frame at a time, as C18 steps a stroke).
- */
 interface LiftStart {
 	name: string;
 	setup?: (r: Rig) => void;
@@ -1374,7 +1263,6 @@ interface LiftStart {
 	at: PenSample;
 	moves: PenSample[];
 	ticking: boolean;
-	/** The pen-down's event, when it is not a bare tip's. */
 	ev?: PointerEvent;
 }
 const liftStarts: LiftStart[] = [
@@ -1389,14 +1277,7 @@ const liftStarts: LiftStart[] = [
 	{ name: "a space move above the ink", start: () => setInlineSpaceMode(true), at: sample(150, 100, 0), moves: [sample(150, 110, 16), sample(150, 120, 32)], ticking: false },
 	{ name: "an erase that touches no ink", start: () => setInlineEraserMode(true), at: sample(100, 600, 0), moves: [sample(150, 600, 16), sample(200, 600, 32)], ticking: true },
 	{ name: "a selection drag", setup: selectInk, start: () => {}, at: sample(300, 200, 0), moves: [sample(300, 220, 16), sample(300, 240, 32)], ticking: false },
-	// The lift with no stroke to save (no builder): a space press with no ink below
-	// the line. A pen tap cannot make it: pen-down feeds its own sample and one
-	// point is saved as a dot, so a tap lifts as a stroke.
 	{ name: "a space press with no ink below the line", start: () => setInlineSpaceMode(true), at: sample(150, 400, 0), moves: [sample(150, 410, 16)], ticking: false },
-	// A pick in lasso mode puts the lasso away and the loop with it (the tip-mode
-	// listener dissolves the selection), so that lift leaves with no loop. A loop
-	// drawn with the side button holds no tip mode, so it survives the pick and
-	// lifts through the lasso's own exit.
 	{
 		name: "a side-button lasso loop round no ink",
 		start: () => {},
@@ -1406,7 +1287,6 @@ const liftStarts: LiftStart[] = [
 		ticking: false,
 	},
 ];
-/** A finished dark page with pen ink only, last synced while the pen was the tool; the start's contact down and held. */
 function holdContact(s: LiftStart): Rig {
 	const r = rig({ themed: false, dark: false }, [penAt("a", 300, 200)], { shade: "dark" });
 	r.sync();
@@ -1480,7 +1360,6 @@ describe("C28: what a lift asks for, when nothing was picked, inside a stroke, a
 		r.drain();
 		expect(await entryPick(r, "highlighter", true), "precondition: the pick reached this PDF's strip").toBeGreaterThanOrEqual(1);
 		expect(r.priv.frame, "precondition: the pan holds a frame").not.toBeNull();
-		// The viewer rebuilt: the probe finds a new scroller.
 		const next = r.container.createDiv({ cls: "pdf-viewer-container" });
 		probe.current = { ...(probe.current as object), scroller: next };
 		const proto = Object.getPrototypeOf(r.priv) as Priv;
@@ -1512,17 +1391,13 @@ describe("C28: what a lift asks for, when nothing was picked, inside a stroke, a
 	});
 });
 
-// ---- every lift asks: who ends a contact, a frame sync queued, a selection drag by how it was made ----
-
 const pen = { pointerType: "pen" } as PointerEvent;
 const pointerUp = { type: "pointerup", pointerType: "pen" } as PointerEvent;
 
-/** A finished dark page, last synced while the pen was the tool; pen ink only unless named. */
 function darkPage(ink: InkStroke[] = [penAt("a", 300, 200)], opts: Parameters<typeof rig>[2] = {}): Rig {
 	return rig({ themed: false, dark: false }, ink, { shade: "dark", ...opts });
 }
 
-/** How many syncs `act` runs in its own task: no microtask, timer or frame is let run after it. */
 function syncsIn(r: Rig, act: () => void): number {
 	const spy = vi.spyOn(r.priv, "sync");
 	try {
@@ -1533,7 +1408,6 @@ function syncsIn(r: Rig, act: () => void): number {
 	}
 }
 
-/** How many syncs `act` runs, counting everything it leaves queued. */
 async function syncsFrom(r: Rig, act: () => void): Promise<number> {
 	const spy = vi.spyOn(r.priv, "sync");
 	try {
@@ -1552,16 +1426,9 @@ interface RouterView {
 	dispose(): void;
 }
 interface Routed {
-	/** A pen event at (x, y) on `el`, delivered to the listeners the real router put there. */
 	pen(el: El, type: "pointerdown" | "pointerup", x: number, y: number, t: number): void;
 	router(): RouterView | null;
 }
-/**
- * The pen through the real router: `bindTo` builds an InlinePenRouter on the
- * scroller, and each event reaches it through the fake's own listener lists,
- * as a browser dispatches it. Called before the rig's first sync. The router
- * there at the end of the cell is disposed with it.
- */
 function routed(r: Rig): Routed {
 	cleanups.push(installFakeWindow());
 	const c = r.priv as unknown as { bindTo(s: unknown): void; router: RouterView | null };
@@ -1573,7 +1440,6 @@ function routed(r: Rig): Routed {
 	};
 }
 
-/** The viewer rebuilt: a new scroller beside the old one, holding page 1 again, drawn dark; the probe finds it. */
 function rebuildViewer(r: Rig): { scroller: El; page: El } {
 	const scroller = r.container.createDiv({ cls: "pdf-viewer-container" });
 	scroller.clientWidth = PAGE_W;
@@ -1591,7 +1457,6 @@ function rebuildViewer(r: Rig): { scroller: El; page: El } {
 	return { scroller, page };
 }
 
-/** `sync` wrapped to count how deep the calls nest; the deepest seen. */
 function nestingOf(r: Rig): { deepest(): number; restore(): void } {
 	const proto = Object.getPrototypeOf(r.priv) as Priv;
 	let depth = 0;
@@ -1651,7 +1516,6 @@ describe("C29: every lift asks, whoever ends the contact, and never from inside 
 		expect(await entryPick(r, "highlighter", true), "precondition: the pick reached this PDF's strip").toBeGreaterThanOrEqual(1);
 		expect(r.priv.frame, "precondition: the erase holds a frame").not.toBeNull();
 		const spy = vi.spyOn(r.priv, "sync");
-		// A zoom as the root observer sees it: the page div is wider, and a record arrives.
 		r.page.clientWidth = PAGE_W + 100;
 		r.page.classList.add("zoomed");
 		await settle();
@@ -1731,7 +1595,6 @@ describe("C30: a lift through the router that finds the viewer rebuilt", () => {
 
 describe("C31: an erase's lift while the frame sync its ops queued has not run", () => {
 	const ink = () => [penAt("a", 300, 200), penAt("b", 300, 500)];
-	/** An erase across stroke b: its ops land live and queue a frame sync, which is not let run. */
 	function eraseAcrossB(r: Rig): void {
 		setInlineEraserMode(true);
 		r.priv.penDown(sample(100, 500, 0), pen);
@@ -1777,7 +1640,6 @@ describe("C32: the lift with no stroke to save leaves by the no-builder exit", (
 	});
 });
 
-/** The selection outline on the live layer: the last box drawn after its last clear sits round the selected strokes. */
 function outlineAt(r: Rig, what: string): void {
 	const log = r.priv.pair?.wetCanvas.ctx?.log ?? [];
 	const lastClear = log.map((l) => l.startsWith("clearRect(")).lastIndexOf(true);
@@ -1791,7 +1653,6 @@ function outlineAt(r: Rig, what: string): void {
 	expect([x / zoom, y / zoom].map((v) => Math.round(v * 100) / 100), `${what}: the outline is not round the selected strokes`).toEqual([b.x, b.y].map((v) => Math.round(v * 100) / 100));
 }
 
-/** The saved pen stroke at (300, 200) selected by a loop drawn with the pen's side button held: the tip stays on the nib. */
 function selectInkSideButton(r: Rig): void {
 	const side = { pointerType: "pen", buttons: 2, button: 2 } as PointerEvent;
 	r.priv.penDown(sample(240, 160, 0), side);
@@ -1803,7 +1664,6 @@ function selectInkSideButton(r: Rig): void {
 }
 
 type MoveOp = Extract<InkOp, { type: "move" }>;
-/** The move ops `act` records, as [dx, dy]. */
 function movesRecorded(r: Rig, act: () => void): Array<[number, number]> {
 	const spy = vi.spyOn(r.priv as unknown as { recordOp(op: InkOp): void }, "recordOp");
 	try {
@@ -1984,7 +1844,6 @@ describe("C9: a paint that stops short as the page turns dark keeps the layer, b
 		pen.noContext = false;
 		pen.ctx!.paints = [];
 		r.sync();
-		// Only the blend changed: the pen canvas holds the same pixels either way and takes no wash.
 		expect(blendOf(layerOf(r.page)!.group), "C9 setting: the group does not blend normal").toBe("normal");
 		expect(fillsOf(pen).some((p) => p.alpha === HIGHLIGHTER_ALPHA), "C9 setting: a highlight went onto the pen canvas at the wash").toBe(false);
 	});
@@ -2010,7 +1869,6 @@ describe("C11: another file's canvas starts with no answer", () => {
 		const r = rig({ themed: false, dark: false }, saved(), { shade: "dark" });
 		r.sync();
 		normalLayer(r, "precondition");
-		// The other file: the viewer's page 1 is a new div with a new canvas, still drawing.
 		const old = r.page;
 		const page = new El("div", "page loadingIcon");
 		page.attrs["data-page-number"] = "1";
@@ -2060,7 +1918,6 @@ describe("C13: a canvas first seen while the app made the pages dark is never re
 describe("the read itself never throws", () => {
 	it("no size, no createEl to make the sample, a createEl that throws, no context, a draw that throws: null each time", async () => {
 		const { readCanvasDark } = await vi.importActual<typeof import("./PdfViewerProbe")>("./PdfViewerProbe");
-		// The sample canvas comes from Obsidian's global createEl, shimmed here per case.
 		const make = (create: unknown) => vi.stubGlobal("createEl", create);
 		const canvas = (w: number, h: number) => ({ width: w, height: h }) as unknown as HTMLCanvasElement;
 		make(() => null);
@@ -2087,24 +1944,8 @@ describe("the read itself never throws", () => {
 	});
 });
 
-/**
- * C15 counts calls, not pixels. In the app the page canvas can be a GPU
- * canvas, and a draw from it costs about the whole canvas, not the patch it
- * names: 256 patch draws from a 2051 x 2660 page canvas held the page for
- * about 1.6 s on one machine, while a test machine reads 16 million pixels in a
- * few ms. So the bound is the number of calls that take pixels out of the page
- * canvas, which does not depend on the machine: one drawImage, at any size, and
- * no other way in (its own context, a bitmap, a data URL, a blob).
- */
 describe("C15: a read takes the page canvas's pixels in one draw at any canvas size, and by no other road", () => {
 	type Read = { dark: boolean | null; pageDraws: number; pageOther: string[] };
-	/**
-	 * One read of a w x h page canvas whose pixels are all `grey` (0 to 255).
-	 * The sample canvas comes from Obsidian's global createEl: a fake 2d context
-	 * that answers every method, counts each drawImage whose source is the page
-	 * canvas, names every other call that names the page canvas or runs on it,
-	 * and reads back pixels of that grey.
-	 */
 	const readOnce = async (w: number, h: number, grey: number): Promise<Read> => {
 		const { readCanvasDark } = await vi.importActual<typeof import("./PdfViewerProbe")>("./PdfViewerProbe");
 		const out: Read = { dark: null, pageDraws: 0, pageOther: [] };
@@ -2146,7 +1987,6 @@ describe("C15: a read takes the page canvas's pixels in one draw at any canvas s
 		out.dark = readCanvasDark(page as unknown as HTMLCanvasElement);
 		return out;
 	};
-	/** A small page, a page at 140 percent and one at 200 percent on a 1.8 device ratio, and 4000 x 4000. */
 	const SIZES = [
 		{ w: 205, h: 266 },
 		{ w: 2051, h: 2660 },
@@ -2168,7 +2008,6 @@ describe("C15: a read takes the page canvas's pixels in one draw at any canvas s
 	});
 });
 
-/** No multiply highlight group on page n: no group at all, or one whose inline blend is normal. */
 function notMultiplied(r: Rig, what: string, n = 1): void {
 	const layer = layerOf(r.pageEl(n));
 	const blend = layer ? (layer.group.css["mixBlendMode"] ?? "") : "none";
@@ -2184,7 +2023,6 @@ describe("W2: a pen or finger down on one page does not take another dark page's
 		notMultiplied(r, "precondition", 1);
 		notMultiplied(r, "precondition", 2);
 		const fresh = [r.rerender(1, "dark"), r.rerender(2, "dark")];
-		// The root observer's call for a page shown bare: syncShownBare, or the plain sync where a build has none.
 		const priv = r.priv as unknown as { syncShownBare?: () => void; sync(): void };
 		r.priv.invalidateProbe();
 		(priv.syncShownBare ?? priv.sync).call(priv);

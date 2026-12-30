@@ -19,8 +19,6 @@ import { existsSync, readFileSync } from "node:fs";
 
 declare const process: { env: Record<string, string | undefined> };
 
-// Exercise the ordinary-note policy through the actual production cache.
-// PDF callers retain legacyRowsOf and the default membership argument.
 const rowsOf=(strokes:readonly InkStroke[])=>new InsertSpaceRows().get(strokes);
 const strokeIdsBelow=(strokes:readonly InkStroke[],y:number,rows=rowsOf(strokes))=>idsBelow(strokes,y,rows);
 
@@ -93,7 +91,6 @@ function stroke(id: string, points: InkPoint[]): InkStroke {
 	};
 }
 
-/** A letter body sitting on a writing line, no ascender. */
 function letter(id: string, x: number, lineY: number): InkStroke {
 	return stroke(id, [pt(x, lineY - 8), pt(x + 2, lineY), pt(x + 6, lineY - 4)]);
 }
@@ -107,8 +104,6 @@ describe("rowsOf", () => {
 	});
 
 	it("keeps a dotted i whole: the dot joins its stem's row", () => {
-		// The reported bug. The dot sits well above the stem's centre, so
-		// any per-stroke rule can put the two on opposite sides of a line.
 		const stem = stroke("i-stem", [pt(30, 88), pt(30, 100)]);
 		const dot = stroke("i-dot", [pt(30, 81), pt(31, 82)]);
 		const neighbour = letter("n", 0, 100);
@@ -150,11 +145,6 @@ describe("rowsOf", () => {
 
 describe("rowsOf PDF mark pass", () => {
 	it("judges every narrow row against its host as the first pass left it, not as grown by earlier joins", () => {
-		// One wide host (height 10) with narrow rows chained above it, each a pixel
-		// further left. Only m1 (gap 5) is close enough to the host itself. m2 sits
-		// 22 above the host's own top, so it stays a row even though m1 joined and
-		// the host is now taller: a joined row does not change what the next one is
-		// judged against.
 		const page = [
 			stroke("host", [pt(0, 200), pt(300, 210)]),
 			stroke("m1", [pt(-1, 186), pt(9, 195)]),
@@ -173,8 +163,6 @@ describe("rowsOf PDF mark pass", () => {
 	});
 
 	it("keeps both dots of a colon with their line", () => {
-		// The upper dot is 20 above the line's top, inside the line's own height of
-		// 30, so judging against the first-pass line still joins it.
 		const page = [
 			stroke("word", [pt(0, 200), pt(300, 230)]),
 			stroke("dot-low", [pt(150, 188), pt(151, 192)]),
@@ -186,8 +174,6 @@ describe("rowsOf PDF mark pass", () => {
 	});
 
 	it("judges a mark against the host's first-pass x-span, not the span a joined mark widened", () => {
-		// A tall host. m1 sits one pixel left of it and joins. m2 sits two pixels left: inside the host's first-pass height, outside
-		// its first-pass x-span, and inside the span only once m1 has joined. Judged against the grown span it would join too.
 		const page = [
 			stroke("host", [pt(0, 200), pt(300, 230)]),
 			stroke("m1", [pt(-1, 190), pt(9, 195)]),
@@ -200,9 +186,6 @@ describe("rowsOf PDF mark pass", () => {
 	});
 
 	it("judges a mark against the host's first-pass top and height, not the top a joined mark lifted", () => {
-		// Every mark sits inside the host's first-pass x-span, so only the height and gap legs decide. m1 joins (gap 5, under the
-		// host's height of 10) and lifts the live host top to 190. m2 is 14 above the first-pass top, over the first-pass height,
-		// so it stays its own row; a live height of 20 or a live gap of 4 would join it.
 		const page = [
 			stroke("host", [pt(0, 200), pt(300, 210)]),
 			stroke("m1", [pt(10, 190), pt(20, 195)]),
@@ -223,9 +206,7 @@ describe("snapLine", () => {
 	});
 
 	it("pushes a line drawn through a row out to its nearer edge", () => {
-		// Row "down" spans 192..200; a line at 199 is nearest its bottom.
 		expect(snapLine(rows, 199)).toBe(200);
-		// ...and one at 193 is nearest its top.
 		expect(snapLine(rows, 193)).toBe(192);
 	});
 	it("chooses the nearest edge independently of overlapping local-group order",()=>{
@@ -246,8 +227,6 @@ describe("strokeIdsBelow (insert-space membership)", () => {
 	});
 	it("classifies each local group at the original guide, never another group's edge",()=>{
 		const page=localColumns();
-		// Isolate the second trap from group formation: a global cut would
-		// snap 130 to the left group's 150 and incorrectly exclude right 140.
 		const groups=page.map(s=>({top:s.points[0]!.y,bottom:s.points[1]!.y,ids:[s.id]}));
 		expect(strokeIdsBelow(page,130,groups)).toEqual(["right-lower"]);
 	});
@@ -272,9 +251,6 @@ describe("strokeIdsBelow (insert-space membership)", () => {
 		const neighbour = letter("n", 0, 100);
 		const below = letter("next", 0, 200);
 		const page = [stem, dot, neighbour, below];
-		// A line drawn between the dot and the stem would once have taken
-		// the stem and left the dot behind. Now they cannot be separated:
-		// whichever way the row goes, the two travel together.
 		const moved = new Set(strokeIdsBelow(page, 85));
 		expect(moved.has("i-dot")).toBe(moved.has("i-stem"));
 		expect(moved.has("next")).toBe(true);
@@ -283,9 +259,6 @@ describe("strokeIdsBelow (insert-space membership)", () => {
 	it("keeps a word whole when the line crosses its lower half", () => {
 		const word = [letter("P", 0, 100), letter("r", 10, 100), letter("i", 20, 100)];
 		const below = letter("next", 0, 200);
-		// Through the word: the line snaps out of it, so the word is all on
-		// one side. Which side is the snap's business; never being torn in
-		// half is the contract.
 		const moved = new Set(strokeIdsBelow([...word, below], 98));
 		expect(moved.has("P")).toBe(moved.has("r"));
 		expect(moved.has("r")).toBe(moved.has("i"));
@@ -366,7 +339,6 @@ describe("lineSteps", () => {
 	});
 });
 
-/** The document reader the real caller passes: 1-based line numbers. */
 function reader(lines: readonly string[]): (n: number) => string {
 	return (n) => lines[n - 1] ?? "";
 }
@@ -393,22 +365,17 @@ describe("blankLinesAbove", () => {
 	it("stops at the top of the document", () => {
 		expect(blankLinesAbove(reader(["", "", "beta"]), 3, 9)).toBe(2);
 	});
+
+	it("stops under a handwriting block: a block over the line itself gives none, one further up gives the lines under it", () => {
+		const text = reader(["alpha", "", "", "", "beta"]);
+		expect([5, 4, 3, 2].map((at) => blankLinesAbove(text, 5, 9, (n) => n === at))).toEqual([0, 1, 2, 3]);
+	});
 });
 
-/**
- * Insert space item 11 (b): an insert space that opened space shifts the
- * cached rows instead of rebuilding them, and the shifted rows are exactly
- * what a rebuild from the moved points gives (top, bottom, ids, order).
- * Steps replay a drag: several moves (some upward) then the release's
- * correction, each one moveStrokes call over the frozen ids.
- */
 describe("InsertSpaceRows.shift", () => {
 	const rnd = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
-	/** A stroke of n points along a slanted line, mixed lengths and fractional coordinates. */
 	const line = (id: string, x0: number, y0: number, x1: number, y1: number, n: number) =>
 		stroke(id, Array.from({ length: n }, (_, i) => pt(x0 + (x1 - x0) * i / Math.max(1, n - 1), y0 + (y1 - y0) * ((i * 7) % n) / Math.max(1, n - 1))));
-	/** Lines of words (wide word gaps on even seeds, so some joins need the full reach), dots over some words (a few touching
-	 * the word's top), a second column, tall strokes across lines. */
 	function page(seed: number, lines: number): InkStroke[] {
 		const r = rnd(seed), out: InkStroke[] = [];
 		let n = 0;
@@ -430,17 +397,14 @@ describe("InsertSpaceRows.shift", () => {
 		}
 		return out;
 	}
-	/** One drag over `ids`, as moveStrokes does it: every step translates each listed stroke once. */
 	const drag = (strokes: readonly InkStroke[], ids: readonly string[], steps: readonly number[]) => {
 		const wanted = new Set(ids);
 		for (const d of steps) for (const s of strokes) if (wanted.has(s.id)) translateStroke(s, 0, d);
 	};
-	/** Shift, then compare with a rebuild. Returns whether the shift was taken. */
 	function trial(strokes: InkStroke[], seam: number, steps: number[]): boolean {
 		const cache = new InsertSpaceRows(), before = cache.get(strokes);
 		const ids = idsBelow(strokes, seam, before);
 		drag(strokes, ids, steps);
-		// A taken shift reads no stroke's points, and neither does the next ask: no rebuild.
 		let reads = 0;
 		const pts = strokes.map(s => s.points);
 		strokes.forEach((s, i) => Object.defineProperty(s, "points", { get: () => (reads++, pts[i]), configurable: true }));
@@ -480,7 +444,6 @@ describe("InsertSpaceRows.shift", () => {
 	});
 
 	it("a dot that overlapped the moved row's top hangs on it after the move, as a rebuild hangs it", () => {
-		// The row's top is the tall stroke at x 50; the dot sits over the short letter at x 28, overlapping that top by 1.
 		const strokes = [
 			stroke("tall", [pt(50, 100), pt(52, 130)]),
 			stroke("short", [pt(20, 115), pt(40, 130)]),
@@ -502,7 +465,6 @@ describe("InsertSpaceRows.shift", () => {
 		translateStroke(other, 0, 0.5);
 		expect(cache.shift(strokes, before, ids, [24])).toBe(false);
 		expect(cache.get(strokes)).toEqual(new InsertSpaceRows().get(strokes));
-		// Two overlapping letters are one group; moving one of them splits it, and the shift regroups both parts.
 		const pair = [stroke("a", [pt(0, 0), pt(10, 20)]), stroke("b", [pt(5, 2), pt(15, 22)])];
 		const fresh = new InsertSpaceRows(), rows = fresh.get(pair);
 		expect(rows.length, "premise: one row").toBe(1);

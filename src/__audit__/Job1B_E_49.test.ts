@@ -1,12 +1,3 @@
-/**
- * Job1B_E_49: an unusable frontmatter page id must not be adopted at claim.
- * Part A: the report as written (raw id unsafe) - expected green.
- * Part B: residual - an UNQUOTED id YAML types as a non-string (12345).
- * Real claimMarkdown / parseMarkdownPage / isSafePageId and real
- * HandwritingPlugin.prototype notePageId / claimNotePageId / checkPageIdentity
- * with the real inlineInk singleton; only vault, metadata cache and sidecar
- * disk are faked. Assertions state the CORRECT behaviour: red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -75,7 +66,6 @@ afterEach(() => {
 describe("Job1B_E_49 part B: an id YAML types as a non-string (unquoted 12345)", () => {
 	it("the id the ink is saved under is the id every read sees, and the ink survives a body edit", async () => {
 		let content = "---\nhandwriting-page-id: 12345\n---\nBody\n";
-		// What Obsidian's YAML parse puts in the cache: the NUMBER 12345.
 		const cacheValue = (): unknown => {
 			const raw = parseMarkdownPage(content).pageId;
 			return raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : raw;

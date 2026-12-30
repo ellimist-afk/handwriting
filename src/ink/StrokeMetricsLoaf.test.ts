@@ -1,15 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { StrokeMetrics, type LoafFrame, type LoafSource } from "./StrokeMetrics";
 
-/**
- * Long-animation-frame attribution in the ink metrics text. A stroke that
- * feels late with flat draw times has its lag upstream of the canvas; the
- * browser's long-animation-frame entries name the script that held the frame,
- * so each stroke's summary carries the long frames that overlapped it.
- *
- * The source is injected so these cells never depend on the host browser:
- * Node has no long-animation-frame entry type, which is the unsupported case.
- */
 function fakeSource(frames: LoafFrame[], supported = true): LoafSource & { starts: number } {
 	return {
 		starts: 0,

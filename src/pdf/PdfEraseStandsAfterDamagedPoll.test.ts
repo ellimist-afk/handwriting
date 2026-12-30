@@ -1,15 +1,3 @@
-/**
- * A PDF loaded sound and shown in a pane, whose ink file a sync client is writing when the live-reload poll reads it:
- * the poll's read finds the file damaged. Read through the store's own reload of a loaded record, that read locks the
- * record and keeps what it showed, and the next sound read joins the file and the session by stroke id, so a stroke
- * erased on either side comes back and is saved back. These cells run the production poll, open and save over a real
- * page store, with the harness of PdfRenamedWhileLockedClaim.test.ts, and ask the same of the app's own road:
- *
- * - the ink file reads damaged at a poll, then sound with another device's erase;
- * - the same, with the stroke erased here in between and the file then reading sound as it was.
- *
- * Either way the erase stands: the stroke is not on screen once the file reads sound, and not in the next save.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "../persistence/PageStore";
@@ -27,7 +15,6 @@ vi.mock("obsidian", async (importOriginal) => {
 	return { ...actual, Notice };
 });
 
-// An ink file caught mid-write by a sync client: it does not parse.
 const TRUNCATED = '{"surface":"pdf","strokes":[';
 
 beforeEach(() => {
@@ -62,7 +49,6 @@ function vault() {
 }
 type Vault = ReturnType<typeof vault>;
 
-/** One session: the production plugin methods over a real page store, and the production poll. */
 function session(v: Vault) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const pdfStore = new PdfInkStore();
@@ -111,7 +97,6 @@ function session(v: Vault) {
 		expect(id, "production resolution must bind a PDF identity").toMatch(/^pdf-[0-9a-f]+(?:-\d+)?$/);
 		return { root, id, controller };
 	}
-	/** One poll pass that checks the ink files (not one the idle backoff spaces out), run to its end. */
 	async function checkedTick() {
 		for (let i = 0; i < 10; i++) {
 			const checks = plugin.pollStats.checks;
@@ -121,7 +106,6 @@ function session(v: Vault) {
 		}
 		throw new Error("no poll pass checked the ink files");
 	}
-	/** Let every queued save land. */
 	async function settle() {
 		await vi.advanceTimersByTimeAsync(1000);
 		await pdfStore.settle();
@@ -139,20 +123,13 @@ const strokesIn = (v: Vault, path: string): string[] => {
 	return parsePage(raw!, "x").data.strokes.map((s) => s.id);
 };
 
-/** What the pane draws for `id`. */
 const onScreen = (s: Session, id: string): string[] => s.pdfStore.strokes(id).map((k) => k.id);
 
-/** The same ink file with one stroke erased, as another device writes it. */
 function erasedThere(sound: string, strokeId: string): string {
 	const page = parsePage(sound, "x").data;
 	return serializePage({ ...page, strokes: page.strokes.filter((k) => k.id !== strokeId) });
 }
 
-/**
- * An earlier session drew "old" and "keep" on Paper.pdf and saved them. This session opens the PDF and reads the
- * file sound; then a sync client is writing the ink file when the poll reads it, so that read finds it damaged. A
- * few seconds pass after that poll.
- */
 async function loadedThenDamagedAtPoll(v: Vault) {
 	const writer = session(v);
 	const first = await writer.open();
@@ -194,7 +171,6 @@ describe("a loaded PDF whose ink file reads damaged at a poll: an erase stands o
 	it("the stroke erased here in between, then the file reads sound as it was: the stroke stays off the screen and out of the next save", async () => {
 		const v = vault();
 		const { s, pane, path, sound } = await loadedThenDamagedAtPoll(v);
-		// A finished erase reaches the store as the PDF op sink sends it at pen-up (PdfClaims.ts): the whole new list.
 		s.pdfStore.replaceAll(pane.id, s.pdfStore.strokes(pane.id).filter((k) => k.id !== "old"));
 		v.adapter.externalWrite(path, sound);
 		await s.checkedTick();

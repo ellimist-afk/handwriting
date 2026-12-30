@@ -1,8 +1,3 @@
-/**
- * A desktop PDF export where the print lays a block out taller than the screen call did and another block follows it:
- * every stroke is drawn once, whole, where the print placed it, by the strips and room boxes together.
- * The rig is EmbedInkPrintGrownBlock.test.ts's.
- */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachEmbedInk, disarmPrintSwaps, initEmbedInkColumnWidth, initEmbedInkRefresh, teardownEmbedInk } from "./EmbedInk";
 import { recordLines } from "./EmbedInkMeasure";
@@ -177,7 +172,6 @@ afterEach(() => {
 	teardownEmbedInk();
 });
 
-/** One block: its source lines, and how many 24 px rows it lays out on at the screen call and at print. */
 interface Span {
 	start: number;
 	end: number;
@@ -185,7 +179,6 @@ interface Span {
 	printRows: number;
 }
 
-/** Blocks stacked as a browser stacks them, the 16 px paragraph margins between two blocks collapsed. */
 function column(note: readonly string[], spans: readonly Span[]): { root: FEl; blocks: FEl[] } {
 	const root = new FEl("div", doc);
 	root.attrs.set("class", "markdown-preview-view markdown-rendered");
@@ -215,8 +208,6 @@ function column(note: readonly string[], spans: readonly Span[]): { root: FEl; b
 			const top = tops()[k]!, tall = height(k);
 			return { left: 0, top, width: 700, height: tall, bottom: top + tall } as ReturnType<FEl["getBoundingClientRect"]>;
 		};
-		// A block of several source lines holds a div, not a p: its rows are not read (rowsOf null), so its lines take an
-		// even share of its height, as a paragraph whose source lines join without hard breaks does (rowTopIn null).
 		const p = block.appendChild(new FEl(s.end > s.start ? "div" : "p", doc));
 		blocks.push(block);
 		ps.push(p);
@@ -228,7 +219,6 @@ function column(note: readonly string[], spans: readonly Span[]): { root: FEl; b
 	return { root, blocks };
 }
 
-/** A stroke anchored on 0-based line i of `lines`, whose top is `top` at the screen call, drawn 4 px under it, `tall` px down at `x`. */
 function onLine(lines: readonly string[], i: number, top: number, x: number, tall = 8): InkStroke {
 	const y = top + 4;
 	const above = aboveOf(newAboveRun(), i + 1, (k) => lineKey(lines[k - 1]!));
@@ -250,7 +240,6 @@ function onLine(lines: readonly string[], i: number, top: number, x: number, tal
 const viewBoxOf = (el: FEl): number[] => (el.getAttribute("viewBox") ?? "").split(" ").map(Number);
 const hasPath = (el: FEl): boolean => el.children.some((ch) => ch.tag === "path" || ch.children.some((g) => g.tag === "path"));
 
-/** Each path a strip or room box shows: its x and y middles, and the rows [from, to) of the layer's frame it shows. */
 function shown(blocks: readonly FEl[]): Array<{ x: number; y: number; from: number; to: number }> {
 	const out: Array<{ x: number; y: number; from: number; to: number }> = [];
 	for (const b of blocks) {
@@ -278,7 +267,6 @@ const ALPHA: Span = { start: 0, end: 0, screenRows: 1, printRows: 1 };
 const GROWN: Span = { start: 2, end: 4, screenRows: 3, printRows: 6 };
 const GAMMA: Span = { start: 6, end: 6, screenRows: 1, printRows: 1 };
 
-/** A stroke as the print should place it: its x, and its top and foot in the layer's frame. */
 interface Want {
 	name: string;
 	x: number;
@@ -286,7 +274,6 @@ interface Want {
 	foot: number;
 }
 
-/** Export once (the screen call, then the print-media call), then check every wanted stroke is shown once, whole, at its place. */
 function expectEachOnce(spans: readonly Span[], wants: readonly Want[]): void {
 	const c = column(NOTE, spans);
 	doc.printMedia = false;
@@ -304,7 +291,6 @@ function expectEachOnce(spans: readonly Span[], wants: readonly Want[]): void {
 	}
 }
 
-// At the screen call the blocks' tops are 0, 40 and 128; at print the paragraph's three lines take 48 px each, not 24.
 const ON_ALPHA: Want = { name: "the stroke on alpha", x: 40, top: 4, foot: 12 };
 const ON_MIDDLE: Want = { name: "the stroke on the paragraph's middle line", x: 80, top: 92, foot: 100 };
 const ON_LAST: Want = { name: "the stroke on the paragraph's last line", x: 120, top: 140, foot: 148 };

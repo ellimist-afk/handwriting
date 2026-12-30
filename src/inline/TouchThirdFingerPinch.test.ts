@@ -54,14 +54,14 @@ describe("three fingers, one of the pinch pair lifts", () => {
 	it("a 1px nudge of a remaining finger does not zoom the note 3.5x", () => {
 		const h = rig();
 		h.down(1, 100);
-		h.down(2, 200);           // pinch armed, start spread 100
-		h.pointer("pointermove", 2, 250); // live pinch, ratio 1.5
+		h.down(2, 200);
+		h.pointer("pointermove", 2, 250);
 		expect(h.pinches.at(-1)).toEqual({ phase: "move", ratio: 1.5 });
-		h.down(3, 600);           // a third finger lands
-		h.up(1, 100);             // finger 1 lifts: pinch ends; fingers 2 (x=250) and 3 (x=600) remain
+		h.down(3, 600);
+		h.up(1, 100);
 		expect(h.pinches.at(-1)?.phase).toBe("end");
 		const before = h.pinches.length;
-		h.pointer("pointermove", 2, 251); // finger 2 moves ONE pixel
+		h.pointer("pointermove", 2, 251);
 		const after = h.pinches.slice(before).filter((p) => p.phase === "move").map((p) => p.ratio);
 		for (const r of after) expect(r).toBeCloseTo(1, 1);
 	});

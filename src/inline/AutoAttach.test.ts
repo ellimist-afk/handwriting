@@ -1,4 +1,3 @@
-// Automatic ink attaching, cells A1-A8 and A10-A19: a bare overlay over a fake view, fake timers.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChangeSet, EditorState, Text, Transaction, type TransactionSpec } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -14,7 +13,6 @@ import { KNOWN_ATTACHMENT, isOpaqueAttachment, readAttachment, type AttachmentRe
 import { ATTACH_STRINGS, setAttachTarget } from "./AttachDecoration";
 import { inkApplied, inkEffect, inkHistorySupport } from "./InkHistory";
 
-// Every notice shown, in order.
 const notices = vi.hoisted(() => ({ said: [] as string[] }));
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -26,7 +24,6 @@ vi.mock("obsidian", async (importOriginal) => {
 	return { ...actual, Notice };
 });
 
-// The module under test, read without a static import so the red commit loads and fails on its asserts.
 interface AutoApi {
 	AUTO_ATTACH_PAUSE_MS: number;
 	AUTO_ATTACH_REACH_LINES: number;
@@ -34,7 +31,6 @@ interface AutoApi {
 	setAutoAttach(on: boolean): void;
 	autoAttachLifted(o: InkOverlayPlugin, path: string, strokes: readonly InkStroke[]): void;
 }
-// raw-imports.d.ts types only the ?raw form of glob; this eager module form is typed here.
 type ModuleGlob = { glob(pattern: string, options: { eager: true }): Record<string, unknown> };
 const api = (Object.values((import.meta as unknown as ModuleGlob).glob("./AutoAttach.ts", { eager: true }))[0] ?? null) as AutoApi | null;
 const T = () => api?.AUTO_ATTACH_PAUSE_MS ?? 0;
@@ -43,7 +39,6 @@ const LIGHT = () => api?.AUTO_ATTACH_LIGHT_MS ?? 0;
 
 const CW = 14, LH = 40, FH = 26, COLS = 30;
 const SIG = { width: COLS * CW, fontPx: 26, charWidth: CW };
-// Line 1 holds the words; lines 3-10 are blank (no text in reach mid-way); 11-13 a source table, 12 its separator.
 const LINES = ["the quick brown fox jumps", "a second plain line", "", "", "", "", "", "", "", "", "| Name | Note |", "| --- | --- |", "| alpha | beta |", "", "last words here"];
 const SURFACE = { surface: true };
 
@@ -61,7 +56,6 @@ function rowsOf(text: string): { start: number; end: number }[] {
 	return rows;
 }
 
-// A short pen stroke from (x, y) to the right, lifted now: createdAt is the lift, as the stroke builder stamps it.
 function penStroke(id: string, x: number, y: number): InkStroke {
 	const points = [0, 1, 2, 3].map((i) => ({ x: x + i * 10, y: y + [0, -6, 4, 0][i]!, pressure: 0.5, t: i * 10 }));
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: Date.now() };
@@ -78,7 +72,8 @@ function rig(path: string, opts: { history?: boolean } = {}) {
 	const state = { doc: es.doc };
 	const doc = () => (opts.history ? es.doc : state.doc);
 	const rowsAt = (n: number) => rowsOf(doc().line(n).text);
-	const heightOf = (n: number) => rowsAt(n).length * LH;
+	let higher = 0, waits: (() => void) | null = null;
+	const heightOf = (n: number) => rowsAt(n).length * LH + (n === 1 ? higher : 0);
 	const topOf = (n: number) => {
 		let top = 0;
 		for (let i = 1; i < n; i++) top += heightOf(i);
@@ -96,7 +91,6 @@ function rig(path: string, opts: { history?: boolean } = {}) {
 	const selection = new SelectionModel();
 	const sent: TransactionSpec[] = [];
 	const listeners = new Map<string, Set<(ev: Event) => void>>();
-	// Frame callbacks wait here until frame() runs them; pause() ends with one frame.
 	const frames: FrameRequestCallback[] = [];
 	const frame = () => {
 		for (const cb of frames.splice(0)) cb(Date.now());
@@ -110,6 +104,9 @@ function rig(path: string, opts: { history?: boolean } = {}) {
 		get viewport() { return { from: 0, to: doc().length }; },
 		lineBlockAt: (pos: number) => blockOf(doc().lineAt(pos).number),
 		lineBlockAtHeight: (h: number) => {
+			const run = waits;
+			waits = null;
+			run?.();
 			for (let n = 1; n <= doc().lines; n++) if (h < blockOf(n).bottom || n === doc().lines) return blockOf(n);
 			return blockOf(1);
 		},
@@ -177,7 +174,6 @@ function rig(path: string, opts: { history?: boolean } = {}) {
 		damage: { addRect: noop },
 		refreshStrip: noop,
 	});
-	// A stroke as the lift path lands it: into the store, into the history where the rig keeps one, then the hook.
 	const land = (s: InkStroke) => {
 		rec.strokes = [...inlineInk.strokes(path), s];
 		if (opts.history) overlay.dispatchInk({ type: "add", path, strokes: [s] });
@@ -185,11 +181,16 @@ function rig(path: string, opts: { history?: boolean } = {}) {
 		return s;
 	};
 	const lift = (id: string, x: number, y: number) => land(penStroke(id, x, y));
-	// Ink that lands with no lift (a paste): into the store and the history only.
 	const paste = (id: string, x: number, y: number) => {
 		const s = penStroke(id, x, y);
 		rec.strokes = [...inlineInk.strokes(path), s];
 		return s;
+	};
+	const measureWaits = (by: number) => {
+		waits = () => {
+			higher = by;
+			anchors.layoutChanged(path, inlineInk.strokes(path), "measure");
+		};
 	};
 	const flush = async () => {
 		await Promise.resolve();
@@ -221,18 +222,13 @@ function rig(path: string, opts: { history?: boolean } = {}) {
 	const lights = () => sent.flatMap((s) => [s.effects ?? []].flat()).filter((e) => e.is(setAttachTarget)).map((e) => e.value);
 	const undoOnce = () => undo({ state: es, dispatch: (tr: Transaction) => view.dispatch(tr) });
 	const redoOnce = () => redo({ state: es, dispatch: (tr: Transaction) => view.dispatch(tr) });
-	// The input listeners an open piece holds on the document: none once no piece is open.
 	const listening = () => [...listeners.values()].reduce((n, set) => n + set.size, 0);
-	return { overlay, anchors, rec, sent, land, lift, paste, pause, flush, frame, fire, edit, records, points, lasso, lights, undoOnce, redoOnce, listening, text: () => doc().toString() };
+	return { overlay, anchors, rec, sent, land, lift, measureWaits, paste, pause, flush, frame, fire, edit, records, points, lasso, lights, undoOnce, redoOnce, listening, text: () => doc().toString() };
 }
 
-// Over "quick" on line 1: two strokes, the second starting just right of the first.
 const QUICK = [["q1", 58, 20], ["q2", 92, 20]] as const;
-// Over "jumps" on line 1, far right of the "quick" piece.
 const JUMPS = ["j1", 284, 20] as const;
-// Mid-way down the blank lines: more than two lines from any text.
 const BLANK = ["b1", 60, 250] as const;
-// On the table's separator line.
 const SEPARATOR = ["t1", 60, 460] as const;
 
 const targetText = (r: AttachmentRecord) => r.target.text;
@@ -444,6 +440,26 @@ describe("A20: the pause ends while a zoom holds the page", () => {
 		expect(notices.said, "no notice").toEqual([]);
 	});
 
+	it.each(["at the pause", "as the zoom ends"])("%s the editor's waiting measure moves the lines, and the ink with its line: it attaches to the words it was written on", async (when) => {
+		const path = `auto-a20-measure-${when}.md`, r = rig(path), ink = [penStroke("s1", 32, 60), penStroke("s2", 70, 60)];
+		api?.setAutoAttach(true);
+		for (const s of ink) {
+			r.anchors.anchorNew(path, s);
+			r.land(s);
+		}
+		expect(ink.map((s) => s.lineAnchor?.line), "premise: the ink has line 2").toEqual([2, 2]);
+		if (when === "at the pause") {
+			r.measureWaits(3 * LH);
+			await r.pause();
+		} else {
+			hold(r);
+			await r.pause();
+			r.measureWaits(3 * LH);
+			await end(r);
+		}
+		expect(r.records().map((a) => [a.strokeIds, targetText(a)])).toEqual([[["s1", "s2"], "second"]]);
+	});
+
 	it("a piece an input closed while held stays loose, as today", async () => {
 		const r = rig("auto-a20-input.md");
 		api?.setAutoAttach(true);
@@ -516,7 +532,6 @@ describe("A14: a tool change or leaving the note", () => {
 describe("A15: Infinite Canvas with page guides on", () => {
 	it("behaves as A2", async () => {
 		const r = rig("auto-a15.md");
-		// Page guides on: the guide box the column paint keeps on the overlay (InkOverlayPaperPinch.ts :552-560).
 		Object.assign(r.overlay, { canvasMode: true, pageGuideBox: { className: "handwriting-page-guides" }, pageGuidesPreviewing: false });
 		api?.setAutoAttach(true);
 		for (const [id, x, y] of QUICK) r.lift(id, x, y);
@@ -544,9 +559,7 @@ describe("A9 (text light): the attached words light for about a second", () => {
 	});
 });
 
-// A pane that closes with a piece open leaves the piece loose, with no attach and no throw.
 describe("A16: the pane closes while a piece is open", () => {
-	// The overlay's own destroy(), with the parts this rig never mounted stubbed.
 	const closePane = (r: ReturnType<typeof rig>) => {
 		Object.assign(r.overlay, { releasePenHold: () => {}, unmount: () => {} });
 		instances.add(r.overlay);
@@ -583,7 +596,6 @@ describe("A16: the pane closes while a piece is open", () => {
 	});
 });
 
-// The pane shows another note when T passes, and nobody touched anything.
 describe("A17: a note switch nobody touched", () => {
 	it("leaves the piece loose: it is never handed to Attach, and neither note gains a group", async () => {
 		const r = rig("auto-a17.md");
@@ -600,7 +612,6 @@ describe("A17: a note switch nobody touched", () => {
 	});
 });
 
-// Phone and tablet keyboards often send no keydown, only beforeinput.
 describe("A18: typing with no keydown", () => {
 	it("a beforeinput alone attaches the piece before the edit lands", () => {
 		const r = rig("auto-a18.md");
@@ -611,7 +622,6 @@ describe("A18: typing with no keydown", () => {
 	});
 });
 
-// Ctrl+Z inside the pause: the key closes and attaches the piece before the undo lands, then the undo takes the stroke.
 describe("A20: undo inside the pause", () => {
 	it("one stroke, then Ctrl+Z before T: no word lights at any time, and a redo brings the stroke back in its group", async () => {
 		const r = rig("auto-a20.md", { history: true });
@@ -668,7 +678,6 @@ describe("A20: undo inside the pause", () => {
 	}
 });
 
-// Attach by hand inside the pause: the hand-made group is the user's, older ink in it included.
 describe("A21: a piece whose ink was attached by hand before it closed", () => {
 	it("changes nothing and lights nothing: the group keeps the target Attach gave it", async () => {
 		const r = rig("auto-a21.md");
@@ -685,8 +694,6 @@ describe("A21: a piece whose ink was attached by hand before it closed", () => {
 	});
 });
 
-// One contact through the real stroke builder: pen-down now, a sample every 100 ms for `ms`, lifted at the last sample.
-// The samples carry the pointer events' own clock, which is not the wall clock.
 function drawn(r: ReturnType<typeof rig>, x: number, y: number, ms: number): InkStroke {
 	const b = new StrokeBuilder("pen", "#111", 1), clock = () => Date.now() + 123_456;
 	b.start(clock());
@@ -724,7 +731,6 @@ describe("A22: the pause runs from a lift to the next pen-down", () => {
 	});
 });
 
-// The cells above read the constants; this row pins the values.
 describe("A19 (pin): T and D", () => {
 	it("T is 2000 ms and D is one editor line", () => {
 		expect([api?.AUTO_ATTACH_PAUSE_MS, api?.AUTO_ATTACH_REACH_LINES], "T ms, D lines").toEqual([2000, 1]);

@@ -1,13 +1,3 @@
-/**
- * When retakeMembers carries a moved group's member anchors, or anchors them again, the surface's own list of anchored
- * strokes is made again from itself in the same call (LineAnchor.ts retakeMembers): a stroke without an anchor would leave
- * it with its place, and the strokes on its first and last anchored lines are found again. The list is then what a
- * build from the store's list returns, and the next strokesFor reads it as it is, with no build. A list that is not
- * current when the call runs is built again at its next read, as before.
- *
- * One bare surface over one store list and one layout, called as updateLineAnchors and followDocChanged or the measure
- * loop's followMoved call it; no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -18,14 +8,12 @@ const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const LH = 40;
 const ID = "retake-repair-group";
 
-/** Every line LH tall, plus `extra` px on every line from `from` down (a line above wrapped to a second row). */
 const topOf = (from: number, extra: number) => (n: number) => (n - 1) * LH + (n >= from ? extra : 0);
 
 function layoutOf(doc: Text, top = topOf(1, 0)): LineLayout {
 	return { lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: top, pxPerWorld: 1 };
 }
 
-/** What the follow's measure reads of an editor whose lines sit at `top` and are drawn. */
 const view = (doc: Text, top = topOf(1, 0)) => ({
 	inView: () => true,
 	refAt: (pos: number) => ({ x: 0, y: top(doc.lineAt(pos).number) }),
@@ -43,10 +31,8 @@ type Rec = { src: readonly InkStroke[]; len: number; ink: number; list: InkStrok
 type Inner = { anchored: Rec | null; anchoredIn(src: readonly InkStroke[]): InkStroke[] };
 const inner = (x: LineAnchors) => x as unknown as Inner;
 
-/** The record as the cells compare it: its strokes in order, their places, the first and last line's strokes, stale. */
 const shape = (r: Rec | null) => r && { ids: r.list.map((s) => s.id), at: r.at.slice(), top: r.top?.id ?? null, bottom: r.bottom?.id ?? null, stale: r.stale };
 
-/** What a build from the store's list returns now: the record marked stale and read. Changes the surface's record. */
 function rebuilt(x: LineAnchors, src: readonly InkStroke[]) {
 	const i = inner(x);
 	if (i.anchored) i.anchored.stale = true;
@@ -56,11 +42,6 @@ function rebuilt(x: LineAnchors, src: readonly InkStroke[]) {
 
 const anchorLine = (s: InkStroke | undefined) => s?.lineAnchor?.line ?? null;
 
-/**
- * One pane on a 20-line note. The strokes go on the store list in the order given and are anchored as they are
- * committed, but for the ids in `old`, which go on the list with no anchor (ink from the file, not yet anchored). A group
- * on line 10's paragraph lists the ids in `members`. The pane has read every anchor and the group.
- */
 function onePane(path: string, strokes: InkStroke[], members: string[], old: string[] = []) {
 	const before = lines(20);
 	const st = { layout: layoutOf(before) };
@@ -91,11 +72,6 @@ function onePane(path: string, strokes: InkStroke[], members: string[], old: str
 	return { before, st, a, src, premise };
 }
 
-/**
- * An Enter at the end of line `enterAt`, typed in the pane: updateLineAnchors' docChanged, then followDocChanged: the group
- * moved, the list shared, retakeMembers with the snapshot. The Enter goes on the pane's log and opens the rebase window, so
- * the members are not anchored again from a measure: their anchors are carried.
- */
 function enter(path: string, p: ReturnType<typeof onePane>, enterAt: number, top = topOf(1, 0)) {
 	const { before, st, a, src } = p;
 	const changes = ChangeSet.of({ from: before.line(enterAt).to, insert: "\n" }, before.length);
@@ -111,16 +87,9 @@ function enter(path: string, p: ReturnType<typeof onePane>, enterAt: number, top
 	return { edit, cleared, windowOpen: a.windowOpen, lost: src.filter((s) => !s.lineAnchor).map((s) => s.id), groupDy: a.follow.groupOffset(ID)?.dy ?? null };
 }
 
-/**
- * A move with no text change and no window open: line 9 takes a second row, so every line from 10 down sits LH lower. The
- * group (on line 10's paragraph) moves LH; the member anchored on line 8 does not show that move and is anchored again,
- * the members anchored on line 10 do. As the measure loop runs it: the layout read first (unless `noRead`), then the
- * follow's measure, then followMoved's retakeMembers.
- */
 function wrapAbove(path: string, p: ReturnType<typeof onePane>, noRead = false, top = topOf(10, LH), draw = (x: LineAnchors) => { x.drawn(1, 20); x.drawn(1, 20, true, true); }) {
 	const { before, st, a, src } = p;
 	st.layout = layoutOf(before, top);
-	// The measure loop's update: the drawn lines' heights go on record, the follow hears a layout change.
 	draw(a);
 	a.follow.layoutChanged();
 	if (!noRead) a.layoutChanged(path, src, "measure");
@@ -133,7 +102,6 @@ function wrapAbove(path: string, p: ReturnType<typeof onePane>, noRead = false, 
 describe("retakeMembers keeps the surface's own anchored list as a build makes it", () => {
 	it("members' anchors carried: the list keeps them with their places, its last line's stroke is found again, and it equals a build", () => {
 		const path = "retake-repair-delete.md";
-		// The free stroke sits on line 2, above the Enter; the members on lines 8 and 10, the last line's stroke a member.
 		const p = onePane(path, [strokeAt("f", 10, 1 * LH + 5), strokeAt("m1", 10, 7 * LH + 5), strokeAt("m2", 40, 9 * LH + 5), strokeAt("m3", 70, 9 * LH + 5)], ["m1", "m2", "m3"]);
 		const info0 = JSON.stringify(p.premise);
 		expect(p.premise, `premise: one pane writes, every stroke anchored and listed, the group read ${info0}`).toEqual({ writes: true, anchored: ["f", "m1", "m2", "m3"], list: ["f", "m1", "m2", "m3"], groupDy: 0 });
@@ -148,7 +116,6 @@ describe("retakeMembers keeps the surface's own anchored list as a build makes i
 
 	it("a member anchored again on another line: the list keeps every stroke, its first line's stroke is found again, and it equals a build", () => {
 		const path = "retake-repair-again.md";
-		// g, free, on line 9 and first on the list; m1 on line 8 is the first line's stroke until it is anchored on line 9.
 		const p = onePane(path, [strokeAt("g", 10, 8 * LH + 5), strokeAt("m1", 40, 7 * LH + 5), strokeAt("m2", 40, 9 * LH + 5), strokeAt("m3", 70, 9 * LH + 5), strokeAt("f", 10, 14 * LH + 5)], ["m1", "m2", "m3"]);
 		const info0 = JSON.stringify(p.premise);
 		expect(p.premise, `premise ${info0}`).toEqual({ writes: true, anchored: ["g", "m1", "m2", "m3", "f"], list: ["g", "m1", "m2", "m3", "f"], groupDy: 0 });
@@ -179,8 +146,6 @@ describe("retakeMembers keeps the surface's own anchored list as a build makes i
 
 	it("a list already stale when the call runs is built again at its next read, so ink anchored since it was built is in it", () => {
 		const path = "retake-repair-stale.md";
-		// o is ink from the file with no anchor: not on the list when it is built. The old-ink pass anchors it and marks the
-		// list stale; the move runs before any read.
 		const p = onePane(path, [strokeAt("g", 10, 8 * LH + 5), strokeAt("m1", 40, 7 * LH + 5), strokeAt("m2", 40, 9 * LH + 5), strokeAt("m3", 70, 9 * LH + 5), strokeAt("o", 10, 2 * LH + 5)], ["m1", "m2", "m3"], ["o"]);
 		const info0 = JSON.stringify(p.premise);
 		expect(p.premise, `premise: o not anchored, not listed ${info0}`).toEqual({ writes: true, anchored: ["g", "m1", "m2", "m3"], list: ["g", "m1", "m2", "m3"], groupDy: 0 });
@@ -194,7 +159,6 @@ describe("retakeMembers keeps the surface's own anchored list as a build makes i
 		expect(read, `the next read ${info}`).toEqual(["g", "m1", "m2", "m3", "o"]);
 	});
 
-	/** An Enter at the end of line 5 over the strokes given, the group on line 10's paragraph: the record after, and a build. */
 	const afterDelete = (path: string, strokes: InkStroke[], members: string[]) => {
 		const p = onePane(path, strokes, members);
 		const e = enter(path, p, 5);
@@ -229,8 +193,6 @@ describe("retakeMembers keeps the surface's own anchored list as a build makes i
 	it("one call carries one member's anchor and anchors another again, the measured lines ending inside the group: the list keeps both, as a build makes it", () => {
 		const path = "retake-repair-mixed.md";
 		const p = onePane(path, [strokeAt("f", 10, 1 * LH + 5), strokeAt("m1", 40, 7 * LH + 5), strokeAt("m2", 40, 9 * LH + 5), strokeAt("m4", 70, 11 * LH + 5)], ["m1", "m2", "m4"]);
-		// Lines 9 and 11 each take a second row; the lines from 11 down are drawn and read but not measured, so the measured
-		// lines end at line 10, inside the group.
 		const top = (n: number) => (n - 1) * LH + (n >= 10 ? LH : 0) + (n >= 12 ? LH : 0);
 		const w = wrapAbove(path, p, false, top, (x) => { x.drawn(11, 20); x.drawn(1, 10); x.drawn(1, 10, true, true); });
 		const kept = shape(inner(p.a).anchored);
@@ -253,7 +215,6 @@ describe("retakeMembers keeps the surface's own anchored list as a build makes i
 			both("move", (x, tag) => (kind === "delete" ? enter(`retake-repair-after-${kind}-${tag}.md`, x, 5) : wrapAbove(`retake-repair-after-${kind}-${tag}.md`, x)));
 			const repaired = inner(kept.a).anchored?.stale === false;
 			rebuilt(built.a, built.src);
-			// After the wrap, line 9's second row is line 10's once the Enter at line 3 is in.
 			both("enter above", (x, tag) => enter(`retake-repair-after-${kind}-${tag}.md`, x, 3, kind === "delete" ? topOf(1, 0) : topOf(11, LH)));
 			both("fold", (x) => x.a.fold());
 			const anchors = (x: ReturnType<typeof onePane>) => Object.fromEntries(x.src.map((s) => [s.id, s.lineAnchor ? { ...s.lineAnchor } : null]));

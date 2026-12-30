@@ -1,4 +1,3 @@
-/** New ink (a stroke's `gen`) stays new ink through save and reload, snap, lasso move and resize, erase, paste and their undo and redo. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import { history, redo, undo } from "@codemirror/commands";
@@ -16,25 +15,18 @@ import { StrokeBuilder } from "../ink/StrokeBuilder";
 import { splitStrokeByCircle } from "../ink/Eraser";
 import { computeBBox, type InkPoint, type InkStroke } from "../ink/Stroke";
 
-// ---- strokes
-
-/** The stroke's gen as it stands, read without leaning on the field's type. */
 const genOf = (s: object): unknown => (s as { gen?: unknown }).gen;
 
-/** The same stroke marked as new ink of generation `gen`. */
 const marked = (s: InkStroke, gen = 1): InkStroke => ({ ...s, gen } as InkStroke);
 
-/** A deep copy: the stroke as it stands now, kept apart from it. */
 const copyOf = (s: InkStroke): InkStroke => ({ ...s, points: s.points.map((p) => ({ ...p })), bbox: { ...s.bbox } });
 
-/** A copy of the stroke as an older build holds it: no gen key. */
 function older(s: InkStroke): InkStroke {
 	const c = copyOf(s);
 	delete (c as { gen?: unknown }).gen;
 	return c;
 }
 
-/** A five-sample stroke along x from (x, y), 10 apart. */
 function line(id: string, x = 0, y = 0): InkStroke {
 	const points: InkPoint[] = [0, 1, 2, 3, 4].map((i) => ({ x: x + i * 10, y, pressure: 0.5, t: i * 8 }));
 	return { id, tool: "pen", color: "#000000", width: 2, createdAt: 1, points, bbox: computeBBox(points, 4) };
@@ -44,29 +36,21 @@ const ids = (s: readonly InkStroke[]): string[] => s.map((x) => x.id);
 const shown = (s: readonly InkStroke[]): string =>
 	JSON.stringify(s.map((x) => ({ id: x.id, color: x.color, width: x.width, gen: genOf(x), points: x.points })));
 
-// ---- the ink file
-
-/** One stroke record as an ink file holds it, before any mark. */
 const RECORD = { id: "s1", tool: "pen", color: "#4b7bec", width: 2.2, createdAt: 1, pts: [0, 0, 0.5, 0, 10, 0, 0.5, 8] };
 
-/** An ink file holding these stroke records. */
 function fileOf(strokes: Record<string, unknown>[]): string {
 	return JSON.stringify({ schemaVersion: 1, pageId: "p1", surface: "inline", strokes, textBoxes: [], images: [] });
 }
 
-/** The stroke records of a saved page, in order, as the JSON holds them. */
 function savedStrokes(text: string): Record<string, unknown>[] {
 	return (JSON.parse(text) as { strokes: Record<string, unknown>[] }).strokes;
 }
 
-/** A page holding these strokes, saved at `version`. */
 function saved(strokes: InkStroke[], version = 1): string {
 	const page = emptyPage("p1");
 	page.strokes = strokes;
 	return serializePage(page, version);
 }
-
-// ---- the note rig
 
 let serial = 0;
 const paths = new Set<string>();
@@ -91,7 +75,6 @@ const inlinePage = (id: string, strokes: InkStroke[]): PageData => {
 	return p;
 };
 
-/** A note whose file holds `fileStrokes`, loaded, with one pane on it; saves are kept and land when the cell says so. */
 async function rig(fileStrokes: readonly InkStroke[] = []) {
 	const path = `gen-keep-${++serial}.md`;
 	paths.add(path);
@@ -112,7 +95,6 @@ async function rig(fileStrokes: readonly InkStroke[] = []) {
 	};
 	inlineInk.attachHost(host);
 	await inlineInk.ensureLoaded(path);
-	/** One pane on the note: its own editor state and history, an overlay that replays its ink steps. */
 	const pane = () => {
 		let state = EditorState.create({ doc: "note", extensions: [history(), inkHistorySupport()] });
 		const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
@@ -126,7 +108,6 @@ async function rig(fileStrokes: readonly InkStroke[] = []) {
 		Object.assign(overlay, { view: { get state() { return state; }, dispatch } });
 		return {
 			overlay,
-			/** Run undo or redo here; how many saves it made. */
 			step(c: StateCommand): number {
 				const save = vi.spyOn(inlineInk, "save");
 				c({ state, dispatch });
@@ -134,12 +115,10 @@ async function rig(fileStrokes: readonly InkStroke[] = []) {
 				save.mockRestore();
 				return n;
 			},
-			/** A lasso move as the live gesture records it: the store moved first, then one move step. */
 			move(id: string, dx: number, dy: number): void {
 				inlineInk.moveStrokes(path, [id], dx, dy);
 				overlay.dispatchInk({ type: "move", path, strokeIds: [id], dx, dy });
 			},
-			/** A lasso resize by `k` as the live gesture records it: the store reshaped first, then one transform step. */
 			resize(id: string, k: number): void {
 				const s = inlineInk.strokes(path).find((x) => x.id === id)!;
 				const before: StrokeShape = { points: s.points.map((p) => ({ ...p })), width: s.width, bbox: { ...s.bbox } };
@@ -157,12 +136,10 @@ async function rig(fileStrokes: readonly InkStroke[] = []) {
 		handed,
 		strokes: () => inlineInk.strokes(path),
 		live: (id: string): InkStroke => inlineInk.strokes(path).find((s) => s.id === id)!,
-		/** The pen's lift: the store holds the stroke, then one add step. */
 		draw(s: InkStroke): void {
 			inlineInk.commit(path, s);
 			one.overlay.dispatchInk({ type: "add", path, strokes: [s] });
 		},
-		/** A partial erase as the live gesture records it: the store changed first, then one replace step. */
 		erase(s: InkStroke, pieces: InkStroke[]): void {
 			const at = inlineInk.strokes(path).findIndex((x) => x.id === s.id);
 			inlineInk.takeLive(path, [s.id]);
@@ -170,13 +147,11 @@ async function rig(fileStrokes: readonly InkStroke[] = []) {
 			inlineInk.save(path);
 			one.overlay.dispatchInk({ type: "replace", path, removed: [s], removedAt: [at], inserted: pieces, insertedAt: pieces.map((_, i) => at + i) });
 		},
-		/** The other device's page, adopted by the sync poll; `viaFile` reads it back through the file format first. */
 		async otherDeviceWrote(strokes: InkStroke[], viaFile = false): Promise<void> {
 			const page = inlinePage(pageId, strokes);
 			incoming = viaFile ? parsePage(serializePage(page), pageId).data : page;
 			expect((await inlineInk.adoptExternal(path, () => true)).outcome).toBe("adopted");
 		},
-		/** The newest save handed is seen to land, and a save after it takes its changes in. */
 		landNewest(): void {
 			expect(handed.length, "premise: a save was handed").toBeGreaterThan(0);
 			landed.add(handed[handed.length - 1]!);
@@ -186,7 +161,6 @@ async function rig(fileStrokes: readonly InkStroke[] = []) {
 }
 type Rig = Awaited<ReturnType<typeof rig>>;
 
-/** Undo or redo in pane one is spent: the note as it was, no save. */
 function spent(r: Rig, c: StateCommand): void {
 	const before = shown(r.strokes());
 	const saves = r.one.step(c);
@@ -194,7 +168,6 @@ function spent(r: Rig, c: StateCommand): void {
 	expect(saves, "nothing written").toBe(0);
 }
 
-/** Every copy the note keeps of how stroke `id` stood before a change: unsaved, handed to a save, and put in the file. */
 function keptCopies(path: string, id: string): InkStroke[] {
 	const rec = inlineInk.record(path);
 	const out: InkStroke[] = [];
@@ -204,8 +177,6 @@ function keptCopies(path: string, id: string): InkStroke[] {
 	out.push(...landedVersions(rec, id));
 	return out;
 }
-
-// ---- A. save and reload
 
 describe("new ink survives a save and a reload", () => {
 	for (const version of [1, 2]) {
@@ -260,14 +231,10 @@ describe("new ink survives a save and a reload", () => {
 	});
 });
 
-// ---- B. shape snap
-
-/** Deterministic jitter so the cells never flake. */
 function jitter(i: number, amp: number): number {
 	return Math.sin(i * 12.9898) * amp;
 }
 
-/** A wobbly line held still at its end, so the snap is asked for. */
 function heldLine(): InkStroke {
 	const pts: InkPoint[] = [];
 	for (let i = 0; i <= 40; i++) pts.push({ x: i * 5, y: 50 + jitter(i, 2), pressure: 0.4, t: i * 10 });
@@ -307,9 +274,6 @@ describe("a snapped shape keeps whether its stroke was new ink", () => {
 	});
 });
 
-// ---- C. lasso move and resize, undo and redo
-
-/** From the note's file, S moved, resized, both undone, both redone, and the saves landed; `check` after each. */
 async function movedAndResized(s: InkStroke, check: (label: string, r: Rig) => void): Promise<Rig> {
 	const r = await rig([s]);
 	const x0 = r.live("S").points[0]!.x;
@@ -358,8 +322,6 @@ describe("a lasso move and resize keep whether ink is new, through undo and redo
 		expect(savedStrokes(serializePage(r.handed.at(-1)!)).find((s) => s.id === "S"), "the last save").not.toHaveProperty("gen");
 	});
 });
-
-// ---- D. a history step notices a change of gen
 
 describe("undo and redo notice a stroke whose gen changed since the step", () => {
 	it("a drawn new stroke: the undo takes it, and the redo puts it back as new ink", async () => {
@@ -414,8 +376,6 @@ describe("undo and redo notice a stroke whose gen changed since the step", () =>
 	});
 });
 
-// ---- E. erase, copy and paste, word cut
-
 describe("erased pieces keep whether their stroke was new ink", () => {
 	it("pieces of a new stroke are new ink", () => {
 		let n = 0;
@@ -468,14 +428,11 @@ describe("copy and paste keep whether ink is new", () => {
 });
 
 describe("a cut word pasted back keeps whether its ink is new", () => {
-	/** The word's ink was cut from this note, then the word is pasted back in it. */
 	async function wordPastedBack(s: InkStroke): Promise<Rig> {
 		const r = await rig();
-		// The pane is the note's own mounted editor: a word paste takes word edits only there.
 		Object.assign(r.one.overlay, { container: {}, ownsMarkdownEditorRoot: () => true });
 		copyInk([s], r.path);
 		keepWordCut({ text: "word", tie: "cut-1", marker: inkClipboardMarker(), from: 0, records: [], strokes: [s], fontRefPx: null, minted: [] });
-		// The paste reads the word and the cut's tie off the clipboard, where the cut left them.
 		const clip = new Map([["text/plain", "word"], ["application/x-handwriting-word-cut", "cut-1"]]);
 		const data = { getData: (t: string) => clip.get(t) ?? "" } as unknown as DataTransfer;
 		expect(r.one.overlay.pasteCutWord(data), "premise: the paste brought the word's ink back").toBe(true);

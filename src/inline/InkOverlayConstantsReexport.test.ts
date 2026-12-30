@@ -1,27 +1,3 @@
-/**
- * The note surface's module constants and small helpers (the pan, extent,
- * overscroll and paper numbers, the measure-hold and pinch-constraint types and
- * the canvas reallocation counter) live in InkOverlayConstants.ts, and
- * InkOverlay.ts re-exports them, so every importer keeps its import line. Four
- * things a type check cannot see are held here, as the tool-state and registry
- * tests hold theirs for their files.
- *
- * LOAD. This file imports the constants first. The constants file reads
- * nothing from InkOverlay.ts or any overlay part, so it loads on its own; every
- * other test imports InkOverlay.ts first and so checks the other direction.
- *
- * ONE COPY. Each moved name must be the very same function or binding from
- * both files, not a second definition that happens to behave alike. The
- * reallocation counter is checked live: a bump through the new file is read
- * through InkOverlay.ts.
- *
- * NO BODY LEFT BEHIND. InkOverlay.ts holds no declaration of a moved name and
- * no write to the counter, and the new file holds exactly one of each name.
- * The new file takes nothing back from InkOverlay.ts or an overlay part.
- *
- * LISTED. The note row of the ink-surface ledger names the new file, so every
- * rule that reads the note surface's files reads this one too.
- */
 import { describe, expect, it } from "vitest";
 
 import * as constants from "./InkOverlayConstants";
@@ -30,7 +6,6 @@ import overlayRaw from "./InkOverlay.ts?raw";
 import constantsRaw from "./InkOverlayConstants.ts?raw";
 import { surfaceFiles } from "./surfaceFiles.testutil";
 
-/** Values exported by the new file and re-exported, under the same name, by InkOverlay.ts. */
 const MOVED = [
 	"PINCH_SCROLL_QUIET_MS",
 	"PAN_MIN_VISIBLE_PX",
@@ -67,10 +42,8 @@ const MOVED = [
 	"PRED_HISTORY",
 ] as const;
 
-/** Types exported by the new file and re-exported by InkOverlay.ts. */
 const MOVED_TYPES = ["CmMeasureRequest", "MeasureHoldEntry", "MeasureHold"] as const;
 
-/** Types exported by the new file for InkOverlay.ts's own code, and never re-exported from it. */
 const SHARED_TYPES = ["PinchConstraintGeometry", "PinchConstraint", "PenMode"] as const;
 
 function declarations(source: string, name: string): number {

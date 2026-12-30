@@ -1,7 +1,3 @@
-// A page box written with PDF's leading-dot reals (".5", "-.5") was misread,
-// so flattened ink landed offset from where it was drawn. The same number
-// reader serves four integer slots as well; the second block shows each one
-// reads the integer forms a writer may use exactly as before.
 import { describe, expect, it } from "vitest";
 import { document, packedDocument, streamedDocument } from "../../test/pdf-fixture";
 import { bytesOf, latin1, numbersIn, objectBody, pdfPages, readPdf } from "../pdf/PdfSyntax";
@@ -38,11 +34,6 @@ describe("page boxes with leading-dot numbers", () => {
 	});
 });
 
-/**
- * Every swap is checked to have happened, or the cell would pass on the
- * original text. Swaps inside an object the cross-reference table points past
- * keep their length, so no offset moves.
- */
 function swap(src: string, from: string, to: string): string {
 	expect(src.split(from), `exactly one "${from}" to swap`).toHaveLength(2);
 	return src.replace(from, to);
@@ -101,7 +92,6 @@ describe("the integer slots the same number reader serves", () => {
 		};
 		expect(rotateOf(plain)).toBe(90);
 		expect(rotateOf(swap(plain, "/Rotate 90 ", "/Rotate +90"))).toBe(90);
-		// The page tree turns a negative quarter turn into its positive equal.
 		expect(rotateOf(swap(plain, "/Rotate 90 ", "/Rotate -90"))).toBe(270);
 	});
 });

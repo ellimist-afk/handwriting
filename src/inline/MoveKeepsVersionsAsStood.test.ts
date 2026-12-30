@@ -1,17 +1,3 @@
-/**
- * A move of ink on a note keeps, for each stroke it moves for the first time since the last save, the stroke as it stood
- * before: the merge after a read of the note's file (adoptSidecar) matches the other device's pieces of that stroke to it,
- * so a line both notes changed is drawn once. The version is kept as unsaved, then as handed to a save, then as put in the
- * file by a landed save, and each must still be the stroke as it stood after any later move, cut, reshape or undo of the
- * live stroke, and after the read's own rescale of the note's ink to the file's font size.
- *
- * A large move must not pay for that with a copy of every point it moves: an Insert Space release on a long note moves
- * every stroke below the gap at once, and the copy made that release about four times slower.
- *
- * Real InlineInkStore (the plugin's). The host hands every save to a list and lands one only when the cell says so; the
- * file is read through PageStore over FakeAdapter. A version's points are compared within 1e-9 in x and y: the merge
- * compares them within 0.02. Its createdAt, tool, colour, width and each point's pressure and time are compared exactly.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inlineInk } from "./InkOverlay";
 import type { InlineInkHost } from "./InlineInkStore";
@@ -24,10 +10,8 @@ import type { InkPoint, InkStroke } from "../ink/Stroke";
 const N = "Moved.md";
 const PID = "moved-page";
 const FILE = `.handwriting/${PID}.json`;
-/** Within this a rebuilt x or y is the number it stood at. */
 const EXACT = 1e-9;
 
-/** A stroke of 101 samples at uneven, non-integer places, so a version that shares or drifts from the live points shows. */
 function stroke(id: string, createdAt: number, x0 = 5.3, y0 = 100.37): InkStroke {
 	const points: InkPoint[] = [];
 	for (let i = 0; i <= 100; i++) points.push({ x: x0 + i * 2.07, y: y0 + (i % 5) * 0.13, pressure: 0.25 + (i % 3) * 0.25, t: i * 4 });
@@ -36,17 +20,14 @@ function stroke(id: string, createdAt: number, x0 = 5.3, y0 = 100.37): InkStroke
 	return { id, tool: "pen", color: "#1f2a44", width: 2, points, bbox, createdAt };
 }
 
-/** A deep copy: what the stroke is now, kept apart from it. */
 function copyOf(s: InkStroke): InkStroke {
 	return { ...s, points: s.points.map((p) => ({ ...p })), bbox: { ...s.bbox } };
 }
 
-/** A piece the eraser cut out of `s` as it stands: samples `from` to `to`, a new id. */
 function pieceOf(s: InkStroke, id: string, from: number, to: number): InkStroke {
 	return { ...copyOf(s), id, points: s.points.slice(from, to + 1).map((p) => ({ ...p })) };
 }
 
-/** The version is the stroke as it stood: exact in all but x and y, which are within EXACT. */
 function expectStood(v: InkStroke | null | undefined, was: InkStroke, label: string): void {
 	expect(v, `${label}: a version is kept`).toBeTruthy();
 	const got = v!;
@@ -74,7 +55,6 @@ function rig(fileStrokes: readonly InkStroke[] = [stroke("S", 1)]) {
 	};
 	fileHolds(fileStrokes);
 	const handed: PageData[] = [];
-	/** Each handed page as the save would write it, serialized when it was handed (its stroke list is the note's own). */
 	const bytes: string[] = [];
 	const landed = new Set<PageData>();
 	const host: InlineInkHost = {
@@ -95,7 +75,6 @@ function rig(fileStrokes: readonly InkStroke[] = [stroke("S", 1)]) {
 		return inlineInk.strokes(N);
 	};
 	const live = (id: string): InkStroke => inlineInk.strokes(N).find((s) => s.id === id)!;
-	/** The newest save handed is seen to land, and a save after it (one that changed nothing) takes its changes in. */
 	const landNewest = (): void => {
 		landed.add(handed[handed.length - 1]!);
 		inlineInk.save(N);
@@ -106,18 +85,12 @@ function rig(fileStrokes: readonly InkStroke[] = [stroke("S", 1)]) {
 type Rig = ReturnType<typeof rig>;
 type Kind = "unsaved" | "handed" | "landed";
 
-/** The version of stroke `id` this kind holds: the unsaved one, the newest handed one, or the oldest landed one. */
 function versionOf(r: Rig, kind: Kind, id: string): InkStroke | null | undefined {
 	if (kind === "unsaved") return unsavedChanges(r.rec())?.get(id);
 	if (kind === "handed") return handedBefore(r.rec()).filter(([k]) => k === id).map(([, v]) => v).at(-1);
 	return landedVersions(r.rec(), id)[0];
 }
 
-/**
- * S loaded from the file, moved once (3.3, 7.7), and its version brought to `kind`. Returns S as it stood before the move.
- * The version's points are not read here: a version may build them on first read and keep them, and every cell reads its
- * version once, after the last of its steps, so each step is one the version has to stand through unread.
- */
 async function movedOnce(r: Rig, kind: Kind): Promise<InkStroke> {
 	await inlineInk.ensureLoaded(N);
 	const was = copyOf(r.live("S"));
@@ -129,7 +102,6 @@ async function movedOnce(r: Rig, kind: Kind): Promise<InkStroke> {
 	return was;
 }
 
-/** One later change of S, done to the live stroke the way the overlay and its history do it. */
 type Step = (r: Rig, at: { s?: InkStroke; index?: number; before?: InkStroke }) => void;
 
 const STEPS: Record<"move" | "cut" | "reshape", ReadonlyArray<readonly [string, Step]>> = {
@@ -173,12 +145,10 @@ const STEPS: Record<"move" | "cut" | "reshape", ReadonlyArray<readonly [string, 
 	],
 };
 
-/** Every run of steps from the first: a cell for each, so the step a version fails at is the cell that goes red. */
 const RUNS = (Object.keys(STEPS) as Array<keyof typeof STEPS>).flatMap((change) =>
 	STEPS[change].map((_, last) => [change, last + 1, STEPS[change].slice(0, last + 1).map(([label]) => label).join(", then ")] as const)
 );
 
-/** Counts of point objects the versions hold as data, read without asking a version for its points. */
 function heldPoints(versions: Iterable<InkStroke | null>, live: ReadonlySet<object>): { copies: number; live: number } {
 	let copies = 0, shared = 0;
 	for (const v of versions) {
@@ -326,7 +296,6 @@ describe("the same edits save the same bytes", () => {
 		inlineInk.applyAddLive(N, [u], [taken!.index]);
 		inlineInk.moveStrokes(N, ["U"], -1.9, 2.6);
 		inlineInk.save(N);
-		// The other device read the file before this note's first save landed, and cut S as it stood then.
 		r.fileHolds([pieceOf(sWas, "S-p", 10, 45), copyOf(r.live("T")), copyOf(r.live("U"))]);
 		const after = await r.read();
 		expect(after.map((s) => s.id).filter((id) => id.startsWith("S")), "S and the other device's piece of it are drawn twice").toEqual(["S-p"]);
@@ -337,5 +306,4 @@ describe("the same edits save the same bytes", () => {
 	});
 });
 
-/** sha256 of every save's bytes for the edits above, joined by newlines, as 16515593 writes them. */
 const SAVED_AT_BASE = "a1532f08bd0a94ad47f2a53eb26b80657826125a3d9058ea8afe0041edd94786";

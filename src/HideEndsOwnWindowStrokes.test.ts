@@ -1,19 +1,3 @@
-/**
- * Hiding one window ends the strokes in that window only.
- *
- * The app's hide (the main document going hidden, or pagehide) commits every live stroke before it writes, because a
- * hide can come with no blur, and a stroke still on the glass would otherwise never reach its commit before the page
- * is frozen. It ended every live stroke in every window: a stroke in a pop-out was cut short when the main window was
- * minimized or covered, on notes, Canvas (the same overlay and router), PDFs (the same router class) and Slides. Now
- * the main window's hide ends the main window's strokes and its deck's gesture; a pop-out's stroke and deck stay live,
- * and the stroke's next move still inks. Quit still ends every stroke in every window: every window is going.
- *
- * The finisher called with no window still means every router (quit, and the tests that call it bare). Called with
- * the window that hid, it ends only the routers whose note is in that window now, not the window it was built in.
- * It is called through a wider signature, so before the fix the window is ignored and every stroke ends.
- *
- * The main hide runs here as the freeze tests run it: on a node with no global `document`, and with one for Slides.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "./main";
 import { InlinePenRouter, finishLiveStrokesOnHide } from "./inline/InlinePenRouter";
@@ -28,8 +12,6 @@ beforeAll(() => {
 });
 afterAll(() => undoWindow());
 
-// ---- routers in two windows ---------------------------------------------------------------------------------------
-
 type Scroller = ReturnType<typeof fakeEl> & { ownerDocument?: unknown };
 
 interface Note {
@@ -43,7 +25,6 @@ afterEach(() => {
 	for (const r of built.splice(0)) r.dispose();
 });
 
-/** A note's router. `doc` is the scroller's ownerDocument; none at all reads as the main window, as a bare rig does. */
 function noteIn(doc?: unknown): Note {
 	const el = (doc === undefined ? fakeEl() : Object.assign(fakeEl(), { ownerDocument: doc })) as Scroller;
 	const rec = recorder();
@@ -52,7 +33,6 @@ function noteIn(doc?: unknown): Note {
 	return { el, router, rec };
 }
 
-/** A PDF's router, built with the arguments PdfInkBind passes: the viewer's own pinch, no native touch window. */
 function pdfIn(doc: unknown): Note {
 	const el = Object.assign(fakeEl(), { ownerDocument: doc }) as Scroller;
 	const rec = recorder();
@@ -81,12 +61,10 @@ function activePenId(n: Note): number | null {
 	return (n.router as unknown as { activePenId: number | null }).activePenId;
 }
 
-/** The finisher, given the window that hid (or none: every window). */
 function finishIn(win?: Window): void {
 	(finishLiveStrokesOnHide as (win?: Window) => void)(win);
 }
 
-/** A stroke left live by a hide: still open, nothing committed, and its next move and lift still land. */
 function expectStillDrawing(n: Note, what: string): void {
 	expect(n.rec.ups, `${what}: the hide ended it`).toBe(0);
 	expect(activePenId(n), `${what}: the stroke is no longer open`).toBe(7);
@@ -97,8 +75,6 @@ function expectStillDrawing(n: Note, what: string): void {
 	expect(n.rec.ups, `${what}: its lift did not commit it`).toBe(1);
 }
 
-// One pen, so one live stroke at a time: a pen down in one pane ends a stroke still open in another. Each check below
-// has a pane open in each window and the stroke in one of them.
 describe("the finisher, given the window that hid", () => {
 	it("the main window's hide ends the main window's stroke", () => {
 		const A = makePopoutWindow();
@@ -188,14 +164,11 @@ describe("the finisher, given the window that hid", () => {
 	});
 });
 
-// ---- the plugin's hide and quit ------------------------------------------------------------------------------------
-
 interface StubPlugin {
 	flushOnHide(): void;
 	flushOnQuit(tasks: { add(fn: () => Promise<void>): void }): void;
 }
 
-/** The plugin's own hide and quit, on a plugin with nothing pending: a store that only counts, settings that save. */
 function stubPlugin(): { plugin: StubPlugin; dispatches: () => number } {
 	let dispatches = 0;
 	const plugin = Object.create(HandwritingPlugin.prototype) as StubPlugin & Record<string, unknown>;
@@ -255,9 +228,6 @@ describe("the plugin's main-window hide, notes and Canvas", () => {
 	});
 });
 
-// ---- Slides --------------------------------------------------------------------------------------------------------
-
-/** A window's document holding a presentation, the same fake the freeze tests present on. */
 function deckDocument(withDeck: boolean): FakeDoc {
 	const doc = new FakeDoc();
 	if (!withDeck) return doc;
@@ -317,7 +287,6 @@ describe("the plugin's main-window hide, Slides", () => {
 		delete g.window.document;
 	});
 
-	/** The main window's document is `main`, as in the app: the global one, and the main window's. */
 	function present(main: FakeDoc, popout: FakeDoc, liveIn: FakeDoc) {
 		g.document = main;
 		g.window.document = main;

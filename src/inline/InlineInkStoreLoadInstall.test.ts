@@ -1,26 +1,3 @@
-/**
- * The inline ink store's loading methods live in InlineInkStoreLoad.ts and are
- * installed on InlineInkStore.prototype when InlineInkStore.ts loads. Four things
- * a type check cannot see are held here, as the install tests of the other split
- * files hold them for theirs.
- *
- * LOAD ORDER. InlineInkStore.ts imports the install function, and the load file
- * imports values back (choicesKeyOf, inkFingerprint, PARSER_INVENTED_STROKE_FIELDS),
- * so the two modules form a cycle. Every other test imports InlineInkStore.ts
- * first. This file imports the load file first, so a cycle that only works in the
- * usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the
- * descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when that
- * load path ran on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * load file declares each once, so a half-finished move cannot pass with the
- * old copy still shadowing the new one.
- *
- * ONE DOOR. The load file names nothing of the store beyond the list below.
- */
 import { describe, expect, it } from "vitest";
 
 import { installInlineInkStoreLoad } from "./InlineInkStoreLoad";
@@ -51,7 +28,6 @@ const MOVED = [
 	"isHandwritingPage",
 ] as const;
 
-/** Every name the load file takes from the store, and nothing else. */
 const FROM_STORE = [
 	"InlineDeleteCapture",
 	"InlineDeleteReadiness",
@@ -66,12 +42,10 @@ const FROM_STORE = [
 const storeSrc = storeRaw.replace(/\r\n/g, "\n");
 const loadSrc = loadRaw.replace(/\r\n/g, "\n");
 
-/** A record with only the fields the bare calls below read. */
 function rec(fields: Partial<Pick<NoteRecord, "pageId" | "load" | "damagedLocked">>): NoteRecord {
 	return { pageId: null, load: "no", damagedLocked: false, ...fields } as unknown as NoteRecord;
 }
 
-/** A store with no host, as the other install tests build theirs: the prototype and an own byPath. */
 function bareStore(records: Record<string, NoteRecord>): InlineInkStore {
 	const store = Object.create(InlineInkStore.prototype) as InlineInkStore;
 	Object.defineProperty(store, "byPath", { value: new Map(Object.entries(records)) });

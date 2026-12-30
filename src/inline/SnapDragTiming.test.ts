@@ -1,15 +1,3 @@
-/**
- * Snap drag: free drawing costs what it did. The drag lives in the candidate
- * state only; a pen that never holds still never reaches it.
- *
- * Signature (always runs): a long free stroke through the overlay's real
- * penRaw with shape snap on never asks the camera for a drag point, never
- * shows a preview, and every sample is ink.
- *
- * Timing (opt-in, SNAP_DRAG_TIMING=1, run as lane kind timing): the same free
- * stroke with shape snap on against the control arm with it off, interleaved,
- * median of 9. The bound is coarse; the signature above is the guard.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SnapPreview, SnapPreviewCanvas } from "./SnapPreview";
 import { InkOverlayPlugin, inlineInk, setShapeSnap } from "./InkOverlay";
@@ -53,7 +41,6 @@ function overlay() {
 	return { v, toWorld };
 }
 
-/** One free stroke: a slow spiral the pen never pauses on, one sample per event, 8 ms apart. */
 function penDown(v: any): void {
 	v.penDown({ x: 400, y: 300, pressure: 0.5, timestamp: 0 }, { pointerType: "pen", pointerId: 7, buttons: 1, button: 0 });
 }
@@ -75,7 +62,6 @@ it("signature: a free stroke with shape snap on asks for no drag point, shows no
 	expect(move).toHaveBeenCalledTimes(SAMPLES);
 	expect(move.mock.results.every(res => res.value === false)).toBe(true);
 	expect(show).not.toHaveBeenCalled();
-	// The camera converts each sample once, for the ink; nothing more.
 	expect(toWorld.mock.calls.length - before).toBe(SAMPLES);
 	v.penUp({ type: "pointerup", pointerType: "pen", pointerId: 7, buttons: 0, pressure: 0 });
 });

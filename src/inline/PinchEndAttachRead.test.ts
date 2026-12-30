@@ -1,11 +1,5 @@
-/**
- * Attached ink at a pinch's end: every group whose word is in the drawn range shows at a correction read in the layout
- * the end left, in the frame that end paints, by lift, cancel, cap, give or refused settle. The overlay rig runs the real
- * pinch, settle, measure hold and follow read. The word's place is the layout's: DRIFT world units lower once the pane
- * is laid out at a zoom other than 100% (device arm two), plus `shift` for a layout change the test makes.
- */
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Prec, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { consumeViewportScroll } from "./InkOverlay";
@@ -21,12 +15,9 @@ import type { InkStroke } from "../ink/Stroke";
 type Fields = Record<string, any>;
 type P = { x: number; y: number };
 
-/** How far a word sits from its 100% place once the pane is laid out at another zoom, world units. */
 const DRIFT = 0.75;
-/** Where the fingers are, client px. */
 const AT: P = { x: 300, y: 200 };
 
-/** The pinch fields at their initial values (InkOverlay.ts field initializers), which the rig leaves unset. */
 function pinchReady(o: Fields): void {
 	const init: Fields = {
 		wheelZoomRun: new WheelZoomRun(), wheelZoomTimer: 0, pinchPending: null, pinchScrollAt: 0, pinchPaintedValid: false, pinchPaintedX: 0,
@@ -37,19 +28,17 @@ function pinchReady(o: Fields): void {
 		paperPanWritten: null, previewPaperEl: null, previewPaperPitch: 0, previewPaperPhaseX: 0, previewPaperPhaseY: 0, previewPaperBox: null,
 		previewPaperKd: 0, previewPaperBoxDirty: false, previewPaperInset: "", previewPaperTransform: "", previewPaperHandoff: false,
 		previewPaperSettling: false, previewPaperEnded: null, previewPaperSwaps: 0, inQueuedFrame: false, inUpdate: false,
-		previewInkOffset: 0, previewInkOffsetY: 0, predReal: [], predLastTail: [],
+		previewInkOffset: 0, previewInkOffsetY: 0, predReal: [], predLastTail: [], paperSnapResidual: { x: 0, y: 0 },
 	};
 	for (const [k, v] of Object.entries(init)) if (o[k] === undefined) o[k] = v;
 	const view = o.view as Fields;
 	view.dom.getBoundingClientRect ??= () => view.scrollDOM.getBoundingClientRect();
 	if (view.dom.parentElement) view.dom.parentElement.getBoundingClientRect ??= () => view.scrollDOM.getBoundingClientRect();
 	view.posAtCoords ??= () => null;
-	// The scroller's style writes (the paper pan a settle clears), kept as plain fields.
 	const style = view.scrollDOM.style as Fields;
 	style.setProperty ??= (k: string, v: string) => { style[k] = v; };
 }
 
-/** One follow read: the pinch's state when it was asked and what it gave. */
 interface Read { held: boolean; refScale: boolean; preview: boolean; hold: boolean; got: P | null }
 
 interface Pane {
@@ -59,44 +48,19 @@ interface Pane {
 	follow: Fields;
 	groups: number;
 	reads: Read[];
-	/** Layout reads of a word made while a pinch was held. */
 	heldLayoutReads: { n: number };
-	/** Each attached layer paint: group id to the correction it painted at. */
 	paints: Map<string, number>[];
-	/** Reads made by each follow measure, in order. */
 	perMeasure: number[];
-	/** Reads each follow measure made that gave nothing, in order. */
 	refusedPerMeasure: number[];
-	/** A layout change the test makes: every word moves down by this, world units. */
 	shift: { y: number };
-	/** The correction group `i` shows at now. */
 	group: (i: number) => { dx: number; dy: number } | null | undefined;
-	/** The store's strokes, deep-copied. */
 	stored: () => InkStroke[];
-	/** CodeMirror's measure loop: measures cut past five restarts, and the request kept for its next measure. */
 	cm: { cut: number; left: unknown };
-	/** With `queued`: measures a layout read ran at once because one was pending (CodeMirror's readMeasured); `hold`: of
-	 * those, the ones that ran the settle hold's own measure (InkOverlayZoomApi.ts :466). */
 	forced: { n: number; hold: number };
-	/** The settle hold's measure writes (InkOverlayZoomApi.ts :467), and how many ran inside a forced measure. */
 	holdWrites: { n: number; forced: number };
-	/**
-	 * Scroller moves the test makes, px; each is a scroll the browser reports, so the overlay's scroll paint is asked.
-	 * `jump`: once, in the measure that finds the layout changed (a zoom's height pass keeping its anchor); `before`: in each
-	 * CodeMirror measure, before its requests run; `after`: after each follow read.
-	 */
 	scroll: { jump: number; before: number; after: number };
 }
 
-/**
- * A note of `strokes` strokes, the first `groups` each attached to the word "line" on its own line; read once at 100%.
- * `queued`: the editor has a `.cm-sizer` and the overlay's scroll handler, as the app's does, so a pinch settle builds its
- * hold (InkOverlayPinch.ts :398) and the commit runs the hold's measure (InkOverlayZoomApi.ts :451). After the 100% read,
- * a measure request made outside a measure waits for CodeMirror's next frame, and a layout read made outside a measure
- * while one waits runs that measure first, as CodeMirror's readMeasured does.
- * `lag`: a word's rect is where the browser shows it at the scroller's place now, while the overlay converts it through the
- * camera synced at its last paint: a scroll since that sync puts the read off by the scroll.
- */
 async function open(groups: number, strokes = groups + 2, queued = false, lag = false): Promise<Pane> {
 	const rig = await openRepaintRig(strokes, { onCommittedDraw: () => undefined, onPostDraw: () => undefined }, { sized: true, attached: true, mix: true, dpr: 2 });
 	const o = rig.overlay as Fields;
@@ -119,7 +83,6 @@ async function open(groups: number, strokes = groups + 2, queued = false, lag = 
 	}
 	const doc = view.state.doc as { line(n: number): { from: number }; lineAt(pos: number): { from: number; to: number; number: number }; length: number; toString(): string };
 	const text = doc.toString(), shift = { y: 0 }, heldLayoutReads = { n: 0 };
-	// Each word's world place in the layout the pane has now.
 	const placeOf = (i: number): P => ({ x: 40, y: 80 + i * 300 + (view.scaleY !== 1 ? DRIFT : 0) + shift.y });
 	const records: AttachmentRecord[] = [];
 	if (groups > 0) {
@@ -130,9 +93,7 @@ async function open(groups: number, strokes = groups + 2, queued = false, lag = 
 	}
 	view.viewport = { from: 0, to: doc.length };
 	view.lineBlockAt = (pos: number) => { const l = doc.lineAt(pos), top = (l.number - 1) * 300; return { from: l.from, to: l.to, top, bottom: top + 20, height: 20, type: 0 }; };
-	// The browser's rect for a word: its world place where the overlay shows world points now (followRefAt's inverse).
 	view.coordsAtPos = (pos: number) => {
-		// CodeMirror's readMeasured: outside a measure, a pending measure runs before the layout is read.
 		if (queueing && !measuring && depth === 0 && cmQueued) {
 			forced.n++;
 			if ([...pending.values()].some((r) => holdMeasures.has(r as object))) forced.hold++;
@@ -156,8 +117,6 @@ async function open(groups: number, strokes = groups + 2, queued = false, lag = 
 		follow.setList(inlineInk.attachments(path));
 		for (const r of records) follow.attached(r, view.lineBlockAt(r.target.from).top);
 	}
-	// CodeMirror's measure: a scale it has not measured yet, or a layout the test changed, is a geometry change in its
-	// update to the overlay (updateLineAnchors), which asks the follow's read. A measure that finds neither changes nothing.
 	let cmScale = 1, cmShift = 0;
 	const scroll = { jump: 0, before: 0, after: 0 };
 	const scrollBy = (dy: number) => {
@@ -177,12 +136,9 @@ async function open(groups: number, strokes = groups + 2, queued = false, lag = 
 		follow.layoutChanged();
 		o.requestFollowMeasure();
 	};
-	// A plain ask schedules CodeMirror's measure in the next frame; a request with a read runs at once (the rig's own).
 	const run = view.requestMeasure as (req?: unknown) => void;
 	let cmQueued = false, depth = 0, queueing = false, measuring = false, inForced = false;
 	const forced = { n: 0, hold: 0 }, holdWrites = { n: 0, forced: 0 };
-	// The settle hold's measure: the overlay-keyed request asked while the hold has issued its scroll request (:456-:506).
-	// The generic follow-up (:521) is asked only with no hold.
 	const holdMeasures = new WeakSet<object>();
 	const asHold = <R extends { key?: unknown; write?: (m: unknown) => void }>(req: R): R => {
 		const hold = o.panAnchorHold as Fields | null;
@@ -192,10 +148,7 @@ async function open(groups: number, strokes = groups + 2, queued = false, lag = 
 		holdMeasures.add(wrapped);
 		return wrapped;
 	};
-	// With `queued`: requests asked outside a measure, last per key, for the next measure.
 	const pending = new Map<unknown, unknown>();
-	// A request asked in a write runs again in the same measure; past five restarts CodeMirror warns, stops, and keeps the
-	// request for its next measure.
 	const cm: { cut: number; left: unknown } = { cut: 0, left: null };
 	const runNow = (req: unknown) => {
 		if (depth > 5) {
@@ -210,7 +163,6 @@ async function open(groups: number, strokes = groups + 2, queued = false, lag = 
 			depth--;
 		}
 	};
-	// One CodeMirror measure: its own geometry read, then the requests waiting for it.
 	const cmMeasure = () => {
 		cmQueued = false;
 		measuring = true;
@@ -246,7 +198,6 @@ async function open(groups: number, strokes = groups + 2, queued = false, lag = 
 			}
 		});
 	};
-	// CodeMirror's resize observer asks a measure for every write of the host box.
 	const box = o.applyViewportBox as (next: number) => void;
 	o.applyViewportBox = (next: number) => { box(next); view.requestMeasure(); };
 	const reads: Read[] = [];
@@ -272,7 +223,6 @@ async function open(groups: number, strokes = groups + 2, queued = false, lag = 
 		paints.push(new Map(list.map((g) => [g.id, g.offset.dy])));
 		return paint.call(this, cam, list, ...rest);
 	};
-	// The first read at 100%: every group sits on its word, no correction.
 	shift.y = 0;
 	follow.layoutChanged();
 	o.requestFollowMeasure();
@@ -290,7 +240,6 @@ async function open(groups: number, strokes = groups + 2, queued = false, lag = 
 	return { rig, o, path, follow, groups, reads, heldLayoutReads, paints, perMeasure, refusedPerMeasure, shift, group, stored, cm, forced, holdWrites, scroll };
 }
 
-/** The correction group `id`'s last attached paint showed. */
 const lastPainted = (pane: Pane, id: string): number | undefined => {
 	for (let i = pane.paints.length - 1; i >= 0; i--) if (pane.paints[i]!.has(id)) return pane.paints[i]!.get(id);
 	return undefined;
@@ -301,7 +250,6 @@ const seen = (pane: Pane): string =>
 	`groupsMeasured ${pane.follow.counts.groupsMeasured}; reads per measure [${pane.perMeasure.join(",")}]; paints ${pane.paints.map((m) => [...m.values()].map((v) => v.toFixed(2)).join("/")).join(" ")}; ` +
 	`scale ${pane.o.pinchScaleNow}; loop cut ${pane.cm.cut}; forced measures ${pane.forced.n} (hold ${pane.forced.hold}); hold writes ${pane.holdWrites.n} (forced ${pane.holdWrites.forced})`;
 
-/** Two fingers down at AT, a move to `scale` and, with `frame`, the preview frame it asks. */
 function pinchTo(pane: Pane, scale: number, frame = true): void {
 	const { o, rig } = pane;
 	o.pinch("start", 1, AT);
@@ -312,7 +260,6 @@ function pinchTo(pane: Pane, scale: number, frame = true): void {
 	}
 }
 
-/** Every group shows at `dy`, and the last attached paint showed each at it. */
 function allAt(pane: Pane, dy: number, label: string): void {
 	const shown: string[] = [], painted: string[] = [];
 	for (let i = 0; i < pane.groups; i++) {
@@ -324,7 +271,6 @@ function allAt(pane: Pane, dy: number, label: string): void {
 	expect(painted, `${label}: the correction each group's last paint showed; ${seen(pane)}`).toEqual(want);
 }
 
-/** The end's frame and the two after it: at each, every group shows at `dy` and its last attached paint showed it. */
 function endFrames(pane: Pane, dy: number, label: string, frames = 3): void {
 	for (let f = 1; f <= frames; f++) {
 		pane.rig.deliverPaintCallbacks();
@@ -341,7 +287,6 @@ describe("attached ink at a pinch's end shows in the layout the end left, in the
 		o.pinch("end", 1, AT);
 		console.info(`SEEN lift ${seen(pane)}`);
 		expect([o.pinchScaleNow, o.pinchRefScale], "premise: the lift settled at 7.43").toEqual([7.43, null]);
-		// The path: the release's measure asks the read while the gesture is still held, and it is refused and counted.
 		const refused = pane.reads.filter((r) => r.refScale && !r.preview && !r.hold && r.got === null);
 		expect(refused.length, `premise: the settle's release asked the read before the pinch cleared; ${seen(pane)}`).toBeGreaterThan(0);
 		expect(pane.follow.counts.groupsMeasured - measured, "premise: the refused read was counted").toBeGreaterThanOrEqual(refused.length);
@@ -353,7 +298,6 @@ describe("attached ink at a pinch's end shows in the layout the end left, in the
 		const pane = await open(1);
 		const { o } = pane;
 		o.pinch("start", 1, AT);
-		// CodeMirror measures under the held gesture (a touch scroll's measure): the layout moved, the read is refused.
 		pane.shift.y = 4;
 		(o.view as Fields).measure();
 		expect(pane.reads.some((r) => r.held && r.got === null), `premise: the read under the held pinch was refused; ${seen(pane)}`).toBe(true);
@@ -433,7 +377,6 @@ describe("attached ink at a pinch's end shows in the layout the end left, in the
 		const pane = await open(1);
 		const { o } = pane;
 		pinchTo(pane, 7.43);
-		// Every camera commit clears the preview flag (commitCameraScale); the gesture's reference scale stays set.
 		o.commitCameraScale(o.pinchScaleNow);
 		expect([o.pinchPreview, o.pinchRefScale === null, o.pinchHeld()], "premise: the commit took the preview down, the pinch is held").toEqual([false, false, true]);
 		pane.shift.y = 4;
@@ -475,7 +418,6 @@ describe("what a pinch's end leaves as it was", () => {
 		view.measure();
 		console.info(`SEEN null-read ${seen(pane)}`);
 		expect(pane.reads.every((r) => !r.held && r.got === null), `premise: every read gave nothing, no pinch held; ${seen(pane)}`).toBe(true);
-		// As at the base: the same first groups are asked again each measure until CodeMirror cuts the loop.
 		const full = Array.from({ length: 6 }, () => GROUP_READS_PER_MEASURE);
 		expect([pane.perMeasure, pane.cm.cut], `reads per measure, loop cuts; ${seen(pane)}`).toEqual([full, 1]);
 		for (let i = 0; i < 10; i++) expect(pane.group(i), `group ${i} keeps the correction it showed`).toEqual({ dx: 0, dy: 0 });
@@ -509,7 +451,6 @@ describe("what a pinch's end leaves as it was", () => {
 	});
 });
 
-/** A pane of `groups` groups scrolled to 600 with the camera synced there, CodeMirror's measures in frames, every frame run. */
 async function scrolledPane(groups = 2): Promise<Pane> {
 	const pane = await open(groups, groups + 2, true, true);
 	const sd = (pane.o.view as Fields).scrollDOM as Fields;
@@ -524,14 +465,12 @@ async function scrolledPane(groups = 2): Promise<Pane> {
 	return pane;
 }
 
-/** The editor's next measure finds every word moved down by `dy` and moves the scroller by `jump` in it (a zoom's height pass). */
 function heightPass(pane: Pane, dy: number, jump: number): void {
 	pane.shift.y += dy;
 	pane.scroll.jump = jump;
 	(pane.o.view as Fields).requestMeasure();
 }
 
-/** Every group shows the correction `dy` (no paint asked). */
 function shownAt(pane: Pane, dy: number, label: string): void {
 	const shown = Array.from({ length: pane.groups }, (_, i) => String(pane.group(i)?.dy.toFixed(2)));
 	expect(shown, `${label}: the correction each group shows; ${seen(pane)}`).toEqual(Array.from({ length: pane.groups }, () => dy.toFixed(2)));
@@ -563,7 +502,6 @@ describe("a follow read made while the camera lags the scroller", () => {
 		shownAt(pane, 2, "the measure after the camera's sync");
 		pane.rig.deliverPaintCallbacks();
 		allAt(pane, 2, "the frame after that read");
-		// Paints with the scroller still ask nothing more.
 		const measures = pane.perMeasure.length;
 		for (let f = 0; f < 3; f++) {
 			pane.rig.repaintNow();
@@ -575,8 +513,6 @@ describe("a follow read made while the camera lags the scroller", () => {
 	it("the font size changed since the camera's last sync and the editor moves the scroller inside the measure that reads: the camera is not synced in the read, no word is read and each group keeps its correction; after a paint the groups are read right", async () => {
 		const pane = await scrolledPane();
 		const { o, follow } = pane;
-		// Each camera sync, marked when made inside a follow read: from the read's first call (the follow's snapshot) to its
-		// measure.
 		const syncs: { inRead: boolean; font: string }[] = [];
 		let inRead = false;
 		const snapshot = follow.snapshot as (...a: unknown[]) => unknown, measure = follow.measure as (...a: unknown[]) => unknown;
@@ -588,7 +524,6 @@ describe("a follow read made while the camera lags the scroller", () => {
 			syncs.push({ inRead: at, font: String(o.lastSyncFontStr) });
 			return r;
 		};
-		// The content at 16px, synced by a paint.
 		o.contentStyle = { fontSize: "16px" };
 		pane.rig.repaintNow();
 		for (let f = 0; f < 4 && pane.rig.deliverPaintCallbacks() > 0; f++);
@@ -597,7 +532,6 @@ describe("a follow read made while the camera lags the scroller", () => {
 		pane.reads.length = 0;
 		pane.paints.length = 0;
 		pane.perMeasure.length = 0;
-		// The font goes to 20px; before a paint syncs it, the editor's next measure finds the words moved and moves the scroller.
 		(o.contentStyle as Fields).fontSize = "20px";
 		heightPass(pane, 2, -224);
 		pane.rig.deliverPaintCallbacks();
@@ -606,7 +540,6 @@ describe("a follow read made while the camera lags the scroller", () => {
 		expect(syncs.filter((s) => s.inRead), `no camera sync in the read; ${seen(pane)}`).toEqual([]);
 		expect(pane.reads.length, `no word read; ${seen(pane)}`).toBe(0);
 		shownAt(pane, 0, "the measure that moved the scroller, the font not yet synced");
-		// The scroll's paint syncs the camera, the font with it, and asks the read again.
 		pane.rig.deliverPaintCallbacks();
 		expect([o.lastSyncFontStr, o.lastSyncScrollTop], `premise: a paint synced the camera at 20px and the moved scroller; ${seen(pane)}`).toEqual(["20px", 376]);
 		pane.rig.deliverPaintCallbacks();
@@ -618,7 +551,6 @@ describe("a follow read made while the camera lags the scroller", () => {
 
 	it("more refusals than four in one layout, a stroke in flight owning the camera's frame while the scroller moves after each read too; then the stroke ends, the scroller stops and the camera syncs: read right within two frames", async () => {
 		const pane = await scrolledPane();
-		// The stroke in flight: the camera keeps its pen-down frame, so a read's sync is refused and the read with it.
 		pane.o.frame.begin();
 		heightPass(pane, 2, -224);
 		pane.scroll.before = 10;
@@ -631,7 +563,6 @@ describe("a follow read made while the camera lags the scroller", () => {
 		pane.o.frame.end();
 		pane.scroll.before = 0;
 		pane.scroll.after = 0;
-		// The stroke ends and the scroller stops. No editor update: only the overlay's paints and the reads they ask.
 		pane.rig.deliverPaintCallbacks();
 		pane.rig.deliverPaintCallbacks();
 		shownAt(pane, 2, "two frames after the stroke ended and the scroller stopped");
@@ -650,16 +581,12 @@ describe("a follow read made while the camera lags the scroller", () => {
 		allAt(pane, 2, "the resize read's frame");
 	});
 
-	// Queued: CodeMirror's measures wait for its next frame, as in the app, so a read the end's paint asks again lands a
-	// frame after that paint; only a read made after a paint inside the end shows the group right in the end's frame.
 	for (const queued of [false, true]) it(`a lift with the scroller moved past the camera's last sync before the end's read: the end's frame shows the group read right${queued ? "; CodeMirror's measures in frames, so a read the end's paint asks again would show a frame late" : ""}`, async () => {
 		const pane = await open(1, 3, queued, true);
 		const { o } = pane;
 		const sd = (o.view as Fields).scrollDOM as Fields;
 		let lagAtEnd = 0;
 		const ended = o.followPinchEnded as () => void;
-		// The rig's end syncs the camera before its read; the scroller moves 40 px after that sync (a scroll the browser
-		// reports, so a paint is queued), as the editor's own measure can move it.
 		o.followPinchEnded = function () {
 			sd.scrollTop += 40;
 			o.scheduleRepaint("scroll");
@@ -679,23 +606,13 @@ describe("a follow read made while the camera lags the scroller", () => {
 	});
 });
 
-/** A pane in a fling, and one frame of it. */
 interface Fling {
 	pane: Pane;
 	view: Fields;
 	sd: Fields;
-	/**
-	 * One frame. With `step`, the browser moves the scroller up by it first and both scroll handlers ask for this frame:
-	 * CodeMirror's for its measure, the overlay's for its paint, in that order, as in the app. With 0, the frame's
-	 * callbacks only (the fling has stopped).
-	 */
 	frame: (step: number) => void;
 }
 
-/**
- * Three groups at 600 with the camera synced there, the third group's line below the view. The words move down by `dy`
- * (a layout change) and the two groups in view are read at it; the third keeps its correction from before, 0.
- */
 async function flingPane(dy: number): Promise<Fling> {
 	const pane = await scrolledPane(3);
 	const view = pane.o.view as Fields, sd = view.scrollDOM as Fields;
@@ -720,7 +637,6 @@ async function flingPane(dy: number): Promise<Fling> {
 	return { pane, view, sd, frame };
 }
 
-/** The third group's line comes into view: the editor's update for the new viewport asks the follow's read (updateLineAnchors). */
 function thirdInView(f: Fling): void {
 	f.view.viewport = { from: 0, to: f.view.state.doc.length };
 	f.pane.o.requestFollowMeasure();
@@ -745,7 +661,6 @@ describe("a follow read in a fling, the scroller moving at every frame", () => {
 		expect(pane.o.cssScale, "premise: the pane at 100%").toBe(1);
 		let thirdRead = false;
 		const off: string[] = [];
-		// A group read in this layout shows, and its last paint since the fling began showed, the word's own move (0, 2) within 1.
 		const sample = (label: string) => {
 			const third = pane.group(2);
 			if (third && (third.dx !== 0 || third.dy !== 0)) thirdRead = true;
@@ -794,5 +709,177 @@ describe("a follow read in a fling, the scroller moving at every frame", () => {
 		expect(pane.group(2)?.dy.toFixed(2), `two frames after the stroke ended; ${seen(pane)}`).toBe("2.00");
 		f.frame(0);
 		allAt(pane, 2, "the frame after");
+	});
+});
+
+const PANE_PX = 16, FILE_PX = 8;
+
+async function inkComes(stored: number | null, pen: boolean): Promise<Pane & { kept: () => unknown[]; lift: () => void; done: () => void }> {
+	const pane = await open(2);
+	const { o, path, rig, follow } = pane, view = o.view as Fields, doc = view.state.doc, times = stored === null ? 1 : PANE_PX / stored;
+	const told = vi.spyOn(inlineInk, "fontRefPx").mockImplementation((p: string) => (p === path ? stored : null));
+	const left = o.lastSyncContentLeft as number, top = o.lastSyncDocumentTop as number;
+	view.coordsAtPos = (pos: number) => {
+		const y = top + (80 + (doc.lineAt(pos).number - 1) * 300) * times, x = left + 40 * times;
+		return { left: x, right: x + 1, top: y, bottom: y + 10 };
+	};
+	expect([o.refFontPx, o.heldFontRef ?? null], "premise: the pane took its own letters' size at the opening, nothing is held").toEqual([PANE_PX, null]);
+	if (pen) o.frame.begin();
+	else o.handleResize = () => undefined;
+	o.adoptStoredFontRef(path);
+	const late = (inlineInk.attachments(path) as readonly Fields[]).map(({ shown: _, ...a }, i) => ({ ...a, id: `late-${i}`, ...(i === 0 ? { shown: { dx: 0, dy: 40 } } : {}) }));
+	inlineInk.setAttachments(path, late as unknown as AttachmentRecord[], false);
+	follow.setList(inlineInk.attachments(path));
+	for (const seen of [pane.reads, pane.paints, pane.perMeasure]) seen.length = 0;
+	return {
+		...pane,
+		kept: () => (inlineInk.attachments(path) as readonly Fields[]).map((a) => a.shown ?? "none"),
+		lift: () => {
+			o.frame.end();
+			o.releaseHeldFontRef();
+			o.scheduleRepaint();
+			rig.deliverPaintCallbacks();
+		},
+		done: () => told.mockRestore(),
+	};
+}
+
+describe("the ink file comes and tells another size of the letters than the pane has", () => {
+	it("no word is read while the pen is down, and no paint asks for it again: the groups are not painted and the note's list keeps what the file kept; at the lift each is painted on its word at once", async () => {
+		const pane = await inkComes(FILE_PX, true);
+		const { o, rig } = pane;
+		expect(o.heldFontRef, "premise: the file's size waits for the pen").toBe(pane.path);
+		o.requestFollowMeasure();
+		for (let f = 0; f < 5; f++) {
+			o.scheduleRepaint();
+			rig.deliverPaintCallbacks();
+		}
+		expect.soft([pane.reads.length, pane.perMeasure.length <= 2], `no word read under the pen, no measure asked by each paint; ${seen(pane)}`).toEqual([0, true]);
+		expect.soft([pane.group(0), pane.group(1)], "neither group has a place yet").toEqual([null, null]);
+		expect.soft(pane.kept(), "the note's list keeps the correction the file kept, and none where it kept none").toEqual([{ dx: 0, dy: 40 }, "none"]);
+		pane.paints.length = 0;
+		pane.lift();
+		rig.deliverPaintCallbacks();
+		expect(o.camera.zoom, "premise: the lift took the file's size").toBe(PANE_PX / FILE_PX);
+		const painted = pane.paints.filter((p) => p.size > 0).map((p) => [...p].map(([id, dy]) => `${id} ${dy.toFixed(2)}`));
+		expect(painted[0], `the first paint with a group in it; ${seen(pane)}`).toEqual(["late-0 0.00", "late-1 0.00"]);
+		expect([pane.group(0), pane.group(1)], "each group on its word").toEqual([{ dx: 0, dy: 0 }, { dx: 0, dy: 0 }]);
+		pane.done();
+	});
+
+	it("two fingers right behind the lift: read at the latest when they leave", async () => {
+		const pane = await inkComes(FILE_PX, true);
+		const { o, rig } = pane;
+		o.requestFollowMeasure();
+		pane.lift();
+		pinchTo(pane, 2);
+		o.pinch("end", 1, AT);
+		for (let f = 0; f < 3; f++) rig.deliverPaintCallbacks();
+		expect([pane.group(0) === null, pane.group(1) === null], `both groups have a place; ${seen(pane)}`).toEqual([false, false]);
+		pane.done();
+	});
+
+	it("with no pen down and nothing scrolled: no word is read before a paint has synced the camera to that size, and that paint asks for the read; the first paint with the groups shows each on its word", async () => {
+		const pane = await inkComes(FILE_PX, false);
+		const { o, rig } = pane;
+		expect([o.refFontPx, o.heldFontRef ?? null, o.camera.zoom], "premise: the pane took the file's size, nothing is held, no paint has synced it").toEqual([FILE_PX, null, 1]);
+		o.requestFollowMeasure();
+		expect.soft(pane.reads.length, `no word read before the sync; ${seen(pane)}`).toBe(0);
+		expect.soft(pane.kept(), "the note's list keeps the correction the file kept, and none where it kept none").toEqual([{ dx: 0, dy: 40 }, "none"]);
+		o.scheduleRepaint();
+		for (let f = 0; f < 3; f++) rig.deliverPaintCallbacks();
+		expect(o.camera.zoom, "premise: a paint synced the camera to the file's size").toBe(PANE_PX / FILE_PX);
+		const painted = pane.paints.filter((p) => p.size > 0).map((p) => [...p].map(([id, dy]) => `${id} ${dy.toFixed(2)}`));
+		expect(painted[0], `the first paint with a group in it; ${seen(pane)}`).toEqual(["late-0 0.00", "late-1 0.00"]);
+		expect([pane.group(0), pane.group(1)], "each group on its word").toEqual([{ dx: 0, dy: 0 }, { dx: 0, dy: 0 }]);
+		pane.done();
+	});
+
+	for (const pen of [true, false]) for (const [told, stored] of [["the pane's own size", PANE_PX], ["no size", null]] as const) it(`CONTROL: a file that tells ${told}, ${pen ? "the pen down" : "no pen"}: both words are read in the first measure that is asked`, async () => {
+		const pane = await inkComes(stored, pen);
+		pane.o.requestFollowMeasure();
+		expect([pane.reads.length, pane.perMeasure], `read in the first measure; ${seen(pane)}`).toEqual([2, [2]]);
+		expect([pane.group(0), pane.group(1)], "each group on its word").toEqual([{ dx: 0, dy: 0 }, { dx: 0, dy: 0 }]);
+		pane.done();
+	});
+});
+
+async function readPane(): Promise<Pane & { file: (px: number) => void; done: () => void }> {
+	const pane = await open(2);
+	const { o, path, follow } = pane, view = o.view as Fields, doc = view.state.doc, was = inlineInk.attachments(path) as readonly Fields[];
+	let size = PANE_PX;
+	const told = vi.spyOn(inlineInk, "fontRefPx").mockImplementation((p: string) => (p === path ? size : null));
+	const left = o.lastSyncContentLeft as number, top = o.lastSyncDocumentTop as number;
+	view.coordsAtPos = (pos: number) => {
+		const y = top + 90 + (doc.lineAt(pos).number - 1) * 300;
+		return { left: left + 40, right: left + 41, top: y, bottom: y + 10 };
+	};
+	follow.layoutChanged();
+	o.requestFollowMeasure();
+	o.scheduleRepaint();
+	pane.rig.deliverPaintCallbacks();
+	allAt(pane, 10, "premise: each word is read 10 px under its stored place");
+	for (const seen of [pane.reads, pane.paints, pane.perMeasure]) seen.length = 0;
+	return {
+		...pane,
+		file: (px) => {
+			const k = px / PANE_PX;
+			size = px;
+			inlineInk.setAttachments(path, was.map((a) => ({ ...a, strokeIds: [...a.strokeIds], ref: { x: a.ref.x * k, y: a.ref.y * k }, layout: { ...a.layout, font: px } })) as unknown as AttachmentRecord[], false);
+		},
+		done: () => told.mockRestore(),
+	};
+}
+
+describe("the ink file changes its size of the letters while the words of attached ink stand read", () => {
+	it("each group stays at its word in every paint, also one that is out of the view; only the one in the view is read again, once", async () => {
+		const pane = await readPane(), { o, path, rig } = pane, view = o.view as Fields;
+		view.viewport = { from: 0, to: view.state.doc.line(1).to };
+		pane.file(FILE_PX);
+		o.adoptStoredFontRef(path, "reread");
+		expect([o.refFontPx, o.camera.zoom], "premise: the pane took the file's size, and the camera is synced to it").toEqual([FILE_PX, PANE_PX / FILE_PX]);
+		o.scheduleRepaint();
+		for (let f = 0; f < 3; f++) rig.deliverPaintCallbacks();
+		allAt(pane, 5, "10 px are 5 units of the file's size");
+		expect([...new Set(pane.paints.flatMap((p) => [...p.values()].map((dy) => dy.toFixed(2))))], `what every paint showed; ${seen(pane)}`).toEqual(["5.00"]);
+		expect(pane.reads.length, `the group in the view, read once; ${seen(pane)}`).toBe(1);
+		pane.done();
+	});
+
+	it("the pen is down as it comes: at the lift each group is at its word before a word is read again", async () => {
+		const pane = await readPane(), { o, path, follow } = pane;
+		o.frame.begin();
+		pane.file(FILE_PX);
+		o.adoptStoredFontRef(path, "reread");
+		follow.setList(inlineInk.attachments(path));
+		expect([o.heldFontRef, o.refFontPx], "premise: the size waits for the pen").toEqual([path, PANE_PX]);
+		(o.view as Fields).viewport = { from: 0, to: 0 };
+		o.frame.end();
+		o.releaseHeldFontRef();
+		expect(o.refFontPx, "premise: the lift took the file's size").toBe(FILE_PX);
+		shownAt(pane, 5, "behind the lift");
+		pane.done();
+	});
+
+	it("a group whose words are not in the note any more stays where it is shown", async () => {
+		const pane = await readPane(), { o, path, follow } = pane;
+		follow.paneText = () => ({ length: 0, sliceString: () => "" });
+		follow.setList(inlineInk.attachments(path), new Map([["att-1", "needs-reattachment"]]));
+		pane.file(FILE_PX);
+		o.adoptStoredFontRef(path, "reread");
+		follow.setList(inlineInk.attachments(path));
+		expect([pane.group(0)?.dy.toFixed(2), pane.group(1)?.dy.toFixed(2), pane.reads.length], `the one at its word, read again; the other 10 px under its stored place as before, not read; ${seen(pane)}`).toEqual(["5.00", "5.00", 1]);
+		pane.done();
+	});
+
+	it("CONTROL: a file in the same size of the letters: no word is read again", async () => {
+		const pane = await readPane(), { o, path, rig, follow } = pane, layout = follow.layoutEpoch;
+		pane.file(PANE_PX);
+		o.adoptStoredFontRef(path, "reread");
+		o.scheduleRepaint();
+		for (let f = 0; f < 3; f++) rig.deliverPaintCallbacks();
+		allAt(pane, 10, "as before");
+		expect([pane.reads.length, follow.layoutEpoch], `no word read, no new layout; ${seen(pane)}`).toEqual([0, layout]);
+		pane.done();
 	});
 });

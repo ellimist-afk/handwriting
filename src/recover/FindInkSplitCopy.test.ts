@@ -1,4 +1,3 @@
-// Recover ink lists a split note's hidden copy: the live file of a found note's page in an ink folder the store does not serve it from.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const seen = vi.hoisted(() => ({ opened: [] as unknown[], notices: [] as string[] }));
@@ -62,7 +61,6 @@ function replaceDisk(files: Record<string, string>): ReplaceDisk {
 	return d;
 }
 
-/** The plugin as openFindInk reads it: its vault over the disk, a real page store, the census naming the note's page id, nothing queued. */
 function pluginOver(d: ReplaceDisk, store: PageStore, ids: Record<string, string>): HandwritingPlugin {
 	const notes = Object.keys(ids).map((path) => ({ path, extension: "md", name: path, basename: path.replace(/\.md$/, "") }));
 	return {
@@ -86,7 +84,6 @@ function pluginOver(d: ReplaceDisk, store: PageStore, ids: Record<string, string
 	} as unknown as HandwritingPlugin;
 }
 
-/** Runs openFindInk and draws the one list it opens: its rows' paths, buttons (Show file left out) and has-ink lines. */
 async function openedList(plugin: HandwritingPlugin): Promise<{ rows: string[]; buttons: string[]; stops: string[] }> {
 	await openFindInk(plugin);
 	expect(seen.notices, "no notice: the census is ready").toEqual([]);
@@ -151,7 +148,6 @@ describe("a split note's hidden copy, through the plugin's own wiring", () => {
 	});
 });
 
-/** Lookups for note X found, the served copy given; `asked` collects the pages the find asked about. */
 function servedLookups(served: string, pending: Record<string, "busy" | "wait"> = {}): FindInkLookups & { asked: string[] } {
 	const asked: string[] = [];
 	return {

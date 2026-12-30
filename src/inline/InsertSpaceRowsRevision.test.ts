@@ -1,18 +1,3 @@
-/**
- * The insert-space rows cache answers a hover ask on an unchanged note
- * without reading every stroke, and still sees every change the store makes.
- *
- * The cache used to confirm a hit by comparing each stroke's object and
- * revision with the ones it was built from: on the 28555-stroke note that
- * scan cost about 2 ms on every hover frame. A hit is now one comparison of
- * the list object, its length and one ink revision that every stroke change
- * and every in-place change to a store's list moves. The first cell proves a
- * hit reads no stroke. The second drives each in-place change the store can
- * make to the list it hands out (add, live add, commit with a replace,
- * remove, live remove, move) and checks the cache against a fresh build after
- * each one, on the same list object, so a store change that forgot the ink
- * revision would leave the cache serving the rows from before it.
- */
 import { describe, expect, it } from "vitest";
 import { InsertSpaceRows } from "./InsertSpace";
 import { InlineInkStore } from "./InlineInkStore";
@@ -33,7 +18,6 @@ function line(id: string, x: number, y: number, h = 18): InkStroke {
 	} as InkStroke;
 }
 
-/** Three rows of four words each, rows 40 apart. */
 const page = (): InkStroke[] =>
 	Array.from({ length: 12 }, (_, i) => line(`s${i}`, 20 + (i % 4) * 50, 30 + Math.floor(i / 4) * 40));
 

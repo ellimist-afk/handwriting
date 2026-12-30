@@ -1,16 +1,5 @@
-/**
- * A PDF renamed onto the name of an inked PDF deleted moments before is another file. Its open must not carry the
- * deleted PDF's ink in as if the PDF had changed on disk: no strokes, no "changed on disk" notice, no write to either
- * ink file, inside the grace and after it. A file made new at the deleted name, a file changed in place, and a
- * renamed file with ink of its own keep what they do today.
- *
- * Through the plugin and the real stores, with an in-memory vault (PdfRenameOntoDeletedName.test.ts's harness), plus
- * the plugin's own rename, create and delete handlers. Here each path keeps its own bytes, so two files can be two
- * documents, and Notice records what it said.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// What the plugin told the user through Obsidian's Notice. The stub's Notice is an empty class, so it is replaced here.
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -35,13 +24,9 @@ import { document, streamObject } from "../../test/pdf-fixture";
 
 const CARRIED_NOTICE = "Handwriting: this PDF changed on disk. Your ink was carried over to its new version.";
 
-/** The inked PDF that is deleted. */
 const NAME = "Report.pdf";
-/** Another document, with other bytes, renamed onto NAME. */
 const OTHER = "Report v2.pdf";
 
-// Execute the production host registration, including its load options, rather
-// than reconstructing that adapter in this fixture.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -66,12 +51,10 @@ function stroke(x: number, id: string): InkStroke {
 	};
 }
 
-/** The bytes of one document. Another `tag` is another document (another content family). */
 function doc(tag: string): Uint8Array {
 	return new TextEncoder().encode(`%PDF-1.4\n% ${tag}\n1 0 obj << /Type /Catalog >> endobj\n` + "x".repeat(5000) + "\n%%EOF\n");
 }
 
-/** A real one-page PDF from the fixture, over 64 KiB so its head is a part of it, that our Flatten can write into. */
 function realPdf(text: string): Uint8Array {
 	const after = [streamObject(`BT /F1 12 Tf (${text}) Tj ET`), streamObject("%" + "p".repeat(70_000))];
 	return new TextEncoder().encode(document(1, () => "/Contents 4 0 R ", "", after));
@@ -87,7 +70,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** One vault (disk + file list with each file's bytes) shared by any number of plugin sessions. */
 function vault() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -98,22 +80,18 @@ function vault() {
 		);
 		return { files, folders: [] };
 	};
-	/** The vault's PDFs, path to bytes. */
 	const files = new Map<string, Uint8Array>();
-	/** This device's local storage, which outlives a plugin session. */
 	const local = new Map<string, unknown>();
 	function sidecar(id: string) {
 		const bytes = adapter.files.get(`.handwriting/${id}.json`);
 		return bytes === undefined ? undefined : parsePage(bytes, id).data;
 	}
-	/** The strokes of every ink file in the trash, one list per file, sorted. */
 	function trashInk(): string[][] {
 		return [...adapter.files.entries()]
 			.filter(([p]) => p.includes("/trash/"))
 			.map(([p, bytes]) => parsePage(bytes, p).data.strokes.map((s) => s.id))
 			.sort();
 	}
-	/** Every ink file outside the trash, with its bytes and its write stamp: equal before and after = not written. */
 	function inkFiles(): Map<string, string> {
 		return new Map(
 			[...adapter.files.entries()]
@@ -133,7 +111,6 @@ function pdfFile(path: string) {
 	});
 }
 
-/** A plugin session (fresh memory) over the shared vault, with the plugin's own vault events, the layout ready. */
 function session(v: ReturnType<typeof vault>) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const pdfStore = new PdfInkStore();
@@ -171,8 +148,6 @@ function session(v: ReturnType<typeof vault>) {
 		registerEvent: () => {},
 		register: () => {},
 	});
-	// The rename handler starts the no-pane claim move in the background. The move itself runs unchanged; it is
-	// only kept here, so a rename can be waited for.
 	const moves: Promise<void>[] = [];
 	const moveClaim = HandwritingPlugin.prototype.movePdfClaimOnRename;
 	plugin.movePdfClaimOnRename = (file: TFile, oldPath: string) => {
@@ -200,17 +175,14 @@ function session(v: ReturnType<typeof vault>) {
 	function draw(id: string, s: InkStroke) {
 		pdfStore.replaceAll(id, [...pdfStore.strokes(id), s]);
 	}
-	/** The vault removes the file, then the plugin's real delete handler runs. */
 	async function deleteFile(path: string) {
 		v.files.delete(path);
 		await plugin.onFileDeleted(pdfFile(path));
 	}
-	/** The vault adds the file with these bytes, then every create handler the plugin registered runs. */
 	async function createFile(path: string, bytes: Uint8Array) {
 		v.files.set(path, bytes);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(path));
 	}
-	/** The vault moves the file and its bytes, then every rename handler the plugin registered runs, and any claim move it started. */
 	async function renameFile(from: string, to: string) {
 		const bytes = v.files.get(from);
 		expect(bytes, `precondition: ${from} exists before the rename`).toBeDefined();
@@ -223,7 +195,6 @@ function session(v: ReturnType<typeof vault>) {
 	return { store, pdfStore, plugin, open, close, draw, deleteFile, createFile, renameFile };
 }
 
-/** Open `path` in `s`, draw one stroke, save, close. Returns the ink id. */
 async function inkOn(s: ReturnType<typeof session>, path: string, strokeId: string, x = 10): Promise<string> {
 	const o = await s.open(path);
 	s.draw(o.id, stroke(x, strokeId));
@@ -232,7 +203,6 @@ async function inkOn(s: ReturnType<typeof session>, path: string, strokeId: stri
 	return o.id;
 }
 
-/** NAME is inked and closed, OTHER (other bytes, no ink) is in the vault and closed. */
 async function inkedNameAndBareOther(v: ReturnType<typeof vault>) {
 	v.files.set(NAME, doc("report"));
 	v.files.set(OTHER, doc("report v2"));
@@ -242,7 +212,6 @@ async function inkedNameAndBareOther(v: ReturnType<typeof vault>) {
 	return { s, deleted };
 }
 
-/** NAME is deleted with OTHER in the vault: the deletion counts OTHER as existing and NAME as gone. */
 async function deleteName(s: ReturnType<typeof session>, other = OTHER) {
 	await s.deleteFile(NAME);
 	const existing = s.pdfStore.pendingClaims().get(NAME);
@@ -251,17 +220,12 @@ async function deleteName(s: ReturnType<typeof session>, other = OTHER) {
 	expect(existing?.has(NAME), "precondition: the deleted name is not among the paths that existed at the delete").toBe(false);
 }
 
-/** Run every grace out and let each retirement finish. */
 async function settleGrace(s: ReturnType<typeof session>) {
 	await vi.advanceTimersByTimeAsync(10_001);
 	await vi.waitFor(() => expect(s.pdfStore.pendingClaims().size).toBe(0));
 	await s.store.flush();
 }
 
-/**
- * Open NAME in `s`, now another document renamed onto it, and check it opens with no carried ink: no strokes, no
- * carried notice, the open's id has no ink file, and no ink file on disk was written.
- */
 async function expectOpensBareUntouched(v: ReturnType<typeof vault>, s: ReturnType<typeof session>, deleted: readonly string[]) {
 	const before = v.inkFiles();
 	const opened = await s.open(NAME);
@@ -274,7 +238,6 @@ async function expectOpensBareUntouched(v: ReturnType<typeof vault>, s: ReturnTy
 	return opened;
 }
 
-/** A later session opens NAME and finds it blank, with no notice. */
 async function expectBlankLater(v: ReturnType<typeof vault>) {
 	shown.length = 0;
 	const later = session(v);
@@ -283,10 +246,6 @@ async function expectBlankLater(v: ReturnType<typeof vault>) {
 	expect(shown, `${NAME} opened later said its ink was carried over`).not.toContain(CARRIED_NOTICE);
 }
 
-/**
- * The young-copy road: a flattened copy written a second before the inked PDF is deleted, renamed onto the name, and
- * opened inside the grace. Fake timers are on when it returns.
- */
 async function youngCopyOpened(v: ReturnType<typeof vault>) {
 	v.files.set(NAME, doc("report"));
 	const s = session(v);
@@ -322,7 +281,6 @@ describe("another PDF renamed onto the name of an inked PDF just deleted, then o
 	it("the deleted PDF had changed on disk before (two of its ink files claim the name): opened inside the grace, nothing from either is carried", async () => {
 		const v = vault();
 		const { s, deleted: first } = await inkedNameAndBareOther(v);
-		// The PDF changes while closed and is opened again: its ink is carried into a new ink file, and more is drawn.
 		v.files.set(NAME, doc("report, edited"));
 		const second = await inkOn(s, NAME, "ink-1", 30);
 		expect(second, "precondition: the changed PDF has a new ink file").not.toBe(first);
@@ -346,10 +304,8 @@ describe("another PDF renamed onto the name of an inked PDF just deleted, then o
 		const s = session(v);
 		const deleted = await inkOn(s, NAME, "ink-0");
 		vi.useFakeTimers();
-		// Flatten writes its copy through the vault alone (createBinary): the store sees only the create.
 		const FLAT = "Report.flattened.pdf";
 		await s.createFile(FLAT, doc("report, ink drawn in"));
-		// Past a create's 90 s: the copy existed at the delete.
 		await vi.advanceTimersByTimeAsync(90_001);
 		await deleteName(s, FLAT);
 		await s.renameFile(FLAT, NAME);
@@ -367,20 +323,10 @@ describe("another PDF renamed onto the name of an inked PDF just deleted, then o
 		s.close(opened.root);
 		await settleGrace(s);
 		vi.useRealTimers();
-		// While the limit below stands, the grace trashes nothing on this road and the deleted PDF's own ink file keeps
-		// its strokes; once it is cured, the grace moves that file to the trash. Either way the ink is in one place,
-		// whole: never lost, never in both.
 		const own = v.sidecar(deleted)?.strokes.map((x) => x.id);
 		expect([...(own === undefined ? [] : [own]), ...v.trashInk()], "the deleted PDF's ink is whole in exactly one place, its own ink file or the trash, and the trash holds nothing else").toEqual([["ink-0"]]);
 	});
 
-	// Known limit, and it stands with the flattened-copy fix: a file made less than 90 s before the delete may be this
-	// very file's new name (a sync rename that lands the create first), so the delete does not count it as existing,
-	// and its rename onto the name is the deleted file's own return, which carries. The copy here is a PDF of other
-	// bytes, not our Flatten's output over the deleted version (another document, though named a flattened copy), so
-	// nothing proves it is that version's own copy and it still carries. Our own Flatten's copy on this road gets
-	// nothing: the cells below. The road, its preconditions and where the deleted PDF's ink is after the grace are
-	// checked in the cell above; this cell holds the limit's own lines only.
 	it.fails("known limit: a PDF of other bytes, not our Flatten's, written just before the delete, renamed onto the name and opened inside the grace, is carried no strokes and no notice", async () => {
 		const v = vault();
 		const { s, opened } = await youngCopyOpened(v);
@@ -388,10 +334,6 @@ describe("another PDF renamed onto the name of an inked PDF just deleted, then o
 		expect(shown, "the PDF of other bytes said its ink was carried over").not.toContain(CARRIED_NOTICE);
 	});
 
-	// Our own Flatten's copy of the deleted version (appendInkToPdf over its bytes with its stored stroke), written 1 s
-	// or 60 s before the delete, takes the same road: not counted as existing, renamed onto the name, opened inside the
-	// grace. Its pages hold that ink already, so a carry would lay it on twice. Held back in 1.5.2 (FOLLOWUPS 556): the
-	// copy carries as on 1.5.1, so these cells are expected failures (it.fails) until that row brings the no-carry back.
 	for (const ageMs of [1_000, 60_000]) {
 		it.fails(`held back in 1.5.2: our own Flatten of the deleted version, written ${ageMs / 1000} s before the delete, renamed onto the name and opened inside the grace: no stroke carried, no carried notice, the deleted PDF's ink file whole and unwritten; after the grace that ink is whole in exactly one place`, async () => {
 			const v = vault();
@@ -403,7 +345,6 @@ describe("another PDF renamed onto the name of an inked PDF just deleted, then o
 			const copy = appendInkToPdf(v.files.get(NAME)!, stored);
 			if (!copy.ok) throw new Error(`precondition: Flatten refused: ${copy.reason}`);
 			vi.useFakeTimers();
-			// Flatten writes its copy through the vault alone (createBinary): the store sees only the create.
 			const FLAT = "Report.flattened.pdf";
 			await s.createFile(FLAT, copy.bytes);
 			await vi.advanceTimersByTimeAsync(ageMs);
@@ -503,7 +444,6 @@ describe("what still carries, or shows its own ink", () => {
 		vi.useRealTimers();
 	});
 
-	// The renamed-on file's own id arrived with it, so the name's pending claim does not count as taken for that id.
 	it("another PDF renamed onto the deleted name, opened, inked and closed, then changed in place inside the grace: its own ink carries, with the notice once; the deleted PDF's ink does not", async () => {
 		const v = vault();
 		const { s, deleted } = await inkedNameAndBareOther(v);

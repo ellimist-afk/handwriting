@@ -1,11 +1,10 @@
-// The settings page's two pictures drawn by both painters: the tab's own 1.12 painter, and groups built the way Obsidian 1.15.1's renderer builds them.
 import { Setting } from "obsidian";
 import { installObsidianDom } from "./obsidianDom";
 import HandwritingPlugin, { HandwritingSettingTab } from "../../src/main";
 
 type Def = { type?: string; heading?: string; cls?: string; name?: string; desc?: string | DocumentFragment; items?: Def[]; render?: (setting: Setting, group: HTMLElement) => void };
 type Box = { left: number; right: number; top: number; bottom: number; width: number; height: number };
-export type Choice = Box & { value: string; label: string; word: string; checked: string | null; tab: number };
+export type Choice = Box & { value: string; label: string; title: string; word: string; checked: string | null; tab: number };
 export type PictureLook = { rowIn: Box; info: Box; picture: Box; choices: Choice[]; caption: string | null; rowScroll: number; rowClient: number };
 
 const PICTURES: Readonly<Record<string, string>> = { "Paper background": "paper", "Toolbar placement": "placement" };
@@ -20,7 +19,6 @@ function tab(stored: Record<string, string>): { getSettingDefinitions(): Def[]; 
 	plugin.app = { commands: { removeCommand: () => {} } };
 	const t = Object.create(HandwritingSettingTab.prototype) as ReturnType<typeof tab> & { plugin: unknown; setControlValue(key: string, value: unknown): void };
 	t.plugin = plugin;
-	// The menu's save, kept: what it applies past the stored value is not this page's to show.
 	t.setControlValue = (key, value) => {
 		saves.push([key, String(value)]);
 		settings[key] = value;
@@ -28,13 +26,11 @@ function tab(stored: Record<string, string>): { getSettingDefinitions(): Def[]; 
 	return t;
 }
 
-/** The Toolbar and Page groups holding only their picture row. */
 const pictureGroups = (defs: Def[]): Def[] =>
 	defs
 		.filter((d) => d.type === "group" && (d.items ?? []).some((i) => i.name !== undefined && i.name in PICTURES))
 		.map((d) => ({ ...d, items: (d.items ?? []).filter((i) => i.name !== undefined && i.name in PICTURES) }));
 
-/** One group as 1.15.1's SettingGroup and definition renderer build it: heading row, search box, list, each row's render called. */
 function group(container: HTMLElement, def: Def): void {
 	const groupEl = container.createDiv("setting-group");
 	const headerEl = groupEl.createDiv("setting-item setting-item-heading");
@@ -67,7 +63,6 @@ const box = (el: Element): Box => {
 	return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
 };
 
-/** One painter's picture: the row's inner edges, the picture and each button's box, word and state. */
 function look(id: string, kind: string): PictureLook {
 	const picture = document.querySelector<HTMLElement>(`#${id} .handwriting-picture-${kind}`);
 	if (!picture) throw new Error(`no ${kind} picture on ${id}`);
@@ -83,6 +78,7 @@ function look(id: string, kind: string): PictureLook {
 			...box(b),
 			value: b.dataset.value ?? "",
 			label: b.getAttribute("aria-label") ?? "",
+			title: b.getAttribute("title") ?? "",
 			word: b.querySelector(".handwriting-picture-word")?.textContent ?? "",
 			checked: b.getAttribute("aria-checked"),
 			tab: b.tabIndex,

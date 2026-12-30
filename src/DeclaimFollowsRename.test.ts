@@ -1,11 +1,3 @@
-/**
- * A note's page id is removed by hand, then the note is renamed
- * inside the 5 s declaim grace. The grace timer is keyed by the OLD path; at
- * fire time getFileByPath(old) is null and it returns without declaiming.
- * Nothing re-arms it (a rename sends no metadata "changed"), so the note's
- * session record and the ownership ledger keep the removed id for the rest of
- * the session. Real onload; its own vault/metadata handlers are fired.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import { installFakeWindow } from "../test/routerHarness";
@@ -115,10 +107,8 @@ it("a removed page id is still given up when the note is renamed inside the decl
 	const ledger = r.plugin.pageIds as { owner(id: string): string | undefined };
 	expect(ledger.owner(ID), "the census never registered the note, so this cell proves nothing").toBe("a.md");
 
-	// The user deletes the handwriting-page-id line.
 	r.fm.set("a.md", {});
 	await r.fireMeta("changed", r.files.get("a.md"), "", { frontmatter: {}, sections: [] });
-	// ...and renames the note two seconds later.
 	await vi.advanceTimersByTimeAsync(2_000);
 	const moved = tfile("b.md");
 	r.files.delete("a.md");

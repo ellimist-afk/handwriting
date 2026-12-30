@@ -1,20 +1,9 @@
-/**
- * A note snip paints its own white page and draws the ink on it, whatever theme the note was taken under. The page
- * colour is one constant that serves twice: it is the fill behind the ink and the destination the ink is made
- * readable against. The snip commands elsewhere stub snipSelection out, so nothing reached either use.
- *
- * Held through the real snipSelection on an unmounted overlay with a recording canvas: the rectangle is filled
- * white before any ink is drawn, and the palette's white pen, the colour the dark theme draws with, is drawn dark
- * enough to read on that white. A page of any other colour fails the first; a page the ink is not adapted to
- * fails the second.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { contrastRatio, EXPORT_MIN_CONTRAST, relativeLuminance } from "../ink/InkTheme";
 import type { InkStroke } from "../ink/Stroke";
 import { InkOverlayPlugin } from "./InkOverlay";
 
-/** The palette's near-white pen: the colour the dark theme draws with and a white page would swallow. */
 const PEN_WHITE = "#f4f4f2";
 const PEN_BLACK = "#111111";
 
@@ -26,7 +15,6 @@ function stroke(id: string, color: string): InkStroke {
 	};
 }
 
-/** A 2d context that records every colour set on it, with the draw call it was set before. */
 function recordingContext() {
 	const log: { op: string; prop?: string; value?: unknown }[] = [];
 	const target: Record<string, unknown> = {};

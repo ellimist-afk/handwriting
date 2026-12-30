@@ -1,14 +1,3 @@
-/**
- * A live ink file the host could not look at. Obsidian's adapters answer `exists` false on any error, so a load that
- * could not look at a page's live ink file took it for missing. A background flush's carrier was then written over it,
- * or an older generation from the ink trash was renamed over it, and the newest ink was gone. On desktop `exists` and
- * `stat` both meet the file; on mobile `exists` is itself a stat. One fault fails both looks together.
- *
- * Wanted: a load that could not look leaves the live file's bytes, the carrier and the trash as they are. It serves no
- * blank page and marks nothing missing: it ends as a read that threw does, for that page only, and the poll reloads it
- * until the look works. A page with no ink file still loads blank, also where the host's not-found error has no code. A
- * page whose file is seen makes today's calls, no more.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -42,18 +31,8 @@ function pageOf(id: string, ...labels: string[]): PageData {
 	return p;
 }
 
-/**
- * How the look at one file goes.
- * - "unseen": the host could not look. `exists` is false and `stat` rejects EACCES; `read` returns the bytes, or
- *   rejects EACCES when `readFails` is set.
- * - "access-only": `exists` is false while `stat` and `read` work (a file the process may open but not list).
- * - "codeless-missing": there is no file, and `stat` rejects a not-found error with no code, as mobile does when the
- *   message does not say "does not exist".
- * - "stat-eio": `exists` is true, `stat` rejects EIO, `read` works.
- */
 type Fault = "unseen" | "access-only" | "codeless-missing" | "stat-eio";
 
-/** The in-memory vault, with a trash listing as the desktop host gives it and looks that fail as the host's do. */
 function disk() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -73,13 +52,11 @@ function disk() {
 	const exists = adapter.exists.bind(adapter);
 	const stat = adapter.stat.bind(adapter);
 	const read = adapter.read.bind(adapter);
-	/** Called with every path `exists` is asked about, before it answers. */
 	let onLook: ((p: string) => void) | null = null;
 	adapter.exists = async (p: string) => {
 		onLook?.(p);
 		const f = faults.get(p);
 		if (f && f.kind !== "stat-eio") return false;
-		// A folder is there while it holds a file, as on disk.
 		return (await exists(p)) || inFolder(p).length > 0;
 	};
 	adapter.stat = async (p: string) => {
@@ -128,7 +105,6 @@ function store(d: Disk) {
 	return new PageStore({ vault: { adapter: d.adapter } } as never, F, () => clock);
 }
 
-/** The store's announcements, as the views would get them. */
 function announced(s: PageStore) {
 	const said = { promoted: [] as string[], keptAside: [] as string[], restored: [] as string[] };
 	s.onFlushPromoted = (_id, keptAs) => said.promoted.push(keptAs);
@@ -140,17 +116,14 @@ function announced(s: PageStore) {
 const ids = (page: { data: PageData } | null | undefined) => page?.data.strokes.map((x) => x.id);
 const liveOf = (id: string) => `${F}/${id}.json`;
 
-/** Every generation of `id` in the ink trash. */
 function trashed(d: Disk, id: string): string[] {
 	return [...d.adapter.files.keys()].filter((p) => p.startsWith(`${F}/trash/${id}-`) && p.endsWith(".json")).sort();
 }
 
-/** Every write, rename and remove on any file of `id` since `mark`. */
 function touched(d: Disk, id: string, mark: number): string[] {
 	return d.adapter.log.slice(mark).filter((l) => l.includes(`/${id}.`) || l.includes(`/${id}-`));
 }
 
-/** A live file holding s1 and s2, and beside it a background flush's carrier holding s1 only, built on older bytes. */
 function liveWithCarrier(d: Disk, id: string) {
 	const live = liveOf(id);
 	const liveText = JSON.stringify(pageOf(id, "s1", "s2"));
@@ -164,10 +137,6 @@ function liveWithCarrier(d: Disk, id: string) {
 	return { live, liveText, carrier, carrierText };
 }
 
-/**
- * No live file when the load first looks, and a carrier holding s1. As the load first asks about the carrier, the live
- * file lands (a sync, another device: s1 and s2), and from then on the look at it fails.
- */
 function carrierThenLiveLands(d: Disk, id: string, readFails: boolean) {
 	const live = liveOf(id);
 	const liveText = JSON.stringify(pageOf(id, "s1", "s2"));
@@ -182,10 +151,6 @@ function carrierThenLiveLands(d: Disk, id: string, readFails: boolean) {
 	return { live, liveText, carrier, carrierText };
 }
 
-/**
- * The note was inked with s1, deleted (its ink file went to the trash), restored and inked again: its live file holds
- * s1 and s2 and the trash still holds the older generation. With `live` false the live file never came back.
- */
 async function liveWithTrashGeneration(d: Disk, id: string, live = true) {
 	const path = liveOf(id);
 	d.adapter.files.set(path, JSON.stringify(pageOf(id, "s1")));
@@ -203,13 +168,11 @@ async function liveWithTrashGeneration(d: Disk, id: string, live = true) {
 	return { live: path, liveText, generation, generationText };
 }
 
-/** Page Y, read normally, in the same store. */
 function pageY(d: Disk) {
 	d.adapter.files.set(liveOf(Y), JSON.stringify(pageOf(Y, "y-s1")));
 	d.adapter.mtimes.set(liveOf(Y), 40);
 }
 
-/** The load ended as a read that threw does, for that page only. */
 function endedAsAThrownRead(s: PageStore, id: string, got: Awaited<ReturnType<PageStore["load"]>>) {
 	expect(got, "the load answered nothing, as for a page with no ink file").not.toBeNull();
 	expect(got?.transient, "the load was not marked transient").toBe(true);
@@ -460,15 +423,18 @@ describe("a page whose live ink file is seen, as today", () => {
 		expect(ids(got), "the page was not served").toEqual(["s1", "s2"]);
 	});
 
-	it("makes one stat and one read of its file, and lists nothing", async () => {
+	it("makes one stat and one read of its file, and lists its folder once a session", async () => {
 		const d = disk();
 		d.adapter.files.set(liveOf(X), JSON.stringify(pageOf(X, "s1", "s2")));
 		d.adapter.mtimes.set(liveOf(X), 42);
-		const got = await store(d).load(X);
+		const s = store(d);
+		const got = await s.load(X);
 		expect(ids(got), "the page was not served").toEqual(["s1", "s2"]);
 		expect(d.calls.stat.filter((p) => p === liveOf(X)), "stats of the live file").toHaveLength(1);
 		expect(d.calls.read.filter((p) => p === liveOf(X)), "reads of the live file").toHaveLength(1);
-		expect(d.calls.list, "listings").toEqual([]);
+		expect(d.calls.list, "listings").toEqual([liveOf(X).slice(0, liveOf(X).lastIndexOf("/"))]);
+		await s.load(X);
+		expect(d.calls.list, "a second load lists nothing more").toHaveLength(1);
 	});
 
 	it("a page with no ink file: at most one stat of where it would be, and no read of it", async () => {

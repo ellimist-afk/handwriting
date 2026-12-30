@@ -6,19 +6,6 @@ import { drawStroke } from "./StrokeRenderer";
 import { EXP7_PEN } from "./PenStyle";
 import type { CameraState } from "../camera/coordinates";
 
-/**
- * What was on screen while the pen was down vs the stroke saved at lift,
- * compared as filled geometry. A fake 2d context records every filled quad and
- * disc; coverage is sampled on a 0.1 px grid. The feed mirrors InkOverlay:
- * builder.add, and only an ACCEPTED point reaches the wet layer
- * (InkOverlay.ts:5001-5011); the pen-down contact dot (4891-4913) and the last
- * live head (5034-5048) are drawn on the tail as the overlay draws them; the
- * lift commits finishReleaseFiltered() through drawStroke (5570, 5710).
- *
- * Block 0 is a control; block 1 is a pen held still while its pressure
- * changes; block 2 is a tap, new taps only. The pressure-off start taper and
- * the live head are not covered here.
- */
 type Shape = { kind: "poly"; pts: [number, number][] } | { kind: "disc"; x: number; y: number; r: number };
 function recorder() {
 	const shapes: Shape[] = [];
@@ -73,7 +60,7 @@ function liftDiff(samples: S[], opts: { baseWidth?: number; zoom?: number; keepX
 	const style = { ...EXP7_PEN, baseWidth: opts.baseWidth ?? EXP7_PEN.baseWidth };
 	const wetRec = recorder(), tailRec = recorder(), comRec = recorder();
 	const wet = new WetInkRenderer(wetRec.canvas, false);
-	wet.smooth = true; wet.shape = opts.device !== "mouse"; // InkOverlay.ts:2486-2487; a mouse draws flat live
+	wet.smooth = true; wet.shape = opts.device !== "mouse";
 	const tail = new TailRenderer(tailRec.canvas);
 	const b = new StrokeBuilder("pen", style.color, style.baseWidth, undefined, opts.device);
 	b.start(0);
@@ -87,10 +74,9 @@ function liftDiff(samples: S[], opts: { baseWidth?: number; zoom?: number; keepX
 			first = false;
 		} else { wet.appendPoint(cam, style, pt); moved = true; }
 	}
-	// A tap never moves, so the overlay never replaces its contact dot.
 	const head = moved ? wet.head() : undefined;
 	if (head) {
-		tailRec.shapes.length = 0; // the move path clears the tail before each head
+		tailRec.shapes.length = 0;
 		tail.drawHead(cam, style, head.from, head.to, head.pressure, wet.liveHalfWidth(style, head.pressure));
 		const wetDiscs = wetRec.shapes.filter(s => s.kind === "disc");
 		const headDiscs = tailRec.shapes.filter(s => s.kind === "disc");
@@ -136,7 +122,6 @@ describe("2: a tap saves the dot that was on screen", () => {
 	for (const size of [1.1, 2.2, 6]) for (const p of [0.1, 0.6, 0.9]) {
 		it(`size ${size}, pressure ${p}`, () => {
 			const d = liftDiff([{ x: 10, y: 20, p, t: 0 }], { baseWidth: size });
-			// The residue is the builder's 0.01-unit tap twin (StrokeBuilder.ts:153).
 			expect(d.onlyWetPx2 + d.onlyCommittedPx2).toBeLessThan(0.25);
 		});
 	}
@@ -147,8 +132,6 @@ describe("2: a tap saves the dot that was on screen", () => {
 });
 
 describe("2: a tap saved before the fix draws as it did", () => {
-	// Area (0.1 px grid) drawn before this change for an exp7 tap with no widthMode, the
-	// shape every tap was saved in until now. A saved stroke never changes.
 	const drawnAtTip: Record<string, number> = { "0.1": 0.57, "0.6": 13.04, "0.9": 30.94 };
 	for (const p of [0.1, 0.6, 0.9]) {
 		it(`pressure ${p}, size 2.2`, () => {

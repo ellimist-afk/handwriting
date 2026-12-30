@@ -1,4 +1,3 @@
-/** Fit at the lift: a finished stroke's points moved onto a cubic fit within a tolerance; ends, pressure and time kept. */
 import { computeBBox, type InkPoint, type InkStroke } from "./Stroke";
 
 export type P = { x: number; y: number };
@@ -25,7 +24,6 @@ function d2(z: Bez, t: number): P {
 	return addP(mul(addP(sub(z.c, mul(z.b, 2)), z.a), 6 * (1 - t)), mul(addP(sub(z.d, mul(z.c, 2)), z.b), 6 * t));
 }
 
-/** A tangent from point i toward its neighbours `dir` steps away, reaching at least `reach` of travel (grid steps alone mislead). */
 function tangent(d: P[], i: number, dir: 1 | -1, lo: number, hi: number, reach: number): P {
 	let k = i + dir;
 	while (k + dir >= lo && k + dir <= hi && dist(d[k]!, d[i]!) < reach) k += dir;
@@ -61,16 +59,13 @@ function generate(d: P[], first: number, last: number, u: number[], t1: P, t2: P
 	return { a: p0, b: addP(p0, mul(t1, al)), c: addP(p3, mul(t2, ar)), d: p3 };
 }
 
-/** How far the fit may go before the stroke is kept as drawn: recursion depth and point evaluations. */
 export interface FitCaps { depth: number; work: number }
 export const FIT_CAPS: FitCaps = { depth: 64, work: 500_000 };
 
-/** Work done by one fit, counted against the caps. */
 export interface FitWork { evals: number; depth: number }
 
 class OverCap extends Error {}
 
-/** The range's largest miss and where it is; a miss that is not a finite number is the largest. */
 export function worst(d: P[], first: number, last: number, z: Bez, u: number[], work?: FitWork, caps?: FitCaps): { err: number; split: number } {
 	if (work) {
 		work.evals += Math.max(0, last - first - 1);
@@ -126,14 +121,12 @@ function fitRange(
 	fitRange(d, w.split, last, mul(centre, -1), t2, tol, reach, out, work, caps, depth + 1);
 }
 
-/** Why a fit kept the stroke as drawn, or null when it fitted. */
 export type AsDrawn = "bad-in" | "bad-out" | "depth" | "work" | "throw" | null;
 
 export interface FitResult { points: InkPoint[]; maxMove: number; work: FitWork; asDrawn: AsDrawn }
 
 const finite = (p: { x: number; y: number }): boolean => Number.isFinite(p.x) && Number.isFinite(p.y);
 
-/** Every point moved onto a cubic fit within `tol` page units; ends, pressure and time kept. Any failure keeps the points as drawn. */
 export function fitAtLift(points: InkPoint[], tol: number, caps: FitCaps = FIT_CAPS): FitResult {
 	const work: FitWork = { evals: 0, depth: 0 };
 	const asDrawn = (why: AsDrawn): FitResult => ({ points, maxMove: 0, work, asDrawn: why });
@@ -159,7 +152,6 @@ export function fitAtLift(points: InkPoint[], tol: number, caps: FitCaps = FIT_C
 	}
 }
 
-/** The stroke with its points fitted within `tol` page units and its box taken again, as the builder takes it; on any failure, the stroke as drawn. */
 export function fitStrokeAtLift(stroke: InkStroke, tol: number, caps: FitCaps = FIT_CAPS): InkStroke {
 	try {
 		const fit = fitAtLift(stroke.points, tol, caps);

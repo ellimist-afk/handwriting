@@ -1,4 +1,3 @@
-/** Composite pixels on a mounted SlidesDeck; no native Obsidian/app.css claim. */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -41,7 +40,6 @@ async function pixels(page: Page, points: Record<string, Pt>, label: string) {
 function appearance(s: Record<string, RGB>, baseline: Record<string, RGB>, dark: boolean, label: string) {
 	const pen: RGB = dark ? [230, 230, 230] : [28, 31, 38];
 	const wash = blend(baseline.paper!);
-	// Soft assertions keep opacity, pen ordering and content visibility independent.
 	expect.soft(gap(s.wash!, baseline.paper!), `${label} wash visible`).toBeGreaterThanOrEqual(64);
 	expect.soft(gap(s.wash!, yellow), `${label} wash not opaque`).toBeGreaterThanOrEqual(64);
 	expect.soft(gap(s.wash!, wash), `${label} single 0.35 wash`).toBeLessThanOrEqual(12);
@@ -60,7 +58,6 @@ describe("Slides highlighter even wash", () => {
 		it(`${dark ? "dark" : "light"} ${penFirst ? "pen-first" : "highlighter-first"}: wet, lift and settled pixels`, async () => {
 			const { page, points } = await open(dark);
 			const label = `${dark ? "dark" : "light"}-${penFirst ? "pen" : "highlight"}-first`;
-			// This crossing lies on the shoulder of the pen, inside both wide swipes.
 			const probes = { ...points, flatCrossing: { x: 460, y: 369 } };
 			try {
 				const baseline = await pixels(page, probes, `${label}-paper`);

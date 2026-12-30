@@ -1,20 +1,3 @@
-/**
- * The document anchor ladder's surface checks, in a real browser.
- *
- * WHY THIS IS ITS OWN PAGE. The question is not what the camera computes - the
- * unit tests own the algebra - but what the ANCHOR DOES TO THE SURFACE: whether
- * anything is written inside `contentDOM` while the reader scrolls, whether the
- * widget's install can move `scrollTop`, and whether the ladder adds scroll
- * range. None of that is visible without a real CodeMirror, a real scroller and
- * a real MutationObserver, and all of it has already gone wrong once: a probe
- * that wrote `style.top` collapsed scrollTop from 114820 to 9630, twice,
- * independently (the first attempt, and a second, independent replication).
- *
- * `scrollColumnAnchorPage.ts` is the fixture for the camera's NUMBERS and is
- * owned by other work right now. This page is deliberately small and asks
- * only the anchor's surface questions.
- */
-
 import { EditorState, Compartment } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { history } from "@codemirror/commands";
@@ -26,8 +9,6 @@ import { anchorPaddingTop, anchorTop } from "../../src/inline/DocumentTop";
 import { editorInfoField } from "./iphoneObsidianStub";
 import { installObsidianDom } from "./obsidianDom";
 
-// The overlay builds its band with Obsidian's own DOM helpers (`createDiv`,
-// `setCssStyles`), so without these the attach throws and no overlay exists.
 installObsidianDom();
 
 const PANE_W = 900, PANE_H = 700, HOST_LEFT = 300;
@@ -36,24 +17,10 @@ const settle = async (frames: number): Promise<void> => {
 	for (let i = 0; i < frames; i++) await new Promise(r => requestAnimationFrame(() => r(null)));
 };
 
-/**
- * THE PLANTS, reshaped for the variant. The anchor is no longer a CodeMirror
- * decoration, so a widget's `estimatedHeight` is not a thing that exists; what
- * CAN still go wrong is the wrapper taking height (which would move everything
- * below it, including a restored scroll) or losing its clip (which would let
- * the rungs extend the scroller's range).
- *
- * "height" inserts a SECOND wrapper of the anchor's exact shape but 1 px tall,
- * as the first child of the same container and at the same moment - so the
- * plant differs from the shipped anchor in height and in nothing else.
- */
 function plantHeight(view: EditorView, px: number): HTMLElement | null {
 	const host = view.contentDOM.parentElement;
 	if (!host || host === view.scrollDOM) return null;
 	const el = document.createElement("div");
-	// Its OWN class: mount clears any `.handwriting-document-anchor` sibling it
-	// does not know about, so a plant wearing the shipped class would be removed
-	// at the very moment it is supposed to be measured.
 	el.className = "handwriting-document-anchor-plant plant-height";
 	el.style.cssText = `position:relative;width:0;height:${px}px;overflow:hidden;pointer-events:none`;
 	host.insertBefore(el, host.firstChild);
@@ -66,8 +33,6 @@ async function mount(tag: string, plant?: "height" | "heightBig", startScrollTop
 	const path = `document-anchor-${tag}.md`;
 	const pane = document.body.appendChild(document.createElement("div"));
 	pane.className = "markdown-source-view mod-cm6 is-readable-line-width";
-	// Offset from the viewport, for the same reason the sibling fixture is: a
-	// host at x = 0 cancels terms that a real pane does not.
 	pane.style.cssText = `position:relative;margin-left:${HOST_LEFT}px;width:${PANE_W}px;height:${PANE_H}px;overflow:hidden`;
 	const doc = Array.from({ length: 400 }, (_, i) => `line ${i} alpha beta gamma delta epsilon zeta`).join("\n");
 	const overlayCompartment = new Compartment();
@@ -78,9 +43,6 @@ async function mount(tag: string, plant?: "height" | "heightBig", startScrollTop
 			extensions: [
 				history(), EditorView.lineWrapping,
 				editorInfoField.init(() => ({ app: { commands: { executeCommandById: () => false } }, file: { path }, editor: {} })),
-				// `bare` is the CONTROL for the install check: no ink overlay and therefore no
-				// anchor widget, so what CodeMirror does to a restored scroll on its
-				// own can be measured and subtracted.
 				bare ? [] : overlayCompartment.of(inkOverlayExtension() as never),
 				EditorView.theme({
 					"&": { width: `${PANE_W}px`, height: `${PANE_H}px` },
@@ -90,8 +52,6 @@ async function mount(tag: string, plant?: "height" | "heightBig", startScrollTop
 			],
 		}),
 	});
-	// `.cm-sizer` / `.cm-contentContainer`, which Obsidian puts around the
-	// content and the plugin's geometry reads through.
 	const sizer = document.createElement("div");
 	sizer.className = "cm-sizer";
 	const container = document.createElement("div");
@@ -100,11 +60,7 @@ async function mount(tag: string, plant?: "height" | "heightBig", startScrollTop
 	sizer.appendChild(container);
 	container.appendChild(view.contentDOM);
 	void view.scrollDOM.clientWidth;
-	// The plant goes in BEFORE the scroll is restored, which is the moment it
-	// could move anything.
 	if (plant) plantHeight(view, plant === "heightBig" ? 200 : 1);
-	// THE REOPEN PATH: the scroll is restored BEFORE CodeMirror's first measure
-	// cycle, which is the moment a widget with an unknown height can move it.
 	if (startScrollTop) view.scrollDOM.scrollTop = startScrollTop;
 	await settle(12);
 	const overlay = bare ? null : (overlayForPath(path) as any);
@@ -112,16 +68,12 @@ async function mount(tag: string, plant?: "height" | "heightBig", startScrollTop
 	return { pane, view, overlay, path, overlayCompartment };
 }
 
-/** Grow the surface the way drawing far out does, then let the plugin apply it. */
 async function growSurface(rig: { overlay: any; path: string }, y: number): Promise<void> {
 	surfaceExtents.grow(rig.path, { x: 4000, y });
 	rig.overlay.updateExtent(true);
 	await settle(8);
 }
 
-/** Every mutation observed anywhere inside `.cm-content`, which is the thing
- * the design forbids on the scroll path. Observes the whole subtree: attributes
- * (a `style.top` write) and childList alike. */
 function watchContent(view: EditorView) {
 	const records: { type: string; target: string; attr: string | null }[] = [];
 	const observer = new MutationObserver(list => {
@@ -134,25 +86,11 @@ function watchContent(view: EditorView) {
 	return { records, stop: () => { observer.takeRecords(); observer.disconnect(); } };
 }
 
-/**
- * Scroll check: scroll across several rung boundaries and watch three things - what was
- * written inside `contentDOM` (must be nothing), whether the camera stayed
- * continuous, and whether a rung switch caused a full redraw.
- *
- * `plantStyleWrites` reinstates the ruled-out mechanism: a `style.top` write on
- * a rung per frame. The mutation count must go nonzero, which is what proves
- * the observer is watching the thing that would have failed.
- */
 async function runScroll(opts: boolean | { plant?: boolean; surface?: number; noAnchor?: boolean }) {
 	const plantStyleWrites = typeof opts === 'boolean' ? opts : !!opts.plant;
 	const surface = typeof opts === 'boolean' ? 60000 : (opts.surface ?? 60000);
 	const noAnchor = typeof opts === 'boolean' ? false : !!opts.noAnchor;
 	const rig = await mount(`scroll-${plantStyleWrites}-${surface}-${noAnchor}`);
-	// The anchor-absent arm uses the SHIPPED refusal path, not a test seam:
-	// `refuseDocumentAnchor` is what the parity gate calls, and it is the only
-	// thing that keeps the anchor down for the view's lifetime. Removing the
-	// wrapper by hand would not - the next `updateExtent` re-mounts it, which is
-	// exactly how an earlier control here was silently invalidated.
 	if (noAnchor) refuseDocumentAnchor(rig.view, { implied: 0, shipped: 0, bar: 0, reason: "cost-control" });
 	const { view, overlay } = rig;
 	await growSurface(rig, surface);
@@ -163,10 +101,6 @@ async function runScroll(opts: boolean | { plant?: boolean; surface?: number; no
 	const proto = Object.getPrototypeOf(overlay);
 	const realRepaint = proto.repaint, realSyncBand = proto.syncBand, realSync = proto.syncCamera;
 	let repaints = 0, bandMoves = 0;
-	// TASK 2: what the ladder costs per frame. `syncCamera` is timed
-	// end to end and every forced layout is counted, because 34 zero-size
-	// clipped absolutely positioned boxes SHOULD cost nothing - so a difference
-	// here is a latency finding that blocks landing, not a footnote.
 	let syncMs = 0, syncs = 0, rectReads = 0;
 	const realRect = Element.prototype.getBoundingClientRect;
 	(Element.prototype as { getBoundingClientRect: unknown }).getBoundingClientRect = function countedRect(this: Element) { rectReads++; return realRect.call(this); };
@@ -196,18 +130,11 @@ async function runScroll(opts: boolean | { plant?: boolean; surface?: number; no
 		});
 	};
 	sample();
-	// 12 steps of 700 layout px covers 8400 px, four rung boundaries at 2048.
 	for (let i = 0; i < 12; i++) {
 		scroller.scrollTop += 700;
 		scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
 		await settle(2);
 		if (plantStyleWrites) {
-			// THE RULED-OUT MECHANISM, reinstated WHERE IT USED TO LIVE. The
-			// variant's rungs are outside `contentDOM`, so moving one of them
-			// would prove nothing about an observer watching `contentDOM` - a
-			// zero there would be the zero of watching an empty room. The plant
-			// is therefore a probe inside `contentDOM` written on every frame,
-			// which is exactly what the first construction did.
 			if (!plantProbe) {
 				plantProbe = document.createElement("div");
 				(plantProbe as any).cmIgnore = true;
@@ -223,9 +150,6 @@ async function runScroll(opts: boolean | { plant?: boolean; surface?: number; no
 	proto.repaint = realRepaint; proto.syncBand = realSyncBand; proto.syncCamera = realSync;
 	(Element.prototype as { getBoundingClientRect: unknown }).getBoundingClientRect = realRect;
 
-	// The camera must have tracked the scroll exactly: each step moved the
-	// surface by a known number of layout px at scale 1, so the camera's own
-	// move is that number and anything else is a jump.
 	const jumps: { i: number; expected: number; actual: number; error: number }[] = [];
 	for (let i = 1; i < steps.length; i++) {
 		const a = steps[i - 1]!, b = steps[i]!;
@@ -233,9 +157,6 @@ async function runScroll(opts: boolean | { plant?: boolean; surface?: number; no
 		const actual = b.camY - a.camY;
 		jumps.push({ i, expected, actual, error: Math.abs(actual - expected) });
 	}
-	// PER STEP, AND SPLIT BY WHETHER THE RUNG CHANGED. "Zero redraws
-	// attributable to a switch" is only meaningful against what a step that did
-	// NOT switch cost, so both are reported and the test compares them.
 	const perStep = steps.slice(1).map((s, i) => ({
 		switched: s.rung !== steps[i]!.rung, repaints: s.repaints - steps[i]!.repaints,
 	}));
@@ -260,21 +181,12 @@ async function runScroll(opts: boolean | { plant?: boolean; surface?: number; no
 	return result;
 }
 
-/**
- * Install check: the reopen path. The scroll is restored far down before CodeMirror's
- * first measure; the widget must not let anything move it.
- */
 async function runInstall(mode: "shipped" | "control" | "plant" | "plantBig" = "shipped") {
 	const target = 9000;
-	// CodeMirror clamps a scroll restored before its first measure to whatever
-	// scrollHeight it has rendered by then - that happens with or without any
-	// widget, so the CONTROL is what "unchanged" means here, not the target.
 	const rig = await mount(`install-${mode}`, mode === "plant" ? "height" : mode === "plantBig" ? "heightBig" : undefined, target, mode === "control");
 	const { view } = rig;
 	const scroller = view.scrollDOM;
 	const afterMount = scroller.scrollTop;
-	// A second measure cycle, explicitly, because the first one is the one the
-	// height map changes under.
 	view.requestMeasure();
 	await settle(10);
 	const afterMeasure = scroller.scrollTop;
@@ -291,14 +203,8 @@ async function runInstall(mode: "shipped" | "control" | "plant" | "plantBig" = "
 	return result;
 }
 
-/**
- * Growth check: growing the extent appends rungs. The surface must not move, and the
- * ladder must add no scroll range of its own - which is what `overflow: hidden`
- * on the wrapper is for. The plant drops that rule.
- */
 async function runExtent(plant?: "noOverflowHidden") {
 	const rig = await mount(`extent-${plant ?? "shipped"}`);
-	// The plant is applied to the REAL wrapper, which is the plugin's own now.
 	if (plant === "noOverflowHidden") documentAnchorLadder(rig.view)!.wrapper.style.overflow = "visible";
 	const { view, overlay } = rig;
 	const scroller = view.scrollDOM;
@@ -310,7 +216,6 @@ async function runExtent(plant?: "noOverflowHidden") {
 		ladderLen: documentAnchorLadder(view)?.rungs.length ?? 0, camY: overlay.camera.snapshot.y,
 		spacerTop: overlay.spacerTop,
 	};
-	// The frontier moves out, exactly as drawing far out moves it.
 	await growSurface(rig, 60000);
 	await settle(6);
 	const after = {
@@ -318,7 +223,6 @@ async function runExtent(plant?: "noOverflowHidden") {
 		ladderLen: documentAnchorLadder(view)?.rungs.length ?? 0, camY: overlay.camera.snapshot.y,
 		spacerTop: overlay.spacerTop,
 	};
-	// The scroll range the SPACER alone asks for. The ladder must not exceed it.
 	const spacerDemand = overlay.spacerTop + 1;
 	const plantWrapper = plant ? documentAnchorLadder(view)!.wrapper : null;
 	const result = {
@@ -337,21 +241,6 @@ async function runExtent(plant?: "noOverflowHidden") {
 	return result;
 }
 
-/**
- * Parity check: the document top the ladder IMPLIES against `anchorTop`,
- * the formula it replaces.
- *
- * THE BAR IS NOT A FLAT 2.5e-5 AND CANNOT BE. `anchorTop` reads the
- * `.cm-content` rect, which is the noisy operand E exists to remove, so at any
- * distance the two must differ by that rect's own rounding. The design sets the
- * bar at `2.5e-5 + 2 x ulp32(|contentDOM rect top|) + ulp32(T) x cssScale`, and
- * this computes it from the numbers the arm actually read rather than quoting
- * the ruling's worked example.
- *
- * THE PLANT is the ruling's: the rung's offset off by one integer layout px.
- * That is an error of 1 x cssScale, which must exceed the bar by a wide margin
- * - otherwise the bar is loose enough to hide a real mistake.
- */
 async function runParity(scrollTop: number) {
 	const rig = await mount(`parity-${scrollTop}`);
 	const { view, overlay } = rig;
@@ -372,8 +261,6 @@ async function runParity(scrollTop: number) {
 		const cssScale = overlay.cssScale as number;
 		const pad = anchorPaddingTop(view as never, getComputedStyle(view.contentDOM).paddingTop, cssScale) ?? 0;
 		const implied = impliedDocumentTop(rungTop, rungRectTop, cssScale, pad);
-		// THE PLANT, computed beside the real one in the same layout: the rung's
-		// offset off by one integer layout px.
 		const plant = impliedDocumentTop(rungTop + 1, rungRectTop, cssScale, pad);
 		const shipped = anchorTop(view as never, getComputedStyle(view.contentDOM).paddingTop, cssScale);
 		const contentTop = view.contentDOM.getBoundingClientRect().top;
@@ -394,15 +281,6 @@ async function runParity(scrollTop: number) {
 	return result;
 }
 
-/**
- * Reflow check: reflow above `contentDOM`'s parent must move the anchor and the
- * content TOGETHER, so the camera sees it and adopts it.
- *
- * This is the plant that caught the first construction of all: a probe anchored
- * to the SCROLLER read 0.000 here while a document-anchored one moved by
- * 1 x cssScale. The wrapper is a sibling of `.cm-content` inside the container,
- * and the growth is applied above the container, so both move.
- */
 async function runReflow() {
 	const rig = await mount("reflow");
 	const { view, overlay } = rig;
@@ -443,13 +321,6 @@ async function runReflow() {
 	return result;
 }
 
-/**
- * TEARDOWN. The anchor sits in the editor's DOM, which outlives the overlay, so
- * removing the overlay must remove the anchor, and mounting again must leave
- * exactly one. "staleBeforeRemount" plants a wrapper a previous plugin load
- * left behind and expects the next mount to clear it. "staleAfterRemount"
- * plants one the mount cannot have seen, to show the count can read 2.
- */
 async function runTeardown(plant?: "staleBeforeRemount" | "staleAfterRemount") {
 	const rig = await mount(`teardown-${plant ?? "shipped"}`);
 	const { view } = rig;
@@ -484,27 +355,9 @@ async function runTeardown(plant?: "staleBeforeRemount" | "staleAfterRemount") {
 
 (window as unknown as Record<string, unknown>).documentAnchor = { runScroll, runInstall, runExtent, runParity, runReflow, runTeardown, inlineInk };
 
-/**
- * The three arms that make the placement fixes measured rather than
- * argued.
- *
- * Block above: something ABOVE `.cm-content` in the flow, so the static position and
- *       the scroller's own origin no longer coincide. Parity must be exactly 0
- *       with auto offsets and NONZERO with `top: 0` - the half the reflow plant
- *       could not reach, because in a fixture with nothing above the content
- *       those two positions are the same point.
- * Centred container: a flex ROW with `align-items: center`. The wrapper's `align-self: flex-start`
- *       pins the cross axis, parity is 0, and the ladder is USED.
- * Unpinnable: something the wrapper's align-self CANNOT pin - `align-self: center !important` on the
- *       wrapper itself. The gate must refuse: no ladder, the camera back on
- *       `anchorTop`, a refusal recorded, and the document top the camera used
- *       exactly equal to the shipped formula.
- */
 async function runE2(mode: "above" | "aboveTop0" | "center" | "unpinnable") {
 	if (mode === "unpinnable") {
 		const style = document.createElement("style");
-		// !important so the wrapper's inline `align-self` cannot win: this is the case
-		// the gate exists for, not one the style fix can absorb.
 		style.textContent = ".handwriting-document-anchor{align-self:center !important}";
 		document.head.appendChild(style);
 	}
@@ -519,8 +372,6 @@ async function runE2(mode: "above" | "aboveTop0" | "center" | "unpinnable") {
 		container.style.justifyContent = mode === "unpinnable" ? "center" : "flex-start";
 	}
 	if (mode === "above" || mode === "aboveTop0") {
-		// Obsidian's inline title and properties block live here, above the
-		// content's own parent; this stands in for them.
 		const title = document.createElement("div");
 		title.className = "inline-title-stand-in";
 		title.style.cssText = "height:37px;margin:0;padding:0";
@@ -530,9 +381,6 @@ async function runE2(mode: "above" | "aboveTop0" | "center" | "unpinnable") {
 	view.scrollDOM.scrollTop = 20000;
 	await settle(8);
 	const held0 = documentAnchorLadder(view);
-	// The `top: 0` half of the block-above arm, applied from the test rather than by a
-	// production switch: it is the same element, moved to the position the design
-	// rejected.
 	if (mode === "aboveTop0" && held0) { held0.wrapper.style.top = "0px"; await settle(6); }
 	view.scrollDOM.scrollTop += 137;
 	view.scrollDOM.dispatchEvent(new Event("scroll", { bubbles: true }));
@@ -550,8 +398,6 @@ async function runE2(mode: "above" | "aboveTop0" | "center" | "unpinnable") {
 	const result = {
 		mode, ladderUsed: !!held, rungs: held?.rungs.length ?? 0, rung,
 		implied, shipped, parity: held ? Math.abs(implied - shipped) : null,
-		// With the ladder refused the camera IS the shipped formula, so this is
-		// an exact equality and not a tolerance.
 		cameraDocTop: overlay.lastSyncDocumentTop + overlay.panY(),
 		cameraEqualsShipped: Math.abs((overlay.lastSyncDocumentTop + overlay.panY()) - shipped) === 0,
 		refusalsAdded: anchorRefusals.count - before.count,

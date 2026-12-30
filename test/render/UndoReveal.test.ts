@@ -1,4 +1,3 @@
-// Undo and Redo: a change still partly on screen leaves the page still (Insert space: moves it less than its rows' height); a change off screen comes to the middle of the pane in one step.
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { chromium, type Browser, type Page } from "playwright";
@@ -21,7 +20,6 @@ type Box = { left: number; top: number; right: number; bottom: number };
 type Read = { scroll: { left: number; top: number; maxLeft: number; maxTop: number }; unit: number; zoom: number; pane: Box; box: Box; mid: { x: number; y: number }; paneMid: { x: number; y: number }; onScreen: boolean; wholly: boolean; doc: string; strokes: string; history: number; snapshots: number; caret: { anchor: number; head: number } };
 type After = Read & { frames: { left: number; top: number }[] };
 const call = <T>(page: Page, fn: string, ...args: unknown[]): Promise<T> => page.evaluate(({ fn, args }) => (window as any).undoReveal[fn](...args), { fn, args });
-// A pen tap as the browser gets it from a pen: trusted pointer events with pointerType "pen", then the click.
 async function penTap(page: Page, x: number, y: number) {
 	const cdp = await page.context().newCDPSession(page);
 	await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, pointerType: "pen" });
@@ -30,12 +28,10 @@ async function penTap(page: Page, x: number, y: number) {
 	await cdp.detach();
 }
 
-// One axis of the middle rule: the box's middle on the pane's middle, within the tolerance, or the page at the end of its room on that side.
 function centred(mid: number, paneMid: number, at: number, max: number, tol: number): boolean {
 	if (Math.abs(mid - paneMid) <= tol) return true;
 	return (mid < paneMid && at <= 0.5) || (mid > paneMid && at >= max - 0.5);
 }
-// One step: every frame reads the place before the step or the place the page settles at, and never the first after the second.
 function oneStep(pre: Read, done: After): boolean {
 	const same = (a: { left: number; top: number }, b: { left: number; top: number }) => Math.abs(a.left - b.left) < 0.5 && Math.abs(a.top - b.top) < 0.5;
 	let landed = false;
@@ -46,7 +42,6 @@ function oneStep(pre: Read, done: After): boolean {
 	}
 	return true;
 }
-// A scroller that stops only on whole scroll px cannot land nearer than half of one: the tolerance is half the grain in screen px, at least 1 px.
 function check(label: string, kind: "ink" | "letter" | "space", where: "far" | "near", pre: Read, done: After, want: { doc: string; strokes: string }, grain: number) {
 	const tol = Math.max(1, done.unit * grain / 2 + 0.01);
 	const miss = (mid: number, paneMid: number) => `wanted ${paneMid.toFixed(1)}, got ${mid.toFixed(1)}, off ${(mid - paneMid).toFixed(1)} px = ${((mid - paneMid) / done.unit).toFixed(2)} scroll px, unit ${done.unit}, tolerance ${tol.toFixed(2)}`;
@@ -57,14 +52,12 @@ function check(label: string, kind: "ink" | "letter" | "space", where: "far" | "
 	if (where === "near") {
 		expect.soft(done.scroll.left - pre.scroll.left, `${label}: page across`).toBe(0);
 		if (kind === "space") {
-			// Insert space: the page moves down no more than the rows' height, and the rows end in the pane or less than their height outside it.
 			const rows = done.box.bottom - done.box.top, moved = Math.abs(done.scroll.top - pre.scroll.top) * done.unit;
 			const out = Math.max(0, done.pane.top - done.box.bottom, done.box.top - done.pane.bottom);
 			expect.soft(moved <= rows + tol, `${label}: page down ${moved.toFixed(1)} px, rows ${rows.toFixed(1)} px, tolerance ${tol.toFixed(2)}`).toBe(true);
 			expect.soft(out < rows, `${label}: rows ${done.box.top.toFixed(1)}..${done.box.bottom.toFixed(1)}, pane ${done.pane.top.toFixed(1)}..${done.pane.bottom.toFixed(1)}, ${out.toFixed(1)} px outside`).toBe(true);
 		} else expect.soft(done.scroll.top - pre.scroll.top, `${label}: page down`).toBe(0);
 	} else {
-		// Far: an axis the box already spans from pane edge to pane edge holds; on any other axis the box's middle goes to the pane's middle.
 		if (pre.box.left <= pre.pane.left && pre.box.right >= pre.pane.right) expect.soft(done.scroll.left - pre.scroll.left, `${label}: page across (box spans the pane across)`).toBe(0);
 		else expect.soft(centred(done.mid.x, done.paneMid.x, done.scroll.left, done.scroll.maxLeft, tol), `${label}: middle across, ${miss(done.mid.x, done.paneMid.x)}`).toBe(true);
 		if (pre.box.top <= pre.pane.top && pre.box.bottom >= pre.pane.bottom) expect.soft(done.scroll.top - pre.scroll.top, `${label}: page down (box spans the pane down)`).toBe(0);
@@ -72,8 +65,6 @@ function check(label: string, kind: "ink" | "letter" | "space", where: "far" | "
 	}
 }
 
-// The last two configs run off screen by key only: the whole pane scaled from outside the note (ink and Insert space),
-// and a note inked at a smaller font size than it opens at (ink only: Insert space places its rows from the text).
 const configs = [{ canvas: true, zoom: 1, outer: 1, font: 1 }, { canvas: true, zoom: 8, outer: 1, font: 1 }, { canvas: false, zoom: 1, outer: 1, font: 1 }, { canvas: true, zoom: 1, outer: 1.25, font: 1 }, { canvas: true, zoom: 1, outer: 1, font: 1.25 }];
 const kinds = ["ink", "letter", "space"] as const;
 const names = { ink: "an ink stroke", letter: "a typed letter", space: "Insert space" };
@@ -91,7 +82,6 @@ for (const { canvas, zoom, outer, font } of configs) for (const kind of kinds) f
 			expect(setup.outer.unit, "screen px per scroll px: outside scale times zoom").toBeCloseTo(outer * zoom, 2);
 			expect(setup.font.fontZoom, "font size over the size the note was inked at").toBeCloseTo(font, 2);
 			if (input === "button") expect(setup.button).toBe(true);
-			// Zoomed: a fractional place written to the scroller and read back sets the grain; zoom 1 keeps the 1 px floor.
 			let grain = 0;
 			if (zoom !== 1) { const g = await call<{ read: number; whole: boolean; grain: number; unit: number }>(page, "scrollGrain"); row.grain = g; grain = g.grain; }
 			let made: any = await call(page, "change");
@@ -119,7 +109,6 @@ for (const { canvas, zoom, outer, font } of configs) for (const kind of kinds) f
 	});
 }
 
-// One thing places the page per ink step: off screen, the step's own move and no snapshot; half on screen, one snapshot put back. The caret stays.
 it("an ink stroke, canvas on, zoom 1: undo off screen takes no snapshot, redo half on screen takes one, the caret stays both times", async () => {
 	const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
 	const row: Record<string, unknown> = { cell: "snapshots and caret" };

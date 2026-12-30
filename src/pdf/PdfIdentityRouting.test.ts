@@ -1,4 +1,3 @@
-/** PDF instance routing through the plugin and real stores, with an in-memory vault. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -20,8 +19,6 @@ import type { InkStroke } from "../ink/Stroke";
 const TEMPLATE = "Template.pdf";
 const COPY = "Template 1.pdf";
 
-// Execute the production host registration, including its load options, rather
-// than reconstructing that adapter in this fixture.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -54,7 +51,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** One vault (disk + file list) shared by any number of plugin sessions. */
 function vault() {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -65,12 +61,10 @@ function vault() {
 		);
 		return { files, folders: [] };
 	};
-	// Every PDF here holds the same bytes: "Make a copy" of the template.
 	const pdfBytes = new TextEncoder().encode(
 		"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n" + "x".repeat(5000) + "\n%%EOF\n"
 	);
 	const files = new Set<string>();
-	/** This device's local storage, which outlives a plugin session. */
 	const local = new Map<string, unknown>();
 	function sidecars() {
 		return [...adapter.files.keys()].filter((p) => p.startsWith(".handwriting/"));
@@ -94,12 +88,6 @@ function pdfFile(path: string) {
 	});
 }
 
-/**
- * A plugin session (fresh memory) over the shared vault. Its vault events are
- * the plugin's own registrations; `layoutReady` is the workspace's flag.
- * `pendingStore` restores and saves deletions in their grace the way the
- * plugin does at load.
- */
 function session(v: ReturnType<typeof vault>, opts: { layoutReady?: boolean; pendingStore?: boolean } = {}) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never);
 	const pdfStore = new PdfInkStore();
@@ -154,17 +142,14 @@ function session(v: ReturnType<typeof vault>, opts: { layoutReady?: boolean; pen
 	function draw(id: string, s: InkStroke) {
 		pdfStore.replaceAll(id, [...pdfStore.strokes(id), s]);
 	}
-	/** The vault removes the file, then the plugin's real delete handler runs. */
 	async function deleteFile(path: string) {
 		v.files.delete(path);
 		await plugin.onFileDeleted(pdfFile(path));
 	}
-	/** The vault adds the file, then every create handler the plugin registered runs. */
 	async function createFile(path: string) {
 		v.files.add(path);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(path));
 	}
-	/** The vault renames the file, then every rename handler the plugin registered runs. */
 	async function renameFile(oldPath: string, newPath: string) {
 		v.files.delete(oldPath);
 		v.files.add(newPath);
@@ -173,7 +158,6 @@ function session(v: ReturnType<typeof vault>, opts: { layoutReady?: boolean; pen
 	return { store, pdfStore, plugin, app, open, close, draw, deleteFile, createFile, renameFile };
 }
 
-/** A later session opens `path` and finds `id` with exactly this ink. */
 async function expectOpens(v: ReturnType<typeof vault>, path: string, id: string, ink: string[]) {
 	const s = session(v);
 	const opened = await s.open(path);
@@ -181,14 +165,12 @@ async function expectOpens(v: ReturnType<typeof vault>, path: string, id: string
 	expect(s.pdfStore.strokes(opened.id).map((s) => s.id)).toEqual(ink);
 }
 
-/** A later session opens `path` and finds it blank. */
 async function expectBlank(v: ReturnType<typeof vault>, path: string) {
 	const s = session(v);
 	const opened = await s.open(path);
 	expect(s.pdfStore.strokes(opened.id).map((s) => s.id), `${path} opened wearing ink`).toEqual([]);
 }
 
-/** One session with one inked PDF per path, each closed again. */
 async function inked<const P extends readonly string[]>(
 	v: ReturnType<typeof vault>,
 	paths: P,
@@ -208,7 +190,6 @@ async function inked<const P extends readonly string[]>(
 	return { s, ids: ids as { [K in keyof P]: string } };
 }
 
-/** Run every grace out and let each retirement finish. */
 async function settleGrace(s: ReturnType<typeof session>) {
 	await vi.advanceTimersByTimeAsync(10_001);
 	await vi.waitFor(() => expect(s.pdfStore.pendingClaims().size).toBe(0));
@@ -225,7 +206,6 @@ describe("a deleted PDF's ink must not reach the next file with the same bytes",
 		await s1.store.flush();
 		s1.close(a.root);
 		expect(v.sidecar(a.id)?.pdfPaths).toEqual(["A.pdf"]);
-		// Renamed while closed: old path gone, new path present.
 		v.files.delete("A.pdf");
 		v.files.add("B.pdf");
 		const s2 = session(v);
@@ -236,25 +216,21 @@ describe("a deleted PDF's ink must not reach the next file with the same bytes",
 
 	it("a template that existed at deletion cannot take the pending copy's ink", async () => {
 		const v = vault();
-		v.files.add(TEMPLATE); // the template, never drawn on, so no sidecar
-		v.files.add(COPY); // "Make a copy"
+		v.files.add(TEMPLATE);
+		v.files.add(COPY);
 
 		const s1 = session(v);
 		const c = await s1.open(COPY);
 		s1.draw(c.id, stroke(50, "copy-stroke"));
 		await s1.store.flush();
 		s1.close(c.root);
-		// Precondition: exactly one sidecar, claiming only the copy.
 		expect(v.sidecars()).toEqual([`.handwriting/${c.id}.json`]);
 		expect(v.sidecar(c.id)?.pdfPaths).toEqual([COPY]);
 
-		// The user deletes the copy; the plugin's real delete handler runs.
 		await s1.deleteFile(COPY);
 		await s1.store.flush();
-		// Precondition: the copy is gone and the template is still there.
 		expect(v.files.has(COPY)).toBe(false);
 		expect(v.files.has(TEMPLATE)).toBe(true);
-		// Before the grace expires, the existing template is not a new file.
 		const t = await s1.open(TEMPLATE);
 		const templateInk = s1.pdfStore.strokes(t.id).map((s) => s.id);
 		expect(templateInk, "template opened wearing the deleted copy's ink").toEqual([]);
@@ -282,7 +258,6 @@ describe("a deleted PDF's ink must not reach the next file with the same bytes",
 		expect(v.sidecar(c.id)).toBeUndefined();
 		expect([...v.adapter.files.keys()].some((p) => p.includes("/trash/") && p.includes(c.id))).toBe(true);
 
-		// A new copy may reuse the deleted path but not its ink.
 		v.files.add(COPY);
 		const s2 = session(v);
 		const n = await s2.open(COPY);
@@ -295,7 +270,6 @@ describe("a deleted PDF's ink must not reach the next file with the same bytes",
 		const v = vault();
 		v.files.add(TEMPLATE);
 		v.files.add(COPY);
-		// Both sessions save and restore the deletions and claim writes that wait, as the plugin does at load.
 		const first = session(v, { pendingStore: true });
 		const copy = await first.open(COPY);
 		first.draw(copy.id, stroke(50, "copy-stroke"));
@@ -307,12 +281,9 @@ describe("a deleted PDF's ink must not reach the next file with the same bytes",
 			const old = await first.open(TEMPLATE);
 			expect(old.id).not.toBe(copy.id);
 			v.files.add("Moved.pdf");
-			// The create is in the grace, but nobody opens the new path until later.
 			await vi.advanceTimersByTimeAsync(10_001);
 			await vi.waitFor(() => expect(first.pdfStore.pendingClaims().has(COPY)).toBe(false));
 			await first.store.flush();
-			// The quit: the first session's timers stop with it. The new session's open stays inside the claim write's wait;
-			// the disk reads wait it out.
 			vi.useRealTimers();
 			vi.useFakeTimers();
 			const second = session(v, { pendingStore: true });
@@ -362,7 +333,6 @@ describe("a deleted PDF's ink must not reach the next file with the same bytes",
 		vi.useFakeTimers();
 		try {
 			await s.deleteFile(COPY);
-			// Exercise the plugin boundary: unloading must cancel the PDF timer.
 			Object.assign(s.plugin, {
 				pendingRecycle: new Map(),
 				declaimTimers: new Map(),
@@ -392,7 +362,6 @@ describe("a deleted PDF's ink must not reach the next file with the same bytes",
 		first.draw(copy.id, stroke(50, "copy-ink"));
 		await first.store.flush();
 		first.close(copy.root);
-		// Deletion can arrive in a later plugin session with no PDF record held.
 		const deleter = session(v);
 		vi.useFakeTimers();
 		try {
@@ -418,8 +387,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		vi.useRealTimers();
 	});
 
-	// A create's mark lives 90 s: a sync tool may send the new name first and the old name's removal up to a minute
-	// later. The wait after the delete stays 10 s.
 	it.each([
 		[9_999, "keeps"],
 		[10_000, "keeps"],
@@ -471,10 +438,8 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 
 	it("a new file another ink file already claims is not taken, even when it was just created", async () => {
 		const v = vault();
-		// Both inked on another device: the second ink file claims New.
 		const { ids: [old, other] } = await inked(v, [OLD, NEW]);
 		v.files.delete(NEW);
-		// This device: New arrives, then Old goes.
 		const s = session(v);
 		vi.useFakeTimers();
 		await s.createFile(NEW);
@@ -526,7 +491,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		await vi.advanceTimersByTimeAsync(2_000);
 		await s.createFile(OLD);
 		await vi.advanceTimersByTimeAsync(4_000);
-		// 91 s after New's create: past a create's 90 s, but the first delete left New out.
 		await s.deleteFile(OLD);
 		await settleGrace(s);
 		await vi.advanceTimersByTimeAsync(91_000);
@@ -543,7 +507,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		await first.createFile(NEW);
 		await vi.advanceTimersByTimeAsync(9_000);
 		await first.deleteFile(OLD);
-		// Quit inside the grace: the deletion is saved, New's create time is not.
 		first.pdfStore.cancelPendingDeletes();
 		expect(v.local.size, "precondition: the deletion was saved").toBe(1);
 		const next = session(v, { pendingStore: true });
@@ -585,7 +548,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 				await s.deleteFile("One/A.pdf");
 				await s.deleteFile("One/B.pdf");
 			};
-			// The new paths arrive in the other order, so vault order alone pairs them wrong.
 			const creates = async () => {
 				await s.createFile("Two/B.pdf");
 				await s.createFile("Two/A.pdf");
@@ -678,7 +640,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		expect(opened.id, "Two/A.pdf took A's ink while Three/A.pdf ties it").not.toBe(a);
 		expect(opened.id).not.toBe(b);
 		expect(s.pdfStore.strokes(opened.id).map((x) => x.id)).toEqual([]);
-		// The pane closes as the plugin closes one: its blank instance is let go.
 		s.close(opened.root);
 		s.plugin.releasePdfId(opened.id);
 		await settleGrace(s);
@@ -767,7 +728,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		await s.createFile("Two/A.pdf");
 		await s.createFile("Three/A.pdf");
 		await s.createFile("Two/B.pdf");
-		// Three/A.pdf's open waits inside its reads of the other new files.
 		const readBinary = s.app.vault.readBinary;
 		let readHeld: () => void = () => {};
 		let readReached: () => void = () => {};
@@ -782,7 +742,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 			}
 			return readBinary(file);
 		};
-		// Two/A.pdf's open chooses meanwhile, and waits loading its ink file.
 		const load = s.store.load.bind(s.store);
 		let loadHeld: () => void = () => {};
 		let loadReached: () => void = () => {};
@@ -827,7 +786,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		expect(opened.id, "Two/A.pdf took A's ink while Three/A.pdf ties it").not.toBe(a);
 		expect(opened.id).not.toBe(b);
 		expect(s.pdfStore.strokes(opened.id).map((x) => x.id)).toEqual([]);
-		// The pane stays open through the grace, and its blank instance with it.
 		await settleGrace(s);
 		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
@@ -903,7 +861,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		expect(opened.id, "Two/A.pdf took A's ink while Three/A.pdf ties it").not.toBe(a);
 		first.draw(opened.id, stroke(70, "blank-ink"));
 		await first.store.flush();
-		// Quit inside the grace: the deletions are saved.
 		first.pdfStore.cancelPendingDeletes();
 		const next = session(v, { pendingStore: true });
 		expect(next.pdfStore.pendingClaims().size, "precondition: both deletions resumed").toBe(2);
@@ -976,7 +933,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		const openedB = await first.open("Two/B.pdf");
 		expect(openedB.id).toBe(b);
 		await first.store.flush();
-		// Quit inside the grace: the one deletion left is saved.
 		first.pdfStore.cancelPendingDeletes();
 		const next = session(v, { pendingStore: true });
 		expect([...next.pdfStore.pendingClaims().keys()], "precondition: only A's deletion resumed").toEqual(["One/A.pdf"]);
@@ -1029,19 +985,16 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		await expectBlank(v, "Three/A.pdf");
 	});
 
-	/** Another device renamed the PDF and its ink file synced in: the file now claims `claims`, its ink unchanged. */
 	function syncClaims(v: ReturnType<typeof vault>, id: string, claims: string[]) {
 		const synced = v.sidecar(id)!;
 		synced.pdfPaths = claims;
 		v.adapter.files.set(`.handwriting/${id}.json`, serializePage(synced));
 	}
 
-	/** Every ink file and every file beside it (trash, conflict copies), with its bytes. */
 	function inkFolder(v: ReturnType<typeof vault>) {
 		return new Map([...v.adapter.files].filter(([p]) => p.startsWith(".handwriting/")));
 	}
 
-	/** A pane shows Old with this session's ink; that ink is saved. The record is this session's. */
 	async function heldOnOld(v: ReturnType<typeof vault>) {
 		v.files.add(OLD);
 		const s = session(v);
@@ -1055,17 +1008,14 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		const v = vault();
 		v.files.add(OLD);
 		const s = session(v);
-		// The pane stays open while the delete lands, so this session holds the record.
 		const opened = await s.open(OLD);
 		s.draw(opened.id, stroke(50, "held-ink"));
 		await s.store.flush();
 		vi.useFakeTimers();
-		// Another device renamed Old to New and its ink file, now claiming New, synced in.
 		const synced = v.sidecar(opened.id)!;
 		synced.pdfPaths = [NEW];
 		v.adapter.files.set(`.handwriting/${opened.id}.json`, serializePage(synced));
 		await s.createFile(NEW);
-		// Past a create's 90 s, so a recent create is not why the ink stays.
 		await vi.advanceTimersByTimeAsync(91_000);
 		await s.deleteFile(OLD);
 		await settleGrace(s);
@@ -1080,7 +1030,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		const { s, id } = await heldOnOld(v);
 		vi.useFakeTimers();
 		await s.createFile(NEW);
-		// Past a create's 90 s, so a recent create is not why the ink stays or goes.
 		await vi.advanceTimersByTimeAsync(91_000);
 		expect(v.sidecar(id)?.pdfPaths, "precondition: the ink file claims Old alone").toEqual([OLD]);
 		await s.deleteFile(OLD);
@@ -1096,7 +1045,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		vi.useFakeTimers();
 		syncClaims(v, id, [NEW]);
 		await s.createFile(NEW);
-		// Past a create's 90 s, so a recent create is not why the ink stays or goes.
 		await vi.advanceTimersByTimeAsync(91_000);
 		const before = inkFolder(v);
 		await s.deleteFile(OLD);
@@ -1113,10 +1061,8 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 			vi.useFakeTimers();
 			const path = `.handwriting/${id}.json`;
 			if (state === "unparseable JSON") {
-				// A sync client caught writing the file in place.
 				v.adapter.files.set(path, v.adapter.files.get(path)!.slice(0, 40));
 			} else if (state === "a stroke this build cannot decode") {
-				// A newer build on the other device wrote a stroke this one cannot read; the claim itself is readable.
 				const raw = JSON.parse(v.adapter.files.get(path)!) as { strokes: Record<string, unknown>[] };
 				raw.strokes.push({ ...raw.strokes[0], id: null });
 				v.adapter.files.set(path, JSON.stringify(raw));
@@ -1145,7 +1091,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 	] as const)("a record holding the deleted path and another does not write its claims over an ink file that %s", async (_case, disk) => {
 		const v = vault();
 		const { ids: [id] } = await inked(v, [OLD]);
-		// The ink file claims Old and a path not in this vault, as a PDF renamed outside Obsidian leaves.
 		syncClaims(v, id, [OLD, "Gone.pdf"]);
 		const s = session(v);
 		const opened = await s.open(OLD);
@@ -1153,7 +1098,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		vi.useFakeTimers();
 		syncClaims(v, id, [...disk]);
 		await s.createFile(NEW);
-		// Past a create's 90 s, so a recent create is not why the ink stays or goes.
 		await vi.advanceTimersByTimeAsync(91_000);
 		const before = inkFolder(v);
 		await s.deleteFile(OLD);
@@ -1166,7 +1110,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		const v = vault();
 		const { ids: [id] } = await inked(v, [OLD]);
 		const s = session(v);
-		// The app's own close: the leaf is gone from the workspace and the sweep releases the id.
 		(s.app.workspace as unknown as { getLeavesOfType: () => unknown[] }).getLeavesOfType = () => [];
 		const sidecarPath = `.handwriting/${id}.json`;
 		const read = v.adapter.read.bind(v.adapter);
@@ -1176,7 +1119,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		const landed = new Promise<void>((r) => (landLoad = r));
 		let held = false;
 		vi.spyOn(v.adapter, "read").mockImplementation(async (p: string) => {
-			// The ink file's load, once the pane has its id: the first read of it after the choice.
 			if (p === sidecarPath && !held && s.plugin.pdfIds.size > 0) {
 				held = true;
 				reached();
@@ -1199,7 +1141,6 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		vi.useFakeTimers();
 		syncClaims(v, id, [NEW]);
 		await s.createFile(NEW);
-		// Past a create's 90 s, so a recent create is not why the ink stays or goes.
 		await vi.advanceTimersByTimeAsync(91_000);
 		expect(s.pdfStore.generation(id), "precondition: the record outlived its pane").not.toBeNull();
 		expect(s.plugin.pdfIds.size, "precondition: no pane shows it").toBe(0);
@@ -1263,7 +1204,6 @@ describe("a tied open's blank instance held through the grace", () => {
 		const tied = await s.open("Two/A.pdf");
 		expect(tied.id, "precondition: Two/A.pdf ties for A and opens blank").not.toBe(a);
 		expect(tied.id).not.toBe(b);
-		// A's old path comes back: A's deletion ends with no open and no pairing, so nothing else marks B.
 		await s.createFile("One/A.pdf");
 		await settleGrace(s);
 		await vi.advanceTimersByTimeAsync(91_000);
@@ -1325,7 +1265,6 @@ describe("the claim read again at retirement", () => {
 		vi.useFakeTimers();
 		syncClaims(v, id, ["Gone.pdf"]);
 		await s.createFile(NEW);
-		// Past a create's 90 s, so a recent create is not why the ink stays or goes.
 		await vi.advanceTimersByTimeAsync(91_000);
 		const before = inkFolder(v);
 		await s.deleteFile(OLD);
@@ -1353,12 +1292,7 @@ describe("the claim read again at retirement", () => {
 	});
 });
 
-/**
- * For a deletion that is paired or has a held path, an open gives a waiting ink to a path where the retirement would,
- * and nowhere else.
- */
 describe("an open gives a waiting ink only where its retirement would", () => {
-	/** A and B are moved together inside one grace: Two/A.pdf and Three/A.pdf (a tie for A) and Two/B.pdf arrive. */
 	async function movedWithTie(s: ReturnType<typeof session>) {
 		await s.deleteFile("One/A.pdf");
 		await s.deleteFile("One/B.pdf");
@@ -1367,7 +1301,6 @@ describe("an open gives a waiting ink only where its retirement would", () => {
 		await s.createFile("Two/B.pdf");
 	}
 
-	/** The end the retirement gives A's tie: A's ink in the trash, both tied files blank, B on its new name. */
 	async function expectTieEnd(v: ReturnType<typeof vault>, a: string, b: string) {
 		expect(v.sidecar(a), "A's ink file was given a file its tie left to nobody").toBeUndefined();
 		expect(v.inTrash(a)).toBe(true);
@@ -1426,7 +1359,6 @@ describe("an open gives a waiting ink only where its retirement would", () => {
 		expect(opened.id, "Two/A.pdf took A's ink, alone in its grace, though Three/A.pdf ties it").not.toBe(a);
 		expect(s.pdfStore.strokes(opened.id).map((x) => x.id)).toEqual([]);
 		expect(s.pdfStore.heldPaths().get("One/A.pdf")?.has("Two/A.pdf"), "the tied open does not hold its path for A").toBe(true);
-		// The pane stays open: its blank claims Two/A.pdf through the grace.
 		await settleGrace(s);
 		vi.useRealTimers();
 		await expectTieEnd(v, a, b);
@@ -1476,7 +1408,6 @@ describe("an open gives a waiting ink only where its retirement would", () => {
 		await expectTieEnd(v, a, b);
 	});
 
-	/** A's ink file claims One/A.pdf and a second path still in the vault, as a sync can land it; then a fresh session. */
 	async function aClaimsALivePathToo() {
 		const v = vault();
 		const { ids: [a, b] } = await inked(v, ["One/A.pdf", "One/B.pdf"]);
@@ -1515,7 +1446,6 @@ describe("an open gives a waiting ink only where its retirement would", () => {
 		expect(v.inTrash(b)).toBe(true);
 	});
 
-	/** Keep/X.pdf's open has chosen A's ink and its load is held until `release` is called. */
 	async function keepXOpenStillLoading(s: ReturnType<typeof session>) {
 		const load = s.store.load.bind(s.store);
 		let release: () => void = () => {};
@@ -1590,12 +1520,7 @@ describe("an open gives a waiting ink only where its retirement would", () => {
 	});
 });
 
-/**
- * A path whose content cannot be read decides nothing at an open, as at the retirement. Where leaving it in or out
- * would change who gets the file, the file opens blank and holds nothing, and the retirement decides.
- */
 describe("a new PDF that cannot be read at an open decides nothing there", () => {
-	/** `path` cannot be read at its first read; after that it reads as another document. */
 	function unreadableOnceThenOther(s: ReturnType<typeof session>, path: string) {
 		const readBinary = s.app.vault.readBinary;
 		let failed = 0;
@@ -1666,34 +1591,20 @@ describe("a new PDF that cannot be read at an open decides nothing there", () =>
 	});
 });
 
-/**
- * What is new for a deferred deletion is fixed when its retirement first defers: every path new then stays offered,
- * read or not, and under a later name a vault rename gives it; a path created after is not new for it, at a retry
- * or at an open. The retry runs without a relaunch, retires no ink
- * while an offered path is unread, its delay doubles from 10 s to a ceiling of 5 min, it stops at unload, and the
- * freeze is saved. Both roads, the open and the retirement, single and paired, use the same rule.
- */
 describe("a deferred deletion is tried again without a relaunch, offered what was new when it deferred", () => {
 	afterEach(() => {
 		vi.useRealTimers();
 	});
 
-	/** Advance the clock, then let every retirement it started finish and every write land. */
 	async function advance(s: ReturnType<typeof session>, ms: number) {
 		await vi.advanceTimersByTimeAsync(ms);
 		await (s.pdfStore as unknown as { retiring: Promise<void> }).retiring;
 		await s.store.flush();
 	}
 
-	/** Past the grace: the first retirement runs. */
 	const GRACE = 10_001;
-	/** Past the longest retry delay: a retry runs, wherever the doubling stands. */
 	const RETRY = 300_001;
 
-	/**
-	 * `path` cannot be read until `readable()`; after that it reads as this document ("same") or another ("other").
-	 * `reads()` gives the clock at every read of it.
-	 */
 	function unreadableUntil(s: ReturnType<typeof session>, path: string, as: "same" | "other") {
 		const readBinary = s.app.vault.readBinary;
 		let blocked = true;
@@ -1713,7 +1624,6 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		};
 	}
 
-	/** A's file deleted and its new name Two/A.pdf landed, unreadable; the grace runs out and the retirement defers. */
 	async function aDeferredOnItsNewName(opts: { pendingStore?: boolean } = {}) {
 		const v = vault();
 		const { s, ids: [a] } = await inked(v, ["One/A.pdf"], opts);
@@ -1756,10 +1666,6 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		await expectOpens(v, "Two/B.pdf", b, ["ink-1"]);
 	});
 
-	/**
-	 * X deleted for good and deferred on an unrelated U it cannot read, and still waiting after its first retry; U
-	 * then reads; a sync renames C to D (delete, create), so C's retirement comes before X's second retry.
-	 */
 	async function xDeferredThenCToD() {
 		const v = vault();
 		const { s, ids: [x, c] } = await inked(v, ["One/X.pdf", "One/C.pdf"]);
@@ -1788,7 +1694,6 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		vi.useRealTimers();
 		expect(v.sidecar(c)?.pdfPaths).toEqual(["One/D.pdf"]);
 		expect(v.inTrash(c)).toBe(false);
-		// X had no new name: deleted for good, its ink goes to the trash at the retry.
 		expect(v.sidecar(x)).toBeUndefined();
 		expect(v.inTrash(x)).toBe(true);
 	});
@@ -1918,7 +1823,6 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		await expectBlank(v, "Three/A.pdf");
 	});
 
-	/** X deleted, and its retirement deferred on an unrelated U it cannot read. */
 	async function xDeferredOnU() {
 		const v = vault();
 		const { s, ids: [x] } = await inked(v, ["One/X.pdf"]);
@@ -1933,7 +1837,6 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		return { v, s, x, u };
 	}
 
-	/** Before the retry, X's file comes back and a sync moves it (One/X.pdf deleted, Two/X.pdf created); U then reads. */
 	async function xBackThenMoved() {
 		const r = await xDeferredOnU();
 		await r.s.createFile("One/X.pdf");
@@ -1961,7 +1864,6 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		s.close(opened.root);
 	});
 
-	/** X deferred on U; a same-bytes copy made after the defer; the retries (U still unread) until the copy is past a create's 90 s. */
 	async function xDeferredThenCopy() {
 		const r = await xDeferredOnU();
 		await r.s.createFile("Copy/X.pdf");
@@ -1974,7 +1876,6 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		return r;
 	}
 
-	/** Before the next retry, X's file comes back and goes again, a sync moving it to `moveTo` when named; U then reads. */
 	async function xBackAndGone(r: Awaited<ReturnType<typeof xDeferredOnU>>, moveTo?: string) {
 		await r.s.createFile("One/X.pdf");
 		await r.s.deleteFile("One/X.pdf");

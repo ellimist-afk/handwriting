@@ -1,4 +1,3 @@
-/** Real pending-delete timer and PDF-header I/O on a disposable in-memory vault. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -40,7 +39,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The plugin's PDF identification over a real PageStore and PdfInkStore on a fake vault holding one PDF. */
 function rig(mode: "same" | "different" | "reject") {
 	const adapter = new FakeAdapter() as FakeAdapter & { list(f: string): Promise<{ files: string[]; folders: string[] }> };
 	adapter.list = async (folder: string) => ({
@@ -141,7 +139,6 @@ describe("PDF pending deletion after a recreated path", () => {
    const familyRead = vi.spyOn(context, "familyForPath");
    const remove = vi.spyOn(r.store, "remove");
    r.app.vault.readBinary.mockClear();
-   // Observe the real timer's retirement without replacing its behavior or result.
    const observed = r.pdfStore as unknown as {
     retireDeletedPath(...args: unknown[]): Promise<void>;
    };
@@ -153,7 +150,6 @@ describe("PDF pending deletion after a recreated path", () => {
     rejectSettled = reject;
    });
    const retirement = vi.spyOn(observed, "retireDeletedPath").mockImplementation(function (...args) {
-    // The claim write's wait, armed inside the retirement, runs on the fake clock.
     if (mode === "same") vi.useFakeTimers();
     const result = original.apply(observed, args);
     void result.then(resolveSettled, rejectSettled);
@@ -202,7 +198,6 @@ describe("PDF pending deletion after a recreated path", () => {
     expect(trash[0]!.data.pdfPaths).toEqual(["Lecture.pdf"]);
      expect(await r.store.readPdfPaths(opened.id)).toBeNull();
    } else {
-    // All consumed-I/O and lifecycle controls precede this single safety oracle.
     expect(observation).toEqual({
      removeIds: [], liveBytes: initialBytes,
      live: { id: initial.pageId, strokes: initial.strokes, pdfPaths: initial.pdfPaths },

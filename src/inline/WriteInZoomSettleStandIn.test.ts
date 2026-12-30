@@ -1,4 +1,3 @@
-/** A redo, a recolour's undo and a heavy note's undo in a ctrl+wheel run, and a lasso drop in the give ease: after the settle no frame shows the old picture. */
 import { describe, expect, it } from "vitest";
 import { openMixRig, type MixRig } from "./overlayRig.testutil";
 import { inlineInk } from "./InkOverlayRegistry";
@@ -18,7 +17,6 @@ function stroke(i: number, y: number): InkStroke {
 	return { id: `s${i}`, tool: "pen", color: colourOf(i), width: DEFAULT_PEN.baseWidth, points, bbox: computeBBox(points, DEFAULT_PEN.baseWidth), createdAt: i };
 }
 
-/** The pinch and wheel fields at their initial values (InkOverlay.ts field initializers), which the rig leaves unset. */
 function wheelReady(o: Fields): void {
 	const init: Fields = {
 		wheelZoomRun: new WheelZoomRun(), wheelZoomTimer: 0, pinchPending: null, pinchScrollAt: 0, pinchPaintedValid: false, pinchPaintedX: 0,
@@ -28,10 +26,9 @@ function wheelReady(o: Fields): void {
 		rasterColumnLocal: null, previewAnchorStale: false, repaintDeferredByPinch: false, pinchDeferTimer: 0, viewportStyleDirty: null,
 		paperPanWritten: null, previewPaperEl: null, previewPaperPitch: 0, previewPaperPhaseX: 0, previewPaperPhaseY: 0, previewPaperBox: null,
 		previewPaperKd: 0, previewPaperBoxDirty: false, previewPaperInset: "", previewPaperTransform: "", previewPaperHandoff: false,
-		previewPaperSettling: false, previewPaperEnded: null, previewPaperSwaps: 0,
+		previewPaperSettling: false, previewPaperEnded: null, previewPaperSwaps: 0, paperSnapResidual: { x: 0, y: 0 },
 	};
 	for (const [k, v] of Object.entries(init)) if (o[k] === undefined) o[k] = v;
-	// DOM the rig leaves out and the wheel's first frame reads: the host's box (the scroller's) and no line under the pointer.
 	const view = o.view as Fields;
 	view.dom.getBoundingClientRect ??= () => view.scrollDOM.getBoundingClientRect();
 	if (view.dom.parentElement) view.dom.parentElement.getBoundingClientRect ??= () => view.scrollDOM.getBoundingClientRect();
@@ -48,7 +45,6 @@ const settle = (rig: MixRig): void => {
 	for (let i = 0; i < 20 && rig.mix.frame() > 0; i++);
 };
 
-/** A lasso contact as the mix test makes it: down at `from`, through `path` a frame apart, up. */
 function gesture(rig: MixRig, from: P, path: P[]): void {
 	const o = rig.overlay as Fields;
 	o.mode = "lasso";
@@ -61,7 +57,6 @@ function gesture(rig: MixRig, from: P, path: P[]): void {
 	o.lassoUp(false);
 }
 
-/** Select s1 with a lasso loop; then, with `drag`, move it 30 px right (one history step). */
 async function selectS1(rig: MixRig, drag: boolean): Promise<void> {
 	const o = rig.overlay as Fields;
 	settle(rig);
@@ -79,14 +74,12 @@ async function selectS1(rig: MixRig, drag: boolean): Promise<void> {
 
 const s1 = (rig: MixRig): InkStroke => inlineInk.strokes(rig.path).find((s) => s.id === "s1")!;
 
-/** The rects the pen layer shows in `colour`, as one device box, or null. */
 function shownRect(rig: MixRig, colour: string): { x0: number; y0: number; x1: number; y1: number } | null {
 	const rects = rig.canvases.committed.scene().get(colour);
 	if (!rects || rects.length === 0) return null;
 	return rects.reduce((a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) }));
 }
 
-/** How far s1's shown centre (in `colour`) sits from the store's on the pen layer, in device px on the larger axis, or null when not shown. */
 function offPx(rig: MixRig, colour: string): number | null {
 	const r = shownRect(rig, colour);
 	if (!r) return null;
@@ -96,7 +89,6 @@ function offPx(rig: MixRig, colour: string): number | null {
 	return Math.max(Math.abs((r.x0 + r.x1) / 2 - sx), Math.abs((r.y0 + r.y1) / 2 - sy));
 }
 
-/** One frame edge's reading: s1 where the store puts it ("ok"), elsewhere or in a colour the store no longer has ("stale"), or not shown. */
 type Reading = { verdict: "ok" | "stale" | "missing"; note: string };
 const byPlace = (rig: MixRig): Reading => {
 	const d = offPx(rig, colourOf(1));
@@ -108,10 +100,6 @@ const byColour = (rig: MixRig): Reading => {
 	return { verdict: wrong ? "stale" : right ? "ok" : "missing", note: `${right ? "store colour" : "no store colour"}${wrong ? ", old colour" : ""}` };
 };
 
-/**
- * One ctrl+wheel notch out at s2, `write` 40 ms later, then no input: from the settle on, for 1 s, every frame edge read by `read`.
- * `heavy`: the extent raster builds three strokes a piece and one piece a frame, as a heavy note's would.
- */
 async function writeInWheelRun(rig: MixRig, write: () => void, read: (rig: MixRig) => Reading, heavy = false): Promise<{ stale: number; missing: number; frames: number; text: string; pieces: number }> {
 	const o = rig.overlay as Fields;
 	wheelReady(o);
@@ -176,7 +164,6 @@ async function writeInWheelRun(rig: MixRig, write: () => void, read: (rig: MixRi
 	return { stale, missing, frames, text, pieces };
 }
 
-/** No frame after the settle shows s1 stale or not at all, and frames were read after it. */
 function noStaleOrBlank(seen: { stale: number; missing: number; frames: number; text: string }): void {
 	expect(seen.frames, `premise: frames were read after the settle; ${seen.text}`).toBeGreaterThan(0);
 	expect([seen.stale, seen.missing], seen.text).toEqual([0, 0]);
@@ -227,14 +214,11 @@ describe("a same-count write inside a ctrl+wheel run", () => {
 	});
 });
 
-/** A pen lands while the ease back to the cap runs, drags the selection by `steps` (world px right, one a frame), and lifts. */
 async function dropInGive(steps: readonly number[]): Promise<void> {
-	// Short strokes where the rig's view lands at the cap (its scroller does not follow the pinch's anchor).
 	const short = (i: number, x: number, y: number): InkStroke => {
 		const points = Array.from({ length: 7 }, (_, j) => ({ x: x + j * 2, y: y + (j % 2) * 2, pressure: 0.5, t: j * 8 }));
 		return { id: `s${i}`, tool: "pen", color: colourOf(i), width: DEFAULT_PEN.baseWidth, points, bbox: computeBBox(points, DEFAULT_PEN.baseWidth), createdAt: i };
 	};
-	// s4 holds the ink extent's corner, so where s1 sits does not move the view.
 	const X1 = 283, Y1 = 562;
 	const rig = await openMixRig([short(1, X1, Y1), short(2, 310, 530), stroke(3, 380), short(4, 250, 600)]);
 	const o = rig.overlay as Fields;
@@ -244,7 +228,6 @@ async function dropInGive(steps: readonly number[]): Promise<void> {
 	wheelReady(o);
 	const proto = Object.getPrototypeOf(o) as Fields;
 	const box0 = o.selectionBounds() as BBox;
-	// One client point for both pinches, so where the view lands does not hang on s1.
 	const pinchAt = o.camera.worldToScreen(360, 470) as P;
 	const pinchTo = async (scale: number): Promise<void> => {
 		const c = pinchAt, from = o.pinchScaleNow as number;
@@ -253,7 +236,6 @@ async function dropInGive(steps: readonly number[]): Promise<void> {
 		await rig.mix.wait(32);
 		o.pinch("end", 1, c);
 	};
-	// Near the cap, then past it: the lift eases back to the cap.
 	await pinchTo(7.5);
 	await rig.mix.wait(1000);
 	expect([o.pinchScaleNow, o.cssScale], "premise: the first pinch settled at 7.5").toEqual([7.5, 7.5]);
@@ -274,7 +256,6 @@ async function dropInGive(steps: readonly number[]): Promise<void> {
 	await pinchTo(8.6);
 	expect(o.pinchGive, "premise: the lift past the cap started the ease back").not.toBeNull();
 	await rig.mix.wait(48);
-	// The pen lands (beforePenDown pauses the ease), drags the selection, and lifts: endPenGesture resumes the ease, then drops.
 	o.beforePenDown();
 	expect(o.pinchGive?.paused, "premise: the pen paused the ease").toBe(true);
 	const c = { x: box0.x + box0.width / 2, y: box0.y + box0.height / 2 }, written = rig.mix.written, gen = inlineInk.generation(rig.path);

@@ -1,27 +1,3 @@
-/**
- * A note moved to another window keeps its pen working there.
- *
- * "Move to new window", a tab dragged out to a pop-out, or dragged back, keeps the note's editor and moves its
- * elements into the other window's document. The pen router binds five listeners on the window when it is built: the
- * blur that commits a stroke when the window loses focus, and the four capture touch listeners that eat the pen's
- * synthesized touches and a resting palm. The overlay puts the hover dot on the body of the document it was built in.
- * Until this fix all six stayed with the first window. In the new window the dot never showed; alt-tab mid-stroke left
- * the stroke open, so the next stroke was refused; the palm guard did not run; a blur in the old window ended a stroke
- * drawn in the new one; and a note closed after the move left its listeners on the first window for the session.
- * A PDF's router is the same class and had the same leak. A pane whose router is rebuilt at a move (a PDF rebound, a
- * note's overlay mounted again) left one dead router per move on the window it left, and back there the dead router
- * ate each palm a second time.
- *
- * THE MOVE, AS THE HOST MAKES IT. The elements report the new document, then the host's window-move call runs.
- * Obsidian 1.15.0 puts that call (`onWindowMigrated`) on HTMLElement's prototype, runs it from its node-inserted
- * animation, and calls back with the new window only when the window differs; `hostWatch` below does that and nothing
- * more. The overlay answers the call: the router follows (`followWindow`) and the dot moves. The call can fail to come
- * (the pop-out closed before the next frame, animations turned off), so teardown takes each listener off the window it
- * was added to, whether or not the router followed.
- *
- * Called through an optional member, so before the fix the call does nothing and each claim fails at its own line,
- * not at a missing method. Each precondition is asserted on its own line before the claim.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { InlinePenRouter } from "./InlinePenRouter";
 import { fakeEl, installFakeWindow, penEvent, recorder } from "../../test/routerHarness";
@@ -37,8 +13,6 @@ beforeAll(() => {
 });
 afterAll(() => undoWindow());
 
-// ---- the router on a scroller that can change window -------------------------------------------------------------
-
 type Scroller = ReturnType<typeof fakeEl> & { ownerDocument: unknown };
 
 interface Note {
@@ -52,7 +26,6 @@ afterEach(() => {
 	for (const r of built.splice(0)) r.dispose();
 });
 
-/** A note's router, built in the window whose document is `doc` (the scroller's ownerDocument). */
 function noteIn(doc: unknown): Note {
 	const el = Object.assign(fakeEl(), { ownerDocument: doc }) as Scroller;
 	const rec = recorder();
@@ -61,18 +34,15 @@ function noteIn(doc: unknown): Note {
 	return { el, router, rec };
 }
 
-/** The note closes: its router is disposed, once. */
 function closeNote(n: Note): void {
 	built.splice(built.indexOf(n.router), 1);
 	n.router.dispose();
 }
 
-/** The note's elements now report `doc`: the host has moved the pane. Nothing has told the router yet. */
 function moveTo(n: Note, doc: unknown): void {
 	n.el.ownerDocument = doc;
 }
 
-/** The host's call reached the overlay, which tells its router. Does nothing before the fix. */
 function follow(n: Note): void {
 	(n.router as unknown as { followWindow?: () => void }).followWindow?.();
 }
@@ -89,14 +59,12 @@ function activePenId(n: Note): number | null {
 	return (n.router as unknown as { activePenId: number | null }).activePenId;
 }
 
-/** This router's window listeners on `w`: blur and the four touch types, each 0 or 1. */
 function counts(w: PopoutWindow): Record<string, number> {
 	return Object.fromEntries(WINDOW_TYPES.map((t) => [t, w.listeners(t)]));
 }
 const NONE = Object.fromEntries(WINDOW_TYPES.map((t) => [t, 0]));
 const ONE_EACH = Object.fromEntries(WINDOW_TYPES.map((t) => [t, 1]));
 
-/** A touch made only of the pen's synthesized stylus touches, landing in the note. */
 function stylusTouch(target: unknown): { prevented: () => number; extra: Record<string, unknown> } {
 	let prevented = 0;
 	const touches = [{ identifier: 31, touchType: "stylus", radiusX: 1, radiusY: 1 }];
@@ -272,7 +240,6 @@ describe("a note moved to another window: nothing stays listening once it closes
 		moveTo(n, B.document);
 		follow(n);
 		B.close();
-		// A closed window's document has no window: the router's own window read falls back to the main one.
 		moveTo(n, { defaultView: null });
 
 		closeNote(n);
@@ -309,18 +276,8 @@ describe("a note moved to another window: nothing stays listening once it closes
 	});
 });
 
-// ---- a pane whose router is rebuilt at a move: a PDF rebound, or a note's overlay mounted again -----------------
-//
-// A PDF's router is the same class, built with PdfInkBind's arguments. A PDF is rebound at a move (its router
-// disposed after the pane is in the new window, a new one built there), and a note's overlay mounted again after a
-// move builds a new router the same way. Each dispose took the listeners off the window the pane was in by then, not
-// the one they were added to, so every move left a dead router listening on the window the pane left. Back in that
-// window the scroller is the same element, so the dead router's touch listeners matched the pane again and each palm
-// was eaten by two routers.
-
 type Kind = "note" | "PDF";
 
-/** The router a pane of this kind builds on `el`: a note's as the cells above build it, a PDF's as PdfInkBind does. */
 function routerOn(kind: Kind, el: Scroller, rec: ReturnType<typeof recorder>): InlinePenRouter {
 	const s = el as unknown as HTMLElement;
 	const router =
@@ -337,13 +294,11 @@ function paneIn(kind: Kind, doc: unknown): Note {
 	return { el, rec, router: routerOn(kind, el, rec) };
 }
 
-/** The pane's router is disposed in the window the pane is in now, and a new one is built on the same scroller. */
 function rebuild(n: Note, kind: Kind): void {
 	closeNote(n);
 	n.router = routerOn(kind, n.el, n.rec);
 }
 
-/** A palm resting on the pane: one palm-sized touch. Counts the router handlers that ate it. */
 function palmTouch(target: unknown): { eaten: () => number; extra: Record<string, unknown> } {
 	let eaten = 0;
 	const touches = [{ identifier: 41, touchType: "direct", radiusX: 60, radiusY: 60 }];
@@ -393,8 +348,6 @@ describe("a pane whose router is rebuilt at a move: no old router stays listenin
 	}
 });
 
-// ---- the overlay: the host's call reaches it, the dot moves, the router follows ---------------------------------
-
 interface Watch {
 	node: RigEl;
 	win: unknown;
@@ -403,7 +356,6 @@ interface Watch {
 }
 let watches: Watch[] = [];
 
-/** The host's `onWindowMigrated`: remembers the window, hands back the call that ends the watch. */
 function hostWatch(this: RigEl, listener: (win: Window) => unknown): () => void {
 	const watch: Watch = { node: this, win: this.ownerDocument.defaultView, listener, live: true };
 	watches.push(watch);
@@ -412,7 +364,6 @@ function hostWatch(this: RigEl, listener: (win: Window) => unknown): () => void 
 	};
 }
 
-/** The host's side of a move: each live watch whose node now reports another window is called back with it. */
 function hostCallsMoved(): void {
 	for (const watch of [...watches]) {
 		if (!watch.live) continue;
@@ -432,19 +383,16 @@ afterEach(() => {
 	watches = [];
 });
 
-/** What a move to another window does to the editor's elements: every one now reports that document. */
 function reportDocument(el: RigEl, doc: RigDocument): void {
 	(el as unknown as { ownerDocument: RigDocument }).ownerDocument = doc;
 	for (const kid of el.children) reportDocument(kid, doc);
 }
 
-/** A second window for the overlay: a counted pop-out whose document is a rig document the overlay can build in. */
 function rigPopout(): { B: PopoutWindow; docB: RigDocument } {
 	const B = makePopoutWindow();
 	const docB = new RigDocument();
 	(docB as unknown as { defaultView: unknown }).defaultView = B.window;
 	(B.window as unknown as { document: unknown }).document = docB;
-	// The rig body knows createDiv and remove; a real body also takes an element in.
 	const body = docB.body as RigEl & { appendChild(el: RigEl): RigEl; append(...els: RigEl[]): void };
 	body.appendChild = (el: RigEl) => {
 		el.remove();

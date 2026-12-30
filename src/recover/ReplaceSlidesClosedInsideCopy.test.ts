@@ -1,4 +1,3 @@
-// Replace onto a slides page whose presentation is opened, drawn on and closed while Replace makes its copy.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inlineInk } from "../inline/InkOverlay";
 import type { InlineInkHost } from "../inline/InlineInkStore";
@@ -38,7 +37,6 @@ afterEach(() => {
 	undoWindow();
 });
 
-/** Every file on the disk whose page holds a stroke with this id. */
 function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 	const out: string[] = [];
 	for (const [path, text] of d.files) {
@@ -46,7 +44,6 @@ function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 			const raw = JSON.parse(text) as { strokes?: { id?: unknown }[] };
 			if (raw?.strokes?.some((s) => s.id === strokeId)) out.push(path);
 		} catch {
-			// Not a page file.
 		}
 	}
 	return out.sort();
@@ -85,14 +82,12 @@ describe("Replace onto a slides page whose presentation is opened, drawn on and 
 		expect(row, "precondition: the slides page's own kept copy, which the list can put back").toMatchObject({ kind: "conflict", pageId: SID, presentation: true, canPutBack: true });
 		const host = replaceHostFor(plugin as never, look);
 		expect(host.deckHolds?.(SID), "precondition: no presentation is open at the click").toBe(false);
-		// The deck's own save route: the plugin's store with the slides writer.
 		const writer = newPageWriter("slides");
 		const copy = store.preserve.bind(store);
 		let copies = 0;
 		store.preserve = async (id: string) => {
 			const kept = await copy(id);
 			if (copies++ === 0) {
-				// Once the copy is taken: the presentation opens and reads its page, a stroke, the presentation closes, and its flush lands.
 				await store.load(SID);
 				await store.saveNow(SID, pageOf(SID, ["drawn"], SLIDES), writer);
 				expect(filesHolding(d, "drawn"), "precondition: the stroke is saved to the slides file").toEqual([LIVE]);

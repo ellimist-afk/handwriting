@@ -1,16 +1,7 @@
-/**
- * The shipped SHA-256, pinned two ways: against the published test vectors,
- * and against the platform digest on arbitrary inputs - because its whole
- * reason to exist is producing THE SAME id a subtle-equipped device would.
- */
-
 import { describe, expect, it } from "vitest";
 import { sha256 } from "./Sha256";
 import { pdfInkId } from "./PdfIdentity";
 
-// Node 18+ exposes webcrypto as the global `crypto`, same shape the DOM
-// types describe - so the platform half of the comparison needs no import
-// (and no @types/node, which this repo deliberately lacks).
 const platformCrypto = globalThis.crypto;
 
 const hex = (b: Uint8Array): string => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");

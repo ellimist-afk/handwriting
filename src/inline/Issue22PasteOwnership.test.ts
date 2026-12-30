@@ -10,7 +10,6 @@ const source: InkStroke = {
 	bbox: { x: 8, y: 8, width: 24, height: 24 },
 };
 
-/** The production methods on an unmounted cell plugin with inherited note identity. */
 function cellOverlay() {
 	const overlay = Object.create(InkOverlayPlugin.prototype) as Record<string, unknown>;
 	const dispatched: unknown[] = [];

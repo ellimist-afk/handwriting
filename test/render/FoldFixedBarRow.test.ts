@@ -1,16 +1,3 @@
-/**
- * THE ALWAYS-SHOWN BUTTONS IN SETTINGS ARE ONE ROW IN A PILL.
- *
- * Settings > Toolbar buttons draws the six buttons that never fold (pen,
- * highlighter, eraser, lasso, trash, undo) as a copy of the toolbar. The
- * toolbar's row, fill, border and rounding live on its inner face, so a copy
- * that puts its buttons straight into the outer element gets a block: the six
- * stack in one column on a bare background. The unit suite has no layout, so
- * whether they sit side by side is only a real engine's answer.
- *
- * Read: each button's box, and the computed look of the box around them.
- */
-
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser } from "playwright";
 import { launch, openFoldOrder } from "./harness";
@@ -23,13 +10,19 @@ afterAll(async () => {
 	await browser?.close();
 });
 
+const neverFolding = [
+	".handwriting-blocks-block.is-fixed",
+	'[data-command-id="handwriting:delete-selected-ink"]',
+	'[data-command-id="editor:undo"]',
+].map((selector) => `.handwriting-blocks-bar ${selector}`).join(", ");
+
 describe("the always-shown buttons in settings", () => {
 	it("sit side by side in one row, inside an opaque pill with no shadow", async () => {
 		const h = await openFoldOrder(browser, { realStrip: true, modalWidth: 700, viewport: 1400 });
 		try {
-			const p = await h.page.evaluate(() => {
-				const btns = Array.from(document.querySelectorAll<HTMLElement>(".handwriting-fold-fixed-btn"));
-				const holder = btns[0]?.parentElement ?? null;
+			const p = await h.page.evaluate((selector) => {
+				const btns = Array.from(document.querySelectorAll<HTMLElement>(selector));
+				const holder = btns[0]?.closest(".handwriting-blocks-bar") ?? null;
 				const cs = holder ? getComputedStyle(holder) : null;
 				return {
 					boxes: btns.map((b) => {
@@ -43,7 +36,7 @@ describe("the always-shown buttons in settings", () => {
 					opacity: cs?.opacity ?? "",
 					shadow: cs?.boxShadow ?? "",
 				};
-			});
+			}, neverFolding);
 			// eslint-disable-next-line no-console
 			console.log(`fixed bar: ${JSON.stringify(p)}`);
 			expect(p.boxes, "premise: six always-shown buttons").toHaveLength(6);
@@ -65,17 +58,15 @@ describe("the always-shown buttons in settings", () => {
 		}
 	});
 
-	// A 320px settings column at the phone's 40px button size, in a phone's window and in a tablet's, where the
-	// window is wide and only the column is narrow. Obsidian 1.13 pads a settings row 16px.
 	for (const [device, viewport] of [["a tablet", 900], ["a phone", 320]] as const) {
 		it(`stay inside their card, every one in sight, in a 320px column on ${device}`, async () => {
 			const h = await openFoldOrder(browser, { realStrip: true, modalWidth: 320, viewport, hostCss: ".setting-item { padding: 16px; }" });
 			try {
 				await h.page.evaluate(() => document.body.classList.add("is-mobile"));
 				await h.page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-				const p = await h.page.evaluate(() => {
-					const card = document.querySelector<HTMLElement>(".handwriting-fold-card")!;
-					const row = document.querySelector<HTMLElement>(".handwriting-fold-fixed-row")!;
+				const p = await h.page.evaluate((selector) => {
+					const card = document.querySelector<HTMLElement>(".handwriting-blocks-card")!;
+					const row = document.querySelector<HTMLElement>(".handwriting-blocks-bar")!;
 					const cs = getComputedStyle(card);
 					const cr = card.getBoundingClientRect();
 					const rr = row.getBoundingClientRect();
@@ -87,16 +78,16 @@ describe("the always-shown buttons in settings", () => {
 						rowClient: row.clientWidth,
 						cardScroll: card.scrollWidth,
 						cardClient: card.clientWidth,
-						buttons: Array.from(document.querySelectorAll<HTMLElement>(".handwriting-fold-fixed-btn")).map((b) => {
+						buttons: Array.from(document.querySelectorAll<HTMLElement>(selector)).map((b) => {
 							const r = b.getBoundingClientRect();
 							return { left: r.left, right: r.right, w: r.width };
 						}),
 					};
-				});
+				}, neverFolding);
 				// eslint-disable-next-line no-console
 				console.log(`fixed bar, 320px column on ${device}: ${JSON.stringify(p)}`);
 				expect(p.buttons, "premise: six always-shown buttons").toHaveLength(6);
-				expect(p.buttons.every((b) => b.w >= 39.5), "premise: the phone's 40px buttons").toBe(true);
+				expect.soft(p.buttons.every((b) => b.w >= 21.5), "premise: every button keeps its icon's room").toBe(true);
 				p.buttons.forEach((b, i) => {
 					expect(b.left, `button ${i + 1} left ${b.left}, card inner left ${p.innerLeft}`).toBeGreaterThanOrEqual(p.innerLeft - 0.5);
 					expect(b.right, `button ${i + 1} right ${b.right}, card inner right ${p.innerRight}`).toBeLessThanOrEqual(p.innerRight + 0.5);

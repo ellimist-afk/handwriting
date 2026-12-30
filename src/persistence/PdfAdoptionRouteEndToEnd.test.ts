@@ -6,6 +6,7 @@ import {
 	recoverExactPage,
 	type ExternalAdoptionPrep,
 } from "./PageStore";
+import { describeFork, scanForForks } from "./ForkResolution";
 import { FakeAdapter, gate } from "./FakeAdapter";
 import { isLiveSidecarName } from "./InkFolder";
 import { emptyPage, parsePage, serializePage, type PageData } from "../model/PageData";
@@ -17,10 +18,8 @@ import type { InkStroke } from "../ink/Stroke";
 const PDF_ID = "pdf-a1b2c3d4";
 const PATH = `.handwriting/${PDF_ID}.json`;
 
-// Execute the production host object rather than reconstructing its callbacks.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStartMarker = "\t\tthis.pdfStore.attachHost({";
-// The registration is one statement; it ends at its own closing line.
 const hostEndMarker = "\n\t\t});\n";
 expect(source.split(hostStartMarker)).toHaveLength(2);
 const hostStart = source.indexOf(hostStartMarker);
@@ -192,11 +191,6 @@ describe("caller-specific PageStore surface qualification", () => {
 describe("production PDF host and poll preserve before adoption", () => {
 	it("preserves exact outgoing and incoming revisions, adopts remote order, then saves and reopens", async () => {
 		const r = await settledProductionRig();
-		// The record loaded the compact codec's decoded base, then received one
-		// full-precision session stroke. Compose that exact in-memory shape and
-		// detach it before external bytes change and before adoption's first
-		// await, so later store or fixture mutation cannot make expected and
-		// actual agree by shared reference.
 		const loadedBase = parsePage(serializePage(pdfPage(["base", "page-two"])), PDF_ID).data;
 		const frozenExpectedOutgoing = structuredClone({
 			...loadedBase,
@@ -583,10 +577,7 @@ describe("every non-adopted PDF outcome retains replacement authority", () => {
 });
 
 describe("a PDF whose ink keeps failing to load from the other device says so once, as a note does", () => {
-	/** The production PDF host with its notices kept, on a settled PDF record. */
 	async function noticedRig() {
-		// What reaches the screen, and by which call: a notice of blocks must go
-		// through blockNotice, which shows each block on its own line.
 		const notices: string[] = [];
 		class KeptNotice {
 			constructor(message: string) {
@@ -639,9 +630,140 @@ describe("a PDF whose ink keeps failing to load from the other device says so on
 		await vi.advanceTimersByTimeAsync(ADOPTION_QUIET_MS + 1_000);
 		await r.poll.tick();
 		expect(r.notices, "the notice repeated").toEqual(["this PDF's ink file is missing.\n\nyour ink is still on screen. your next stroke saves it again."]);
-		// The absence is only ever told, never acted on: the PDF's ink and its
-		// panes are exactly as they were.
 		expect(JSON.stringify(r.ink.strokes(PDF_ID)), "an absent ink file changed the PDF's strokes").toBe(before);
 		expect(r.controller.refresh, "an absent ink file refreshed the PDF's panes").not.toHaveBeenCalled();
+	});
+});
+
+describe("PDF recovery poll", () => {
+	const link = { id: "g", page: 1, strokeIds: ["base"], target: { path: "Paper.md" } };
+	const page = pdfPage(["base", "page-two"]);
+	const file = (links: unknown) => JSON.stringify({ ...JSON.parse(serializePage(page)), pdfLinks: links });
+	async function rig() {
+		const adapter = new FakeAdapter();
+		adapter.externalWrite(PATH, file([link]));
+		const disk = new PageStore({ vault: { adapter } });
+		const ink = new PdfInkStore();
+		attachProductionHost(ink, disk);
+		await ink.ensureLoaded(PDF_ID);
+		const mine = { ...parsePage(file([link]), PDF_ID).data, strokes: structuredClone(page.strokes) };
+		expect(ink.restoreRevision(PDF_ID, mine)).toBe(true);
+		const first = { idle: true, refresh: vi.fn() }, second = { idle: true, refresh: vi.fn() };
+		const poll = pollBridge(ink, disk, { isConnected: true }, first);
+		const root = { isConnected: true };
+		poll.host.pdfIds.set(root, PDF_ID);
+		poll.host.pdfInk.set(root, second);
+		const fallback = vi.spyOn(ink, "reloadExternal");
+		const accept = vi.spyOn(disk, "acceptExternalAdoption");
+		return { adapter, disk, ink, poll, mine, first, second, fallback, accept };
+	}
+
+	it.each(["remove", "change"] as const)("%s with identical ink", async (mode) => {
+		const r = await rig();
+		const links = mode === "remove" ? undefined : [{ ...link, target: { path: "Changed.md" } }];
+		const incoming = file(links) + "\n";
+		const verified: string[] = [];
+		const read = r.adapter.read.bind(r.adapter);
+		vi.spyOn(r.adapter, "read").mockImplementation(async (p) => {
+			const text = await read(p);
+			if (p.includes(".conflict-external-")) verified.push(p);
+			return text;
+		});
+		const counts: number[] = [];
+		const accept = PageStore.prototype.acceptExternalAdoption;
+		r.accept.mockImplementation((prep) => {
+			counts.push(new Set(verified).size);
+			accept.call(r.disk, prep);
+		});
+		r.adapter.externalWrite(PATH, incoming);
+		await r.poll.tick();
+		expect(counts, "verified copies at acceptance").toEqual([2]);
+		expect(artifacts(r.adapter)).toHaveLength(2);
+		const paths = pair(r.adapter);
+		expect(r.adapter.files.get(paths.incoming)).toBe(incoming);
+		const exact = recoverExactPage(parsePage(r.adapter.files.get(paths.outgoing)!, PDF_ID).data);
+		expect(exact).toEqual(r.mine);
+		expect(exact.strokes[0]!.points[0]!.x).toBe(10.123456);
+		for (const pane of [r.first, r.second]) expect(pane.refresh).toHaveBeenCalled();
+		expect(r.fallback).not.toHaveBeenCalled();
+		r.ink.save(PDF_ID);
+		await r.disk.flush();
+		expect(r.adapter.files.get(PATH)).toBe(serializePage(parsePage(incoming, PDF_ID).data));
+		const disk = new PageStore({ vault: { adapter: r.adapter } });
+		const ink = new PdfInkStore();
+		attachProductionHost(ink, disk);
+		await ink.ensureLoaded(PDF_ID);
+		expect(ink.links(PDF_ID)).toEqual(links ?? []);
+		const host = {
+			list: async () => [...r.adapter.files.keys()],
+			stat: (p: string) => r.adapter.stat(p),
+			read: (p: string) => r.adapter.read(p),
+			saveNow: async () => { throw Error("scan wrote"); },
+		};
+		const found = await scanForForks(host, ".handwriting");
+		expect(found).toHaveLength(1);
+		expect(await describeFork(host, found[0]!)).toMatchObject({ mineOnly: 0, theirsOnly: 0, needsDecision: true });
+	});
+
+	it.each(["outgoing write", "incoming write", "outgoing read", "incoming read",
+		"edit undo", "newer file", "busy", "queue"] as const)("hold %s", async (fault) => {
+		const r = await rig();
+		const write = r.adapter.write.bind(r.adapter), read = r.adapter.read.bind(r.adapter);
+		let hit = false;
+		const leg = fault.startsWith("incoming") ? "-incoming.json" : "-outgoing.json";
+		vi.spyOn(r.adapter, "write").mockImplementation(async (p, bytes) => {
+			if (!hit && p.endsWith(leg) && !fault.endsWith("read")) {
+				hit = true;
+				if (fault.endsWith("write")) throw Error("copy");
+				if (fault === "edit undo") {
+					r.ink.replaceAllLive(PDF_ID, [stroke("edit")]);
+					r.ink.replaceAllLive(PDF_ID, r.mine.strokes);
+				}
+				if (fault === "newer file") r.adapter.externalWrite(PATH, file([]));
+				if (fault === "busy") r.second.idle = false;
+				if (fault === "queue") r.ink.save(PDF_ID);
+			}
+			await write(p, bytes);
+		});
+		vi.spyOn(r.adapter, "read").mockImplementation(async (p) => {
+			const bytes = await read(p);
+			if (!hit && fault.endsWith("read") && p.endsWith(leg)) {
+				hit = true;
+				return bytes + " ";
+			}
+			return bytes;
+		});
+		r.adapter.externalWrite(PATH, file(undefined));
+		await r.poll.tick();
+		expect(hit, "preservation reached").toBe(true);
+		expect(r.accept).not.toHaveBeenCalled();
+		expect(r.fallback).not.toHaveBeenCalled();
+		expect(r.ink.links(PDF_ID)).toEqual([link]);
+		expect(r.ink.strokes(PDF_ID)).toEqual(r.mine.strokes);
+		if (fault === "queue") {
+			expect(r.disk.hasQueuedWrite(PDF_ID)).toBe(true);
+			return;
+		}
+		expect(await r.disk.externallyChanged(PDF_ID)).toBe(true);
+		r.second.idle = true;
+		const retry = await r.ink.adoptExternal(PDF_ID, () => !r.disk.hasQueuedWrite(PDF_ID));
+		expect(retry.outcome).toBe("adopted");
+		if (retry.outcome !== "adopted") throw Error("not accepted");
+		expect(r.adapter.files.get(retry.incomingPath!)).toBe(r.adapter.files.get(PATH));
+		expect(recoverExactPage(parsePage(r.adapter.files.get(retry.outgoingPath!)!, PDF_ID).data)).toEqual(r.mine);
+		expect(r.ink.links(PDF_ID)).toEqual([]);
+	});
+
+	it.each(["inline", "damaged", "future"])("reject %s", async (kind) => {
+		const r = await rig();
+		const raw = JSON.parse(file(undefined));
+		if (kind === "inline") raw.surface = "inline";
+		if (kind === "future") raw.schemaVersion = 999;
+		r.adapter.externalWrite(PATH, kind === "damaged" ? "{" : JSON.stringify(raw));
+		await r.poll.tick();
+		expect(r.accept).not.toHaveBeenCalled();
+		expect(r.fallback).not.toHaveBeenCalled();
+		expect(r.ink.links(PDF_ID)).toEqual([link]);
+		expect(await r.disk.externallyChanged(PDF_ID)).toBe(true);
 	});
 });

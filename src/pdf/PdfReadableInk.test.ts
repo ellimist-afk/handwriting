@@ -1,7 +1,3 @@
-/**
- * The readable-ink switch on PDF pages, on screen: white, grey and black pen ink readable against the page it is on.
- * Harness copied from PdfFileDarkPage.test.ts; the fake context also keeps the colour each paint was made in.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOp } from "../inline/InkHistory";
 import { computeBBox, InkStroke } from "../ink/Stroke";
@@ -19,7 +15,6 @@ vi.mock("./PdfViewerProbe", async (importOriginal) => {
 	return {
 		...real,
 		probeViewer: () => probe.current,
-		// The pixel read, stubbed to the shade the fake canvas carries; every call logged.
 		readCanvasDark: (canvas: { shade?: string }) => {
 			probe.reads.push(canvas);
 			return canvas.shade === "unreadable" ? null : canvas.shade === "dark";
@@ -47,8 +42,6 @@ const PAGE_W = 600;
 const PAGE_H = 800;
 const GAP = 10;
 
-// ---- records, delivered as a browser delivers them ----
-
 interface Rec {
 	type: "childList" | "attributes";
 	target: El;
@@ -63,7 +56,6 @@ interface Watch {
 }
 let watches: Watch[] = [];
 
-/** The browser's MutationObserver as far as the root observer uses it: options honoured, one batch per microtask. */
 class FakeObserver {
 	private pending: Rec[] | null = null;
 	constructor(private readonly cb: (records: MutationRecord[]) => void) {}
@@ -110,19 +102,14 @@ function emit(rec: Rec): void {
 		w.mo.deliver(rec);
 	}
 }
-/** Let every queued microtask run, as the browser does between two tasks. */
 async function settle(): Promise<void> {
 	for (let i = 0; i < 6; i++) await Promise.resolve();
 }
 
-// ---- one canvas's 2d context, logged ----
-
-/** One fill or stroke a canvas took, with the state it was taken in. */
 interface Paint {
 	op: string;
 	alpha: number;
 	composite: string;
-	/** The fill or stroke colour the paint was made in. */
 	style: string;
 }
 
@@ -192,8 +179,6 @@ class Ctx {
 	}
 }
 
-// ---- an element fake with a real child list and the records a browser writes ----
-
 interface Doc {
 	body: El;
 }
@@ -218,9 +203,7 @@ class El {
 	offsetLeft = 0;
 	offsetTop = 0;
 	ctx: Ctx | null = null;
-	/** A canvas with no 2d context to give, as a browser at its canvas memory cap. */
 	noContext = false;
-	/** For a viewer canvas: what its pixels are, as the stubbed read reports them. */
 	shade: "dark" | "light" | "unreadable" = "light";
 	constructor(readonly tag: string, cls?: string | string[]) {
 		for (const c of cls === undefined ? [] : Array.isArray(cls) ? cls : cls.split(" ")) if (c) this.classes.add(c);
@@ -253,7 +236,6 @@ class El {
 	instanceOf(): boolean {
 		return true;
 	}
-	/** Class selectors only (".a" or ".a, .b"), which is all the controller asks. */
 	closest(selector: string): El | null {
 		const want = selector.split(",").map((s) => s.trim());
 		if (!want.every((s) => /^\.[\w-]+$/.test(s))) throw new Error(`the fake's closest takes class selectors, got ${selector}`);
@@ -316,12 +298,10 @@ class El {
 	toBlob(done: (blob: Blob | null) => void): void {
 		done(new Blob(["png"]));
 	}
-	/** The scroller's page lookup by number, the one selector the controller hands it. */
 	querySelector(sel: string): El | null {
 		const n = /data-page-number="(\d+)"/.exec(sel)?.[1];
 		return n === undefined ? null : (this.all().find((c) => c.attrs["data-page-number"] === n) ?? null);
 	}
-	/** `canvas:not(.handwriting-pdf-ink)`, as the viewer probe asks it: every canvas under here that is not ours. */
 	querySelectorAll(sel: string): El[] {
 		if (sel !== `canvas:not(.${OVERLAY_CLASS})`) return [];
 		return this.all().filter((c) => c.tag === "canvas" && !c.classes.has(OVERLAY_CLASS));
@@ -329,7 +309,6 @@ class El {
 	getBoundingClientRect() {
 		return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight, right: this.clientWidth, bottom: this.clientHeight };
 	}
-	/** Listeners by type, as the router, the pinch bridge and the palm shield add them; `fire` delivers to them. */
 	readonly listeners = new Map<string, Array<(ev: unknown) => void>>();
 	addEventListener(type: string, fn: (ev: unknown) => void): void {
 		if (typeof fn !== "function") return;
@@ -339,7 +318,6 @@ class El {
 		const list = this.listeners.get(type);
 		if (list) this.listeners.set(type, list.filter((f) => f !== fn));
 	}
-	/** One event to every listener of its type, in the order they were added, as a browser dispatches it. */
 	fire(ev: { type: string }): void {
 		for (const fn of [...(this.listeners.get(ev.type) ?? [])]) fn(ev);
 	}
@@ -351,13 +329,10 @@ class El {
 	get style() {
 		return this.css;
 	}
-	/** Every element under this one, depth first. */
 	all(): El[] {
 		return this.children.flatMap((c) => [c, ...c.all()]);
 	}
 }
-
-// ---- strokes ----
 
 function stroke(id: string, tool: "pen" | "highlighter", cx: number, cy: number, color: string, page = 1): InkStroke {
 	const points = [-20, 0, 20].map((d, i) => ({ x: cx + d, y: cy, pressure: 0.5, t: i * 8 }));
@@ -370,8 +345,6 @@ const saved = () => [penAt("a", 300, 200), highlightAt("h", 300, 200)];
 function sample(x: number, y: number, t: number): PenSample {
 	return { x, y, pressure: 0.5, timestamp: t, tiltX: 0, tiltY: 0 };
 }
-
-// ---- the rig ----
 
 interface Priv {
 	mounted: boolean;
@@ -392,9 +365,7 @@ interface Priv {
 }
 
 interface Look {
-	/** Obsidian's mark on the viewer's container: "Adapt to theme" is on. */
 	themed: boolean;
-	/** The body class of the window the PDF is in. */
 	dark: boolean;
 	assumption?: PdfPageAssumption;
 }
@@ -404,25 +375,19 @@ interface Rig {
 	look: Look;
 	container: El;
 	scroller: El;
-	/** Page 1's div. */
 	page: El;
 	pageEl(n: number): El;
-	/** The viewer's whole-page canvas on page n, as it is now. */
 	viewer(n?: number): El;
-	/** The viewer draws page n again: its canvas replaced by a new element with these pixels. */
 	rerender(n: number, shade: El["shade"]): El;
 	strokes(): InkStroke[];
 	setStrokes(ink: InkStroke[]): void;
 	sync(): void;
-	/** Run every timer and animation frame the controller asked for, until none is left; how many ran. */
 	drain(): number;
-	/** Run the timers and frames queued now, once, as one frame passing; not the ones they queue. How many ran. */
 	tick(): number;
 }
 
 const cleanups: Array<() => void> = [];
 
-/** A canvas of the viewer's own, spanning its page div, as pdf.js places one. */
 function viewerCanvas(page: El, shade: El["shade"]): El {
 	const c = new El("canvas");
 	c.shade = shade;
@@ -562,26 +527,21 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** How many times this canvas's pixels were read. */
 const reads = (canvas: El) => probe.reads.filter((c) => c === canvas).length;
 
-/** The saved pen canvas: the page's own overlay. */
 function penCanvasOf(r: Rig, n = 1): El {
 	const a = r.priv.overlays.get(n);
 	if (!a) throw new Error(`no saved-ink canvas on page ${n}`);
 	return a.canvas;
 }
-/** Every colour a canvas was filled or stroked in, lowercased, each once, in order. */
 const colours = (...els: El[]) => [
 	...new Set(els.flatMap((el) => (el.ctx?.paints ?? []).filter((p) => p.op === "fill" || p.op === "stroke").map((p) => p.style.toLowerCase()))),
 ];
-/** A pen stroke on page 1, down and moved; the caller lifts it. */
 function penDown(r: Rig): void {
 	setInlineTool("pen");
 	r.priv.penDown(sample(150, 400, 0), { pointerType: "pen" } as PointerEvent);
 	r.priv.penRaw([sample(200, 400, 16), sample(250, 400, 32), sample(300, 400, 48)]);
 }
-/** With prediction on, the pen that penDown put down moves on slowly so the predicted tail paints: its colours, each once. */
 function drawTail(r: Rig): string[] {
 	setPrediction(true);
 	cleanups.push(() => setPrediction(false));
@@ -597,7 +557,6 @@ function drawTail(r: Rig): string[] {
 			if ((p.op === "fill" || p.op === "stroke") && !painted.includes(c)) painted.push(c);
 		}
 	};
-	// Slow and straight, so the tail stays inside its 10 px cap and is not suppressed.
 	const slow = [64, 80, 96, 112, 128].map((t, i) => sample(304 + i * 4, 400, t));
 	r.priv.penRaw(slow, { pointerType: "pen", buttons: 1, button: 0, timeStamp: 128 } as PointerEvent);
 	return painted;
@@ -607,14 +566,11 @@ const WHITE = "#ffffff";
 const BLACK = "#000000";
 const BLUE = "#1e66f5";
 const YELLOW = "#ffd60a";
-/** White, grey or black ink readable on a white page. */
 const DARK_ON_LIGHT = "#000000";
-/** Black ink readable on a dark page. */
 const LIGHT_ON_DARK = "#e6e6e6";
 const white = (id: string, y = 200) => stroke(id, "pen", 300, y, WHITE);
 const black = (id: string, y = 300) => stroke(id, "pen", 300, y, BLACK);
 
-/** The readable-ink switch and the pen's colour for this cell, put back after it. */
 function readable(on: boolean, pen = WHITE): void {
 	const had = getInkColorHex("pen");
 	InkTheme.resetInkTheme();
@@ -742,10 +698,6 @@ describe("READABLE-INK-PDF-01: the readable-ink switch on PDF pages, on screen",
 
 const GREY = "#5f6673";
 
-/**
- * A strip swatch tapped (pickStripColor), reaching this PDF through the call PluginOnload's strip callback makes.
- * Returns how many syncs the pick ran.
- */
 function pickPenColour(r: Rig, name: string, hex: string): number {
 	const c = r.priv as unknown as PdfInkController;
 	let synced = 0;

@@ -1,17 +1,22 @@
 import { activeSlidesActions } from "./SlidesInkSurface";
 import { isSlidesControl } from "./SlidesActions";
 import { presentationCommands } from "./SlidesTools";
-/**
- * The pure half of the slides ink surface (design §7).
- *
- * Everything asserted here is a rule the device cannot check cheaply: where a
- * screen point lands in deck-logical units, whether a contact was a tap or a
- * stroke, which section a stored slide's ink belongs to after the note has been
- * edited, and - the backward-compatibility promise - that nothing can load a
- * `<pageId>.slides` sidecar as a note page.
- */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { treeHasNotes } from "../treeNotes.testutil";
+
+vi.mock("../inline/MobileTools", async (importOriginal) => {
+	const actual = (await importOriginal()) as Record<string, unknown>;
+	class MobileTools {
+		setCorner(): void {}
+		refresh(): void {}
+		stale(): boolean {
+			return false;
+		}
+		destroy(): void {}
+	}
+	return { ...actual, MobileTools };
+});
 
 import stylesSrc from "../../styles.css?raw";
 import surfaceSrc from "./SlidesInkSurface.ts?raw";
@@ -82,11 +87,19 @@ import {
 import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
 import { silentLift as routerSilentLift } from "../input/PointerRouter";
 import { GUARD_SUBTREE_CLASS } from "../inline/GuardStyle";
-import { resetPenToolsForTest } from "../inline/PenToolsMode";
+import { type PenToolsMode, resetPenToolsForTest, setPenToolsMode } from "../inline/PenToolsMode";
 import { claimMarkdown } from "../inline/InlineClaim";
 import { MAX_BACKING_AREA } from "../inline/ZoomScale";
-import { setMouseInk } from "../inline/MouseInk";
+import { mouseInkEnabled, setMouseInk } from "../inline/MouseInk";
+import { getEraserRadiusPx, setEraserRadiusPx } from "../inline/InkOverlay";
+import { DEFAULT_ERASER_RADIUS_PX } from "../ink/EraserSize";
+import { runGatedCommand } from "../CommandPaletteSplit";
+import { HandwritingPlugin } from "../main";
+import { mountSlidesTools } from "./SlidesTools";
+import { hideCursorSurfaces } from "../inline/InkOverlayToolState";
+import { FakeDoc as ToolsDoc, FakeEl as ToolsEl } from "../testUtils/fakeDom";
 import { setPredictionEink } from "../inline/StrokePrediction";
+import { setSideButtonErases, setTipMode } from "../inline/TipMode";
 import { PageData, ParseResult, emptyPage, isSafePageId } from "../model/PageData";
 import { inkThemeOverride, setInkReadableOnScreen, setInkThemeOverride } from "../ink/InkTheme";
 import { InkStroke, type InkPoint } from "../ink/Stroke";
@@ -94,17 +107,8 @@ import { TailRenderer } from "../ink/TailRenderer";
 import { WetInkRenderer } from "../ink/WetInkRenderer";
 import { setInkShaping } from "../ink/InkShape";
 
-// startSlidesInk lives in PluginLifecycle.ts and the css-change handler in PluginOnload.ts, both read
-// here with main.ts.
 const mainSrc = [mainOnly, lifecycleSrc, onloadSrc].join("\n");
 
-/**
- * A bounded slice of the module's own source, for the assertions that can only
- * be made against the text. Both ends are asserted, so a probe that silently
- * returned the rest of the file cannot pass: that is the failure mode that
- * makes source tests worthless (see inline/overlaySource.testutil.ts).
- */
-/** The fixed `buildId` every fake host in this file reports. */
 const TEST_BUILD_ID = "test-build";
 
 const SLIDES_TS = import.meta.glob("/src/slides/*.ts", {
@@ -113,7 +117,6 @@ const SLIDES_TS = import.meta.glob("/src/slides/*.ts", {
 	import: "default",
 }) as Record<string, string>;
 
-/** Every file of the slides surface, joined: code moved out of SlidesInkSurface.ts is still the surface's. */
 function surfaceAllSrc(): string {
 	return surfaceFiles("slides")
 		.map((file) => {
@@ -135,8 +138,6 @@ function slice(from: string, to: string, source: string = surfaceSrc): string {
 
 describe("the mapping", () => {
 	it("inverts reveal's scale and letterbox offset", () => {
-		// A 960x700 deck painted at (100,200) at 480x350 is k=0.5, so screen
-		// (340,375) is logical (480,350) - the middle of the deck.
 		const rect = { left: 100, top: 200, width: 480, height: 350 };
 		expect(slideScale(rect, 960)).toBe(0.5);
 		expect(mapScreenToSlide(340, 375, rect, 960)).toEqual({ x: 480, y: 350 });
@@ -144,7 +145,6 @@ describe("the mapping", () => {
 
 	it("keeps the letterbox negative rather than clamping it", () => {
 		const rect = { left: 100, top: 200, width: 480, height: 350 };
-		// 20 screen px left of the deck at k=0.5 is 40 logical units left of it.
 		expect(mapScreenToSlide(80, 200, rect, 960)).toEqual({ x: -40, y: 0 });
 	});
 
@@ -157,8 +157,6 @@ describe("the mapping", () => {
 		const deck = { left: 100, top: 200, width: 480, height: 350 };
 		const viewport = { left: 20, top: 50, width: 640, height: 480 };
 		const cam = slideCamera(deck, viewport, 0.5);
-		// Logical (0,0) must paint at the deck's corner inside the viewport:
-		// (0 - cam.x) * zoom = 80, which is deck.left - viewport.left.
 		expect((0 - cam.x) * cam.zoom).toBeCloseTo(80);
 		expect((0 - cam.y) * cam.zoom).toBeCloseTo(150);
 		expect(cam.zoom).toBe(0.5);
@@ -175,7 +173,6 @@ describe("the mapping", () => {
 		const s = (...classes: string[]) => ({ classList: { contains: (c: string) => classes.includes(c) } });
 		expect(presentIndex([s("past"), s("present"), s("future")])).toBe(1);
 		expect(presentIndex([s("future"), s("future")])).toBe(-1);
-		// Two `present` classes mid-transition: the first wins, deterministically.
 		expect(presentIndex([s("present"), s("present")])).toBe(0);
 	});
 });
@@ -190,7 +187,7 @@ describe("tap vs stroke (Alan's ruling, §3.3)", () => {
 	it("is a stroke past the slop, whatever the clock says", () => {
 		expect(contactBecameStroke(TAP_SLOP_PX + 0.1, 0, 1)).toBe(true);
 		expect(contactBecameStroke(0, -20, 5)).toBe(true);
-		expect(contactBecameStroke(5, 5, 0)).toBe(true); // hypot 7.07 > 6
+		expect(contactBecameStroke(5, 5, 0)).toBe(true);
 	});
 
 	it("is a stroke past the clock, even with no movement: the deliberate dot", () => {
@@ -198,24 +195,12 @@ describe("tap vs stroke (Alan's ruling, §3.3)", () => {
 	});
 
 	it("swallows reveal's navigation only while a stroke is live", () => {
-		// `penDown` false on both rows on purpose: it isolates the STROKE rule
-		// from the palm rule, which would otherwise swallow the touch three on
-		// the second row and say nothing about the ruling under test.
 		for (const type of PEN_GUARDED_EVENTS) {
 			expect(swallowDuringPenContact(false, true, type, "pen")).toBe(true);
-			// The whole of the ruling: a TAP's click reaches `.navigate-right`
-			// and `.slides-close-btn` exactly as a mouse click does.
 			expect(swallowDuringPenContact(false, false, type, "pen")).toBe(false);
 		}
 	});
 
-	// RENAMED, was "never swallows pointerdown, or the deck loses its
-	// keyboard". It used to assert that NO pointerdown is ever swallowed, and
-	// that was too wide: the palm guard has to swallow a TOUCH pointerdown
-	// while the pen is already down, or a palm landing mid-stroke starts a
-	// Reveal swipe. S4 is about the deck's FOCUS, and only a pen or mouse
-	// pointerdown can carry that - by the time the palm's arrives the pen's own
-	// has already bubbled and kept it. The narrower claim is the true one.
 	it("never swallows a PEN or MOUSE pointerdown, or the deck loses its keyboard", () => {
 		expect(PEN_GUARDED_EVENTS).not.toContain("pointerdown");
 		for (const penDown of [false, true]) {
@@ -240,11 +225,6 @@ describe("tap vs stroke (Alan's ruling, §3.3)", () => {
 });
 
 describe("palm guard (Alan, 2026-09-05: \"palm during a stroke ... so it is bullet proof\")", () => {
-	// Reveal 4 forwards a `pointerType === "touch"` pointermove into its own
-	// touch swipe, so a palm dragged while the pen writes turned the slide
-	// through a path the stroke guard never looked at. These are the pure
-	// predicate rows; the capture-path ones are in the rig describe below.
-
 	it("swallows a touch pointermove while the pen is down: the palm cannot swipe", () => {
 		expect(swallowDuringPenContact(true, true, "pointermove", "touch")).toBe(true);
 	});
@@ -262,8 +242,6 @@ describe("palm guard (Alan, 2026-09-05: \"palm during a stroke ... so it is bull
 	});
 
 	it("swallows a touch pointermove for an UNPROMOTED contact: contact, not stroke", () => {
-		// A pen tap in progress owns the glass just as much as a stroke does,
-		// and this is the window the old guard had no answer for at all.
 		expect(swallowDuringPenContact(true, false, "pointermove", "touch")).toBe(true);
 	});
 
@@ -279,8 +257,6 @@ describe("palm guard (Alan, 2026-09-05: \"palm during a stroke ... so it is bull
 			expect(swallowDuringPenContact(true, false, type, "pen")).toBe(false);
 			expect(swallowDuringPenContact(true, false, type, "mouse")).toBe(false);
 		}
-		// pointerup is the one row the STROKE rule owns for every type, so it
-		// is swallowed once promoted - that is A1, not the palm rule.
 		expect(swallowDuringPenContact(true, true, "pointerup", "pen")).toBe(true);
 		expect(swallowDuringPenContact(true, true, "pointermove", "pen")).toBe(false);
 	});
@@ -295,33 +271,26 @@ describe("palm guard (Alan, 2026-09-05: \"palm during a stroke ... so it is bull
 	});
 
 	it("keeps PalmGate's two windows: 300 ms of hover, 250 ms after a lift", () => {
-		// PalmGate.ts is the source of truth for both; these two rows are what
-		// would go red if this file's copies drifted from it.
 		expect(PEN_NEAR_TAIL_MS).toBe(300);
 		expect(PEN_RELEASE_TAIL_MS).toBe(250);
 		expect(penIsNear(1000, 1000 + PEN_NEAR_TAIL_MS - 1)).toBe(true);
 		expect(penIsNear(1000, 1000 + PEN_NEAR_TAIL_MS)).toBe(false);
 		expect(withinPalmReleaseTail(1000, 1000 + PEN_RELEASE_TAIL_MS - 1)).toBe(true);
 		expect(withinPalmReleaseTail(1000, 1000 + PEN_RELEASE_TAIL_MS)).toBe(false);
-		// Never hovered, never lifted: the -Infinity seed answers plainly.
 		expect(penIsNear(-Infinity, 0)).toBe(false);
 		expect(withinPalmReleaseTail(-Infinity, 0)).toBe(false);
 	});
 
 	it("reads PalmShield's radius threshold as a pointer DIAMETER", () => {
-		// Touch.radiusX is a radius; PointerEvent.width is the full extent.
 		expect(PALM_CONTACT_SWALLOW_PX).toBe(32);
 		expect(palmShapedContact(PALM_CONTACT_SWALLOW_PX, 4)).toBe(true);
 		expect(palmShapedContact(4, PALM_CONTACT_SWALLOW_PX)).toBe(true);
 		expect(palmShapedContact(PALM_CONTACT_SWALLOW_PX - 1, 4)).toBe(false);
-		// The spec default, and the absent case: unknown geometry is not a palm.
 		expect(palmShapedContact(1, 1)).toBe(false);
 		expect(palmShapedContact(undefined, undefined)).toBe(false);
 	});
 
 	it("keeps the two lists separate, which is what makes S4 survivable", () => {
-		// If these were one list the stroke rule, which matches every pointer
-		// type, would swallow the pen's own pointerdown.
 		expect(PEN_GUARDED_EVENTS).not.toContain("pointerdown");
 		expect(PEN_CONTACT_GUARDED_EVENTS).toContain("pointerdown");
 		expect(PEN_CONTACT_GUARDED_EVENTS).toContain("pointermove");
@@ -356,8 +325,6 @@ describe("mouse ink claim (roadmap: mouse input; Alan/Paladin, mouse-only, 2026-
 	});
 
 	it("claims a pen contact that is not the primary pointer", () => {
-		// Windows with a second mouse live beside the pen reports the pen with
-		// isPrimary false on every event; that pen drew nothing on a slide.
 		expect(claimsContact("pen", false, 0, false)).toBe(true);
 		expect(claimsContact("pen", false, 0, true)).toBe(true);
 	});
@@ -371,8 +338,8 @@ describe("mouse ink claim (roadmap: mouse input; Alan/Paladin, mouse-only, 2026-
 	});
 
 	it("never claims a mouse right or middle button, mouse ink on or not", () => {
-		expect(claimsContact("mouse", true, 2, true)).toBe(false); // right only
-		expect(claimsContact("mouse", true, 4, true)).toBe(false); // middle only
+		expect(claimsContact("mouse", true, 2, true)).toBe(false);
+		expect(claimsContact("mouse", true, 4, true)).toBe(false);
 	});
 
 	it("never claims touch, mouse ink on or not", () => {
@@ -382,11 +349,6 @@ describe("mouse ink claim (roadmap: mouse input; Alan/Paladin, mouse-only, 2026-
 });
 
 describe("mouse ink: the tap rule applies unchanged (§3.3, A1)", () => {
-	// A1's rule (contactBecameStroke / swallowDuringPenContact's STROKE half)
-	// takes no device parameter at all, so a claimed mouse contact runs through
-	// the exact same two functions a pen contact does - these compose them the way
-	// `onPointerMove`/`onGuardedEvent` do, with mouse-shaped numbers, to pin
-	// that nothing downstream had to be taught about the mouse.
 	it("a mouse tap passes its click through: no movement, no lingering, not swallowed", () => {
 		expect(claimsContact("mouse", true, 1, true)).toBe(true);
 		const becameStroke = contactBecameStroke(2, 1, 40);
@@ -404,49 +366,30 @@ describe("mouse ink: the tap rule applies unchanged (§3.3, A1)", () => {
 
 describe("eraser (§3.7, item B1)", () => {
 	it("classifies both browsers' encodings of the tail eraser end as erasing, same as InlinePenRouter", () => {
-		// The exact test InlinePenRouter.ts uses for its "eraser" arm:
-		// (buttons & 32) !== 0 || button === 5 - two ways of reporting the
-		// SAME physical contact, not two different gestures.
 		expect(isEraserContact(32, 0)).toBe(true);
 		expect(isEraserContact(0, 5)).toBe(true);
-		expect(isEraserContact(32 | 1, 0)).toBe(true); // eraser end plus a stray bit
+		expect(isEraserContact(32 | 1, 0)).toBe(true);
 	});
 
 	it("does not classify the tip or a barrel-held side button as erasing", () => {
-		expect(isEraserContact(1, 0)).toBe(false); // bare tip
-		expect(isEraserContact(2, 0)).toBe(false); // side/barrel button (lasso elsewhere)
+		expect(isEraserContact(1, 0)).toBe(false);
+		expect(isEraserContact(2, 0)).toBe(false);
 		expect(isEraserContact(0, -1)).toBe(false);
 	});
 
-	// eraserIntent restates InlinePenRouter's bandEraserIntent rather than
-	// importing it (see eraserIntent's own comment for why); these vectors are
-	// copied verbatim from InlinePenRouter's BandEraser.test.ts - BOTH arms,
-	// so the two rules cannot drift without a red test on one side or the
-	// other. The pen arm used to diverge deliberately; it no longer does.
 	it("erases with the mouse only under eraser mode, mouse ink, and the left button (pinned to BandEraser.test.ts)", () => {
 		expect(eraserIntent("mouse", 1, 0, true, true)).toBe(true);
-		expect(eraserIntent("mouse", 1, 0, true, false)).toBe(false); // mouse ink off
-		expect(eraserIntent("mouse", 1, 0, false, true)).toBe(false); // eraser mode off
-		expect(eraserIntent("mouse", 2, 2, true, true)).toBe(false); // right button, not left
-		expect(eraserIntent("touch", 1, 0, true, true)).toBe(false); // never touch
+		expect(eraserIntent("mouse", 1, 0, true, false)).toBe(false);
+		expect(eraserIntent("mouse", 1, 0, false, true)).toBe(false);
+		expect(eraserIntent("mouse", 2, 2, true, true)).toBe(false);
+		expect(eraserIntent("touch", 1, 0, true, true)).toBe(false);
 	});
 
 	it("gives the pen arm eraser-mode widening too, exactly as bandEraserIntent has it", () => {
-		// This used to assert the opposite, and its old name said the
-		// divergence was deliberate: slides offered only the physical tail
-		// end, never the tip. Alan overruled that ("slides needs to be able to
-		// be erased with eraser end", "with a pen", "it should work
-		// seamlessly") - and the mode arm is what makes it possible at all for
-		// a pen with no tail end, or a pen on remote desktop, where the
-		// eraser-end flag is dropped in transit. Both arms are now
-		// `eraserEnd || eraserMode`, byte for byte.
-		expect(eraserIntent("pen", 32, 0, false, false)).toBe(true); // tail end
-		expect(eraserIntent("pen", 1, 0, true, false)).toBe(true); // eraserMode alone: yes now
+		expect(eraserIntent("pen", 32, 0, false, false)).toBe(true);
+		expect(eraserIntent("pen", 1, 0, true, false)).toBe(true);
 	});
 
-	// BandEraser.test.ts's own five pen vectors, restated against this
-	// function so the pen arm is pinned from here on the way the mouse arm
-	// already was.
 	it("pen eraser end claims: buttons bit (pinned to BandEraser.test.ts)", () => {
 		expect(eraserIntent("pen", 32, 0, false, false)).toBe(true);
 	});
@@ -468,9 +411,6 @@ describe("eraser (§3.7, item B1)", () => {
 	});
 
 	it("does not import the router to get that rule - src/slides restates it", () => {
-		// Importing bandEraserIntent would drag InlinePenRouter's eighteen
-		// imports into the slides bundle, silently and with a green gate. The
-		// router is named in prose above; what must not appear is an import.
 		expect(surfaceSrc.replace(/\r\n/g, "\n")).not.toMatch(
 			/^import[^\n]*InlinePenRouter/m
 		);
@@ -490,12 +430,9 @@ describe("eraser (§3.7, item B1)", () => {
 	}
 
 	it("hits a stroke under the eraser circle, in deck-logical coordinates", () => {
-		// A 960x700 deck painted at (100,200) at 480x350 is k=0.5 (same rig as
-		// "the mapping" above), so radiusPx is divided by k before the circle
-		// test, exactly like the inline eraser's visualToNote.
 		const rect = { left: 100, top: 200, width: 480, height: 350 };
-		const s = stroke("a", 490, 360); // near deck-logical centre (480, 350)
-		const clientX = 100 + 490 * 0.5; // screen point directly over that stroke
+		const s = stroke("a", 490, 360);
+		const clientX = 100 + 490 * 0.5;
 		const clientY = 200 + 360 * 0.5;
 		const hits = eraserHitsInSlide([s], clientX, clientY, rect, 960, 14);
 		expect(hits).toEqual(["a"]);
@@ -503,8 +440,6 @@ describe("eraser (§3.7, item B1)", () => {
 
 	it("misses a stroke outside the circle once the radius is scaled by k", () => {
 		const rect = { left: 100, top: 200, width: 480, height: 350 };
-		// This stroke sits 200 logical units from the contact point - at k=0.5
-		// a 14px screen radius is only 28 logical units, nowhere close.
 		const s = stroke("far", 690, 360);
 		const clientX = 100 + 490 * 0.5;
 		const clientY = 200 + 360 * 0.5;
@@ -512,8 +447,6 @@ describe("eraser (§3.7, item B1)", () => {
 	});
 
 	it("scales the radius with k exactly like the tip's own mapping", () => {
-		// At k=1 (no scale), a screen radius equals the same number of
-		// logical units, so 14 reaches a stroke 10 units away and 8 does not.
 		const rect = { left: 0, top: 0, width: 960, height: 700 };
 		const s = stroke("close", 10, 0);
 		expect(eraserHitsInSlide([s], 0, 0, rect, 960, 14)).toEqual(["close"]);
@@ -522,10 +455,6 @@ describe("eraser (§3.7, item B1)", () => {
 });
 
 describe("the eraser move path costs one repaint (§3.2)", () => {
-	// One pointermove carries several coalesced samples. A repaint inside the
-	// hit test meant a whole-canvas clear plus a redraw of every surviving
-	// stroke per SAMPLE, several times inside one JS turn before the browser
-	// painted once. The hits accumulate; the repaint happens after the loop.
 	it("leaves the repaint to the caller instead of doing one per hit sample", () => {
 		const eraseAt = slice("function eraseAt(this: SlidesDeck, clientX: number, clientY: number): boolean {", "\n\t}\n", SLIDES_TS["/src/slides/SlidesPointerPath.ts"]);
 		expect(eraseAt).toContain("eraserHitsInSlide(");
@@ -536,7 +465,6 @@ describe("the eraser move path costs one repaint (§3.2)", () => {
 		const branch = slice("if (this.erasing) {", "ev.preventDefault();", SLIDES_TS["/src/slides/SlidesPointerPath.ts"]);
 		expect(branch).toContain("for (const s of list) {");
 		expect(branch).toContain("if (this.eraseAt(s.clientX, s.clientY)) erased = true;");
-		// No repaint anywhere on the move path: the frame owns it now.
 		expect(branch).not.toContain("this.repaint()");
 		expect(branch.split("this.markErased()").length - 1).toBe(1);
 		expect(branch.indexOf("if (erased) this.markErased();")).toBeGreaterThan(
@@ -545,10 +473,6 @@ describe("the eraser move path costs one repaint (§3.2)", () => {
 	});
 
 	it("no longer touches anything on pointerdown - promotion decides it (regression: eraser ate the close button)", () => {
-		// Alan, Orion, pen: the eraser used to hit-test at pointerdown and
-		// capture immediately, which swallowed the navigation click under a
-		// tap. B1 now waits on the same slop/clock promotion as ink (A1), so
-		// pointerdown's erase arm does nothing but arm the gesture.
 		const down = slice("this.erasedCount = 0;", "return;", SLIDES_TS["/src/slides/SlidesPointerPath.ts"]);
 		expect(down).not.toContain("eraseAt(");
 		expect(down).not.toContain("markErased(");
@@ -556,10 +480,6 @@ describe("the eraser move path costs one repaint (§3.2)", () => {
 
 	it("measures the deck on no move at all: the ink path reads the cache", () => {
 		const ink = slice("const style = this.activeStyle;", "ev.preventDefault();", SLIDES_TS["/src/slides/SlidesPointerPath.ts"]);
-		// One read of the cache, and nothing that forces layout. The runtime
-		// count is asserted too ("takes zero getBoundingClientRect across 100
-		// pointermoves"); this is the same rule stated where a reader editing
-		// the loop will trip over it.
 		expect(ink.split("this.geometry()").length - 1).toBe(1);
 		expect(ink).not.toContain(".getBoundingClientRect()");
 		expect(ink).toContain("this.samplePoint");
@@ -567,27 +487,28 @@ describe("the eraser move path costs one repaint (§3.2)", () => {
 });
 
 describe("the touch guard styles.css arms for this surface", () => {
-	/**
-	 * THE SUBTREE RULE IS GONE, AND THAT IS THE FIX. It forced
-	 * `touch-action: none` on every descendant of the deck for every user,
-	 * which is what cost a finger its scrolling and its pinch. The surface now
-	 * decides at contact with a non-passive `touchstart`, so there is no
-	 * `touch-action` for Blink to OR pan-x/pan-y back into and nothing for a
-	 * subtree rule to close.
-	 *
-	 * The editor and pdf rules stay: those surfaces still take the
-	 * touch-action route and still need their subtree halves.
-	 */
 	it("no longer carries a subtree rule for the deck, and still names the right file", () => {
 		const css = stylesSrc.replace(/\r\n/g, "\n");
 		expect(css).not.toContain(`.reveal.${GUARD_SUBTREE_CLASS} * {`);
-		// The other two surfaces are untouched by this route.
-		expect(css).toContain(`.cm-scroller.${GUARD_SUBTREE_CLASS} * {`);
+		const rulesOnly = css.replace(/\/\*[\s\S]*?\*\//g, "");
+		expect(rulesOnly).not.toMatch(/\.reveal\b[^{}]*\{[^}]*touch-action/);
+		const editorRule = `.cm-scroller.${GUARD_SUBTREE_CLASS} * {`;
+		expect(css).toContain(editorRule);
 		expect(css).toContain(`.pdfViewer.${GUARD_SUBTREE_CLASS} *`);
-		// SlidesInkProbe.ts is gone; a comment still pointing at it sends the
-		// next reader to a file that does not exist.
 		expect(css).not.toContain("SlidesInkProbe");
-		expect(css).toContain("SlidesInkSurface");
+		for (const name of new Set(css.match(/\bSlidesInk[A-Za-z]+/g) ?? [])) {
+			expect(Object.keys(SLIDES_TS), `the sheet names ${name}`).toContain(`/src/slides/${name}.ts`);
+		}
+		const editorEnd = css.indexOf("}", css.indexOf(editorRule)) + 1;
+		const gap = /^(?:\s+|\/\*[\s\S]*?\*\/)*/.exec(css.slice(editorEnd))?.[0] ?? "";
+		const notes = gap.match(/\/\*[\s\S]*?\*\//g) ?? [];
+		if (treeHasNotes) {
+			expect(css).toContain("SlidesInkSurface");
+			expect(notes.length, "no notes stand where the deck's rule stood").toBeGreaterThan(0);
+			expect(notes.join("\n")).toContain("SlidesInkSurface");
+		} else {
+			expect(notes).toEqual([]);
+		}
 	});
 });
 
@@ -614,21 +535,11 @@ body one
 		expect(sections[0]).toContain("# one");
 		expect(sections[1]).toContain("# two");
 		expect(sections[2]).toContain("# three");
-		// The frontmatter's own fences are not slide breaks.
 		expect(sections[0]).not.toContain("title: deck");
 	});
 
-	// Obsidian's presenter parses the note to mdast, splits the top-level
-	// children on `thematicBreak` and skips empty groups. The index this
-	// produces is a stroke's `page`, so ours has to agree exactly.
 	describe("counting the way Obsidian's presenter counts", () => {
 		it("keeps the empty group a leading `---` under the frontmatter makes", () => {
-			// The presenter renders the frontmatter into this exact slide, so
-			// it is on screen and must be counted (owner report, 2026-09-05).
-			// This used to assert the group was DROPPED, which was the bug: a
-			// bare `---` typed under the properties block made the note and
-			// deck section counts disagree and every slide's ink went
-			// memory-only.
 			expect(splitSlideSections("---\ntitle: d\n---\n\n---\n\n# one\n\n---\n\n# two\n")).toEqual([
 				"",
 				"\n# one\n",
@@ -655,51 +566,32 @@ body one
 			const sections = splitSlideSections(fenced);
 			expect(sections).toHaveLength(2);
 			expect(sections[0]).toContain("key: value");
-			// A tilde fence guards the same way.
 			expect(splitSlideSections("a\n\n~~~\n---\n~~~\n")).toHaveLength(1);
 		});
 
 		it("reads a `---` directly under a paragraph as a setext underline", () => {
-			// `one\n---` is an h2 named "one", not a break: one slide, not two.
 			expect(splitSlideSections("one\n---\ntwo\n---\nthree\n")).toHaveLength(1);
-			// A blank line above it and it is a break again.
 			expect(splitSlideSections("one\n\n---\n\ntwo\n")).toHaveLength(2);
-			// `- - -` is never a setext underline, so it breaks even there.
 			expect(splitSlideSections("one\n- - -\ntwo\n")).toHaveLength(2);
-			// Nor is a heading a paragraph: `# one` then `---` is a break.
 			expect(splitSlideSections("# one\n---\n# two\n")).toHaveLength(2);
 		});
 
-		// The presenter splits with legacy remark-parse under
-		// `{breaks: true, commonmark: true}`. Under those options setext does
-		// NOT interrupt a paragraph, and the tokenizer takes exactly one
-		// content line followed by a line of nothing but `=` or `-`, with no
-		// leading and no trailing whitespace. These four pin that shape. Each
-		// asserts the section TEXT as well as the count, because a trailing
-		// break leaves an empty group that is dropped: the count alone cannot
-		// tell a break at the end of a note from a heading.
 		it("a single line of text over `---` is a heading: ONE section", () => {
 			expect(splitSlideSections("text\n---")).toEqual(["text\n---"]);
-			// A line after it stays in the same slide - proof no break was cut.
 			expect(splitSlideSections("text\n---\nmore")).toHaveLength(1);
 		});
 
 		it("two lines of text over `---` is a break: TWO sections", () => {
-			// Setext cannot interrupt a paragraph already under way, so this
-			// `---` is a thematic break and the `---` line itself is consumed.
 			expect(splitSlideSections("line one\nline two\n---")).toEqual(["line one\nline two"]);
 			expect(splitSlideSections("line one\nline two\n---\nmore")).toHaveLength(2);
 		});
 
 		it("`--- ` with a trailing space is a break: TWO sections", () => {
-			// The tokenizer's underline is dashes and nothing else.
 			expect(splitSlideSections("text\n--- ")).toEqual(["text"]);
 			expect(splitSlideSections("text\n--- \nmore")).toHaveLength(2);
 		});
 
 		it("a list item over `---` is a break: TWO sections", () => {
-			// A list line never opens a paragraph, so there is no heading for
-			// the `---` to underline.
 			expect(splitSlideSections("- item\n---")).toEqual(["- item"]);
 			expect(splitSlideSections("- item\n---\nmore")).toHaveLength(2);
 		});
@@ -711,12 +603,6 @@ body one
 		});
 	});
 
-	// Paladin's console, 2026-09-05: `note check failed: Slides probe test.md,
-	// deck 4 sections vs note 3; ink kept in memory`, then every slide's ink
-	// went memory-only. He had typed a bare `---` directly under the
-	// properties block. The presenter renders the frontmatter into the FIRST
-	// slide, so that slide exists on screen even though the note's own body
-	// (after the frontmatter) starts blank there.
 	describe("a bare `---` right under the frontmatter (Paladin, 2026-09-05)", () => {
 		const rest = "\n\n# Slide one\n\nDraw here.\n\n---\n\n# Slide two\n\n---\n\n# Slide three\n";
 
@@ -728,9 +614,6 @@ body one
 		});
 
 		it("without frontmatter the leading blank group is still dropped: 3 sections", () => {
-			// A leading blank line, not a bare `---`, as line one: a document
-			// literally starting with `---` and a later matching `---` would
-			// itself be read as frontmatter, which is not this case.
 			const note = "\n---" + rest;
 			const sections = splitSlideSections(note);
 			expect(sections).toHaveLength(3);
@@ -750,11 +633,6 @@ body one
 		});
 	});
 
-	// Alan's console, 2026-09-06: `note "relslideonedrawherewiththepenthenpressth"
-	// vs deck "slideonedrawherewiththepenthenpresstheri"`, then every stroke of
-	// the presentation went memory-only and sixteen test items were lost at
-	// Escape. His note opened `%%rel%%# Slide one`. The presenter does not
-	// render a comment; the note side used to keep it.
 	describe("Obsidian comments (Alan, 2026-09-06)", () => {
 		it("drops an inline `%%...%%` from the section text", () => {
 			expect(splitSlideSections("%%rel%%# Slide one\n\nDraw here.\n")).toEqual([
@@ -782,8 +660,6 @@ body one
 			expect(splitSlideSections("<!-- draft -->\n# Slide one\n")).toEqual(["\n# Slide one\n"]);
 		});
 
-		// Measured against Obsidian 1.13.7's actual presenter parser: the whole
-		// block comment is one node; a rule inside it cannot divide the deck.
 		it("keeps a rule inside a block comment out of the slide count", () => {
 			const note = "# one\n\n%%hidden\n\n---\n\nstill hidden%%\n\n# two\n";
 			expect(splitSlideSections(note)).toHaveLength(1);
@@ -813,11 +689,6 @@ body one
 	});
 
 	it("remaps ink onto index 1 when a bare `---` under the frontmatter inserts a blank slide 0", () => {
-		// Paladin's exact edit: a `---` typed directly under the properties
-		// block, above everything that was already there. The stored ink was
-		// on the old index 0 ("# one"); it must follow "# one" to its new
-		// index rather than staying pinned to 0, which is now the blank
-		// frontmatter slide.
 		const before = sectionHashes(note);
 		const stored = [{ index: 0, hash: before[0]! }];
 		const afterNote = note.replace("---\ntitle: deck\n---\n", "---\ntitle: deck\n---\n---\n");
@@ -835,8 +706,6 @@ body one
 		const stored = before.map((hash, index) => ({ index, hash }));
 		const after = sectionHashes(note.replace("# three", "# three edited"));
 		const moved = remapSlides(stored, after);
-		// Slides 0 and 1 still hash to their own index; slide 2's text is gone
-		// and matches nothing, so it KEEPS its index rather than being deleted.
 		expect(moved.size).toBe(0);
 	});
 
@@ -844,22 +713,15 @@ body one
 		const dup = "# same\n\n---\n\n# same\n";
 		const hashes = sectionHashes(dup);
 		expect(hashes[0]).toBe(hashes[1]);
-		// Stored as a one-slide deck whose text now appears twice: ambiguous,
-		// so the index stands.
 		const moved = remapSlides([{ index: 5, hash: hashes[0]! }], hashes);
 		expect(moved.size).toBe(0);
 	});
 
 	it("counts the kept slides, and which of them land on a slide the deck shows", () => {
-		// Two different unplaceable slides, and the difference is what the
-		// reader sees. Index 5 is past the end of this two-section deck, so its
-		// ink is invisible. Index 1 IS a section the deck shows - the ink was
-		// drawn on other content and now renders over that section instead,
-		// which is the case with no Notice and, before this, no log either.
 		const dup = sectionHashes("# same\n\n---\n\n# same\n");
 		const stored = [
-			{ index: 5, hash: dup[0]! }, // ambiguous AND out of range
-			{ index: 1, hash: "deadbeef" }, // no match at all, but in range
+			{ index: 5, hash: dup[0]! },
+			{ index: 1, hash: "deadbeef" },
 		];
 		const moved = remapSlides(stored, dup);
 		expect(moved.size).toBe(0);
@@ -869,13 +731,10 @@ body one
 	it("does not count a slide that is where it belongs, or one it could place", () => {
 		const hashes = sectionHashes(note);
 		const stored = hashes.map((hash, index) => ({ index, hash }));
-		// Nothing changed: every slide matches its own index.
 		expect(keptSlides(stored, hashes, remapSlides(stored, hashes))).toEqual({
 			kept: 0,
 			visible: 0,
 		});
-		// A slide inserted above slide one moves all three, and a moved slide
-		// is placed, not kept.
 		const after = sectionHashes(`---\ntitle: deck\n---\n# zero\n\n---\n\n# one\n\nbody one\n\n---\n\n# two\n\n---\n\n# three\n`);
 		expect(keptSlides(stored, after, remapSlides(stored, after))).toEqual({
 			kept: 0,
@@ -888,10 +747,7 @@ body one
 		const stored = before.map((hash, index) => ({ index, hash }));
 		const after = sectionHashes(`# one\n\nbody one\n\n---\n\n# three\n`);
 		const moved = remapSlides(stored, after);
-		// "# two" is gone: unmatched, so it keeps index 1 and waits.
 		expect(moved.has(1)).toBe(false);
-		// Index 1 is held for the deleted slide, so the surviving slide waits
-		// at 2 until the source is restored.
 		expect(moved.has(2)).toBe(false);
 	});
 
@@ -905,15 +761,11 @@ body one
 		expect(n).toBe(3);
 		expect(strokes[0]!.page).toBe(pageOfSlide(1));
 		expect(strokes[1]!.page).toBe(pageOfSlide(3));
-		// An unnumbered stroke reads as slide 0, which is the only answer that
-		// puts it somewhere the reader can find it.
 		expect(strokes[2]!.page).toBe(pageOfSlide(1));
 	});
 
 	it("round-trips a slide index through the 1-based page field", () => {
 		for (const i of [0, 1, 7]) expect(slideOfPage(pageOfSlide(i))).toBe(i);
-		// PageData drops a page below 1, so 0 is never written; reading one
-		// back as slide 0 is the tolerant answer.
 		expect(slideOfPage(0)).toBe(0);
 		expect(slideOfPage(undefined)).toBe(0);
 	});
@@ -932,9 +784,6 @@ describe("the sidecar is not a note page (§3.1)", () => {
 		const claimed = claimMarkdown("# a note\n", pageId);
 		expect(claimed.content).toContain(`handwriting-page-id: ${pageId}`);
 		expect(claimed.content).not.toContain(SLIDES_SIDECAR_SUFFIX);
-		// So every reader that resolves a page from frontmatter - the note
-		// surface, the canvas, and every older build - asks for the BARE id and
-		// can never be handed slides ink.
 		expect(claimed.pageId).toBe(pageId);
 	});
 
@@ -943,8 +792,6 @@ describe("the sidecar is not a note page (§3.1)", () => {
 		expect(persist).toContain(".claimId(path, proposed)");
 		expect(persist).not.toContain("claimId(path, slidesSidecarId");
 		expect(persist).toContain("slidesSidecarId(result.pageId)");
-		// The suffix is applied in exactly one function, so there is one place
-		// to look when asking which ids this surface can ever write.
 		const src = surfaceAllSrc().replace(/\r\n/g, "\n");
 		const applications = src.split("`${pageId}${SLIDES_SIDECAR_SUFFIX}`").length - 1;
 		expect(applications).toBe(1);
@@ -1001,9 +848,6 @@ describe("the stroke session (a cancel is not a lift)", () => {
 	});
 
 	it("never re-acquires a capture that was deliberately never taken (A3)", () => {
-		// A contact that may still be a tap runs uncaptured. Its first move
-		// must NOT be read as a stolen capture and handed one, or the arrow
-		// loses its click all over again.
 		const tap = down(0, false);
 		expect(tap.captured).toBe(false);
 		const move = strokeSessionReducer(tap, { kind: "move", pointerId: 1, t: 10 });
@@ -1012,7 +856,6 @@ describe("the stroke session (a cancel is not a lift)", () => {
 	});
 
 	it("still re-acquires after a real theft on an uncaptured contact", () => {
-		// The theft opens a hold, and that is what tells the two apart.
 		const stolen = strokeSessionReducer(down(0, false), {
 			kind: "lost-capture",
 			pointerId: 1,
@@ -1025,22 +868,8 @@ describe("the stroke session (a cancel is not a lift)", () => {
 	});
 });
 
-// ---- a live deck, with no DOM ----------------------------------------------
-
-/**
- * The suite runs with no jsdom (vitest.config.ts sets no environment), so the
- * deck-level rules - the load race, the geometry cache, the erase frame, the
- * guard tail, teardown - are exercised against fakes that answer only what
- * `SlidesDeck` actually asks for. A fake that silently answered everything
- * would let a regression through; these throw instead.
- */
-
 type AnyEvent = Record<string, unknown> & { type: string };
 
-/**
- * `[slides]` log lines, captured for the tests that assert on one and to keep
- * the suite's output readable. File-level, so it covers every deck built below.
- */
 const deckLogs: string[] = [];
 
 beforeEach(() => {
@@ -1054,9 +883,6 @@ beforeEach(() => {
 afterEach(() => {
 	setDiagnosticsEnabled(false);
 	vi.restoreAllMocks();
-	// The deck theme override is module-wide state in InkTheme, set at mount.
-	// A rig that was never disposed would otherwise hand its deck's reading to
-	// the next test in the file.
 	setInkThemeOverride(null);
 });
 
@@ -1066,7 +892,6 @@ class FakeEl {
 		this.appendChild(child);
 		return child;
 	}
-	/** Obsidian gives every element this shorthand; the deck now uses it. */
 	createDiv(): FakeEl {
 		return this.createEl("div");
 	}
@@ -1078,36 +903,21 @@ class FakeEl {
 	rect: ScreenRect = { left: 0, top: 0, width: 0, height: 0 };
 	clientWidth = 0;
 	clientHeight = 0;
-	/** Every `getBoundingClientRect` on this element, for the hot-path count. */
 	rectCalls = 0;
-	/** Every write to `width`/`height` once this element is a canvas (see `FakeDoc.createElement`). */
 	backingWrites = 0;
 	readonly classes = new Set<string>();
 	readonly listeners: Array<{ type: string; fn: (ev: unknown) => void }> = [];
 	readonly captured: number[] = [];
-	/**
-	 * Every `setPointerCapture` call, in order and never removed - `captured`
-	 * is the live set, so it cannot answer "how many times, and when".
-	 */
 	readonly captureCalls: number[] = [];
 	readonly classList = {
 		add: (c: string) => void this.classes.add(c),
 		remove: (c: string) => void this.classes.delete(c),
 		contains: (c: string) => this.classes.has(c),
 	};
-	/** A CodeMirror `.cm-content` would set this; a plain `<div>` never does. */
 	isContentEditable = false;
-	/** Content attributes, `tabindex` included - a real element's, not the IDL default. */
 	readonly attributes = new Map<string, string>();
 	private _tabIndex = -1;
 
-	/**
-	 * Reflects the `tabindex` content attribute, the way a real element does:
-	 * reading it never implies focusability (a bare `<div>` answers -1 too),
-	 * but WRITING it is what a real `.focus()` call needs to have happened
-	 * first - the exact silent no-op the source's mount-time patch exists to
-	 * close.
-	 */
 	get tabIndex(): number {
 		return this._tabIndex;
 	}
@@ -1158,11 +968,6 @@ class FakeEl {
 		child.parentElement = this;
 	}
 
-	/**
-	 * Real parentage, because the surface now decides whether to re-mount by
-	 * comparing `canvas.parentElement` to `.reveal`. A fake that left this
-	 * undefined would answer "detached" for canvases it had just mounted.
-	 */
 	parentElement: FakeEl | null = null;
 
 	remove(): void {
@@ -1178,21 +983,10 @@ class FakeEl {
 		return other === this;
 	}
 
-	/**
-	 * Every `focus()` call's options argument, in order (F11). A real deck
-	 * focus is `focus({ preventScroll: true })`, and a bare `focus()` scrolls
-	 * the presentation - so the ARGUMENT is the protection and a fake that
-	 * dropped it could not tell the two apart.
-	 */
 	readonly focusCalls: unknown[] = [];
 
 	focus(options?: unknown): void {
 		this.focusCalls.push(options);
-		// A real `<div>` only takes DOM focus once a `tabindex` attribute has
-		// made it focusable - without one, `.focus()` is a silent no-op and
-		// `document.activeElement` does not move. Mirroring that here is what
-		// makes the mount-time and stroke-end tests prove the patch, not just
-		// the absence of a thrown error.
 		if (this.attributes.has("tabindex")) this.ownerDocument.activeElement = this;
 	}
 
@@ -1210,20 +1004,11 @@ class FakeEl {
 		if (i >= 0) this.captured.splice(i, 1);
 	}
 
-	/** Deliver an event to every listener for its type, in registration order. */
 	dispatch(ev: AnyEvent): void {
 		for (const l of this.listeners.slice()) if (l.type === ev.type) l.fn(ev);
 	}
 }
 
-/**
- * A no-op 2d context that counts the calls the assertions care about.
- *
- * `granted` is a function rather than a constant: what the browser GRANTS
- * for `desynchronized` is independent of what was requested - that difference
- * is the whole reason the mount line prints both - so the fake has to be able
- * to say "you asked for false and got true" rather than echoing the request.
- */
 function fakeCtx(counts: ClearCounts, granted: () => boolean, el: FakeEl): CanvasRenderingContext2D {
 	const style = { fillStyle: "", strokeStyle: "" };
 	return new Proxy(
@@ -1248,20 +1033,9 @@ function fakeCtx(counts: ClearCounts, granted: () => boolean, el: FakeEl): Canva
 	) as unknown as CanvasRenderingContext2D;
 }
 
-/**
- * Every `clearRect` any of this document's canvases took, in order, WITH the
- * canvas it landed on and the box it damaged.
- *
- * `clears` alone answers "how many"; two of this file's rules are about which
- * canvas and how big - the e-ink pen-up clears the stroke's own box rather
- * than the whole viewport (GAP 8), and the transient layers are cleared before
- * the committed flatten and not after (GAP 11) - and neither is visible in a
- * counter.
- */
 interface ClearCounts {
 	clears: number;
 	rects: Array<{ el: FakeEl; x: number; y: number; w: number; h: number }>;
-	/** The colour of every fill and stroke, with the canvas it landed on, in order. */
 	paints: Array<{ el: FakeEl; colour: string }>;
 }
 
@@ -1269,13 +1043,8 @@ class FakeDoc {
 	refusedContextClass: string | undefined;
 	activeElement: unknown = null;
 	readonly clearCounts: ClearCounts = { clears: 0, rects: [], paints: [] };
-	/** What `getContextAttributes().desynchronized` answers on this document's canvases. */
 	grantedDesynchronized = false;
 	defaultView!: FakeWin;
-	/**
-	 * The presenter's stylesheet link, when a test hangs one here. Absent by
-	 * default: a fake that always answered would hide which fallback ran.
-	 */
 	head: { querySelector: (selectors: string) => unknown } | undefined;
 
 	createElement(tag: string): FakeEl {
@@ -1288,10 +1057,6 @@ class FakeDoc {
 			height: number;
 		};
 		canvas.getContext = () => el.className === doc.refusedContextClass ? null : fakeCtx(counts, () => doc.grantedDesynchronized, el);
-		// Accessors rather than plain fields, so that "was the backing store
-		// REALLOCATED" is answerable. A plain assignment of the
-		// same number is invisible to a reader that only sees the value, and
-		// reallocation - not the value - is what throws the pixels away.
 		let w = 0;
 		let h = 0;
 		Object.defineProperty(el, "width", {
@@ -1320,19 +1085,8 @@ class FakeDoc {
 class FakeWin {
 	devicePixelRatio = 1;
 	computedPosition = "static";
-	/**
-	 * What `palmRadiusTrustworthy` is asked about. Absent by default, which is
-	 * the "cannot say what platform this is" case the shape rule fails CLOSED
-	 * on - so every test written before the palm shield existed keeps running
-	 * with no shield attached and asserting exactly what it always did.
-	 */
 	navigator: { userAgent?: string; platform?: string; maxTouchPoints?: number } | undefined =
 		undefined;
-	/**
-	 * What `getComputedStyle(.reveal).backgroundColor` answers. `undefined` by
-	 * default, which is what a host with no real CSS engine would give and is
-	 * exactly the "cannot be measured" case the fallbacks exist for.
-	 */
 	computedBackground: unknown = undefined;
 	readonly timers = new Map<number, { fn: () => void; delay: number }>();
 	readonly frames = new Map<number, () => void>();
@@ -1363,13 +1117,6 @@ class FakeWin {
 		return { position: this.computedPosition, backgroundColor: this.computedBackground };
 	}
 
-	/**
-	 * Every `(resolution: Ndppx)` query the surface has ever armed, in order,
-	 * each with its own live listener list. The suite runs on node with no
-	 * jsdom, so there is no real `matchMedia`; a counter alone would not do,
-	 * because the whole rule is that the watcher RE-ARMS on the new ratio and
-	 * lets the old query go.
-	 */
 	readonly mediaQueries: Array<{ query: string; listeners: Array<() => void> }> = [];
 
 	matchMedia(query: string): MediaQueryList {
@@ -1386,46 +1133,37 @@ class FakeWin {
 		} as unknown as MediaQueryList;
 	}
 
-	/** Listeners still attached anywhere. Teardown has to take these to zero. */
 	resolutionListenerCount(): number {
 		return this.mediaQueries.reduce((n, q) => n + q.listeners.length, 0);
 	}
 
-	/**
-	 * The display changed under the window: the ratio moves and every query
-	 * live at this instant flips. Both lists are snapshotted first - the
-	 * handler re-arms, which pushes a new query and removes its own listener,
-	 * and iterating the live arrays would fire the replacement forever.
-	 */
 	changeResolution(dpr: number): void {
 		this.devicePixelRatio = dpr;
 		for (const q of [...this.mediaQueries]) for (const fn of [...q.listeners]) fn();
 	}
 
-	addEventListener(): void {
-		/* the window resize listener is never fired here */
+	readonly listeners: Array<{ type: string; fn: () => void }> = [];
+
+	addEventListener(type: string, fn: () => void): void {
+		this.listeners.push({ type, fn });
 	}
 
-	removeEventListener(): void {
-		/* ditto */
+	removeEventListener(type: string, fn: () => void): void {
+		const i = this.listeners.findIndex((l) => l.type === type && l.fn === fn);
+		if (i >= 0) this.listeners.splice(i, 1);
+	}
+
+	fire(type: string): void {
+		for (const l of this.listeners.slice()) if (l.type === type) l.fn();
 	}
 
 	readonly MutationObserver = class {
 		observe(): void {
-			/* the class observer is driven through the deck's own paths */
 		}
 		disconnect(): void {
-			/* nothing to disconnect */
 		}
 	};
 
-	/**
-	 * Run the pending timers due within `maxDelay`, once, in id order.
-	 *
-	 * The delay is honoured rather than ignored because the guard's whole rule
-	 * is a difference between a 0 ms release and a 300 ms tail, and a fake that
-	 * fired both together could not tell the fix from the bug.
-	 */
 	runTimers(maxDelay = Number.POSITIVE_INFINITY): void {
 		for (const [id, t] of [...this.timers].sort((a, b) => a[0] - b[0])) {
 			if (t.delay > maxDelay) continue;
@@ -1434,7 +1172,6 @@ class FakeWin {
 		}
 	}
 
-	/** Run every pending animation frame once, in id order. */
 	runFrames(): void {
 		for (const [id, fn] of [...this.frames].sort((a, b) => a[0] - b[0])) {
 			this.frames.delete(id);
@@ -1451,24 +1188,14 @@ interface Rig {
 	doc: FakeDoc;
 	scheduled: Array<{ id: string; page: PageData }>;
 	savedNow: Array<{ id: string; page: PageData }>;
-	/** Every `claimId` call: a Markdown write on the note, the one to watch. */
 	claims: string[];
-	/** Every `loadSidecar` call, by id and in order - the adopt-merge's own witness. */
 	loads: string[];
 	reads: string[];
-	/** Every Notice the surface raised, in order. */
 	notices: string[];
 	logs: string[];
-	/** How many times the surface asked the host for the eraser's whole/partial setting. */
 	wholeReads(): number;
 	down(over?: Partial<AnyEvent>): void;
 	move(x: number, y: number, over?: Partial<AnyEvent>): void;
-	/**
-	 * One `pointermove` carrying N coalesced samples, the way Chromium
-	 * delivers a pen faster than the frame rate. The rig's ordinary `move`
-	 * never carries them, so a surface that read only the last one looked
-	 * identical to one that read them all.
-	 */
 	moveCoalesced(points: Array<{ x: number; y: number }>, over?: Partial<AnyEvent>): void;
 	end(type: string, over?: Partial<AnyEvent>): void;
 	click(): { stopped: boolean };
@@ -1482,51 +1209,29 @@ interface RigOptions {
 	sourceForPath?: (path: string) => string | null;
 	pageIdForPath?: (path: string) => string | null;
 	pageId?: string | null;
-	/**
-	 * The host's `loadSidecar`. Takes the id now: the claim-identity rule
-	 * turns on WHICH sidecar is read, and a loader that could not see the id
-	 * could not tell the adopted one from the proposed one.
-	 */
 	load?: (sidecarId: string) => Promise<ParseResult | null>;
-	/** The host's pen, read at each contact; a pen at width 2 when not given. */
 	nib?: () => SlideNib;
-	/** `devicePixelRatio` on the DECK's window, set before the deck is built. */
 	devicePixelRatio?: number;
-	/** What the canvases' `getContextAttributes()` GRANTS for `desynchronized`. */
 	grantedDesynchronized?: boolean;
 	refusedContextClass?: string;
-	/** The host's `claimId`, when a test needs to hold the claim open. */
 	claim?: (path: string, proposed: string) => Promise<{ pageId: string; futureVersion?: number }>;
-	/** The host's immediate writer, when a test needs a real rejection. */
 	saveNow?: (sidecarId: string, page: PageData) => Promise<void>;
 	sectionText?: (i: number) => string;
-	/** The inline `position` already on `.reveal` before the surface mounts. */
 	revealPosition?: string;
-	/** A `tabindex` already on `.reveal` before the surface mounts, if any. */
 	revealTabIndex?: number;
-	/**
-	 * The note surface's eraser setting, as the host reports it. Defaults to
-	 * whole-stroke, which is the plugin's own default (`eraserMode ===
-	 * "stroke"`), so every test written before partial erase existed keeps
-	 * asserting exactly what it always did.
-	 */
 	eraseWhole?: boolean;
-	/** `getComputedStyle(.reveal).backgroundColor` for the deck-theme measurement. */
 	deckBackground?: unknown;
-	/** Which presenter stylesheet is linked in `document.head`, if any. */
 	deckStylesheet?: "black" | "white";
-	/** Whether the workspace body carries `theme-dark`, for the last fallback. */
 	bodyDark?: boolean;
-	/** The platform the palm shield's radius gate is asked about, if any. */
 	navigator?: { userAgent?: string; platform?: string; maxTouchPoints?: number };
+	mountTools?: SlidesInkHost["mountTools"];
+	eraserRadiusPx?: () => number;
 }
 
 function makeRig(opts: RigOptions = {}): Rig {
 	const doc = new FakeDoc();
 	const win = new FakeWin();
 	doc.defaultView = win;
-	// Set before the deck is built: the surface measures the deck's theme once,
-	// inside the constructor's first mount, and arms the palm shield there too.
 	win.computedBackground = opts.deckBackground;
 	win.navigator = opts.navigator;
 	if (opts.devicePixelRatio !== undefined) win.devicePixelRatio = opts.devicePixelRatio;
@@ -1536,9 +1241,6 @@ function makeRig(opts: RigOptions = {}): Rig {
 		const href = `app://obsidian.md/lib/reveal/${opts.deckStylesheet}.css`;
 		doc.head = {
 			querySelector: (sel: string) => {
-				// Only the two selectors the surface actually asks for, matched
-				// the way `[href*=...]` matches: a fake that answered any
-				// selector with a hit could not tell black from white.
 				const m = /^link\[href\*="([^"]+)"\]$/.exec(sel);
 				return m && href.includes(m[1]!) ? { href } : null;
 			},
@@ -1558,7 +1260,6 @@ function makeRig(opts: RigOptions = {}): Rig {
 	reveal.rect = { left: 0, top: 0, width: 1000, height: 800 };
 	reveal.clientWidth = 1000;
 	reveal.clientHeight = 800;
-	// A 960x700 deck drawn at half scale: k = 0.5.
 	slides.rect = { left: 20, top: 25, width: 480, height: 350 };
 	slides.clientWidth = 960;
 	slides.clientHeight = 700;
@@ -1575,11 +1276,7 @@ function makeRig(opts: RigOptions = {}): Rig {
 	const loads: string[] = [];
 	const reads: string[] = [];
 	const notices: string[] = [];
-	/** Every `eraseWholeStrokes()` call: proof the host member is read at all. */
 	let wholeReads = 0;
-	// Blank lines around the breaks, the way a real deck is written: a bare
-	// `slide 0\n---` is a setext heading, not a slide break (CommonMark, and
-	// what Obsidian's presenter counts).
 	const source =
 		opts.source === undefined
 			? Array.from({ length: n }, (_, i) => `slide ${i}`).join("\n\n---\n\n")
@@ -1606,13 +1303,14 @@ function makeRig(opts: RigOptions = {}): Rig {
 			await opts.saveNow?.(id, page);
 		},
 		nib: () => opts.nib?.() ?? { tool: "pen", color: "#123456", width: 2 },
-		eraserRadiusPx: () => 12,
+		eraserRadiusPx: () => opts.eraserRadiusPx?.() ?? 12,
 		eraseWholeStrokes: () => {
 			wholeReads++;
 			return opts.eraseWhole ?? true;
 		},
 		notify: (message) => void notices.push(message),
 		buildId: TEST_BUILD_ID,
+		...(opts.mountTools ? { mountTools: opts.mountTools } : {}),
 	};
 	const deck = new SlidesDeck(
 		container as unknown as HTMLElement,
@@ -1655,10 +1353,6 @@ function makeRig(opts: RigOptions = {}): Rig {
 		moveCoalesced: (points, over) => {
 			const last = points[points.length - 1]!;
 			const base = ev("pointermove", { clientX: last.x, clientY: last.y, ...over });
-			// Each coalesced sample carries its own timestamp, the way a real
-			// one does: the builder rejects points that share an instant, so a
-			// list of three identical stamps would drop two and the test would
-			// pass with the source reading only the last.
 			const list = points.map((p, i) => ({
 				...base,
 				clientX: p.x,
@@ -1677,7 +1371,6 @@ function makeRig(opts: RigOptions = {}): Rig {
 	};
 }
 
-/** A stored sidecar holding one stroke on slide 0 (1-based page 1). */
 function storedPage(id: string, strokeId: string): ParseResult {
 	return {
 		data: {
@@ -1705,7 +1398,6 @@ function storedPage(id: string, strokeId: string): ParseResult {
 	};
 }
 
-/** Draw one whole stroke: down, two moves past the slop, lift. */
 function drawStrokeOn(rig: Rig): void {
 	rig.down();
 	rig.move(260, 260);
@@ -1807,11 +1499,7 @@ describe("the load window (a stroke drawn before the sidecar lands)", () => {
 		});
 		const rig = makeRig({ load: () => pending });
 		await new Promise((r) => setTimeout(r, 0));
-		// The store has not answered yet. Draw a whole stroke anyway.
 		drawStrokeOn(rig);
-		// Nothing may be written on the strength of an id that is still loading:
-		// `snapshot()` would fall back to `emptyPage` and the write would be one
-		// stroke over the reader's whole sidecar.
 		expect(rig.scheduled).toEqual([]);
 		expect(rig.savedNow).toEqual([]);
 		release(storedPage("note-1.slides", "stored-1"));
@@ -1840,7 +1528,6 @@ describe("the load window (a stroke drawn before the sidecar lands)", () => {
 });
 
 describe("the deck-side gather (§3.5: the frontmatter is not slide text)", () => {
-	/** A section whose first child is the rendered frontmatter block. */
 	function sectionWith(frontmatterClass: string): FakeEl {
 		const doc = new FakeDoc();
 		const section = new FakeEl("section", doc);
@@ -1852,8 +1539,6 @@ describe("the deck-side gather (§3.5: the frontmatter is not slide text)", () =
 		const p = new FakeEl("p", doc);
 		p.textContent = "Draw here with the pen, then press the right arrow.";
 		section.children.push(fm, h1, p);
-		// A real element's textContent is every descendant's, run together,
-		// and Obsidian renders the frontmatter first.
 		section.textContent = `${fm.textContent}${h1.textContent}${p.textContent}`;
 		return section;
 	}
@@ -1897,8 +1582,6 @@ describe("the deck-side gather (§3.5: the frontmatter is not slide text)", () =
 
 describe("the note check (§3.5: is this the note on the screen?)", () => {
 	it("accepts the note the deck was built from, markdown syntax and all", () => {
-		// Source on the left, what Obsidian rendered into the section on the
-		// right. `#`, `**` and a link target are syntax, not content.
 		expect(
 			noteMatchesDeck(
 				["# Quarterly review\n\nSee **[the plan](notes/plan.md)**", "## Numbers"],
@@ -1908,11 +1591,6 @@ describe("the note check (§3.5: is this the note on the screen?)", () => {
 	});
 
 	it("accepts a rendered section with no whitespace between its blocks", () => {
-		// `<h1>Slide one</h1><p>Draw here...` has textContent "Slide oneDraw
-		// here" - no space where the block boundary was. A fingerprint that
-		// collapses separators to a space compared "slide one draw here"
-		// against "slide onedraw here" and failed every real deck, which is
-		// why no sidecar was ever written. Separators are dropped instead.
 		expect(
 			noteMatchesDeck(
 				["# Slide one\n\nDraw here with the pen."],
@@ -1935,18 +1613,11 @@ describe("the note check (§3.5: is this the note on the screen?)", () => {
 	});
 
 	it("lets a first slide with no words through on the count alone", () => {
-		// A title slide that is only an image says nothing either way, and
-		// reading a blank string as a mismatch would cost that deck its ink.
 		expect(noteMatchesDeck(["![[cover.png]]"], [""])).toBe(true);
 		expect(noteMatchesDeck(["", "b"], ["anything", "b"])).toBe(true);
 	});
 
 	it("matches when both sides' first section is blank (the frontmatter-only slide)", () => {
-		// A bare `---` under the properties block gives the note side an
-		// empty first section (splitSlideSections keeps it on purpose); the
-		// gather strips the rendered frontmatter to "" on the deck side too.
-		// Neither side saying anything proves nothing either way, so the
-		// count is what decides, and it agrees here.
 		expect(noteMatchesDeck(["", "# Slide one"], ["", "Slide one"])).toBe(true);
 	});
 
@@ -1956,10 +1627,6 @@ describe("the note check (§3.5: is this the note on the screen?)", () => {
 	});
 
 	it("accepts the deck from Alan's log, whose first slide renders the frontmatter", () => {
-		// Verbatim from the console line that found this: the counts agreed,
-		// the words agreed, and the check still refused, because the deck's
-		// first section began with the note's own `handwriting-page-id`
-		// property and the note's began with the body. This is the pair.
 		expect(
 			noteMatchesDeck(
 				["# Slide one\n\nDraw here with the pen, then press the right arrow."],
@@ -1972,9 +1639,6 @@ describe("the note check (§3.5: is this the note on the screen?)", () => {
 	});
 
 	it("accepts a deck whose frontmatter is longer than NOTE_CHECK_CHARS", () => {
-		// The deck side is not cut at all. Were it cut at NOTE_CHECK_CHARS, a
-		// long properties block would fill the window on its own and the
-		// slide's actual words would never be compared.
 		const properties = "property-name: value ".repeat(40);
 		expect(properties.replace(/[^a-z0-9]/g, "").length).toBeGreaterThan(NOTE_CHECK_CHARS);
 		expect(noteMatchesDeck(["# Slide one\n\nDraw here."], [properties + "Slide oneDraw here."])).toBe(
@@ -1983,9 +1647,6 @@ describe("the note check (§3.5: is this the note on the screen?)", () => {
 	});
 
 	it("still refuses a genuinely different note now the relation is `contains`", () => {
-		// `contains` is weaker than a prefix, so this is the one that has to
-		// hold: a deck that renders somebody else's slide is still refused,
-		// frontmatter and all.
 		expect(
 			noteMatchesDeck(
 				["# Slide one\n\nDraw here with the pen, then press the right arrow."],
@@ -1995,16 +1656,12 @@ describe("the note check (§3.5: is this the note on the screen?)", () => {
 				]
 			)
 		).toBe(false);
-		// And the relation is coverage: a note that agrees
-		// for a long run and then diverges fails when the run is less than 3 in
-		// 4 of its letters - here 30 of 41.
 		const agreed = "a".repeat(30);
 		expect(agreed.length).toBeGreaterThanOrEqual(NOTE_CHECK_NEEDLE_CHARS);
 		expect(noteMatchesDeck([agreed + "note tail abc"], [agreed + "deck tail xyz"])).toBe(false);
 	});
 
 	it("matches when exactly 3 in 4 of the letters are covered", () => {
-		// The other side of the same boundary: 30 agreeing letters of 40.
 		const agreed = "a".repeat(30);
 		expect(noteMatchesDeck([agreed + "note tail ab"], [agreed + "deck tail xy"])).toBe(true);
 	});
@@ -2014,11 +1671,6 @@ describe("the note check (§3.5: is this the note on the screen?)", () => {
 	});
 
 	it("accepts the deck from Alan's second log, whose note opens with a comment", () => {
-		// Verbatim from the console line that found this: the counts agreed,
-		// the words agreed, and the check still refused, because the note's
-		// needle began "rel" - the body of a `%%rel%%` comment the presenter
-		// never renders. The pair goes through splitSlideSections, which is
-		// where the stripping lives and where the real caller gets its text.
 		expect(
 			noteMatchesDeck(
 				splitSlideSections("%%rel%%# Slide one\n\nDraw here with the pen, then press the right arrow."),
@@ -2030,17 +1682,11 @@ describe("the note check (§3.5: is this the note on the screen?)", () => {
 
 describe("a deck whose note is not the note on screen", () => {
 	it("keeps the ink in memory, claims nothing, and says so once", async () => {
-		// The workspace's active file is a three-section note; the deck on
-		// screen has two. A second pane, or a popout.
-		// Blank lines around the breaks: `one\n---` on its own is a setext
-		// heading, which is exactly what splitSlideSections now says.
 		const rig = makeRig({ sections: 2, source: "one\n\n---\n\ntwo\n\n---\n\nthree" });
 		await new Promise((r) => setTimeout(r, 0));
 		expect(rig.logs.join("\n")).toContain(
 			"note check failed: Deck.md, deck 2 sections vs note 3; ink kept in memory"
 		);
-		// And it says WHY: BOTH fingerprints, not just the counts. This line is
-		// what found the frontmatter bug, so it is pinned to both prefixes.
 		expect(rig.logs.join("\n")).toContain('note "one" vs deck "slide0"');
 		drawStrokeOn(rig);
 		await new Promise((r) => setTimeout(r, 0));
@@ -2052,9 +1698,6 @@ describe("a deck whose note is not the note on screen", () => {
 	});
 
 	it("tells the reader once that the ink is not being saved", async () => {
-		// The console line was the ONLY signal, and Alan lost sixteen drawn
-		// items to it (2026-09-06). One Notice per deck now, `noticeReadOnly`'s
-		// discipline: several strokes and a remount must not stack it.
 		const rig = makeRig({ sections: 2, source: "one\n\n---\n\ntwo\n\n---\n\nthree" });
 		await new Promise((r) => setTimeout(r, 0));
 		drawStrokeOn(rig);
@@ -2082,8 +1725,6 @@ describe("the geometry cache (§3.2: nothing measured per sample)", () => {
 	it("takes zero getBoundingClientRect across 100 pointermoves", () => {
 		const rig = makeRig();
 		rig.down();
-		// The pen-down measures once, deliberately. From here to the lift the
-		// move path must not force layout at all.
 		rig.slides.rectCalls = 0;
 		rig.reveal.rectCalls = 0;
 		for (let i = 0; i < 100; i++) rig.move(200 + i, 200 + (i % 7));
@@ -2109,16 +1750,12 @@ describe("the geometry cache (§3.2: nothing measured per sample)", () => {
 		const rig = makeRig();
 		await new Promise((r) => setTimeout(r, 0));
 		drawStrokeOn(rig);
-		// The window resized between strokes: same screen points, new k.
 		rig.slides.rect = { left: 0, top: 0, width: 960, height: 700 };
 		rig.reveal.dispatch({ type: "resize" });
 		drawStrokeOn(rig);
 		rig.deck.dispose();
 		const strokes = rig.savedNow[rig.savedNow.length - 1]!.page.strokes;
 		expect(strokes).toHaveLength(2);
-		// k was 0.5 for the first stroke and 1 for the second, so the same
-		// screen point is a different deck-logical point. A cache that never
-		// re-measured would put them on top of each other.
 		expect(strokes[0]!.points[0]!.x).not.toBeCloseTo(strokes[1]!.points[0]!.x);
 	});
 
@@ -2140,7 +1777,6 @@ describe("teardown with the pen still down", () => {
 		rig.down();
 		rig.move(260, 260);
 		rig.move(300, 300);
-		// No pointerup: the reader closed the presentation mid-stroke.
 		rig.deck.dispose();
 		const page = rig.savedNow[rig.savedNow.length - 1]!.page;
 		expect(page.strokes).toHaveLength(1);
@@ -2150,11 +1786,6 @@ describe("teardown with the pen still down", () => {
 	it("flushes an erase gesture that never lifted", async () => {
 		const rig = makeRig({ load: async () => storedPage("note-1.slides", "stored-1") });
 		await new Promise((r) => setTimeout(r, 0));
-		// The stored stroke sits at deck-logical (1,1); screen (20.5, 25.5) at
-		// k=0.5 maps to (1,1), well inside the eraser circle. The move past the
-		// slop is what promotes the contact (B1: an eraser waits on the same
-		// slop/clock test as ink now), and promotion retroactively hit-tests
-		// the point the contact started at, so the down point is still taken.
 		rig.down({ buttons: 32, clientX: 21, clientY: 26 });
 		rig.move(30, 26, { buttons: 32 });
 		rig.deck.dispose();
@@ -2173,11 +1804,6 @@ describe("teardown with the pen still down", () => {
 	});
 });
 
-/**
- * A sidecar holding `n` strokes strung out along one line of slide 0, far
- * enough apart (100 deck-logical units, against a 24-unit eraser circle) that
- * one erase position touches exactly one of them.
- */
 function storedRow(id: string, n: number): ParseResult {
 	return {
 		data: {
@@ -2204,14 +1830,12 @@ function storedRow(id: string, n: number): ParseResult {
 }
 
 describe("the erase frame (§3.2: once per rAF, not once per move)", () => {
-	/** Screen x for deck-logical x, at the rig's k=0.5 and left=20. */
 	const sx = (logicalX: number): number => logicalX * 0.5 + 20;
 	const sy = 100 * 0.5 + 25;
 
 	it("repaints once for a whole burst of erase moves, on the frame", async () => {
 		const rig = makeRig({ load: async () => storedRow("note-1.slides", 12) });
 		await new Promise((r) => setTimeout(r, 0));
-		// Drain the two nested frames the constructor queues for its remount.
 		rig.win.runFrames();
 		rig.win.runFrames();
 		rig.down({ buttons: 32, clientX: sx(100), clientY: sy });
@@ -2219,13 +1843,9 @@ describe("the erase frame (§3.2: once per rAF, not once per move)", () => {
 		for (let i = 1; i < 11; i++) {
 			rig.move(sx(100 + i * 100), sy, { buttons: 32 });
 		}
-		// Ten moves, ten strokes gone, and not one repaint yet: the frame owes
-		// the reader exactly one.
 		expect(rig.doc.clearCounts.clears).toBe(before);
 		rig.win.runFrames();
-		// One repaint clears the pen and highlight backings once each.
 		expect(rig.doc.clearCounts.clears).toBe(before + 2);
-		// ...and it is genuinely one frame, not one queued per move.
 		expect(rig.win.frames.size).toBe(0);
 		rig.deck.dispose();
 	});
@@ -2266,18 +1886,10 @@ describe("the navigation guard's tail (a commit is not a lift)", () => {
 		rig.down();
 		rig.move(260, 260);
 		rig.move(300, 300);
-		// The pen is still on the glass; the browser took the contact away.
 		rig.end("pointercancel");
-		// The hold window runs out and the stroke commits.
 		rig.win.runTimers();
-		// Nothing that releases on the next tick may fire: the pen has NOT
-		// lifted, so the click Reveal would navigate on must still be
-		// swallowed. This is the assertion the old code failed - it dropped the
-		// guard in `commitStroke`, on a 0 ms timer.
 		rig.win.runTimers(0);
 		expect(rig.click().stopped).toBe(true);
-		// The real lift arrives. Its own click rides just behind it, so the
-		// guard drops a tick later, not synchronously.
 		rig.end("pointerup", { buttons: 0 });
 		expect(rig.click().stopped).toBe(true);
 		rig.win.runTimers(0);
@@ -2294,7 +1906,6 @@ describe("the navigation guard's tail (a commit is not a lift)", () => {
 		rig.win.runTimers();
 		rig.win.runTimers(0);
 		expect(rig.click().stopped).toBe(true);
-		// PEN_GUARD_TAIL_MS of silence: the contact really was over.
 		rig.win.runTimers(PEN_GUARD_TAIL_MS);
 		expect(rig.click().stopped).toBe(false);
 		rig.deck.dispose();
@@ -2305,58 +1916,22 @@ describe("the navigation guard's tail (a commit is not a lift)", () => {
 		rig.down();
 		rig.end("pointerup", { buttons: 0 });
 		rig.win.runTimers(0);
-		// A tap never became a stroke, so nothing was ever swallowed: the pen
-		// taps the next-slide arrow exactly as a mouse click does (§3.3).
 		expect(rig.click().stopped).toBe(false);
 		rig.deck.dispose();
 	});
 });
 
 describe("the silent lift (S5 extended: a lift is not always an event)", () => {
-	/** The last page handed to the store, whichever door it went out of. */
 	function lastPage(rig: Rig): PageData {
 		const all = [...rig.scheduled, ...rig.savedNow];
 		expect(all.length, "nothing was written").toBeGreaterThan(0);
 		return all[all.length - 1]!.page;
 	}
 
-	/**
-	 * DERIVED FROM THE ROUTER, NOT RESTATED FROM IT.
-	 *
-	 * `SlidesInkSurface.ts` re-declares `silentLift` on purpose and says why:
-	 * importing `PointerRouter` would drag telemetry, the palm gate and the
-	 * camera into a bundle that must depend on nothing but `src/ink` and
-	 * `src/model`. That reasoning is sound and this test does not change it -
-	 * the production file still imports nothing. A TEST file can take an import
-	 * the production file cannot, and that asymmetry is the whole mechanism
-	 * here.
-	 *
-	 * WHAT WAS WRONG WITH THE CASE THIS REPLACES. It asserted a hardcoded truth
-	 * table against the slides copy ALONE, under the title "reads the hover
-	 * signature the way PointerRouter does". It therefore proved what the code
-	 * SAYS rather than what the router does: change the router's predicate - a
-	 * third contact bit, a different eraser mask - and it stayed green while the
-	 * two silently disagreed. The production file names that exact risk
-	 * ("PointerRouter.ts IS the source of truth for this predicate and a drift
-	 * here is a bug here") and nothing enforced it.
-	 *
-	 * A review put the shape better than this comment first did: on the remnant
-	 * guard "the rule moved and my copy did not; here the rule could move and
-	 * the copy would not, with nothing to say so". And the sharper half, from the
-	 * same review: a duplication carrying a comment that ACKNOWLEDGES the duplication
-	 * reads as a managed one - the comment is what stops the next reader
-	 * looking.
-	 *
-	 * The signatures differ (the router takes a sample object, this surface two
-	 * numbers) so the adapter below is doing real work; what it must never do is
-	 * restate the ANSWER.
-	 */
 	it("agrees with PointerRouter's predicate on every contact-bit combination", () => {
 		const router = (pressure: number, buttons: number): boolean =>
 			routerSilentLift({ pressure, buttons });
 
-		// The rows worth naming, kept for what they document - but each one now
-		// asks the ROUTER for the answer instead of carrying a literal.
 		const named: ReadonlyArray<readonly [number, number, string]> = [
 			[0, 0, "the hover signature: pressure and BOTH contact bits at zero"],
 			[0, 1, "a mid-stroke pressure dip still carries the tip bit (1)"],
@@ -2368,10 +1943,6 @@ describe("the silent lift (S5 extended: a lift is not always an event)", () => {
 			expect(silentLift(pressure, buttons), why).toBe(router(pressure, buttons));
 		}
 
-		// AND EXHAUSTIVELY, which is what makes this an enforcement rather than a
-		// sample: every combination of the six low button bits, at pressures on
-		// both sides of zero. A predicate that starts reading a bit neither copy
-		// read before is caught here, in whichever copy changed first.
 		for (const pressure of [0, 0.0001, 0.4, 1]) {
 			for (let buttons = 0; buttons < 64; buttons++) {
 				expect(
@@ -2389,14 +1960,9 @@ describe("the silent lift (S5 extended: a lift is not always an event)", () => {
 		rig.down();
 		rig.move(260, 260);
 		rig.move(300, 300);
-		// The nib leaves the glass and no pointerup ever arrives: the stream
-		// resumes hovering under the same pointerId.
 		rig.move(400, 400, { buttons: 0, pressure: 0 });
 		const page = lastPage(rig);
 		expect(page.strokes).toHaveLength(1);
-		// Down plus the two real moves, and NOT the hover sample: screen
-		// (400,400) is deck-logical (760,750) at the rig's k=0.5. The two
-		// moves are stored as means, and the last real move again at the lift.
 		expect(page.strokes[0]!.points, "lift point stored: on a whole-pixel grid each point is the mean of its sample and the one before, and the lift stores the last sample as itself").toHaveLength(4);
 		expect(page.strokes[0]!.points.some((p) => p.x === 760 && p.y === 750)).toBe(false);
 		expect(
@@ -2414,8 +1980,6 @@ describe("the silent lift (S5 extended: a lift is not always an event)", () => {
 		rig.down();
 		rig.move(260, 260);
 		rig.move(300, 300);
-		// The nib left the digitizer's range in the same motion, so there is
-		// no hover sample either - only the clock knows.
 		expect(rig.scheduled.length + rig.savedNow.length).toBe(0);
 		clock.mockReturnValue(1000 + SILENT_LIFT_QUIET_MS + 1);
 		rig.win.runTimers(SILENT_LIFT_QUIET_MS);
@@ -2429,13 +1993,6 @@ describe("the silent lift (S5 extended: a lift is not always an event)", () => {
 		rig.deck.dispose();
 	});
 
-	/**
-	 * The negative control for the test above, and the reason it is worth
-	 * anything: `runTimers` fires every pending timer whatever its delay, so a
-	 * deadline that did not consult the clock would pass that test with the
-	 * interval set to an hour. Here the deadline fires on a contact that was
-	 * heard from 1 ms ago and must decline, re-arm, and leave the stroke live.
-	 */
 	it("does not end a stroke whose contact was heard from inside the window", async () => {
 		const clock = vi.spyOn(performance, "now");
 		clock.mockReturnValue(1000);
@@ -2447,8 +2004,6 @@ describe("the silent lift (S5 extended: a lift is not always an event)", () => {
 		clock.mockReturnValue(1000 + SILENT_LIFT_QUIET_MS - 1);
 		rig.win.runTimers(SILENT_LIFT_QUIET_MS);
 		expect(rig.scheduled.length + rig.savedNow.length).toBe(0);
-		// Still the SAME stroke: one more move joins it rather than being
-		// dropped by a session that had gone idle underneath.
 		rig.move(340, 340);
 		rig.end("pointerup", { buttons: 0, pressure: 0 });
 		const page = lastPage(rig);
@@ -2468,8 +2023,6 @@ describe("the silent lift (S5 extended: a lift is not always an event)", () => {
 		rig.end("pointerup", { buttons: 0, pressure: 0 });
 		const writes = rig.scheduled.length + rig.savedNow.length;
 		expect(writes).toBe(1);
-		// The pen goes on hovering over the deck afterwards, and the silence
-		// deadline it armed at contact is gone rather than pending.
 		rig.move(400, 400, { buttons: 0, pressure: 0 });
 		rig.win.runTimers();
 		expect(rig.scheduled.length + rig.savedNow.length).toBe(writes);
@@ -2484,20 +2037,14 @@ describe("the silent lift (S5 extended: a lift is not always an event)", () => {
 		rig.move(260, 260);
 		rig.move(300, 300);
 		rig.move(400, 400, { buttons: 0, pressure: 0 });
-		// A commit is not a lift, so the guard takes its tail (the pen is off
-		// the glass but the reader's hand is still over the deck).
 		expect(rig.click().stopped).toBe(true);
 		rig.win.runTimers(PEN_GUARD_TAIL_MS);
 		expect(rig.click().stopped).toBe(false);
-		// The reader writes again. This is what the stale session used to eat:
-		// `onPointerDown` returns early while one is drawing, so the samples
-		// joined the old stroke under the old nib.
 		rig.down();
 		rig.move(500, 500);
 		rig.move(540, 540);
 		rig.end("pointerup", { buttons: 0, pressure: 0 });
 		expect(lastPage(rig).strokes).toHaveLength(2);
-		// And a tap after all that still reaches Reveal's arrow (A1/§3.3).
 		rig.down();
 		rig.end("pointerup", { buttons: 0, pressure: 0 });
 		rig.win.runTimers(0);
@@ -2509,11 +2056,8 @@ describe("the silent lift (S5 extended: a lift is not always an event)", () => {
 		setDiagnosticsEnabled(true);
 		const rig = makeRig({ load: async () => storedPage("note-1.slides", "stored-1") });
 		await new Promise((r) => setTimeout(r, 0));
-		// The stored stroke sits at deck-logical (1,1); screen (21,26) is
-		// inside the eraser circle once the contact is promoted by a move.
 		rig.down({ buttons: 32, clientX: 21, clientY: 26 });
 		rig.move(30, 26, { buttons: 32 });
-		// The tail end leaves the glass with no pointerup.
 		rig.move(40, 26, { buttons: 0, pressure: 0 });
 		expect(lastPage(rig).strokes).toEqual([]);
 		expect(
@@ -2530,11 +2074,6 @@ describe("a slide change under a live stroke (the note surface's abandon rule)",
 		return all[all.length - 1]!.page;
 	}
 
-	/**
-	 * The mounted layers, through the deck's private field: whether the WET
-	 * canvas and the tail were cleared is the whole of half this rule, and
-	 * there is no public reader for either.
-	 */
 	function layersOf(rig: Rig): {
 		wet: { clear(w: number, h: number): void };
 		tail: { clearAll(w: number, h: number): void };
@@ -2553,7 +2092,6 @@ describe("a slide change under a live stroke (the note surface's abandon rule)",
 		return l!;
 	}
 
-	/** The clicker, or the arrow key beside it: no pointer event at all. */
 	function advance(rig: Rig, to: number): void {
 		for (const s of rig.slides.children) s.classes.delete("present");
 		rig.slides.children[to]!.classes.add("present");
@@ -2573,10 +2111,8 @@ describe("a slide change under a live stroke (the note surface's abandon rule)",
 		advance(rig, 1);
 		const page = lastPage(rig);
 		expect(page.strokes).toHaveLength(1);
-		// `pageOfSlide(0)` - the slide it was drawn on, not the one now shown.
 		expect(page.strokes[0]!.page).toBe(1);
 		expect(page.strokes[0]!.points, "lift point stored: on a whole-pixel grid each point is the mean of its sample and the one before, and the lift stores the last sample as itself").toHaveLength(4);
-		// Nothing half-drawn is left painted over the new slide.
 		expect(wetClear).toHaveBeenCalled();
 		expect(tailClear).toHaveBeenCalled();
 		expect(l.index).toBe(1);
@@ -2594,19 +2130,15 @@ describe("a slide change under a live stroke (the note surface's abandon rule)",
 		rig.move(300, 300);
 		advance(rig, 1);
 		const writes = rig.scheduled.length + rig.savedNow.length;
-		// The pen never left the glass; the reader is mid-letter.
 		rig.move(340, 340);
 		rig.move(380, 380);
 		expect(rig.scheduled.length + rig.savedNow.length).toBe(writes);
 		expect(lastPage(rig).strokes).toHaveLength(1);
-		// The guard is still up, so the lift's own click cannot turn the page
-		// a SECOND time - one slide past where the clicker asked to be.
 		expect(rig.click().stopped).toBe(true);
 		rig.end("pointerup", { buttons: 0, pressure: 0 });
 		expect(rig.click().stopped).toBe(true);
 		rig.win.runTimers(0);
 		expect(rig.click().stopped).toBe(false);
-		// And the lift committed nothing of its own.
 		expect(lastPage(rig).strokes).toHaveLength(1);
 		expect(lastPage(rig).strokes[0]!.page).toBe(1);
 		rig.deck.dispose();
@@ -2623,7 +2155,6 @@ describe("a slide change under a live stroke (the note surface's abandon rule)",
 		rig.win.runTimers(0);
 		drawStrokeOn(rig);
 		const pages = lastPage(rig).strokes.map((s) => s.page);
-		// One on each, and the first one did NOT follow the index across.
 		expect(pages).toEqual([1, 2]);
 		rig.deck.dispose();
 	});
@@ -2639,7 +2170,6 @@ describe("a slide change under a live stroke (the note surface's abandon rule)",
 		expect(
 			rig.logs.some((line) => line.includes("erase end on slide 0: reason=slide-change"))
 		).toBe(true);
-		// The scrub cannot follow the deck onto the next slide either.
 		rig.move(40, 26, { buttons: 32 });
 		expect(
 			rig.logs.some((line) => line.includes("erase end on slide 1"))
@@ -2666,8 +2196,6 @@ describe("a slide change under a live stroke (the note surface's abandon rule)",
 		const claim = new Promise<{ pageId: string }>((res) => {
 			release = res;
 		});
-		// A never-inked note: the first stroke claims the id, and the slide
-		// change is what ends that first stroke.
 		const rig = makeRig({ pageId: null, claim: () => claim });
 		await new Promise((r) => setTimeout(r, 0));
 		rig.down();
@@ -2688,13 +2216,6 @@ describe("a slide change under a live stroke (the note surface's abandon rule)",
 });
 
 describe("the palm guard on the capture path (a palm cannot swipe mid-stroke)", () => {
-	/**
-	 * Dispatch one event at `.reveal` and report whether the guard swallowed
-	 * it. `rig.move`/`rig.end` cannot answer this: they hand the surface's own
-	 * pointer handlers a no-op `stopPropagation`, and what is under test here
-	 * is the capture-phase guard listener, which is a different listener on the
-	 * same element.
-	 */
 	function fire(rig: Rig, type: string, over: Partial<AnyEvent> = {}): boolean {
 		const seen = { stopped: false };
 		rig.reveal.dispatch({
@@ -2740,11 +2261,8 @@ describe("the palm guard on the capture path (a palm cannot swipe mid-stroke)", 
 
 	it("swallows a touch pointermove for a contact that is still only a TAP", () => {
 		const rig = makeRig();
-		// Down and nothing else: unpromoted, `penStroke` false, and this is the
-		// window the stroke-only guard had no answer for.
 		rig.down();
 		expect(fire(rig, "pointermove")).toBe(true);
-		// And the tap is still a tap: its own click reaches the arrow.
 		rig.end("pointerup", { buttons: 0 });
 		rig.win.runTimers(0);
 		expect(rig.click().stopped).toBe(false);
@@ -2764,26 +2282,10 @@ describe("the palm guard on the capture path (a palm cannot swipe mid-stroke)", 
 		rig.down();
 		rig.move(260, 260);
 		rig.move(300, 300);
-		// The stroke is live; a second pen pointerdown must still bubble, or
-		// Reveal's focus plugin never gets the deck focused again.
 		expect(fire(rig, "pointerdown", { pointerType: "pen", isPrimary: true })).toBe(false);
 		rig.deck.dispose();
 	});
 
-	/**
-	 * RENAMED 2026-09-05, from "lets touch flow again once the pen has lifted
-	 * and the guard's hold expired".
-	 *
-	 * The old name and the old body claimed touch flows again on the tick after
-	 * the lift, and that claim was too wide: it was written about the
-	 * NAVIGATION guard's 0 ms release (the `click` rule, which does drop on the
-	 * next tick so a pen tap can still reach the arrow) and it silently pinned
-	 * the PALM rule to the same instant. PalmGate holds new touches for
-	 * RELEASE_TAIL_MS = 250 because the palm usually lingers - the nib leaves
-	 * the glass first and the heel of the hand follows, and its moves on the
-	 * way up are the ones that reach Reveal's swipe. So the tick-after
-	 * assertion stays for the click and is replaced by the tail for touch.
-	 */
 	it("holds touch off for the release tail after a lift, then lets it flow again", () => {
 		const clock = vi.spyOn(performance, "now");
 		clock.mockReturnValue(1000);
@@ -2794,9 +2296,7 @@ describe("the palm guard on the capture path (a palm cannot swipe mid-stroke)", 
 		expect(fire(rig, "pointermove")).toBe(true);
 		rig.end("pointerup", { buttons: 0 });
 		rig.win.runTimers(0);
-		// The navigation guard is down - a pen tap's click reaches the arrow.
 		expect(rig.click().stopped).toBe(false);
-		// The palm rule is NOT: the hand is still coming off the glass.
 		clock.mockReturnValue(1000 + PEN_RELEASE_TAIL_MS - 1);
 		expect(fire(rig, "pointermove")).toBe(true);
 		expect(fire(rig, "touchmove", { pointerType: undefined })).toBe(true);
@@ -2816,14 +2316,6 @@ describe("the palm guard on the capture path (a palm cannot swipe mid-stroke)", 
 		rig.deck.dispose();
 	});
 
-	// ---- the hover key ("palm placed before pen") --------------------------
-	//
-	// A hovering nib is never the active contact, so `onPointerMove` drops it
-	// at `this.session.pointerId !== ev.pointerId`. The key is therefore fed
-	// from the capture-phase guard listener, which sees the raw stream because
-	// `pointermove` is in PEN_CONTACT_GUARDED_EVENTS.
-
-	/** One hovering-pen sample at `.reveal`: pen pointermove, no buttons. */
 	function hover(rig: Rig): void {
 		fire(rig, "pointermove", { pointerType: "pen", isPrimary: true, buttons: 0, pointerId: 3 });
 	}
@@ -2832,7 +2324,6 @@ describe("the palm guard on the capture path (a palm cannot swipe mid-stroke)", 
 		const clock = vi.spyOn(performance, "now");
 		clock.mockReturnValue(5000);
 		const rig = makeRig();
-		// No contact of any kind yet - `penContact` is false throughout.
 		expect(fire(rig, "pointerdown")).toBe(false);
 		hover(rig);
 		expect(fire(rig, "pointerdown")).toBe(true);
@@ -2847,8 +2338,6 @@ describe("the palm guard on the capture path (a palm cannot swipe mid-stroke)", 
 		clock.mockReturnValue(5000);
 		const rig = makeRig();
 		hover(rig);
-		// The hover key widened the PALM rule, not the pen/mouse promise: the
-		// deck still gets the pointerdown that keeps its keyboard alive.
 		expect(fire(rig, "pointerdown", { pointerType: "pen", isPrimary: true })).toBe(false);
 		expect(fire(rig, "pointerdown", { pointerType: "mouse" })).toBe(false);
 		clock.mockRestore();
@@ -2873,8 +2362,6 @@ describe("the palm guard on the capture path (a palm cannot swipe mid-stroke)", 
 		const clock = vi.spyOn(performance, "now");
 		clock.mockReturnValue(5000);
 		const rig = makeRig();
-		// The nib is on the glass and owned by some other contact entirely;
-		// that is the pen-down rule's business, not the hover key's.
 		fire(rig, "pointermove", { pointerType: "pen", isPrimary: true, buttons: 1, pointerId: 3 });
 		clock.mockReturnValue(5000 + PEN_NEAR_TAIL_MS + 1);
 		expect(fire(rig, "pointerdown")).toBe(false);
@@ -2884,7 +2371,6 @@ describe("the palm guard on the capture path (a palm cannot swipe mid-stroke)", 
 });
 
 describe("the palm shield on the deck (a hand on the glass with no pen in the room)", () => {
-	/** Windows: `palmRadiusTrustworthy` is true, which is where this runs. */
 	const WINDOWS = { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", platform: "Win32" };
 	const IPAD = { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)", platform: "MacIntel", maxTouchPoints: 5 };
 
@@ -2924,7 +2410,6 @@ describe("the palm shield on the deck (a hand on the glass with no pen in the ro
 	it("lets a FINGER-shaped touch through: Reveal's swipe is touch's own", () => {
 		const rig = makeRig({ navigator: WINDOWS });
 		expect(fireShape(rig, "pointerdown", { width: 8, height: 8 })).toBe(false);
-		// No size information at all (the spec default) is judged by nothing.
 		expect(fireShape(rig, "pointerdown", { width: 1, height: 1 })).toBe(false);
 		expect(fireShape(rig, "pointerdown")).toBe(false);
 		rig.deck.dispose();
@@ -2941,30 +2426,20 @@ describe("the palm shield on the deck (a hand on the glass with no pen in the ro
 	});
 
 	it("stays off where the radii are not calibrated (iPad) and where there is no navigator", () => {
-		// The contact guard registers a touchstart listener of its own, but
-		// only on a device that has seen a pen. Reset so the count below is
-		// about the shield and not about whichever earlier test held one.
 		resetPenToolsForTest();
 		const big = { width: PALM_CONTACT_SWALLOW_PX + 8, height: PALM_CONTACT_SWALLOW_PX + 8 };
 		const ipad = makeRig({ navigator: IPAD });
 		expect(fireShape(ipad, "pointerdown", big)).toBe(false);
 		expect(ipad.reveal.listeners.filter((l) => l.type === "touchstart")).toHaveLength(1);
 		ipad.deck.dispose();
-		// No navigator: the platform cannot be identified, so the shield is
-		// inert rather than trigger-happy.
 		const blind = makeRig();
 		expect(fireShape(blind, "pointerdown", big)).toBe(false);
 		blind.deck.dispose();
 	});
 
 	it("attaches PalmShield itself to `.reveal` for the touch* half", () => {
-		// No pen seen, so the contact guard adds nothing here and this stays a
-		// statement about the shield.
 		resetPenToolsForTest();
 		const rig = makeRig({ navigator: WINDOWS });
-		// The surface's own guard registers one touchstart listener; the
-		// shield is the second, and it is the one that can preventDefault the
-		// `touchstart` Reveal's Controls bind on `.navigate-*`.
 		expect(rig.reveal.listeners.filter((l) => l.type === "touchstart")).toHaveLength(2);
 		let prevented = false;
 		rig.reveal.dispatch({
@@ -3020,7 +2495,6 @@ describe("native menus over a live deck (contextmenu)", () => {
 		return seen;
 	}
 
-	/** One hovering-pen sample at `.reveal`, which is what arms `penNear`. */
 	function hover(rig: Rig): void {
 		rig.reveal.dispatch({
 			type: "pointermove",
@@ -3044,9 +2518,6 @@ describe("native menus over a live deck (contextmenu)", () => {
 		rig.move(260, 260);
 		rig.move(300, 300);
 		const seen = fireMenu(rig);
-		// Both halves: preventDefault for the BROWSER's menu (a default action
-		// stopPropagation cannot touch), stopPropagation for a menu some
-		// listener below `.reveal` would raise.
 		expect(seen.prevented).toBe(true);
 		expect(seen.stopped).toBe(true);
 		rig.deck.dispose();
@@ -3054,14 +2525,11 @@ describe("native menus over a live deck (contextmenu)", () => {
 
 	it("suppresses the barrel-button menu Windows fires AFTER the pointerup", () => {
 		const rig = makeRig();
-		// A side-button contact inks on this surface, so this is the gesture
-		// that stacked menus on the note surface's hardware report.
 		rig.down({ buttons: 3 });
 		rig.move(260, 260);
 		rig.move(300, 300);
 		rig.end("pointerup", { buttons: 0 });
 		rig.win.runTimers(0);
-		// Chromium >=115 delivers it as a pen-sourced PointerEvent.
 		expect(fireMenu(rig, { pointerType: "pen" }).prevented).toBe(true);
 		rig.deck.dispose();
 	});
@@ -3071,8 +2539,6 @@ describe("native menus over a live deck (contextmenu)", () => {
 		clock.mockReturnValue(7000);
 		const rig = makeRig();
 		hover(rig);
-		// A finger planted to steady the writing hand long-presses into a
-		// right-click; Chromium stamps that one pointerType "touch".
 		expect(fireMenu(rig, { pointerType: "touch" }).prevented).toBe(true);
 		clock.mockReturnValue(7000 + PEN_NEAR_TAIL_MS + 1);
 		expect(fireMenu(rig, { pointerType: "touch" }).prevented).toBe(false);
@@ -3121,22 +2587,15 @@ describe("A3: capture is taken at promotion, not at contact", () => {
 		expect(rig.scheduled).toEqual([]);
 		rig.deck.dispose();
 	});
-	// Alan, mouse, 2026-09-05: "click on arrow does NOT turn page". A1 let the
-	// click through, but `setPointerCapture` at pointerdown retargets the
-	// pointerup to `.reveal`, so the browser builds the click from the common
-	// ancestor of `.navigate-right` and `.reveal` - the deck, not the button -
-	// and Reveal's Controls never see it.
 	it("never captures a contact that lifts under both the slop and the clock", () => {
 		const rig = makeRig();
 		rig.down();
 		expect(rig.reveal.captureCalls).toEqual([]);
-		// Two pixels of jitter, well under TAP_SLOP_PX, well under TAP_MS.
 		rig.move(202, 201);
 		expect(rig.reveal.captureCalls).toEqual([]);
 		rig.end("pointerup", { buttons: 0 });
 		rig.win.runTimers(0);
 		expect(rig.reveal.captureCalls).toEqual([]);
-		// And the click it carries is still not swallowed.
 		expect(rig.click().stopped).toBe(false);
 		rig.deck.dispose();
 	});
@@ -3145,18 +2604,14 @@ describe("A3: capture is taken at promotion, not at contact", () => {
 		const rig = makeRig();
 		rig.down();
 		expect(rig.reveal.captureCalls).toEqual([]);
-		// Still under the slop.
 		rig.move(203, 202);
 		expect(rig.reveal.captureCalls).toEqual([]);
-		// Past it: this is the move that earns the capture.
 		rig.move(260, 260);
 		expect(rig.reveal.captureCalls).toEqual([1]);
-		// Every later sample rides the same capture.
 		rig.move(300, 300);
 		rig.move(340, 340);
 		expect(rig.reveal.captureCalls).toEqual([1]);
 		rig.end("pointerup", { buttons: 0 });
-		// Released at the commit, so the deck holds nothing after the lift.
 		expect(rig.reveal.captured).toEqual([]);
 		rig.deck.dispose();
 	});
@@ -3165,27 +2620,16 @@ describe("A3: capture is taken at promotion, not at contact", () => {
 		const rig = makeRig();
 		rig.down();
 		expect(rig.reveal.captureCalls).toEqual([]);
-		// Never moved; the clock alone promotes it, at the end of the contact.
 		rig.end("pointerup", { buttons: 0, timeStamp: 10_000 });
 		expect(rig.reveal.captureCalls).toEqual([1]);
-		// It became ink, so the click riding behind the lift is swallowed
-		// rather than turning the page. (The guard drops a tick later, which
-		// is the tail the neighbouring describe pins.)
 		expect(rig.click().stopped).toBe(true);
 		rig.deck.dispose();
 	});
 
-	// Alan, Orion, pen, 2026-09-05: "wont let me exit presentation by clicking
-	// the exit button with eraser on: nothing touched" - the eraser used to
-	// capture and hit-test at pointerdown, which swallowed the close button's
-	// click under a tap exactly the way the arrows used to eat a pen tap
-	// before A1. It now takes the SAME promotion ink does (B1).
 	it("(a) an eraser tap - down and up within TAP_MS, no move - touches nothing and its click passes through", async () => {
 		setDiagnosticsEnabled(true);
 		const rig = makeRig({ load: async () => storedPage("note-1.slides", "stored-1") });
 		await new Promise((r) => setTimeout(r, 0));
-		// Same point as the stored stroke (deck-logical (1,1), k=0.5): if the
-		// tap touched anything, this is exactly where it would.
 		rig.down({ buttons: 32, clientX: 21, clientY: 26 });
 		expect(rig.reveal.captureCalls).toEqual([]);
 		rig.end("pointerup", { buttons: 0, clientX: 21, clientY: 26 });
@@ -3197,20 +2641,17 @@ describe("A3: capture is taken at promotion, not at contact", () => {
 			)
 		).toBe(true);
 		rig.deck.dispose();
-		// Nothing was ever dirty, so teardown writes nothing at all.
 		expect(rig.savedNow).toEqual([]);
 	});
 
 	it("(b) an eraser drag past the slop is promoted, captured, and erases what its path crosses", async () => {
 		const rig = makeRig({ load: async () => storedPage("note-1.slides", "stored-1") });
 		await new Promise((r) => setTimeout(r, 0));
-		// Down well clear of the stored stroke; the drag crosses over it.
 		rig.down({ buttons: 32, clientX: 5, clientY: 5 });
 		expect(rig.reveal.captureCalls).toEqual([]);
-		rig.move(21, 26, { buttons: 32 }); // past TAP_SLOP_PX, onto deck-logical (1,1)
+		rig.move(21, 26, { buttons: 32 });
 		expect(rig.reveal.captureCalls).toEqual([1]);
 		rig.end("pointerup", { buttons: 0 });
-		// Captured, so the click riding behind the lift is swallowed too.
 		expect(rig.click().stopped).toBe(true);
 		rig.deck.dispose();
 		expect(rig.savedNow[rig.savedNow.length - 1]!.page.strokes).toEqual([]);
@@ -3221,8 +2662,6 @@ describe("A3: capture is taken at promotion, not at contact", () => {
 		await new Promise((r) => setTimeout(r, 0));
 		rig.down({ buttons: 32, clientX: 21, clientY: 26 });
 		expect(rig.reveal.captureCalls).toEqual([]);
-		// Never moved; the clock alone promotes it, at the end of the contact -
-		// same rule A3 already pins for a motionless ink dot, above.
 		rig.end("pointerup", { buttons: 0, clientX: 21, clientY: 26, timeStamp: 999_999 });
 		expect(rig.reveal.captureCalls).toEqual([1]);
 		rig.deck.dispose();
@@ -3256,8 +2695,6 @@ describe("A3: capture is taken at promotion, not at contact", () => {
 			stopPropagation: () => void (seen.stopped = true),
 		});
 		expect(seen.prevented).toBe(true);
-		// Reveal's focus plugin focuses the deck from this event; stopping it
-		// costs the deck its keyboard (S4).
 		expect(seen.stopped).toBe(false);
 		rig.end("pointerup", { buttons: 0 });
 		rig.deck.dispose();
@@ -3269,9 +2706,6 @@ describe("two stored slides that share a hash (§3.6 never merges)", () => {
 	const B = sectionHash("B");
 
 	it("moves only the nearest claimant onto the surviving section", () => {
-		// Two identical slides were stored at 0 and 4; the deck now has one of
-		// them, at index 3. Both used to be remapped onto 3 and their ink was
-		// merged there.
 		const stored = [
 			{ index: 0, hash: A },
 			{ index: 4, hash: A },
@@ -3280,14 +2714,10 @@ describe("two stored slides that share a hash (§3.6 never merges)", () => {
 		const moved = remapSlides(stored, current);
 		expect(moved.get(4)).toBe(3);
 		expect(moved.has(0)).toBe(false);
-		// The one that did not move is KEPT, not lost - and its old index is
-		// past the end of this deck, so it is invisible rather than misplaced.
 		expect(keptSlides(stored, current, moved)).toEqual({ kept: 1, visible: 1 });
 	});
 
 	it("leaves a section that still holds its own stored slide alone", () => {
-		// The slide at 1 matches where it is. Its twin at 0 must not be moved
-		// on top of it.
 		const stored = [
 			{ index: 0, hash: A },
 			{ index: 1, hash: A },
@@ -3310,7 +2740,6 @@ describe("two stored slides that share a hash (§3.6 never merges)", () => {
 	});
 
 	it("still moves a lone slide the whole way, which is the case that matters", () => {
-		// One `---` added above the first slide: everything shifts by one.
 		const stored = [{ index: 0, hash: A }];
 		expect(remapSlides(stored, [B, A]).get(0)).toBe(1);
 	});
@@ -3350,30 +2779,16 @@ describe("two stored slides that share a hash (§3.6 never merges)", () => {
 });
 
 describe("the surface leaves no trace on reveal's own element", () => {
-	/**
-	 * THE DECK NEVER TAKES `touch-action` NOW. Alan, 2026-09-08: "it must work
-	 * seamlessly" - so the surface leaves the deck's gestures alone and
-	 * decides per contact instead. What it still restores is the position
-	 * patch, which is unrelated to the guard.
-	 */
 	it("never touches touch-action or the guard class, and restores position on dispose", () => {
 		resetPenToolsForTest();
 		const rig = makeRig();
-		// The rig's getComputedStyle answers "static", so the defensive patch
-		// fires and there is something to restore.
 		expect(rig.reveal.style.position).toBe("relative");
-		// The deck keeps every native gesture: nothing is armed, ever.
 		expect(rig.reveal.style.touchAction).toBe("");
 		expect(rig.reveal.classes.has(GUARD_SUBTREE_CLASS)).toBe(false);
 		rig.deck.dispose();
 		expect(rig.reveal.style.position).toBe("");
 	});
 
-	/**
-	 * A device that has never seen a pen must not pay the blocking listener at
-	 * all - that is the whole named cost of this route, and this is where it
-	 * is held to zero rather than merely made cheap.
-	 */
 	it("registers no touchstart listener of its own until a pen has been seen", () => {
 		resetPenToolsForTest();
 		const rig = makeRig();
@@ -3384,14 +2799,9 @@ describe("the surface leaves no trace on reveal's own element", () => {
 		const after = rig.reveal.listeners.filter((l) => l.type === "touchstart").length;
 		expect(after).toBe(before + 1);
 		rig.deck.dispose();
-		// And it comes off again: the surface leaves no trace.
 		expect(rig.reveal.listeners.filter((l) => l.type === "touchstart")).toHaveLength(0);
 	});
 
-	/**
-	 * THE DECISION ITSELF. `pointerdown` fires before the same contact's
-	 * `touchstart`, so the handler already knows what landed.
-	 */
 	it("prevents a pen's touchstart and leaves a finger's alone", () => {
 		resetPenToolsForTest();
 		const rig = makeRig();
@@ -3409,10 +2819,8 @@ describe("the surface leaves no trace on reveal's own element", () => {
 			return prevented;
 		};
 
-		// The pen's pointerdown above is still the most recent one.
 		expect(fire()).toBe(true);
 
-		// A finger lands: its own pointerdown re-answers the question.
 		rig.down({ pointerType: "touch", isPrimary: true });
 		expect(fire()).toBe(false);
 
@@ -3427,14 +2835,6 @@ describe("the surface leaves no trace on reveal's own element", () => {
 	});
 });
 
-/**
- * The wet layer's `desynchronized` request regressed once already (a bare
- * `true`, copied from before InkOverlay's own A/B ruled it out on this class
- * of machine - see `SLIDES_DESYNCHRONIZED`'s doc comment). One test pins the
- * source so a future edit cannot reintroduce the bare literal even if it
- * leaves the constant's value alone; the other pins the constructed renderer
- * and the mount log that reports what Chromium actually granted.
- */
 describe("the wet layer asks for a plain (non-desynchronized) canvas", () => {
 	it("is built from SLIDES_DESYNCHRONIZED, never a bare `true`", () => {
 		expect(SLIDES_DESYNCHRONIZED).toBe(false);
@@ -3460,17 +2860,7 @@ describe("the wet layer asks for a plain (non-desynchronized) canvas", () => {
 	});
 });
 
-/**
- * Alan, mouse-only, twice, no console: the caret blinking in the note ate the
- * RIGHT ARROW before a first stroke was ever drawn. Obsidian's presenter sets
- * Reveal's own `focused` flag with a synthetic `pointerdown`, but never moves
- * DOM focus off the editor, and `.reveal` carries no tabindex of its own -
- * so the existing pointerdown-time `ensureDeckFocused()` call was a silent
- * no-op the whole time. These cover the mount-time and stroke-end recovery
- * added to close that gap, and the tabindex patch both of them depend on.
- */
 describe("the deck takes the keyboard even when a note's caret never let go (Alan, mouse-only)", () => {
-	/** A CodeMirror-shaped element: what is actually focused in the note. */
 	function makeEditor(rig: Rig): FakeEl {
 		const editor = new FakeEl("div", rig.doc);
 		editor.className = "cm-content";
@@ -3478,7 +2868,6 @@ describe("the deck takes the keyboard even when a note's caret never let go (Ala
 		return editor;
 	}
 
-	/** `ensureDeckFocused` is private; called directly to isolate it from pointerdown. */
 	function callEnsureDeckFocused(rig: Rig): void {
 		(rig.deck as unknown as { ensureDeckFocused: () => void }).ensureDeckFocused();
 	}
@@ -3487,7 +2876,6 @@ describe("the deck takes the keyboard even when a note's caret never let go (Ala
 		const rig = makeRig();
 		const editor = makeEditor(rig);
 		rig.doc.activeElement = editor;
-		// The mount-time grab is scheduled at 0ms from the end of the constructor.
 		rig.win.runTimers();
 		expect(rig.doc.activeElement).toBe(rig.reveal);
 		expect(rig.reveal.tabIndex).toBe(-1);
@@ -3510,8 +2898,6 @@ describe("the deck takes the keyboard even when a note's caret never let go (Ala
 
 	it("(d) still blurs a stuck contentEditable when .reveal cannot take focus itself", () => {
 		const rig = makeRig();
-		// An unfocusable element, the case the tabindex patch exists to close:
-		// `.focus()` runs and does nothing.
 		rig.reveal.focus = () => undefined;
 		const editor = makeEditor(rig);
 		rig.doc.activeElement = editor;
@@ -3547,20 +2933,9 @@ describe("the deck takes the keyboard even when a note's caret never let go (Ala
 	});
 });
 
-/**
- * The deck's theme, which is NOT the workspace's (auditor, 2026-09-05).
- *
- * Obsidian picks the presenter's stylesheet from the Appearance config value -
- * white.css only when it is literally "moonstone" - so "adapt to system" on a
- * light-mode OS presents a black deck with no `theme-dark` on the body. Ink
- * follows the body class, so it resolved as light-theme ink and painted black
- * on black. Every rig here therefore leaves the body light, which is the
- * combination that was broken.
- */
 describe("the deck's theme is measured, not inherited from the workspace", () => {
 	beforeEach(() => setDiagnosticsEnabled(true));
 
-	/** How many times the surface announced a deck theme. */
 	const themeLines = (rig: Rig): string[] => rig.logs.filter((l) => l.includes("deck theme:"));
 
 	it("reads a black deck off its own paint, with the body still light", () => {
@@ -3580,8 +2955,6 @@ describe("the deck's theme is measured, not inherited from the workspace", () =>
 	});
 
 	it("falls back to the presenter's stylesheet when the paint cannot be read", () => {
-		// `.reveal` with no background of its own: Reveal 4 paints the viewport
-		// around it, and `transparent` computes to a black nobody can see.
 		const rig = makeRig({ deckBackground: "rgba(0, 0, 0, 0)", deckStylesheet: "black" });
 		expect(inkThemeOverride()).toBe(true);
 		expect(themeLines(rig)).toEqual(["[slides] deck theme: dark (link)"]);
@@ -3602,7 +2975,6 @@ describe("the deck's theme is measured, not inherited from the workspace", () =>
 		expect(themeLines(dark)).toEqual(["[slides] deck theme: dark (body)"]);
 		dark.deck.dispose();
 
-		// The log is file-level, so the second deck starts from a clean sheet.
 		dark.logs.length = 0;
 		const light = makeRig({ bodyDark: false });
 		expect(inkThemeOverride()).toBe(false);
@@ -3614,8 +2986,6 @@ describe("the deck's theme is measured, not inherited from the workspace", () =>
 	it("measures once per deck, not once per repaint or slide", async () => {
 		const rig = makeRig({ deckBackground: "rgb(25, 25, 25)" });
 		await new Promise((r) => setTimeout(r, 0));
-		// The two rAF remounts, a slide change and a whole stroke: every path
-		// that repaints, and none of them may measure again.
 		rig.win.runFrames();
 		rig.win.runFrames();
 		rig.slides.children[0]!.classes.delete("present");
@@ -3627,9 +2997,6 @@ describe("the deck's theme is measured, not inherited from the workspace", () =>
 	});
 
 	it("says nothing, and overrides nothing, for a deck reveal has not marked yet", () => {
-		// No `present` section, so no canvases and no measurement. A surface
-		// that guessed here would theme the workspace behind a deck that is not
-		// on the screen yet.
 		const rig = makeRig({ sections: 0, deckBackground: "rgb(25, 25, 25)" });
 		expect(themeLines(rig)).toEqual([]);
 		expect(inkThemeOverride()).toBeNull();
@@ -3638,12 +3005,6 @@ describe("the deck's theme is measured, not inherited from the workspace", () =>
 	});
 });
 
-/**
- * The mounted wet layer, reached through the deck's private `layers` because
- * the shaping flag is the whole point of the assertion and there is no public
- * reader for it. A deck that never mounted throws rather than answering a
- * default, which would let the assertion pass on a surface that drew nothing.
- */
 function wetLayerOf(rig: Rig): { shape: boolean } {
 	const l = (rig.deck as unknown as { layers: { wet: { shape: boolean } } | null }).layers;
 	if (!l) throw new Error("no layers mounted; the shaping assertion would be vacuous");
@@ -3653,10 +3014,6 @@ function wetLayerOf(rig: Rig): { shape: boolean } {
 describe("a pen tap that rests keeps its contact dot until the lift", () => {
 	afterEach(() => setInkShaping(true));
 
-	// A hand resting on the glass sends moves under the builder's step, which
-	// it accepts none of. The dot drawn at contact must still be on the head
-	// canvas after such a move, at the same width, or it changes size (or
-	// vanishes) while the pen rests and changes again at the lift.
 	for (const shaping of [true, false]) {
 		it(`shaping ${shaping ? "on" : "off"}: a move the builder takes nothing from leaves the dot at its contact width`, () => {
 			setInkShaping(shaping);
@@ -3687,20 +3044,14 @@ describe("live shaping follows the device, per stroke (mouse ink draws flat)", (
 	afterEach(() => setMouseInk(false));
 
 	it("leaves the wet layer unshaped for a MOUSE stroke, the way it will commit", () => {
-		// The committed renderer already draws a `device: "mouse"` stroke flat
-		// (StrokeRenderer.drawStroke), and the slides builder writes that tag,
-		// so a shaped wet layer meant the live stroke thinned with velocity
-		// and tapered at the start and then snapped flat at pen-up.
 		setMouseInk(true);
 		const rig = makeRig();
-		expect(wetLayerOf(rig).shape).toBe(true); // mount's default, before any contact
+		expect(wetLayerOf(rig).shape).toBe(true);
 		rig.down({ pointerType: "mouse" });
 		expect(wetLayerOf(rig).shape).toBe(false);
 	});
 
 	it("keeps the shaped width law for a PEN stroke, even after a mouse one", () => {
-		// Per stroke, not once at mount: a pen contact after a mouse contact
-		// has to shape again, which is the half a mount-time flag cannot do.
 		setMouseInk(true);
 		const rig = makeRig();
 		rig.down({ pointerType: "mouse" });
@@ -3717,9 +3068,6 @@ describe("live shaping follows the device, per stroke (mouse ink draws flat)", (
 	});
 
 	it("sets the flag BEFORE beginStroke, which is where the renderer latches it", () => {
-		// `WetInkRenderer.beginStroke` reads `this.shape` into
-		// `shapingThisStroke` and never looks at it again for that stroke, so
-		// an assignment after the call would be a whole stroke too late.
 		const down = slice("function beginInkAt(", "\n\t}\n", SLIDES_TS["/src/slides/SlidesPointerPath.ts"]);
 		expect(down).toContain("l.wet.shape = !fromMouse;");
 		expect(down.indexOf("l.wet.shape = !fromMouse;")).toBeLessThan(
@@ -3728,14 +3076,12 @@ describe("live shaping follows the device, per stroke (mouse ink draws flat)", (
 	});
 });
 
-/** The strokes the deck currently holds for one slide, in order. */
 function strokesOn(rig: Rig, index: number): InkStroke[] {
 	const map = (rig.deck as unknown as { strokes: Map<number, InkStroke[]> }).strokes;
 	return map.get(index) ?? [];
 }
 
 describe("partial erase follows the note surface's eraser setting (item 3b)", () => {
-	/** Fresh, predictable ids, so "the survivors are new strokes" is checkable. */
 	function ids(): () => string {
 		let n = 0;
 		return () => `cut-${n++}`;
@@ -3764,11 +3110,8 @@ describe("partial erase follows the note surface's eraser setting (item 3b)", ()
 		const out = partialEraseInSlide([s], ["orig"], { x: 50, y: 0, r: 10 }, ids());
 		expect(out.touched).toBe(1);
 		expect(out.strokes.length).toBeGreaterThan(1);
-		// The original is gone, and no piece reuses its id.
 		expect(out.strokes.some((p) => p.id === "orig")).toBe(false);
 		expect(new Set(out.strokes.map((p) => p.id)).size).toBe(out.strokes.length);
-		// Its slide travels with every piece - a survivor on the wrong page
-		// would reappear on somebody else's slide at the next load.
 		for (const p of out.strokes) expect(p.page).toBe(3);
 	});
 
@@ -3779,15 +3122,10 @@ describe("partial erase follows the note surface's eraser setting (item 3b)", ()
 		const out = partialEraseInSlide([before, cut, after], ["cut"], { x: 50, y: 0, r: 10 }, ids());
 		expect(out.strokes[0]).toBe(before);
 		expect(out.strokes[out.strokes.length - 1]).toBe(after);
-		// Everything between the two untouched strokes is the replacement.
 		expect(out.strokes.slice(1, -1).every((p) => p.id.startsWith("cut-"))).toBe(true);
 	});
 
 	it("puts back the SAME OBJECT when the bbox was hit but the line never was", () => {
-		// `strokesHitByCircle` is a coarse gate. A stroke it reports that the
-		// ring did not actually cross must come back untouched and uncounted,
-		// or an eraser pass NEAR ink would repaint and persist a save for ink
-		// nobody altered.
 		const s = line("orig", 2);
 		const out = partialEraseInSlide([s], ["orig"], { x: 50, y: 40, r: 10 }, ids());
 		expect(out.touched).toBe(0);
@@ -3803,8 +3141,6 @@ describe("partial erase follows the note surface's eraser setting (item 3b)", ()
 	});
 
 	it("cuts with the SAME ring the hit test used, radius scaled by k", () => {
-		// The deck rect the rig uses: k = 0.5, so a 12px eraser is 24 logical
-		// units, and the centre is the tip's own mapping.
 		const c = slideEraseCircle(260, 260, { left: 20, top: 25, width: 480, height: 350 }, 960, 12);
 		expect(c).toEqual({ x: 480, y: 470, r: 24 });
 	});
@@ -3815,9 +3151,6 @@ describe("partial erase follows the note surface's eraser setting (item 3b)", ()
 		const drawn = strokesOn(rig, 0);
 		expect(drawn).toHaveLength(1);
 		const original = drawn[0]!;
-		// The eraser tail, over the middle sample of that stroke, held past
-		// TAP_MS without moving: B1's promotion by the clock (§3.3), same
-		// point at both ends of the contact so the hit test lands mid-line.
 		rig.down({ buttons: 32, clientX: 260, clientY: 260 });
 		rig.end("pointerup", { buttons: 0, clientX: 260, clientY: 260, timeStamp: 999_999 });
 		const after = strokesOn(rig, 0);
@@ -3828,7 +3161,7 @@ describe("partial erase follows the note surface's eraser setting (item 3b)", ()
 	});
 
 	it("on the deck, the whole-stroke setting still removes the stroke outright", () => {
-		const rig = makeRig(); // the plugin's default: whole strokes
+		const rig = makeRig();
 		drawStrokeOn(rig);
 		expect(strokesOn(rig, 0)).toHaveLength(1);
 		rig.down({ buttons: 32, clientX: 260, clientY: 260 });
@@ -3838,14 +3171,10 @@ describe("partial erase follows the note surface's eraser setting (item 3b)", ()
 	});
 
 	it("actually READS the host member rather than assuming a default", () => {
-		// A surface that hard-coded whole-stroke would pass the test above and
-		// fail every reader who set the eraser to partial.
 		const rig = makeRig({ eraseWhole: false });
 		drawStrokeOn(rig);
-		expect(rig.wholeReads()).toBe(0); // nothing asked before a promoted erase
+		expect(rig.wholeReads()).toBe(0);
 		rig.down({ buttons: 32, clientX: 260, clientY: 260 });
-		// Still nothing asked: B1 defers the hit test to promotion, same as
-		// the tip defers ink to it.
 		expect(rig.wholeReads()).toBe(0);
 		rig.end("pointerup", { buttons: 0, clientX: 260, clientY: 260, timeStamp: 999_999 });
 		expect(rig.wholeReads()).toBeGreaterThan(0);
@@ -3853,12 +3182,6 @@ describe("partial erase follows the note surface's eraser setting (item 3b)", ()
 	});
 });
 
-/**
- * The mounted layers, reached through the deck's private field: the tail is a
- * rendering layer with no public reader, and a deck that never mounted throws
- * rather than answering a default, which would let these assertions pass on a
- * surface that drew nothing.
- */
 function layersOf(rig: Rig): {
 	highlightGroup: FakeEl;
 	highlight: FakeEl;
@@ -3883,19 +3206,11 @@ function layersOf(rig: Rig): {
 	return l;
 }
 
-/** Deck-logical coordinates for a screen point, at the rig's k=0.5 deck. */
 function logical(rig: Rig, x: number, y: number): { x: number; y: number } {
 	return mapScreenToSlide(x, y, rig.slides.rect, rig.slides.clientWidth);
 }
 
 describe("the live head (Alan, mouse: the commit sprayed backwards out of the pen)", () => {
-	// The wet layer paints nothing until a segment settles, and `flattenSegment`
-	// excludes a segment's start, so the first thing on the wet canvas is a disc
-	// at mid(p0, p1) - while the committed ribbon starts at p0 with a round cap.
-	// The difference is |p1 - p0| / 2: sub-pixel for a pen, a whole frame of
-	// hand travel for a mouse. `WetInkRenderer`'s header says the caller draws
-	// the head; the note surface and the page view do, and this one did not.
-
 	it("mounts a third canvas for the head, above the wet layer and below reveal's controls", () => {
 		const rig = makeRig();
 		const l = layersOf(rig);
@@ -3904,8 +3219,6 @@ describe("the live head (Alan, mouse: the commit sprayed backwards out of the pe
 		expect(Number(l.tailCanvas.style.zIndex)).toBeGreaterThan(
 			Number(l.wetCanvas.style.zIndex)
 		);
-		// Routing, not an optimisation: input is claimed on `.reveal`, never on
-		// a canvas (the rule the other two canvases are mounted under).
 		expect(l.tailCanvas.style.pointerEvents).toBe("none");
 		expect(rig.reveal.children).toContain(l.tailCanvas);
 		rig.deck.dispose();
@@ -3916,8 +3229,6 @@ describe("the live head (Alan, mouse: the commit sprayed backwards out of the pe
 		const l = layersOf(rig);
 		const wet = l.wetCanvas as unknown as { width: number; height: number };
 		const tail = l.tailCanvas as unknown as { width: number; height: number };
-		// A head canvas left at 0x0, or at the wrong backing scale, draws the
-		// stub in the wrong place or not at all.
 		expect(tail.width).toBe(wet.width);
 		expect(tail.height).toBe(wet.height);
 		expect(tail.width).toBeGreaterThan(0);
@@ -3946,11 +3257,6 @@ describe("the live head (Alan, mouse: the commit sprayed backwards out of the pe
 		rig.move(260, 260);
 		expect(spy).toHaveBeenCalledTimes(1);
 		const to = spy.mock.calls[0]![3];
-		// The head reaches the newest stored point, not the smoother's settled
-		// midpoint behind it. On a whole-pixel grid that point is the mean of
-		// the newest sample and the one before, so the head sits within half
-		// that sample's own step of the newest sample: half a pixel on a
-		// one-pixel step, and never further.
 		const newest = logical(rig, 260, 260);
 		const before = logical(rig, 200, 200);
 		expect(to, "the mean of the newest sample and the one before").toEqual({ x: (newest.x + before.x) / 2, y: (newest.y + before.y) / 2 });
@@ -3969,8 +3275,6 @@ describe("the live head (Alan, mouse: the commit sprayed backwards out of the pe
 		rig.end("pointerup");
 		expect(clear).toHaveBeenCalled();
 		const drawn = spy.mock.calls.length;
-		// A head that outlived its stroke would sit on the deck until the next
-		// one happened to paint over it.
 		rig.end("pointerup");
 		expect(spy.mock.calls).toHaveLength(drawn);
 		rig.deck.dispose();
@@ -3981,7 +3285,7 @@ describe("the live head (Alan, mouse: the commit sprayed backwards out of the pe
 		const rig = makeRig();
 		const clear = vi.spyOn(TailRenderer.prototype, "clearAll");
 		rig.down({ pointerType: "mouse" });
-		expect(wetLayerOf(rig).shape).toBe(false); // flat, as it will commit
+		expect(wetLayerOf(rig).shape).toBe(false);
 		rig.move(260, 260, { pointerType: "mouse" });
 		rig.end("pointerup", { pointerType: "mouse" });
 		expect(clear).toHaveBeenCalled();
@@ -4002,10 +3306,6 @@ describe("the live head (Alan, mouse: the commit sprayed backwards out of the pe
 
 describe("teardown skips the write when nothing changed", () => {
 	it("writes nothing for a presented note with a page id but no sidecar, when nothing was drawn", async () => {
-		// Default rig: readPageId returns "note-1" (the note carries an id),
-		// loadSidecar resolves to null (no sidecar file exists yet). Exactly
-		// the "presented, never inked this session" case that used to leave a
-		// phantom `.slides.json` behind on a bare Escape.
 		const rig = makeRig();
 		await new Promise((r) => setTimeout(r, 0));
 		rig.deck.dispose();
@@ -4034,13 +3334,6 @@ describe("teardown skips the write when nothing changed", () => {
 	it("keeps an erasure: a stroke erased to nothing still writes the empty page", async () => {
 		const rig = makeRig({ load: async () => storedPage("note-1.slides", "stored-1") });
 		await new Promise((r) => setTimeout(r, 0));
-		// Same contact point as the "flushes an erase gesture that never
-		// lifted" test above: screen (21, 26) sits on the stored stroke at
-		// deck-logical (1,1), k=0.5. This time the gesture lifts cleanly
-		// before teardown, so the persisted-at-lift path (not the forced
-		// mid-gesture commit in `dispose`) is what marks the deck dirty. The
-		// move past the slop promotes the contact (B1) and its retroactive
-		// hit test at the down point is what takes the stored stroke.
 		rig.down({ buttons: 32, clientX: 21, clientY: 26 });
 		rig.move(30, 26, { buttons: 32 });
 		rig.end("pointerup", { buttons: 0 });
@@ -4059,9 +3352,6 @@ describe("teardown skips the write when nothing changed", () => {
 		drawStrokeOn(rig);
 		release(storedPage("note-1.slides", "stored-1"));
 		await new Promise((r) => setTimeout(r, 0));
-		// The deferred write from the load window went to `scheduled`, not
-		// `saveSidecarNow` (a normal debounced save, not the claim's first
-		// write) - it is teardown's own flush that should call it, once.
 		rig.deck.dispose();
 		expect(rig.savedNow).toHaveLength(1);
 		const page = rig.savedNow[0]!.page;
@@ -4072,8 +3362,6 @@ describe("teardown skips the write when nothing changed", () => {
 
 describe("the remap's own result is what the next load must see (§3.6, stale hashes)", () => {
 	it("persists once when a slide was inserted above: strokes remapped, hashes refreshed, dispose flushes them", async () => {
-		// Stored against a 2-slide deck that has since had a slide inserted at
-		// the top: what was slide 0 and 1 are now slide 1 and 2.
 		const load = async (): Promise<ParseResult> => ({
 			data: {
 				...emptyPage("note-1.slides"),
@@ -4144,7 +3432,6 @@ describe("the remap's own result is what the next load must see (§3.6, stale ha
 	});
 });
 
-/** A stored sidecar holding one stroke per id, all on slide 0 (1-based page 1). */
 function storedPageWith(id: string, strokeIds: string[]): ParseResult {
 	const one = storedPage(id, "x");
 	return {
@@ -4168,14 +3455,10 @@ describe("a sidecar from a newer build: read-only, not invisible (InlineInkStore
 			load: async () => ({ ...storedPage("note-1.slides", "stored-1"), futureVersion: 99 }),
 		});
 		await tick();
-		// Adopted: the deck knows about the newer build's stroke. The teardown
-		// line is the only window onto `this.strokes` the fake DOM gives.
 		drawStrokeOn(rig);
 		rig.deck.dispose();
 		expect(rig.logs.join("\n")).toContain("sidecar loaded: READ-ONLY (schema v99)");
 		expect(rig.logs.join("\n")).toContain("teardown: 1 slide(s) inked, 2 stroke(s)");
-		// And fails closed in the write direction, at BOTH gates: nothing
-		// debounced, nothing flushed at teardown.
 		expect(rig.scheduled).toEqual([]);
 		expect(rig.savedNow).toEqual([]);
 	});
@@ -4190,8 +3473,6 @@ describe("a sidecar from a newer build: read-only, not invisible (InlineInkStore
 		drawStrokeOn(rig);
 		expect(rig.notices).toHaveLength(1);
 		expect(rig.notices[0]).toContain("written by a newer Handwriting");
-		// The message names the state the reader is actually in: the ink IS on
-		// screen, and only saving is off.
 		expect(rig.notices[0]).toContain("shown here");
 	});
 
@@ -4217,25 +3498,21 @@ describe("a claim in flight at teardown (the settle window)", () => {
 		const claim = new Promise<{ pageId: string }>((res) => {
 			release = res;
 		});
-		// `pageId: null` is the note nobody has drawn on yet: the first stroke
-		// claims, and the claim is what the write waits behind.
 		const rig = makeRig({ pageId: null, claim: () => claim });
 		await tick();
 		drawStrokeOn(rig);
 		expect(rig.claims).toEqual(["Deck.md"]);
-		// Escape, inside the ~100-300 ms the frontmatter claim takes.
 		rig.deck.dispose();
 		expect(rig.savedNow).toEqual([]);
 		release({ pageId: "note-1" });
 		expect(await settleSlidesInk()).toBe(true);
-		// The stroke reached disk, once, under the id the claim came back with.
 		expect(rig.savedNow).toHaveLength(1);
 		expect(rig.savedNow[0]!.id).toBe("note-1.slides");
 		expect(rig.savedNow[0]!.page.strokes).toHaveLength(1);
 		expect(rig.logs.join("\n")).toContain("teardown: parked write flushed to note-1.slides");
 	});
 
-	it("reports a parked write dropped by a future note without saving it", async () => {
+	it("reports a parked write dropped by a future note, and keeps the stroke in a page of its own", async () => {
 		let release!: (r: { pageId: string; futureVersion: number }) => void;
 		const claim = new Promise<{ pageId: string; futureVersion: number }>((res) => {
 			release = res;
@@ -4243,6 +3520,7 @@ describe("a claim in flight at teardown (the settle window)", () => {
 		const rig = makeRig({ pageId: null, claim: () => claim });
 		await tick();
 		drawStrokeOn(rig);
+		rig.deck.host.newPageId = () => "spare-1";
 		rig.deck.dispose();
 		release({ pageId: "note-1", futureVersion: 99 });
 		expect(await settleSlidesInk()).toBe(true);
@@ -4253,7 +3531,8 @@ describe("a claim in flight at teardown (the settle window)", () => {
 			"Handwriting: this note declares a newer Handwriting format. Ink drawn on it is not saved.",
 		]);
 		expect(rig.scheduled).toEqual([]);
-		expect(rig.savedNow).toEqual([]);
+		expect(rig.savedNow.map((s) => s.id)).toEqual(["spare-1.slides"]);
+		expect(rig.savedNow[0]!.page.strokes).toHaveLength(1);
 	});
 
 	it("merges the sidecar the note turned out to already have before that write", async () => {
@@ -4269,7 +3548,6 @@ describe("a claim in flight at teardown (the settle window)", () => {
 		await tick();
 		drawStrokeOn(rig);
 		rig.deck.dispose();
-		// The note carried an id this session never saw - another device's.
 		release({ pageId: "other-1" });
 		expect(await settleSlidesInk()).toBe(true);
 		expect(rig.savedNow).toHaveLength(1);
@@ -4299,7 +3577,6 @@ describe("a claim in flight at teardown (the settle window)", () => {
 		rig.deck.dispose();
 		expect(rig.savedNow).toEqual([]);
 		expect(rig.scheduled).toEqual([]);
-		// No drain either: the dirty gate is not routed around by the new leg.
 		expect(await settleSlidesInk()).toBe(true);
 		expect(rig.logs.join("\n")).toContain("nothing changed, no write");
 	});
@@ -4310,8 +3587,6 @@ describe("live reload: another device wrote the .slides sidecar while the deck i
 		const rig = makeRig({ load: async () => storedPage("note-1.slides", "stored-1") });
 		await tick();
 		expect(rig.deck.reloadCandidateSidecarId()).toBe("note-1.slides");
-		// A pen on the glass: swapping the committed lists mid-stroke is the
-		// one thing a reload can do that the reader would see.
 		rig.down();
 		rig.move(260, 260);
 		expect(rig.deck.reloadCandidateSidecarId()).toBeNull();
@@ -4323,18 +3598,14 @@ describe("live reload: another device wrote the .slides sidecar while the deck i
 		let disk = storedPageWith("note-1.slides", ["stored-1"]);
 		const rig = makeRig({ load: async () => disk });
 		await tick();
-		// Drawn here and NOT yet written (the debounce holds it in `scheduled`).
 		drawStrokeOn(rig);
 		const mine = rig.scheduled.at(-1)!.page.strokes.find((s) => s.id !== "stored-1")!.id;
-		// The other device adds one and sync lands the file.
 		disk = storedPageWith("note-1.slides", ["stored-1", "stored-2"]);
 		expect(await rig.deck.reloadExternal("note-1.slides")).toBe(true);
 		rig.deck.dispose();
 		const ids = rig.savedNow[0]!.page.strokes.map((s) => s.id);
 		expect(ids).toContain("stored-2");
 		expect(ids).toContain(mine);
-		// stored-1 exactly once: the adopt appends, so a reload that did not
-		// drop what it adopted last time would double every stored stroke.
 		expect(ids.filter((id) => id === "stored-1")).toHaveLength(1);
 		expect(ids).toHaveLength(3);
 	});
@@ -4344,7 +3615,6 @@ describe("live reload: another device wrote the .slides sidecar while the deck i
 		await tick();
 		expect(await rig.deck.reloadExternal("note-1.slides")).toBe(false);
 		rig.deck.dispose();
-		// And nothing was lost putting it back.
 		expect(rig.logs.join("\n")).toContain("teardown: 1 slide(s) inked, 1 stroke(s)");
 	});
 
@@ -4353,7 +3623,7 @@ describe("live reload: another device wrote the .slides sidecar while the deck i
 		const rig = makeRig({ load: async () => disk });
 		await tick();
 		drawStrokeOn(rig);
-		disk = null; // caught mid-write by the sync client
+		disk = null;
 		expect(await rig.deck.reloadExternal("note-1.slides")).toBe(false);
 		rig.deck.dispose();
 		const ids = rig.savedNow[0]!.page.strokes.map((s) => s.id);
@@ -4381,13 +3651,11 @@ describe("live reload: another device wrote the .slides sidecar while the deck i
 		const rig = makeRig({ load: async () => disk });
 		await tick();
 		expect(rig.notices).toEqual([]);
-		// The other device's write lands broken: the deck holds its writes from here, so the reader has to hear it.
 		disk = { ...storedPage("note-1.slides", "ignored"), damaged: true };
 		expect(await rig.deck.reloadExternal("note-1.slides")).toBe(false);
 		expect(rig.notices).toHaveLength(1);
 		expect(rig.notices[0]).toContain("could not be read");
 		expect(rig.notices[0]).toContain("not being saved");
-		// The poll keeps finding it damaged, and ink keeps coming: still one notice.
 		drawStrokeOn(rig);
 		expect(await rig.deck.reloadExternal("note-1.slides")).toBe(false);
 		expect(rig.notices).toHaveLength(1);
@@ -4397,11 +3665,6 @@ describe("live reload: another device wrote the .slides sidecar while the deck i
 });
 
 describe("scanForSlides: a pop-out window must not kill the live deck (S1)", () => {
-	/**
-	 * A container/reveal/slides trio wired the way `findDeck` walks it, built
-	 * from the same `FakeEl` the rest of this suite mounts decks on - a deck
-	 * built through `scanForSlides` behaves exactly like `makeRig`'s.
-	 */
 	function makeDeckElements(doc: FakeDoc): { container: FakeEl; reveal: FakeEl; slides: FakeEl } {
 		const container = new FakeEl("div", doc);
 		const reveal = new FakeEl("div", doc);
@@ -4420,12 +3683,10 @@ describe("scanForSlides: a pop-out window must not kill the live deck (S1)", () 
 			sel === ".reveal" ? reveal : null;
 		(reveal as unknown as { querySelector: (sel: string) => FakeEl | null }).querySelector = (sel) =>
 			sel === ".slides" ? slides : null;
-		// A freshly mounted container is attached, exactly like a real one.
 		(container as unknown as { isConnected: boolean }).isConnected = true;
 		return { container, reveal, slides };
 	}
 
-	/** A fake `Document`: a body whose only child a `.slides-container` scan can find. */
 	function makeScanDoc(): { doc: FakeDoc; setDeck: (el: FakeEl | null) => void } {
 		const doc = new FakeDoc();
 		doc.defaultView = new FakeWin();
@@ -4474,7 +3735,6 @@ describe("scanForSlides: a pop-out window must not kill the live deck (S1)", () 
 		};
 	}
 
-	/** Draw one whole stroke on a `reveal` fake: down, two moves past the slop, lift. */
 	function drawOn(reveal: FakeEl): void {
 		reveal.dispatch(ev("pointerdown"));
 		reveal.dispatch(ev("pointermove", { clientX: 260, clientY: 260 }));
@@ -4483,22 +3743,15 @@ describe("scanForSlides: a pop-out window must not kill the live deck (S1)", () 
 	}
 
 	beforeEach(() => {
-		// `setSlidesInk(true, ...)` installs a body observer; scanForSlides
-		// itself never constructs one, but the module-level "on" path does.
 		(globalThis as { MutationObserver?: unknown }).MutationObserver = class {
 			observe(): void {
-				/* the fake body has nothing to observe */
 			}
 			disconnect(): void {
-				/* nothing to disconnect */
 			}
 		};
 	});
 
 	afterEach(() => {
-		// Off is genuinely off (see setSlidesInk): this both tears down
-		// whatever deck a test left live and resets the module's `enabled`
-		// flag for the next test.
 		setSlidesInk(false);
 		delete (globalThis as { activeDocument?: unknown }).activeDocument;
 		delete (globalThis as { document?: unknown }).document;
@@ -4529,6 +3782,35 @@ describe("scanForSlides: a pop-out window must not kill the live deck (S1)", () 
 		expect(next.status().totalCount).toBe(1);
 	});
 
+	it("the plugin unloading (slides ink off) takes the eraser ring's element out of the deck, and the deck's ears off the workspace and the tool state", () => {
+		const main = makeScanDoc();
+		const elements = makeDeckElements(main.doc);
+		main.setDeck(elements.container);
+		(globalThis as { document?: unknown }).document = main.doc;
+		const ws = fakeWorkspace();
+		const ears = hideCursorSurfaces.size;
+		setPenToolsMode("hide");
+		setTipMode("eraser");
+		try {
+			setSlidesInk(true, {
+				...makeHost(),
+				mountTools: (_parent, actions) => mountSlidesTools(new ToolsEl("div", new ToolsDoc()) as unknown as HTMLElement, actions, ws.app as never, () => {}, () => {}),
+			});
+			const rings = () => elements.reveal.children.filter((c) => c.className.includes("eraser"));
+			elements.reveal.dispatch(ev("pointermove", { buttons: 0, pressure: 0 }));
+			expect(rings().map((c) => c.style.display), "premise: the ring is on screen").toEqual(["block"]);
+			expect({ workspace: ws.listening(), toolState: hideCursorSurfaces.size - ears }, "a deck with its toolbar hidden hears neither a focus change nor mouse ink going off").toEqual({ workspace: 1, toolState: 1 });
+			setSlidesInk(false);
+			expect(rings(), "the ring's element stayed in the deck after the unload").toHaveLength(0);
+			expect({ workspace: ws.listening(), toolState: hideCursorSurfaces.size - ears }, "the unloaded deck still hears the workspace or the tool state").toEqual({ workspace: 0, toolState: 0 });
+			ws.fire("active-leaf-change");
+			expect(rings()).toHaveLength(0);
+		} finally {
+			setTipMode("nib");
+			resetPenToolsForTest();
+		}
+	});
+
 	it("keeps a live deck when a scan lands on a pop-out that has focus - it is still the same, drawable deck", () => {
 		const main = makeScanDoc();
 		const popout = makeScanDoc();
@@ -4537,16 +3819,11 @@ describe("scanForSlides: a pop-out window must not kill the live deck (S1)", () 
 		(globalThis as { document?: unknown }).document = main.doc;
 		setSlidesInk(true, makeHost());
 
-		// The pop-out (with notes, and nothing that looks like a deck) takes
-		// focus, and the next body mutation over there fires the observer.
 		(globalThis as { activeDocument?: unknown }).activeDocument = popout.doc;
 		deckLogs.length = 0;
 		scanForSlides();
 
-		// No teardown happened...
 		expect(deckLogs.some((l) => l.includes("teardown:"))).toBe(false);
-		// ...and the ORIGINAL deck is still live: a stroke on its reveal
-		// still commits.
 		drawOn(mainDeck.reveal);
 		setSlidesInk(false);
 		expect(deckLogs.some((l) => l.includes("teardown: 1 slide(s) inked, 1 stroke(s)"))).toBe(true);
@@ -4560,7 +3837,6 @@ describe("scanForSlides: a pop-out window must not kill the live deck (S1)", () 
 		setSlidesInk(true, makeHost());
 		deckLogs.length = 0;
 
-		// The container is actually removed from the document.
 		(mainDeck.container as unknown as { isConnected: boolean }).isConnected = false;
 		main.setDeck(null);
 		scanForSlides();
@@ -4572,7 +3848,7 @@ describe("scanForSlides: a pop-out window must not kill the live deck (S1)", () 
 		const main = makeScanDoc();
 		const popout = makeScanDoc();
 		(globalThis as { document?: unknown }).document = main.doc;
-		setSlidesInk(true, makeHost(() => [main.doc, popout.doc] as unknown as Document[])); // nothing in either document yet
+		setSlidesInk(true, makeHost(() => [main.doc, popout.doc] as unknown as Document[]));
 		deckLogs.length = 0;
 
 		const popoutDeck = makeDeckElements(popout.doc);
@@ -4580,20 +3856,12 @@ describe("scanForSlides: a pop-out window must not kill the live deck (S1)", () 
 		(globalThis as { activeDocument?: unknown }).activeDocument = popout.doc;
 		scanForSlides();
 
-		// Mounted in the POP-OUT's reveal specifically, not the main one.
 		drawOn(popoutDeck.reveal);
 		setSlidesInk(false);
 		expect(deckLogs.some((l) => l.includes("teardown: 1 slide(s) inked, 1 stroke(s)"))).toBe(true);
 	});
 });
 
-/**
- * The canvases as an allocation and as a DOM attachment, rather than as a
- * coordinate space. Four separate ways three full-viewport canvases can be
- * right in memory and wrong on the glass: too big to allocate, sized at a
- * ratio the compositor has to resample, sized for a display the window has
- * already left, and not in the document at all.
- */
 describe("the backing stores (a full-viewport canvas, four times over)", () => {
 	it.each(["handwriting-slides-highlight", "handwriting-slides-ink", "handwriting-slides-ink-wet", "handwriting-slides-tail"])("removes every layer when %s refuses its context", (cls) => {
 		const rig = makeRig({ refusedContextClass: cls });
@@ -4617,31 +3885,18 @@ describe("the backing stores (a full-viewport canvas, four times over)", () => {
 		expect(rig.reveal.children).toHaveLength(0);
 	});
 	it("leaves an ordinary display at its full ratio and only reduces past the budget", () => {
-		// A Surface Pro's own panel: 1440x960 css at dpr 2 is 5.5M device px,
-		// well inside. The floor the note surface's `backingScale` needed is
-		// not needed here, because nothing multiplies the ratio in the first
-		// place - k rides in the camera (A3).
 		expect(slidesBackingScale(1440, 960, 2)).toBe(2);
-		// The viewport this file's own header measured, which was allocating
-		// 14.25M per canvas: 1.43x the budget and 89% of the 16M WebKit
-		// refuses silently.
 		const capped = slidesBackingScale(2560, 1392, 2);
 		expect(capped).toBeLessThan(2);
 		expect(2560 * capped * 1392 * capped).toBeCloseTo(MAX_BACKING_AREA, 0);
-		// A garbage ratio is 1, never NaN: NaN would size the store to zero,
-		// which is the blank canvas this whole function exists to prevent.
 		expect(slidesBackingScale(1000, 800, Number.NaN)).toBe(1);
 		expect(slidesBackingScale(1000, 800, 0)).toBe(1);
-		// An unmeasured box cannot cap anything; it must not return 0 either.
 		expect(slidesBackingScale(0, 0, 2)).toBe(2);
 	});
 
 	it("caps the store on a display big enough to blow the budget, and moves no ink doing it", async () => {
 		const rig = makeRig();
 		await new Promise((r) => setTimeout(r, 0));
-		// A 5K panel, full screen, at dpr 2. Uncapped this asks for
-		// 10240x5760 (59M device px) on each of the three canvases, which is
-		// past the point WebKit stops allocating and starts saying nothing.
 		rig.reveal.rect = { left: 0, top: 0, width: 5120, height: 2880 };
 		rig.reveal.clientWidth = 5120;
 		rig.reveal.clientHeight = 2880;
@@ -4652,15 +3907,8 @@ describe("the backing stores (a full-viewport canvas, four times over)", () => {
 		for (const c of [l.highlight, l.committed, l.wetCanvas, l.tailCanvas]) {
 			const canvas = c as unknown as { width: number; height: number };
 			expect(canvas.width).toBeLessThan(5120 * 2);
-			// Rounding the two axes independently can land a few hundred px
-			// past the budget; what must never happen is the 59M above.
 			expect(canvas.width * canvas.height).toBeLessThan(MAX_BACKING_AREA * 1.01);
 		}
-		// ...and the camera is untouched by the reduction (A3). The deck is
-		// drawn at k = 1920/960 = 2, and a screen point still maps through k
-		// alone: a ratio that leaked into the coordinates would put every
-		// stroke somewhere else on a big display, which is worse than a soft
-		// one.
 		const expected = logical(rig, 200, 200);
 		drawStrokeOn(rig);
 		rig.deck.dispose();
@@ -4671,11 +3919,6 @@ describe("the backing stores (a full-viewport canvas, four times over)", () => {
 
 	it("derives the css box back from the rounded store, so the ratio is exactly the transform's", () => {
 		const rig = makeRig();
-		// 150% Windows scaling on an odd viewport: 1707 * 1.5 = 2560.5, which
-		// rounds to 2561. Left at "1707px" - the obvious version - the
-		// compositor sees 2561/1707 = 1.500293 and resamples the whole
-		// full-viewport canvas every frame, which is what "ink is only blurry
-		// in slides / only on my Surface" is.
 		rig.reveal.clientWidth = 1707;
 		rig.reveal.clientHeight = 1067;
 		rig.win.devicePixelRatio = 1.5;
@@ -4687,10 +3930,8 @@ describe("the backing stores (a full-viewport canvas, four times over)", () => {
 			expect(canvas.height).toBe(1601);
 			const cssW = Number.parseFloat(c.style.width ?? "");
 			const cssH = Number.parseFloat(c.style.height ?? "");
-			// The point of the whole exercise: exactly dpr, not nearly dpr.
 			expect(canvas.width / cssW).toBe(1.5);
 			expect(canvas.height / cssH).toBe(1.5);
-			// And it is genuinely derived, not the measured box by luck.
 			expect(cssW).not.toBe(1707);
 			expect(cssH).not.toBe(1067);
 		}
@@ -4703,21 +3944,14 @@ describe("the backing stores (a full-viewport canvas, four times over)", () => {
 		expect((l.committed as unknown as { width: number }).width).toBe(1000);
 		expect(rig.win.mediaQueries.at(-1)!.query).toBe("(resolution: 1dppx)");
 		expect(rig.win.resolutionListenerCount()).toBe(1);
-		// Plugged into a projector, or moved onto the Surface's own 2x panel.
-		// `.reveal` is the same 1000x800 css px it always was, so `resize`
-		// never fires and the ResizeObserver never beats.
 		rig.win.changeResolution(2);
 		for (const c of [l.highlight, l.committed, l.wetCanvas, l.tailCanvas]) {
 			const canvas = c as unknown as { width: number; height: number };
 			expect(canvas.width).toBe(2000);
 			expect(canvas.height).toBe(1600);
 		}
-		// Re-armed on the NEW ratio - the old query can never match again, so
-		// a watcher that did not re-arm would fire exactly once in a session -
-		// and the old listener is gone rather than accumulating.
 		expect(rig.win.mediaQueries.at(-1)!.query).toBe("(resolution: 2dppx)");
 		expect(rig.win.resolutionListenerCount()).toBe(1);
-		// Once more, the other way: unplugging mid-deck.
 		rig.win.changeResolution(1);
 		expect((l.committed as unknown as { width: number }).width).toBe(1000);
 		expect(rig.win.resolutionListenerCount()).toBe(1);
@@ -4729,8 +3963,6 @@ describe("the backing stores (a full-viewport canvas, four times over)", () => {
 		expect(rig.win.resolutionListenerCount()).toBe(1);
 		rig.deck.dispose();
 		expect(rig.win.resolutionListenerCount()).toBe(0);
-		// And a display change afterwards reaches nothing: a watcher that
-		// outlived its deck would call `refresh` on a disposed surface.
 		rig.win.changeResolution(3);
 		expect(rig.win.resolutionListenerCount()).toBe(0);
 	});
@@ -4738,25 +3970,17 @@ describe("the backing stores (a full-viewport canvas, four times over)", () => {
 	it("notices the canvases are no longer under .reveal and re-mounts them", () => {
 		const rig = makeRig();
 		const l = layersOf(rig);
-		// The host rebuilt its own subtree and took the canvases with it while
-		// `.reveal` survived. Every listener still fires - capture, the palm
-		// guard, the tap rule all live on `.reveal` - so the pen keeps working
-		// and nothing is painted: the reader draws invisibly.
 		l.highlightGroup.remove();
 		l.committed.remove();
 		l.wetCanvas.remove();
 		l.tailCanvas.remove();
 		expect(rig.reveal.children).toHaveLength(0);
-		// The path that already runs on every geometry sync and every repaint.
 		rig.reveal.dispatch({ type: "slidechanged" });
 		const after = layersOf(rig);
 		expect(after.committed).not.toBe(l.committed);
 		expect(rig.reveal.children).toContain(after.committed);
 		expect(rig.reveal.children).toContain(after.wetCanvas);
 		expect(rig.reveal.children).toContain(after.tailCanvas);
-		// Sized, not left at 0x0: canvases are created with no dimensions, so
-		// a re-mount that never reached `syncGeometry` would paint into
-		// nothing and look exactly like the bug it repairs.
 		expect((after.committed as unknown as { width: number }).width).toBe(1000);
 		expect((after.tailCanvas as unknown as { height: number }).height).toBe(800);
 		expect(rig.logs.some((line) => line.includes("no longer under"))).toBe(true);
@@ -4770,9 +3994,6 @@ describe("the backing stores (a full-viewport canvas, four times over)", () => {
 		l.committed.remove();
 		l.wetCanvas.remove();
 		l.tailCanvas.remove();
-		// No slide change, no resize: just the reader drawing. `commitStroke`
-		// ends in `repaint`, which is where the check has to be for the damage
-		// to be bounded by one stroke rather than by the next slide.
 		drawStrokeOn(rig);
 		const after = layersOf(rig);
 		expect(rig.reveal.children).toContain(after.committed);
@@ -4782,7 +4003,6 @@ describe("the backing stores (a full-viewport canvas, four times over)", () => {
 });
 
 describe("onSlidesCssChange (GAP 16): re-arm the deck-theme measurement on css-change", () => {
-	/** A minimal deck, mounted through `setSlidesInk`/`scanForSlides` exactly the way main.ts's `css-change` handler will find it - not through `makeRig`, because this exercises the MODULE-LEVEL `deck`, which `onSlidesCssChange` reads and `makeRig`'s `SlidesDeck` never touches. */
 	function installDeck(background: unknown): { win: FakeWin; doc: FakeDoc } {
 		const doc = new FakeDoc();
 		const win = new FakeWin();
@@ -4811,10 +4031,8 @@ describe("onSlidesCssChange (GAP 16): re-arm the deck-theme measurement on css-c
 		};
 		(globalThis as { MutationObserver?: unknown }).MutationObserver = class {
 			observe(): void {
-				/* the fake body has nothing to observe */
 			}
 			disconnect(): void {
-				/* nothing to disconnect */
 			}
 		};
 		(globalThis as { document?: unknown }).document = doc;
@@ -4838,8 +4056,6 @@ describe("onSlidesCssChange (GAP 16): re-arm the deck-theme measurement on css-c
 	}
 
 	afterEach(() => {
-		// Off is genuinely off (see setSlidesInk): tears down whatever deck
-		// this test left live and resets the module's `enabled` flag.
 		setSlidesInk(false);
 		delete (globalThis as { document?: unknown }).document;
 		delete (globalThis as { MutationObserver?: unknown }).MutationObserver;
@@ -4867,9 +4083,6 @@ describe("onSlidesCssChange (GAP 16): re-arm the deck-theme measurement on css-c
 		expect(inkThemeOverride()).toBe(true);
 		const before = doc.clearCounts.clears;
 		onSlidesCssChange();
-		// Still dark: a css-change unrelated to the deck's own paint (a font,
-		// an unrelated plugin's CSS) must not flip anything, and must not
-		// repaint either.
 		expect(inkThemeOverride()).toBe(true);
 		expect(doc.clearCounts.clears).toBe(before);
 	});
@@ -4878,12 +4091,6 @@ describe("onSlidesCssChange (GAP 16): re-arm the deck-theme measurement on css-c
 describe("main.ts registers onSlidesCssChange in its css-change handler (GAP 16)", () => {
 	const mainCode = codeOnly(mainSrc);
 
-	/**
-	 * Windowed rather than whole-file, but BOTH ends of the slice are their
-	 * own assertion first (per the file's raw-source-assertion rule): a
-	 * `indexOf` that silently returns -1 on either anchor must fail loudly,
-	 * not slice `mainCode.slice(-1, ...)` and quietly pass on the wrong text.
-	 */
 	function cssChangeHandler(): string {
 		const startNeedle = 'workspace.on("css-change", () => {';
 		const start = mainCode.indexOf(startNeedle);
@@ -4898,26 +4105,10 @@ describe("main.ts registers onSlidesCssChange in its css-change handler (GAP 16)
 	}
 
 	it("calls onSlidesCssChange() beside the other fan-out, inside the same handler", () => {
-		// codeOnly strips comments first, so a comment naming the call could
-		// not satisfy this - only a real call site does.
 		expect(cssChangeHandler()).toContain("onSlidesCssChange();");
 	});
 });
 
-/* ------------------------------------------------------------------------ *
- * Pinning the protections a negative-control pass could remove in silence.
- *
- * Each block below names the protection and the mutation that used to leave
- * the whole suite green. They assert nothing new about the design - every
- * rule here is already stated in the header - they only make sure the next
- * reader who deletes one of these lines is told.
- * ------------------------------------------------------------------------ */
-
-/**
- * A `claimId` the test holds open. The frontmatter claim is a real await
- * in the source, and "the sidecar write happens AFTER it" is an ORDER, which a
- * claim that resolves immediately cannot express.
- */
 function deferredClaim(pageId: string): {
 	claim: (path: string, proposed: string) => Promise<{ pageId: string; futureVersion?: number }>;
 	release: () => void;
@@ -4929,12 +4120,6 @@ function deferredClaim(pageId: string): {
 	return { claim: () => gate, release: () => resolve({ pageId }) };
 }
 
-/**
- * `main.ts`'s slides host object as CODE (F5), comments blanked, both ends of
- * the window asserted first. The wiring inside it - which object the writes
- * go through, and whether they carry the page writer - cannot be reached from
- * a test: `startSlidesInk` is private, needs a live App, a vault and a store.
- */
 function slidesHostSource(): string {
 	const code = codeOnly(mainSrc).replace(/\r\n/g, "\n");
 	const startNeedle = "function startSlidesInk(this: HandwritingPlugin): void {";
@@ -4949,9 +4134,6 @@ function slidesHostSource(): string {
 
 describe("the claim identity rule (item 1: a note may already own an id we never saw)", () => {
 	it("merges the ADOPTED id's stored ink, and writes only after the claim has resolved", async () => {
-		// No id in the frontmatter, so the deck must claim one; the claim comes
-		// back with a DIFFERENT id, which is the case the merge exists for (a
-		// second pane, another device, a cold metadata cache).
 		const gate = deferredClaim("note-9");
 		const rig = makeRig({
 			pageId: null,
@@ -4960,16 +4142,11 @@ describe("the claim identity rule (item 1: a note may already own an id we never
 		});
 		await new Promise((r) => setTimeout(r, 0));
 		drawStrokeOn(rig);
-		// The claim is still in flight: nothing may be written yet. A write
-		// here is the overwrite - this session's one stroke over the other
-		// device's whole sidecar, with the store's conflict guard disarmed.
 		expect(rig.scheduled).toHaveLength(0);
 		expect(rig.savedNow).toHaveLength(0);
 		gate.release();
 		for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
-		// The adopted id's sidecar was read...
 		expect(rig.loads).toContain(slidesSidecarId("note-9"));
-		// ...and BOTH strokes are in the first write: the stored one and ours.
 		const writes = [...rig.scheduled, ...rig.savedNow];
 		expect(writes.length).toBeGreaterThan(0);
 		const ids = writes[0]!.page.strokes.map((s) => s.id);
@@ -4994,13 +4171,9 @@ describe("syncGeometry's two protections (item 2)", () => {
 		const total = (): number =>
 			l.highlight.backingWrites + l.committed.backingWrites + l.wetCanvas.backingWrites + l.tailCanvas.backingWrites;
 		const before = total();
-		// Same viewport, same ratio: three syncs that change nothing.
 		rig.reveal.dispatch({ type: "resize" });
 		rig.reveal.dispatch({ type: "resize" });
 		rig.reveal.dispatch({ type: "resize" });
-		// Writing `canvas.width` at all clears the canvas, even with the same
-		// number - so an unguarded sync throws the committed ink away on every
-		// resize event the deck receives.
 		expect(total()).toBe(before);
 		rig.deck.dispose();
 	});
@@ -5009,10 +4182,6 @@ describe("syncGeometry's two protections (item 2)", () => {
 		const rig = await mountedRig();
 		const before = rig.slides.rectCalls;
 		rig.reveal.dispatch({ type: "resize" });
-		// `measureGeometry` is the only reader of `.slides`'s rect, and the
-		// cache is never invalidated by anything else: without it the camera
-		// stays on the pre-resize layout until the reader's next pen-down, so
-		// a stroke drawn after a window resize lands somewhere else.
 		expect(rig.slides.rectCalls).toBeGreaterThan(before);
 		rig.deck.dispose();
 	});
@@ -5025,8 +4194,6 @@ describe("coalesced samples are all consumed (item 3)", () => {
 		rig.win.runFrames();
 		rig.win.runFrames();
 		rig.down();
-		// One move, three samples: at 240 Hz on a 60 Hz deck this is the normal
-		// case, and dropping two of three is a visibly cornered line.
 		rig.moveCoalesced([
 			{ x: 260, y: 260 },
 			{ x: 300, y: 300 },
@@ -5035,8 +4202,6 @@ describe("coalesced samples are all consumed (item 3)", () => {
 		rig.end("pointerup", { buttons: 0 });
 		const committed = strokesOn(rig, 0);
 		expect(committed).toHaveLength(1);
-		// The pen-down point plus the three coalesced ones, and the last of
-		// them again at the lift.
 		expect(committed[0]!.points, "lift point stored: on a whole-pixel grid each point is the mean of its sample and the one before, and the lift stores the last sample as itself").toHaveLength(5);
 		rig.deck.dispose();
 	});
@@ -5047,23 +4212,14 @@ describe("main.ts's slides host writes through the store, with the page writer (
 		const src = slidesHostSource();
 		expect(src).toContain('const writer = newPageWriter("slides");');
 		expect(src).toContain("loadSidecar: (sidecarId, options) => this.store.load(sidecarId, options),");
-		// Both writers, and both carrying the writer: the store is what holds
-		// the debounce, the conflict guard and the atomic replace, and a direct
-		// adapter write from here would have none of them.
 		expect(src).toContain("this.store.schedule(sidecarId, page, writer)");
 		expect(src).toContain("this.store.saveNow(sidecarId, page, writer)");
-		// The stamp a vault restamp rewrites (item: build id) - naming anything
-		// else would print a build label that never changes with the vault copy
-		// actually loaded.
 		expect(src).toContain("buildId: this.manifest.version,");
 	});
 });
 
 describe("the deck's OWN window owns devicePixelRatio (item 5)", () => {
 	it("sizes the backing stores from the deck window's ratio, not the global one", async () => {
-		// A presentation on a second, hidpi screen: the deck's document is not
-		// the one `globalThis` describes, and reading the global one there
-		// gives a soft deck on the display that has the pixels.
 		const rig = makeRig({ devicePixelRatio: 2 });
 		await new Promise((r) => setTimeout(r, 0));
 		rig.win.runFrames();
@@ -5089,11 +4245,6 @@ describe("focus is retaken at pen-down, at the stroke end and once more 0 ms lat
 		await new Promise((r) => setTimeout(r, 0));
 		rig.win.runFrames();
 		rig.win.runFrames();
-		// The mount's OWN 0 ms focus timer, drained here rather than left
-		// pending. Left armed it fires on the first `runTimers(0)` any test
-		// below makes and re-takes focus for a reason that has nothing to do
-		// with the stroke - which is exactly how the 0 ms RETRY test passed
-		// with the retry deleted.
 		rig.win.runTimers(0);
 		return rig;
 	}
@@ -5123,8 +4274,6 @@ describe("focus is retaken at pen-down, at the stroke end and once more 0 ms lat
 		rig.down();
 		rig.move(260, 260);
 		rig.end("pointerup", { buttons: 0 });
-		// The pointerup's default action, or a click handler it triggered, runs
-		// AFTER the handler above and moves focus again.
 		const ce = caret(rig);
 		rig.doc.activeElement = ce;
 		rig.win.runTimers(0);
@@ -5162,18 +4311,14 @@ describe("the module off-gate (item 8)", () => {
 		(reveal as unknown as { querySelector: (sel: string) => FakeEl | null }).querySelector = (sel) =>
 			sel === ".slides" ? slides : null;
 		(container as unknown as { isConnected: boolean }).isConnected = true;
-		// The container is NOT there yet: `setSlidesInk(true, host)` installs
-		// the host and finds nothing, and the switch is then turned off.
 		let present: FakeEl | null = null;
 		(doc as unknown as { body: { querySelector: (sel: string) => FakeEl | null } }).body = {
 			querySelector: (sel: string) => (sel === ":scope > .slides-container" ? present : null),
 		};
 		(globalThis as { MutationObserver?: unknown }).MutationObserver = class {
 			observe(): void {
-				/* nothing to observe */
 			}
 			disconnect(): void {
-				/* nothing to disconnect */
 			}
 		};
 		(globalThis as { document?: unknown }).document = doc;
@@ -5194,9 +4339,6 @@ describe("the module off-gate (item 8)", () => {
 		};
 		setSlidesInk(true, host);
 		setSlidesInk(false);
-		// Now the reader presents. The host is still installed - it is only
-		// ever set, never cleared - so `enabled` is the whole gate, and a scan
-		// that consults the host alone builds a deck the user turned off.
 		present = container;
 		deckLogs.length = 0;
 		scanForSlides();
@@ -5207,10 +4349,6 @@ describe("the module off-gate (item 8)", () => {
 describe("the mount line reports the GRANTED desynchronized flag (item 9)", () => {
 	it("says actual true when the browser grants what was not requested", async () => {
 		setDiagnosticsEnabled(true);
-		// `SLIDES_DESYNCHRONIZED` is the A/B's answer; what the browser then
-		// GRANTS is its own business, and the diagnosis of a tearing deck is
-		// the difference between the two. Logging the request twice would read
-		// identically on every machine that behaved.
 		expect(SLIDES_DESYNCHRONIZED).toBe(false);
 		const rig = makeRig({ grantedDesynchronized: true });
 		await new Promise((r) => setTimeout(r, 0));
@@ -5235,9 +4373,6 @@ describe("the mount line names the running build (stale-plugin visibility)", () 
 
 describe("the committed repaint opts INTO the ribbon cache (item 10)", () => {
 	it("passes the cache flag at the slides call site", () => {
-		// A full-slide repaint runs on every slide change, load, erase and
-		// resize, over every stroke on the slide; flattening each ribbon again
-		// each time is the cost this argument exists to avoid.
 		const body = slice("\tfunction repaint(this: SlidesDeck): void {", "\n\t}\n", SLIDES_TS["/src/slides/SlidesMount.ts"]);
 		expect(body).toContain("drawStroke(s.tool === \"highlighter\" ? l.highlightCtx : l.ctx, cam, s, undefined, true);");
 	});
@@ -5251,9 +4386,6 @@ describe("the deck focus does not scroll the presentation (item 11)", () => {
 		rig.doc.activeElement = null;
 		rig.down();
 		expect(rig.reveal.focusCalls.length).toBeGreaterThan(0);
-		// A bare `focus()` scrolls the focused element into view, and `.reveal`
-		// is the whole viewport: on a deck mid-transition that is a visible
-		// jump on the projector.
 		expect(rig.reveal.focusCalls[0]).toEqual({ preventScroll: true });
 		rig.deck.dispose();
 	});
@@ -5273,15 +4405,9 @@ describe("the hold watchdog and the synchronous refresh (item 12)", () => {
 		rig.down();
 		rig.move(260, 260);
 		rig.move(300, 300);
-		// S5: a cancel is not a lift, so the stroke is held open. But nothing
-		// more arrives - Chromium took the contact away for good - and the
-		// reducer's `holdSince` is only a NUMBER until a real timer asks it.
 		rig.end("pointercancel");
 		expect(rig.scheduled).toHaveLength(0);
 		rig.win.runTimers(STROKE_HOLD_MS);
-		// This is the commit, not the guard tail: the ink reached the store.
-		// Not the silent-lift deadline either: that one asks `lastPointerAt`,
-		// finds this contact was heard from a moment ago, and re-arms.
 		expect(rig.scheduled).toHaveLength(1);
 		expect(rig.scheduled[0]!.page.strokes).toHaveLength(1);
 		rig.deck.dispose();
@@ -5291,42 +4417,22 @@ describe("the hold watchdog and the synchronous refresh (item 12)", () => {
 		const rig = await mountedRig();
 		const before = rig.doc.clearCounts.clears;
 		rig.reveal.dispatch({ type: "resize" });
-		// Deferring this to a rAF is invisible on a resize and wrong on a
-		// teardown-adjacent path: the frame belongs to a deck that may be gone
-		// by the time it runs, and the reader watches a stale slide until then.
 		expect(rig.doc.clearCounts.clears).toBeGreaterThan(before);
 		expect(rig.win.frames.size).toBe(0);
 		rig.deck.dispose();
 	});
 });
 
-/**
- * The teardown re-checks (item 6 of the test slice).
- *
- * Three lines in `dispose()` and in the erase frame it cancels, each of which
- * a negative-control pass would delete without turning a single existing test
- * red. Two of the three are SECOND lines of defence and cannot be reached
- * behaviourally today - the reason is recorded on each pin below, because a
- * source assertion with no explanation is the kind of test nobody dares
- * delete and nobody believes either. The behavioural test comes first and
- * asserts the end state all three exist to produce: after teardown, nothing
- * is armed, nothing repaints, nothing is still recording.
- */
 describe("the teardown re-checks (item 6: nothing survives dispose)", () => {
 	async function mountedRig(): Promise<Rig> {
 		const rig = makeRig({ load: async () => storedRow("note-1.slides", 12) });
 		await new Promise((r) => setTimeout(r, 0));
-		// The two nested frames the constructor queues for its remount, and
-		// the 0 ms focus timer the mount arms. Drained here because this test
-		// did not arm them: left pending, they would answer the assertions
-		// below in place of the protection under test.
 		rig.win.runFrames();
 		rig.win.runFrames();
 		rig.win.runTimers(0);
 		return rig;
 	}
 
-	/** Screen x/y for the deck-logical row `storedRow` lays down, at k=0.5. */
 	const sx = (logicalX: number): number => logicalX * 0.5 + 20;
 	const sy = 100 * 0.5 + 25;
 
@@ -5338,19 +4444,14 @@ describe("the teardown re-checks (item 6: nothing survives dispose)", () => {
 		setDiagnosticsEnabled(true);
 		try {
 			const rig = await mountedRig();
-			// An erase gesture in the reader's hand: promoted (so the move
-			// trace has begun and its frame loop is pumping), with a hit the
-			// erase frame has not painted yet.
 			rig.down({ buttons: 32, clientX: sx(100), clientY: sy });
 			rig.move(sx(200), sy, { buttons: 32 });
 			expect(traceOf(rig).active).toBe(true);
 			expect(rig.win.frames.size).toBeGreaterThan(0);
-			// The presentation closes with the pen still on the glass.
 			rig.deck.dispose();
 			const after = rig.doc.clearCounts.clears;
 			expect(traceOf(rig).active).toBe(false);
 			expect(rig.win.frames.size).toBe(0);
-			// And a frame that somehow still ran would paint nothing.
 			rig.win.runFrames();
 			expect(rig.doc.clearCounts.clears).toBe(after);
 		} finally {
@@ -5358,19 +4459,6 @@ describe("the teardown re-checks (item 6: nothing survives dispose)", () => {
 		}
 	});
 
-	/**
-	 * PIN 1 - the `disposed` re-check inside the erase frame.
-	 *
-	 * NOT reachable behaviourally, and the reason is worth stating: the only
-	 * arming site is `markErased`, the frame it arms lives exactly as long as
-	 * a live erase gesture, and every ending of a live erase gesture -
-	 * `dispose()`'s own `flushErase()` included - CANCELS it. So no erase
-	 * frame can outlive the deck to observe the flag. It is the second line
-	 * of defence for PIN 2, and PIN 2 is the second line of defence for it;
-	 * deleting either alone is invisible, deleting both is a repaint on a
-	 * disposed deck. Pinned against the source, both ends anchored, with
-	 * comments stripped so a comment cannot satisfy it.
-	 */
 	it("keeps the disposed re-check inside the erase frame", () => {
 		const frame = codeOnly(
 			slice("this.eraseFrame = win.requestAnimationFrame(() => {", "this.repaint();", SLIDES_TS["/src/slides/SlidesPointerPath.ts"])
@@ -5379,40 +4467,15 @@ describe("the teardown re-checks (item 6: nothing survives dispose)", () => {
 		expect(frame).toContain("|| this.disposed) return;");
 	});
 
-	/**
-	 * PIN 2 - `flushErase()` in `dispose()`.
-	 *
-	 * Also not reachable today, for the mirror-image reason: `dispose()`
-	 * commits the gesture in the reader's hand first, and `commitStroke`'s
-	 * erase branch flushes every promoted erase itself. An UNpromoted erase
-	 * contact has never run a hit test (`markErased` is called at three sites
-	 * and all three are behind `penStroke`), so it has nothing pending, and
-	 * `onPointerDown` returns early while a session is live, so no second
-	 * contact can strand the first one's dirt. What is left is the state no
-	 * path produces today and the next erase path might: dirt with no live
-	 * gesture to carry it. Pinned against the source rather than pretended.
-	 */
 	it("keeps the flush in dispose()", () => {
 		const teardown = codeOnly(slice("function dispose(this: SlidesDeck): void {", "this.disposed = true;", SLIDES_TS["/src/slides/SlidesBind.ts"]));
 		expect(teardown).toContain("this.commitStroke(");
 		expect(teardown).toContain("this.flushErase();");
-		// Order matters as much as presence: the commit is what has a builder
-		// to spend, and the flush is what catches what it did not.
 		expect(teardown.indexOf("this.commitStroke(")).toBeLessThan(
 			teardown.indexOf("this.flushErase();")
 		);
 	});
 
-	/**
-	 * PIN 3 - `this.moveTrace.dispose()` in `dispose()`.
-	 *
-	 * Same shape again: `commitStroke` ends an active trace, and `dispose()`
-	 * runs `commitStroke` first, so the trace is already stopped by the time
-	 * this line is reached on every path that exists today. It is what stops
-	 * the pump for a trace that began without a commit to end it - and the
-	 * pump re-arms itself every frame, so getting this wrong costs a frame
-	 * loop for the life of the window, not one stale callback.
-	 */
 	it("keeps the move trace's own teardown in dispose()", () => {
 		const teardown = codeOnly(
 			slice("setInkThemeOverride(null);", "for (const d of this.disposers.splice(0)) d();", SLIDES_TS["/src/slides/SlidesBind.ts"])
@@ -5421,9 +4484,6 @@ describe("the teardown re-checks (item 6: nothing survives dispose)", () => {
 	});
 });
 
-/**
- * The pen-up clear: which canvas, how big, and in what order (GAP 8, GAP 11).
- */
 describe("the pen-up clear (GAP 8: the e-ink branch, GAP 11: the handoff order)", () => {
 	async function mountedRig(): Promise<Rig> {
 		const rig = makeRig();
@@ -5434,7 +4494,6 @@ describe("the pen-up clear (GAP 8: the e-ink branch, GAP 11: the handoff order)"
 		return rig;
 	}
 
-	/** The clears that landed on one canvas since `from`, in order. */
 	function clearsOn(
 		rig: Rig,
 		el: FakeEl,
@@ -5451,10 +4510,7 @@ describe("the pen-up clear (GAP 8: the e-ink branch, GAP 11: the handoff order)"
 		const l = layersOf(rig);
 		const from = rig.doc.clearCounts.rects.length;
 		drawStrokeOn(rig);
-		// The wet layer: one clear, the whole 1000x800 viewport.
 		expect(clearsOn(rig, l.wetCanvas, from)).toEqual([{ x: 0, y: 0, w: 1000, h: 800 }]);
-		// The tail: a whole-canvas clear at the end, whatever the per-event
-		// dirty-rect clears did before it.
 		expect(clearsOn(rig, l.tailCanvas, from)).toContainEqual({ x: 0, y: 0, w: 1000, h: 800 });
 		rig.deck.dispose();
 	});
@@ -5466,14 +4522,10 @@ describe("the pen-up clear (GAP 8: the e-ink branch, GAP 11: the handoff order)"
 			const l = layersOf(rig);
 			const from = rig.doc.clearCounts.rects.length;
 			drawStrokeOn(rig);
-			// E-ink refreshes the region a frame damaged, and this canvas is
-			// the whole viewport: the box has to be the ink's, not the deck's.
 			const wet = clearsOn(rig, l.wetCanvas, from);
 			expect(wet).toHaveLength(1);
 			expect(wet[0]!.w).toBeLessThan(1000);
 			expect(wet[0]!.h).toBeLessThan(800);
-			// And the tail goes with it: no whole-canvas clear anywhere in the
-			// gesture, which is what `clearAll` would have left behind.
 			expect(clearsOn(rig, l.tailCanvas, from)).not.toContainEqual({
 				x: 0,
 				y: 0,
@@ -5494,13 +4546,6 @@ describe("the pen-up clear (GAP 8: the e-ink branch, GAP 11: the handoff order)"
 		const seen = rig.doc.clearCounts.rects.slice(from);
 		const wetAt = seen.findIndex((r) => r.el === l.wetCanvas);
 		const committedAt = seen.findIndex((r) => r.el === l.committed);
-		// `repaint()` opens with a clearRect on the committed layer, so its
-		// index IS the moment the committed stroke starts being painted.
-		// This surface's order is the opposite of `handoffFinishedStroke`'s
-		// and the comment on the clear in `commitStroke` says why it is safe:
-		// both layers are plain canvases and everything between the two is one
-		// synchronous task. Flip the order and this goes red - which is the
-		// point, because nothing else in the file would notice.
 		expect(wetAt).toBeGreaterThanOrEqual(0);
 		expect(committedAt).toBeGreaterThanOrEqual(0);
 		expect(wetAt).toBeLessThan(committedAt);
@@ -5731,13 +4776,7 @@ describe("live reload while sidecar I/O is pending", () => {
 		rig.deck.dispose();
 	});
 
-	// The read lands while an erase contact is live, the
-	// reload waits for the lift, and the eraser takes a stored stroke in that
-	// wait. The erased set was taken when the read landed, so before the fix the
-	// disk copy of that stroke came back at the lift, on screen and in the file.
 	it.each(["whole erase", "partial erase"] as const)("a %s made after the read lands, before the lift, stays erased", async (mode) => {
-		// One long stored line across slide 0 at logical y 100, x 100 to 700
-		// (screen y 75, x 70 to 370 at the rig's k 0.5, left 20, top 25).
 		const withLine = (ids: string[]): ParseResult => {
 			const page = storedPageWith("note-1.slides", ids);
 			const long = page.data.strokes[0]!;
@@ -5755,16 +4794,13 @@ describe("live reload while sidecar I/O is pending", () => {
 		cold = false;
 		expect(strokesOn(rig, 0).map((s) => s.id)).toEqual(["stored-1"]);
 		const reload = rig.deck.reloadExternal("note-1.slides");
-		// The eraser lands away from the line, so nothing is erased yet.
 		rig.down({ buttons: 32, clientX: 260, clientY: 260 });
 		rig.move(270, 270, { buttons: 32 });
 		expect(strokesOn(rig, 0).map((s) => s.id)).toEqual(["stored-1"]);
 		release(withLine(["stored-1", "stored-2"]));
 		await tick();
-		// Precondition: the read has landed and the reload waits for this lift.
 		expect(rig.deck.status().pendingGesture).toBe(true);
 		expect((rig.deck as unknown as { reloadAfterStroke: unknown }).reloadAfterStroke).not.toBeNull();
-		// Now the eraser crosses the middle of the stored line.
 		rig.move(220, 75, { buttons: 32 });
 		const onScreen = strokesOn(rig, 0);
 		expect(onScreen.some((s) => s.id === "stored-1")).toBe(false);
@@ -5780,9 +4816,6 @@ describe("live reload while sidecar I/O is pending", () => {
 		rig.deck.dispose();
 	});
 });
-// Counts captured from the installed Obsidian 1.13.7 presenter parser, with
-// its own %% tokenizers (app.js SHA256 8efbf581e259cabef4f9c9a34814cfe3c02863757377e56b3603933c50e89898).
-// These fixtures require no Obsidian internals at runtime or in the test gate.
 describe("the measured presenter comment grammar", () => {
 	it("keeps literal comments inside code across a paragraph's soft breaks", () => {
 		const code = "`code\n%%literal%%\nend`";
@@ -5905,21 +4938,6 @@ describe("the measured presenter comment grammar", () => {
 		rig.deck.dispose();
 	});
 });
-/**
- * `reloadSlidesExternal` is the module-level WRAPPER, and it is a different
- * thing from the `reloadExternal` the block above drives ten times over.
- *
- * The delegate is thoroughly pinned. The wrapper is four lines and, until
- * these cases, nothing anywhere named it or reached it: every live-reload test
- * builds its deck with `makeRig`, and `makeRig`'s `SlidesDeck` NEVER touches
- * the module-level `deck` binding - the file already says so at
- * `onSlidesCssChange`'s helper, for the same reason. So the two lines that are
- * only the wrapper's - the no-deck guard, and reading the singleton at all -
- * had no coverage while the thing underneath had plenty.
- *
- * Mounted through `setSlidesInk`/`scanForSlides` because that is the only way
- * to put a deck where this function looks for one.
- */
 describe("reloadSlidesExternal: the wrapper, not the delegate", () => {
 	function mountDeck(disk: () => Promise<ParseResult | null>): void {
 		const doc = new FakeDoc();
@@ -5948,10 +4966,8 @@ describe("reloadSlidesExternal: the wrapper, not the delegate", () => {
 		};
 		(globalThis as { MutationObserver?: unknown }).MutationObserver = class {
 			observe(): void {
-				/* nothing to observe on the fake body */
 			}
 			disconnect(): void {
-				/* nothing to disconnect */
 			}
 		};
 		(globalThis as { document?: unknown }).document = doc;
@@ -5980,9 +4996,6 @@ describe("reloadSlidesExternal: the wrapper, not the delegate", () => {
 	});
 
 	it("answers false, and does not throw, when no deck is live", async () => {
-		// The poll runs on a timer and the deck goes away when the
-		// presentation closes, so this is the ordinary case at the end of
-		// every talk, not a defensive nicety.
 		expect(await reloadSlidesExternal("note-1.slides")).toBe(false);
 	});
 
@@ -5995,10 +5008,6 @@ describe("reloadSlidesExternal: the wrapper, not the delegate", () => {
 	});
 
 	it("re-reads the singleton per call instead of capturing one deck", async () => {
-		// The failure this excludes is the one that bit the PDF controller
-		// today: a binding taken once and then held past the thing it named.
-		// Here the first deck is torn down and a second mounted underneath the
-		// same wrapper, and the wrapper must answer for the SECOND.
 		let disk = storedPageWith("note-1.slides", ["stored-1"]);
 		mountDeck(async () => disk);
 		await tick();
@@ -6025,9 +5034,6 @@ describe("CX7 live sidecar reload regressions", () => {
 		await tick();
 		drawStrokeOn(rig);
 		const mine = rig.scheduled.at(-1)!.page.strokes.find(s => s.id !== "stored-1")!.id;
-		// The false arm models the scheduled snapshot having reached disk before
-		// the remote device erases mine and adds remote-new. The true arm models
-		// a still-queued local stroke which the remote device has never seen.
 		disk = storedPageWith("note-1.slides", ["stored-1", "remote-new"]);
 		await rig.deck.reloadExternal("note-1.slides");
 		rig.deck.dispose();
@@ -6414,10 +5420,8 @@ describe("a first ink read that throws is held, not reported as damage", () => {
 		"Handwriting: this presentation's ink file is readable again. The saved ink is restored and saving is back on.";
 	const GONE_TEXT =
 		"Handwriting: this presentation's ink file is gone. The presentation starts fresh, and saving is back on.";
-	/** What PageStore.load returns when the read itself threw. */
 	const thrown = (id: string): ParseResult =>
 		({ data: emptyPage(id), recovered: true, damaged: true, transient: true, problem: "EIO" }) as ParseResult;
-	/** What PageStore.load returns for bytes that were read and did not parse. */
 	const damaged = (id: string): ParseResult =>
 		({ data: emptyPage(id), recovered: true, damaged: true, problem: "bad json" }) as ParseResult;
 
@@ -6523,12 +5527,6 @@ describe("a first ink read that throws is held, not reported as damage", () => {
 });
 
 describe("a mouse release the deck never hears", () => {
-	// A mouse press is not captured until it moves past TAP_SLOP_PX or outlasts
-	// TAP_MS, and the surface listens on `.reveal` only. A release that lands
-	// outside `.reveal` (the pen strip is a sibling of it, so is the rest of
-	// Obsidian) is never heard, and the session stays "drawing". Every later
-	// button-up hover over the deck then inks, and the next click is dropped and
-	// commits that ink.
 	afterEach(() => setMouseInk(false));
 
 	it("control: a mouse stroke whose release IS heard commits one stroke", () => {
@@ -6546,17 +5544,12 @@ describe("a mouse release the deck never hears", () => {
 		setMouseInk(true);
 		const rig = makeRig();
 		rig.down({ pointerType: "mouse" });
-		// The pointerup fires on the strip or outside the deck: `.reveal` never sees it.
 		rig.move(260, 260, { pointerType: "mouse", buttons: 0, pressure: 0 });
 		rig.move(320, 300, { pointerType: "mouse", buttons: 0, pressure: 0 });
 		const session = (rig.deck as unknown as { session: { phase: string } }).session;
 		expect(session.phase).not.toBe("drawing");
-		// The next click, far away and quick: a tap, which inks nothing.
 		rig.down({ pointerType: "mouse", clientX: 600, clientY: 500 });
 		rig.end("pointerup", { pointerType: "mouse", clientX: 600, clientY: 500, buttons: 0 });
-		// Screen x 200 (the press) maps to slide x 360 at k = 0.5; the hover
-		// starts at screen x 260, slide x 480. Whatever the lost press leaves
-		// behind, no saved point may lie on the button-up hover path.
 		const xs = strokesOn(rig, 0).flatMap((st) => st.points.map((p) => p.x));
 		expect(xs.filter((x) => x >= 400)).toEqual([]);
 		rig.deck.dispose();
@@ -6567,14 +5560,11 @@ describe("a mouse release the deck never hears", () => {
 		rig.down({ pointerType: "mouse" });
 		rig.move(260, 260, { pointerType: "mouse" });
 		rig.move(300, 300, { pointerType: "mouse" });
-		// The release lands on the strip; the pointer then hovers over the deck.
 		rig.move(400, 400, { pointerType: "mouse", buttons: 0, pressure: 0 });
 		rig.move(450, 450, { pointerType: "mouse", buttons: 0, pressure: 0 });
 		const session = (rig.deck as unknown as { session: { phase: string } }).session;
 		expect(session.phase).not.toBe("drawing");
 		expect(strokesOn(rig, 0)).toHaveLength(1);
-		// The stroke ends as a lift at the last point drawn with the button down
-		// (screen 300,300 = slide 560,550 at k = 0.5). The hover started at slide 760.
 		const pts = strokesOn(rig, 0)[0]!.points.map((p) => [p.x, p.y]);
 		expect(pts).toEqual([
 			[360, 350],
@@ -6616,17 +5606,6 @@ describe("a mouse release the deck never hears", () => {
 	});
 });
 
-/**
- * A resize while the pen is down. Resizing a canvas's backing store erases
- * it, and the wet and tail canvases hold the live stroke's only pixels until
- * the lift: so after the resize, the part of the stroke already drawn has to
- * be drawn again, or it is missing from the screen until the pen comes up.
- *
- * The log interleaves the wet canvas's backing reallocations with the wet
- * layer's draw calls, so "drawn again" means drawn AFTER the store was
- * thrown away. A cell that saw no reallocation proves nothing either way and
- * says so first.
- */
 describe("a resize mid-stroke keeps the drawn part on screen", () => {
 	type Entry = { kind: "realloc" | "tail-realloc" | "begin" | "append" | "head"; x?: number; y?: number };
 
@@ -6679,7 +5658,6 @@ describe("a resize mid-stroke keeps the drawn part on screen", () => {
 		rig.down();
 		for (let i = 1; i <= 9; i++) rig.move(200 + i * 10, 200 + i * 4);
 		const drawn = log.filter((e) => e.kind === "begin" || e.kind === "append");
-		// Ten samples, every one accepted: pen-down plus nine moves.
 		expect(drawn.map((e) => e.kind)).toEqual(["begin", ...Array(9).fill("append")]);
 		log.length = 0;
 		rig.win.changeResolution(2);
@@ -6687,7 +5665,6 @@ describe("a resize mid-stroke keeps the drawn part on screen", () => {
 		const redrawn = after(log, "realloc").filter((e) => e.kind === "begin" || e.kind === "append");
 		expect(redrawn, "the drawn part is painted again after its pixels were thrown away").toEqual(drawn);
 		expect(after(log, "tail-realloc").some((e) => e.kind === "head"), "the head is painted again too").toBe(true);
-		// The stroke goes on and lands whole, the ten samples from before the resize first.
 		rig.move(320, 250);
 		rig.end("pointerup", { buttons: 0 });
 		const landed = rig.scheduled[rig.scheduled.length - 1]!.page.strokes[0]!.points;
@@ -6705,12 +5682,6 @@ describe("a resize mid-stroke keeps the drawn part on screen", () => {
 	});
 });
 
-/**
- * The redraw after a resize or a remount, past the pixel-ratio path the cells
- * above cover: a canvas the host replaced mid-stroke, a deck that moves
- * without a new ratio, a stroke already lifted, a resting contact, the samples'
- * own time and pressure, and a refresh that resized nothing.
- */
 describe("the live stroke redraws the way it was drawn, after any refresh", () => {
 	type Cam = { x: number; y: number; zoom: number };
 	type Entry =
@@ -6777,7 +5748,6 @@ describe("the live stroke redraws the way it was drawn, after any refresh", () =
 	};
 	const cameraOf = (rig: Rig): Cam => ({ ...(rig.deck as unknown as { geometry(): { camera: Cam } }).geometry().camera });
 
-	/** The host replaces the canvases while the pen is down, then the deck refreshes. */
 	function replaceCanvases(rig: Rig): void {
 		const old = layersOf(rig);
 		old.committed.remove();
@@ -6876,8 +5846,6 @@ describe("the live stroke redraws the way it was drawn, after any refresh", () =
 		log.length = 0;
 		rig.win.changeResolution(2);
 		const heads = after(log, "tail-realloc").filter((e) => e.kind === "head");
-		// The width too: the live head drawn at the same place is a different
-		// size, so a dot put back as the live head would pass on place alone.
 		expect(heads, "the contact dot, drawn again once, at the contact point and width").toEqual([dot]);
 		rig.deck.dispose();
 	});
@@ -6936,4 +5904,363 @@ describe("the readable-ink switch on a deck", () => {
 			rig.deck.dispose();
 		});
 	}
+});
+
+function fakeWorkspace() {
+	const handlers = new Map<object, { name: string; fn: () => void }>();
+	const workspace = {
+		on: (name: string, fn: () => void) => {
+			const ref = {};
+			handlers.set(ref, { name, fn });
+			return ref;
+		},
+		offref: (ref: object) => void handlers.delete(ref),
+	};
+	const fire = (name: string): void => {
+		for (const h of [...handlers.values()]) if (h.name === name) h.fn();
+	};
+	return { app: { workspace }, fire, listening: () => handlers.size };
+}
+
+describe("the eraser ring under the nib, as on notes", () => {
+	const CONTACT_RING = "handwriting-eraser-cursor";
+	const HOVER_RING = "handwriting-pen-cursor handwriting-pen-hover-eraser";
+
+	const reset = () => {
+		resetPenToolsForTest();
+		setTipMode("nib");
+		setSideButtonErases(false);
+		setMouseInk(false);
+		setEraserRadiusPx(DEFAULT_ERASER_RADIUS_PX);
+	};
+	beforeEach(reset);
+	afterEach(() => {
+		reset();
+		vi.restoreAllMocks();
+	});
+
+	function realCommands(): (id: string) => void {
+		type Cmd = { id: string; callback?: () => void };
+		const registry = new Map<string, Cmd>();
+		const plugin = Object.create(HandwritingPlugin.prototype) as {
+			addCommand(command: Cmd): unknown;
+			settings: Record<string, unknown>;
+			gatedCommandDefs: Map<string, unknown>;
+			persistSettings(): Promise<void>;
+			registerCommands(deps: Parameters<HandwritingPlugin["registerCommands"]>[0]): void;
+		};
+		plugin.addCommand = (command) => {
+			registry.set(command.id, command);
+			return command;
+		};
+		plugin.settings = { colorSizeCommands: false, devDiagnostics: false, mouseInk: mouseInkEnabled(), eraserRadiusPx: getEraserRadiusPx() };
+		plugin.gatedCommandDefs = new Map();
+		plugin.persistSettings = async () => undefined;
+		const quiet = (): void => {};
+		plugin.registerCommands({
+			TRACE_UPLOAD_URL: "",
+			loadedBuild: (version) => ({ version, sourceCommit: "", sourceTree: "", dirtyStatus: "", verified: false }),
+			penInkCommandHost: { tool: () => "pen", tipMode: () => false, pickPen: quiet, afterFlip: quiet },
+			penToggleNoticeText: (on) => String(on),
+			platformOs: () => "",
+			showPenToggleNotice: quiet,
+			showEraserToggleNotice: quiet,
+			showLassoToggleNotice: quiet,
+			showSpaceToggleNotice: quiet,
+			showPanToggleNotice: quiet,
+			showMouseInkToggleNotice: quiet,
+		});
+		return (id) => {
+			if (runGatedCommand(`handwriting:${id}`)) return;
+			const command = registry.get(id);
+			expect(command?.callback, `no command ${id} was registered`).toBeTypeOf("function");
+			command?.callback?.();
+		};
+	}
+
+	async function mounted(tools?: PenToolsMode) {
+		let clock = 10_000;
+		vi.spyOn(performance, "now").mockImplementation(() => clock);
+		const ws = fakeWorkspace();
+		if (tools) {
+			setPenToolsMode(tools);
+			setEraserRadiusPx(12);
+		}
+		const rig = makeRig(
+			tools
+				? {
+						mountTools: (_parent, actions) => mountSlidesTools(new ToolsEl("div", new ToolsDoc()) as unknown as HTMLElement, actions, ws.app as never, () => {}, () => {}),
+						eraserRadiusPx: () => getEraserRadiusPx(),
+					}
+				: {}
+		);
+		await new Promise((r) => setTimeout(r, 0));
+		rig.win.runFrames();
+		rig.win.runFrames();
+		let run: ((id: string) => void) | null = null;
+		return { rig, tick: (ms: number) => void (clock += ms), ws, cmd: (id: string) => (run ??= realCommands())(id) };
+	}
+	type Mounted = Awaited<ReturnType<typeof mounted>>;
+
+	function ringOf(rig: Rig) {
+		const el = rig.reveal.children.find((c) => c.className.includes("eraser"));
+		if (!el || el.style.display !== "block") return null;
+		return { cls: el.className, width: el.style.width, height: el.style.height, transform: el.style.transform };
+	}
+
+	const ringAt = (x: number, y: number, cls: string, r = 12) => ({ cls, width: `${r * 2}px`, height: `${r * 2}px`, transform: `translate(${x - r}px, ${y - r}px)` });
+
+	const air = { buttons: 0, pressure: 0 };
+	const contact = ({ rig }: Mounted) => {
+		setTipMode("eraser");
+		rig.down();
+	};
+	const hover = ({ rig }: Mounted) => {
+		setTipMode("eraser");
+		rig.move(200, 200, air);
+	};
+	const mouseHover = ({ rig }: Mounted) => {
+		setMouseInk(true);
+		setTipMode("eraser");
+		rig.move(200, 200, { ...air, pointerType: "mouse" });
+	};
+	const eraseStroke = (m: Mounted) => {
+		contact(m);
+		m.rig.move(260, 230);
+	};
+
+	function advance(rig: Rig, to: number): void {
+		for (const s of rig.slides.children) s.classes.delete("present");
+		rig.slides.children[to]!.classes.add("present");
+		rig.reveal.dispatch({ type: "slidechanged" });
+	}
+
+	function line(rig: Rig, y: number): void {
+		rig.down({ clientX: 150, clientY: y });
+		rig.move(200, y);
+		rig.move(250, y);
+		rig.end("pointerup", { buttons: 0, clientX: 250, clientY: y });
+	}
+
+	it.each([
+		{ name: "the Eraser tool in contact", act: contact, want: ringAt(200, 200, CONTACT_RING) },
+		{
+			name: "a barrel erase in contact (side button set to erase)",
+			act: ({ rig }: Mounted) => {
+				setSideButtonErases(true);
+				rig.down({ buttons: 3 });
+			},
+			want: ringAt(200, 200, CONTACT_RING),
+		},
+		{
+			name: "an erase contact's move: the ring follows the nib",
+			act: (m: Mounted) => {
+				contact(m);
+				m.rig.move(260, 230);
+			},
+			want: ringAt(260, 230, CONTACT_RING),
+		},
+		{ name: "a pen hovering in Eraser mode", act: hover, want: ringAt(200, 200, HOVER_RING) },
+		{
+			name: "a mouse hovering with mouse ink on, in Eraser mode",
+			act: ({ rig }: Mounted) => {
+				setMouseInk(true);
+				setTipMode("eraser");
+				rig.move(200, 200, { ...air, pointerType: "mouse" });
+			},
+			want: ringAt(200, 200, HOVER_RING),
+		},
+		{
+			name: "a mouse's hover ring outlasts the pen's wait: a mouse cannot leave hover range unseen",
+			act: ({ rig, tick }: Mounted) => {
+				setMouseInk(true);
+				setTipMode("eraser");
+				rig.move(200, 200, { ...air, pointerType: "mouse" });
+				tick(5000);
+				rig.win.runTimers();
+			},
+			want: ringAt(200, 200, HOVER_RING),
+		},
+		{
+			name: "the pen cursor setting off: no ring in the air, the contact's ring stays",
+			act: ({ rig }: Mounted) => {
+				(rig.deck as unknown as { host: SlidesInkHost }).host.penReticle = () => false;
+				setTipMode("eraser");
+				rig.move(180, 180, air);
+				expect(ringOf(rig), "a hover ring with the pen cursor off").toBeNull();
+				rig.down();
+			},
+			want: ringAt(200, 200, CONTACT_RING),
+		},
+	])("shows: $name", async ({ act, want }) => {
+		const m = await mounted();
+		act(m);
+		expect(ringOf(m.rig)).toEqual(want);
+		m.rig.deck.dispose();
+	});
+
+	it.each([
+		{ name: "0.5 (the deck drawn at half its size)", width: 480, height: 350 },
+		{ name: "1 (the deck at its own size)", width: 960, height: 700 },
+	])("the ring is the circle that erases, centred on the contact, at deck scale $name", async ({ width, height }) => {
+		const { rig } = await mounted();
+		rig.slides.rect = { left: 20, top: 25, width, height };
+		line(rig, 207);
+		line(rig, 217);
+		const drawn = strokesOn(rig, 0);
+		expect(drawn, "premise: two lines on the slide").toHaveLength(2);
+		setTipMode("eraser");
+		rig.down({ timeStamp: 5000 });
+		expect(ringOf(rig)).toEqual(ringAt(200, 200, CONTACT_RING));
+		rig.end("pointerup", { buttons: 0, timeStamp: 5000 + TAP_MS + 50 });
+		expect(strokesOn(rig, 0).map((s) => s.id), "the circle under the ring takes the line inside it and leaves the one outside").toEqual([drawn[1]!.id]);
+		rig.deck.dispose();
+	});
+
+	it.each([
+		{ name: "the lift", show: contact, hide: ({ rig }: Mounted) => rig.end("pointerup", { buttons: 0 }) },
+		{
+			name: "a pointercancel: gone at once, while the deck still holds the contact open",
+			show: contact,
+			hide: ({ rig }: Mounted) => {
+				rig.end("pointercancel", { buttons: 0 });
+				expect((rig.deck as unknown as { session: StrokeSession }).session.phase, "premise: the cancelled contact is still held open").toBe("drawing");
+			},
+		},
+		{
+			name: "the pen out of hover range with no leave: gone at the notes' 1 s wait, not before",
+			show: hover,
+			hide: ({ rig, tick }: Mounted) => {
+				tick(999);
+				rig.win.runTimers(1000);
+				expect(ringOf(rig), "gone before the wait").not.toBeNull();
+				tick(1);
+				rig.win.runTimers(1000);
+			},
+		},
+		{ name: "the pen leaving the deck", show: hover, hide: ({ rig }: Mounted) => rig.reveal.dispatch({ type: "pointerleave", target: rig.reveal, pointerType: "pen" }) },
+		{
+			name: "a tool change with the pen in the air (the deck's toolbar ends the gesture)",
+			tools: "show" as const,
+			show: hover,
+			hide: ({ cmd }: Mounted) => cmd("inline-tool-eraser"),
+		},
+		{
+			name: "a tool change mid-erase (the deck's toolbar ends the gesture)",
+			tools: "show" as const,
+			show: contact,
+			hide: ({ cmd }: Mounted) => cmd("inline-tool-eraser"),
+		},
+		{ name: "a slide change under the hovering pen", show: hover, hide: ({ rig }: Mounted) => advance(rig, 1) },
+		{ name: "a slide change mid-erase", show: contact, hide: ({ rig }: Mounted) => advance(rig, 1) },
+		{ name: "the deck moving under the hovering pen (a resize)", show: hover, hide: ({ rig }: Mounted) => rig.reveal.dispatch({ type: "resize" }) },
+		{ name: "the presentation closing", show: hover, hide: ({ rig }: Mounted) => rig.deck.dispose() },
+	])("hides: $name", async ({ show, hide, tools }: { show: (m: Mounted) => void; hide: (m: Mounted) => void; tools?: PenToolsMode }) => {
+		const m = await mounted(tools);
+		show(m);
+		expect(ringOf(m.rig), "premise: the ring is on screen").not.toBeNull();
+		hide(m);
+		expect(ringOf(m.rig)).toBeNull();
+		m.rig.deck.dispose();
+	});
+
+	for (const { name, show, hide, tools } of [
+		{
+			name: "a mouse erase pressed on the deck that leaves it, to be released outside",
+			show: ({ rig }: Mounted) => {
+				setMouseInk(true);
+				setTipMode("eraser");
+				rig.down({ pointerType: "mouse" });
+			},
+			hide: ({ rig }: Mounted) => rig.reveal.dispatch({ type: "pointerleave", target: rig.reveal, pointerId: 1, pointerType: "mouse" }),
+		},
+		{
+			name: "an erase stroke whose pointer capture is lost: gone at once, while the deck still holds the contact open",
+			show: eraseStroke,
+			hide: ({ rig }: Mounted) => {
+				rig.end("lostpointercapture");
+				expect((rig.deck as unknown as { session: StrokeSession }).session.phase, "premise: the contact is still held open").toBe("drawing");
+			},
+		},
+		{
+			name: "the focus going to another pane (the workspace's active leaf changes), the deck staying up",
+			tools: "hide" as const,
+			show: mouseHover,
+			hide: ({ rig, ws }: Mounted) => {
+				ws.fire("active-leaf-change");
+				expect(rig.deck.status().live, "premise: the deck is still up").toBe(true);
+			},
+		},
+		{ name: "the window losing focus with the mouse resting (alt-tab, a dialog)", show: mouseHover, hide: ({ rig }: Mounted) => rig.win.fire("blur") },
+		{
+			name: "a tool change by command with the toolbar hidden, the mouse resting (Eraser to Lasso)",
+			tools: "hide" as const,
+			show: mouseHover,
+			hide: ({ cmd }: Mounted) => cmd("inline-tool-lasso"),
+		},
+		{
+			name: "mouse ink turned off by its command with the toolbar hidden, the mouse resting",
+			tools: "hide" as const,
+			show: mouseHover,
+			hide: ({ cmd }: Mounted) => cmd("mouse-ink-toggle"),
+		},
+		{
+			name: "mouse ink turned off by its command with a pen resting in the air (the notes' hide, heard with the toolbar hidden)",
+			tools: "hide" as const,
+			show: (m: Mounted) => {
+				setMouseInk(true);
+				hover(m);
+			},
+			hide: ({ cmd }: Mounted) => cmd("mouse-ink-toggle"),
+		},
+		{
+			name: "a tool change under a resting mouse, seen by the deck's own check with no toolbar module to tell it",
+			show: mouseHover,
+			hide: ({ rig, tick }: Mounted) => {
+				setTipMode("lasso");
+				tick(100);
+				rig.win.runTimers(100);
+			},
+		},
+	] as Array<{ name: string; show: (m: Mounted) => void; hide: (m: Mounted) => void; tools?: PenToolsMode }>) it(`hides with no pointer event: ${name}`, async () => {
+		const m = await mounted(tools);
+		show(m);
+		expect(ringOf(m.rig), "premise: the ring is on screen").not.toBeNull();
+		hide(m);
+		expect(ringOf(m.rig)).toBeNull();
+		m.rig.deck.dispose();
+	});
+
+	it("a cancelled erase that goes on shows the ring again at its next move and still erases, and the lift takes the ring", async () => {
+		const m = await mounted();
+		line(m.rig, 300);
+		expect(strokesOn(m.rig, 0), "premise: one line on the slide").toHaveLength(1);
+		eraseStroke(m);
+		m.rig.end("pointercancel", { clientX: 260, clientY: 230 });
+		expect(ringOf(m.rig), "the ring stayed through the deck's hold on the cancelled contact").toBeNull();
+		expect(strokesOn(m.rig, 0), "premise: the line is still there at the cancel").toHaveLength(1);
+		m.rig.move(200, 300);
+		expect(ringOf(m.rig), "the erase went on and showed no ring").toEqual(ringAt(200, 300, CONTACT_RING));
+		m.rig.end("pointerup", { buttons: 0, clientX: 200, clientY: 300 });
+		expect(ringOf(m.rig)).toBeNull();
+		expect(strokesOn(m.rig, 0), "the erase that went on after the cancel took nothing").toHaveLength(0);
+		m.rig.deck.dispose();
+	});
+
+	for (const { name, show, cls } of [
+		{ name: "a resting mouse's hover ring", show: mouseHover, cls: HOVER_RING },
+		{ name: "the ring of an erase contact held still", show: contact, cls: CONTACT_RING },
+	]) it(`the eraser size command redraws ${name} at the new size, with no pointer event`, async () => {
+		const m = await mounted("hide");
+		show(m);
+		expect(ringOf(m.rig), "premise: the ring at the 12 px eraser").toEqual(ringAt(200, 200, cls));
+		m.cmd("eraser-size-cycle");
+		const r = getEraserRadiusPx();
+		expect(r, "premise: the command changed the eraser's size").not.toBe(12);
+		m.tick(100);
+		m.rig.win.runTimers(100);
+		expect(ringOf(m.rig)).toEqual(ringAt(200, 200, cls, r));
+		m.rig.deck.dispose();
+	});
+
 });

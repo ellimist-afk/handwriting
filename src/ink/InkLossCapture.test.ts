@@ -1,27 +1,3 @@
-/**
- * THE INK LOSS ON ALAN'S TRACE.
- *
- * Alan drew a stroke gently in the middle and hard near the end. The wet layer
- * drew all of it; the committed stroke lost the light middle, because the
- * release filter called 191 ms of in-contact light writing "release travel",
- * removed it and split the stroke in two.
- *
- * Alan's traces are never committed (public repository), so these cells run only
- * when HW_INK_LOSS_TRACE names his d1c16bdb.json; the gate skips them. The
- * committed synthetic of the same shape is in StrokeBuilder.test.ts.
- *
- * The replay is at 100 percent (world px = the trace's CSS px). There the run's
- * travel (about 184 px) and duration (about 191 ms from the release edge) pass
- * the travel and time gates many times over, and the cells assert that they do.
- * So the red on the old filter and the green on the new one are both the
- * RELEASE_MAX_MS ceiling's verdict (188 ms from the first light sample to the
- * last), never a gate the run failed to reach.
- *
- * The control is Alan's real lift-and-hop on the Surface (bug report 61ed1043,
- * HW_HOP_TRACE): five contacts with no light sample at all, which must replay to
- * five strokes keeping every sample, on the old filter and the new.
- */
-
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { installFakeWindow } from "../../test/routerHarness";
@@ -32,23 +8,18 @@ import { RELEASE_MAX_MS } from "./StrokeBuilder";
 declare const process: { env: Record<string, string | undefined> };
 const TRACE = process.env.HW_INK_LOSS_TRACE;
 
-/** StrokeBuilder's filter constants, restated only to find the run and check the gates it passes. */
 const RELEASE_PRESSURE_MAX = 0.025;
 const CONFIDENT_CONTACT_PRESSURE = 0.08;
 const RELEASE_MIN_MS = 8;
 const RELEASE_MIN_TRAVEL = 3;
 
 interface Passage {
-	/** The light run's samples, the release edge excluded. */
 	run: InkPoint[];
-	/** Edge to run end, the duration RELEASE_MIN_MS gates. */
 	durationMs: number;
-	/** First light sample to last, the duration RELEASE_MAX_MS caps. */
 	lightMs: number;
 	travel: number;
 }
 
-/** The longest light run that follows a confident contact and is followed by one. */
 function interiorPassage(points: InkPoint[]): Passage | null {
 	const firstConfident = points.findIndex((p) => p.pressure >= CONFIDENT_CONTACT_PRESSURE);
 	if (firstConfident < 0) return null;
@@ -109,7 +80,6 @@ describe.skipIf(!TRACE || !existsSync(TRACE))("Alan's d1c16bdb: the light middle
 
 	it("commits every sample the wet layer drew, on every contact, a trailing release skid alone excepted", () => {
 		for (const [n, c] of contacts.entries()) {
-			// A trailing light run within RELEASE_MAX_MS is a lift skid and is still removed; none is on this trace.
 			const lastConfident = c.accepted.map((p) => p.pressure >= CONFIDENT_CONTACT_PRESSURE).lastIndexOf(true);
 			let tailFrom = c.accepted.length;
 			while (lastConfident >= 0 && tailFrom - 1 > lastConfident && c.accepted[tailFrom - 1]!.pressure <= RELEASE_PRESSURE_MAX) tailFrom--;

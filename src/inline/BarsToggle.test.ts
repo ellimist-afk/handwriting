@@ -1,17 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeBarsRestore } from "./BarsToggle";
 
-/**
- * What survives the cleanup. `toggleBars` and `BarsSettings` are gone with the
- * command that used them (the canvas work left the toolbar half in main.ts,
- * written inline against the live settings), so the cells that drove the pair
- * through a toggle are gone too - they described a function, not a shipped
- * behaviour, and the behaviour they would have pinned is now main.ts's.
- *
- * `normalizeBarsRestore` stays live: every existing data.json holds a
- * `barsRestore` pair written by the old command, and it is read at every load.
- * These are its cells, unchanged.
- */
 describe("normalizeBarsRestore", () => {
 	it("keeps a well-formed pair", () => {
 		expect(normalizeBarsRestore({ penTools: "show", noteZoomControls: "hide" })).toEqual({ penTools: "show", noteZoomControls: "hide" });

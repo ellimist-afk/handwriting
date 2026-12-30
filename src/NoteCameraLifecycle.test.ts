@@ -1,16 +1,3 @@
-/**
- * EACH NOTE'S REMEMBERED ZOOM AND SCROLL FOLLOWS THE PLUGIN'S OWN VAULT HANDLERS AND UNLOAD (GitHub issue 9).
- *
- * noteCameras is keyed by path. main.ts moves an entry when a note is renamed, drops it when a note is renamed away from
- * Markdown or deleted, and clears every entry in onunload. Each cell below reaches one of those four lines through the
- * real onload and the real handlers it registers, so removing any one of them turns exactly its cell red.
- *
- * Loads the real onload with the vault's rename and delete listeners captured, then fires them as Obsidian would.
- *
- * KEPT ACROSS A RESTART (discussion 42). Plugin load reads the cameras from the
- * app's local storage, key handwriting:note-cameras; layout-ready drops the paths the vault no longer has, never onload,
- * where the vault may not be indexed yet; unload writes a pending change at once, then empties memory.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import { installFakeWindow } from "../test/routerHarness";
@@ -53,11 +40,8 @@ type Plugin = Record<string, any> & { onload(): Promise<void>; onunload(): void 
 type Listener = (...args: unknown[]) => unknown;
 
 interface LoadOptions {
-	/** What local storage holds before the load. */
 	local?: Record<string, unknown>;
-	/** The paths the vault has; anything else reads as gone. */
 	files?: string[];
-	/** Hold the layout-ready callbacks until `layoutReady()`; by default they run at once, as before. */
 	deferLayout?: boolean;
 }
 
@@ -126,7 +110,6 @@ async function loadPlugin(opts: LoadOptions = {}) {
 		saveData: async () => {},
 	});
 	await plugin.onload();
-	/** Every listener the plugin registered for this vault event, called as Obsidian would. */
 	const fire = (name: string, ...args: unknown[]) => {
 		const listeners = vaultListeners.get(name) ?? [];
 		expect(listeners.length).toBeGreaterThan(0);

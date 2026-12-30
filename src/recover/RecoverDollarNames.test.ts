@@ -1,4 +1,3 @@
-// A note or PDF name with a dollar pair in it ($$, $&, $`, $') shows as typed in every Recover ink line that names it.
 import { describe, expect, it } from "vitest";
 import { deletedAsk, hasInkLine, newNoteDoes, restoreDoes, type FoundRow, type RowLook } from "./FindInk";
 import { notOpenedLine } from "./RecoverInk";
@@ -25,7 +24,6 @@ const ROW: FoundRow = {
 
 const look = (name: string): RowLook => ({ hasInk: name, target: name, newNote: name });
 
-/** Each line that puts a name in, by the function that draws it. */
 const LINES: [string, (name: string) => string | null][] = [
 	["the question before Restore on deleted ink", (name) => deletedAsk(ROW.date, name)],
 	["the has-ink line in place of Restore", (name) => hasInkLine(name)],

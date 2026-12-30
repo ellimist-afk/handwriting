@@ -1,4 +1,3 @@
-// A recolour from PDF panes the plugin mounts: ink in a tool this build does not know, and a second pane on the same PDF.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PdfInkController } from "./PdfInkController";
@@ -32,7 +31,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The plugin with `count` panes on one PDF whose ink file holds `strokes`, each pane mounted as the plugin mounts one. */
 async function session(count: number, strokes: InkStroke[], extra: Partial<PageData> = {}) {
 	const pdfStore = new PdfInkStore();
 	pdfStore.attachHost({
@@ -63,7 +61,6 @@ async function session(count: number, strokes: InkStroke[], extra: Partial<PageD
 	return { panes, colours: () => pdfStore.strokes("doc").map((s) => `${s.id}=${s.color}`) };
 }
 
-/** Every call and style write a painter makes on a 2d context, in order. */
 function recorder() {
 	const log: string[] = [];
 	const t: Record<string, unknown> = { fillStyle: "", strokeStyle: "", globalAlpha: 1, lineWidth: 0, lineCap: "", lineJoin: "" };

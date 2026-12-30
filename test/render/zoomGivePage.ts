@@ -1,9 +1,3 @@
-/**
- * Line 6: the page side of ZoomGive.test.ts. Mounts through scrollColumnAnchorPage's
- * tear rig (the plain note, real router) and drives the REAL router - beginPinch / updatePinch /
- * endPinch with two touch contacts - past the cap, then reads the overlay's scale of record on the
- * frame clock after the lift. Nothing here decides; it reports what each frame showed.
- */
 import "./scrollColumnAnchorPage";
 import { inlineInk, overlayForPath } from "../../src/inline/InkOverlay";
 
@@ -23,7 +17,6 @@ function read(): Read {
 	return { k: o.pinchScaleNow, preview: !!o.pinchPreview, raster: o.pinchRasterScale, css: o.cssScale, give: !!o.pinchGive, bounce: !!o.bounceState };
 }
 
-/** Two touch contacts spread from 300 px to 300 * to / from over `steps` frames; the lift is NOT awaited here. */
 async function drive(to: number, steps: number, cx: number, cy: number): Promise<number[]> {
 	const o = overlay(), router = o.router, from = o.pinchScaleNow as number;
 	const setTouch = (spread: number) => { router.touchPos.set(861, { x: cx - spread / 2, y: cy }); router.touchPos.set(862, { x: cx + spread / 2, y: cy }); };
@@ -42,7 +35,6 @@ async function drive(to: number, steps: number, cx: number, cy: number): Promise
 	return scales;
 }
 
-/** One rAF sample per frame after the lift until the preview is down and no give is running, or `maxFrames`. */
 async function watch(maxFrames: number): Promise<Read[]> {
 	const rows: Read[] = [];
 	for (let j = 0; j < maxFrames; j++) {
@@ -56,7 +48,6 @@ async function watch(maxFrames: number): Promise<Read[]> {
 
 (window as any).zoomGive = {
 	read,
-	/** Pinch from the current scale to `to`, lift, then watch the frames after the lift. */
 	async liftPast(to: number, steps: number, cx: number, cy: number, maxFrames: number) {
 		const atLift = read();
 		const scales = await drive(to, steps, cx, cy);
@@ -64,11 +55,6 @@ async function watch(maxFrames: number): Promise<Read[]> {
 		const rows = await watch(maxFrames);
 		return { atLift, scales, justAfterLift, rows, final: read() };
 	},
-	/**
-	 * Pinch past the cap, lift, let a few frames of the ease run, then a new two-finger contact lands as REAL
-	 * touch pointer events on the scroller (the router's own pointerdown is what ends the ease on the device,
-	 * before it knows what the contact is) and pinches to `then`.
-	 */
 	async grabMidEase(to: number, then: number, steps: number, cx: number, cy: number) {
 		const scales = await drive(to, steps, cx, cy);
 		const easing: Read[] = [];
@@ -81,8 +67,6 @@ async function watch(maxFrames: number): Promise<Read[]> {
 		dom.dispatchEvent(pev("pointerdown", 861, cx - 150, cy, 1));
 		dom.dispatchEvent(pev("pointerdown", 862, cx + 150, cy, 1));
 		const atNewContact = { ...read(), rect: rect() };
-		// The pinch engages on the first move past the router's slop; the scale on screen at that moment is the
-		// gesture's start, so the spread is planned from it.
 		const from = o.pinchScaleNow as number, endSpread = 300 * then / from;
 		const engaged: (Read & { rect: { left: number; top: number; width: number } })[] = [];
 		for (let i = 1; i <= steps; i++) {
@@ -90,7 +74,6 @@ async function watch(maxFrames: number): Promise<Read[]> {
 			dom.dispatchEvent(pev("pointermove", 861, cx - s / 2, cy, 1));
 			dom.dispatchEvent(pev("pointermove", 862, cx + s / 2, cy, 1));
 			await frame();
-			// The router engages the pinch only past its slop; until then the fingers rest and the ease runs on.
 			if (o.router.pinchLive && engaged.length < 3) engaged.push({ ...read(), rect: rect() });
 		}
 		const endS = endSpread;
@@ -99,12 +82,6 @@ async function watch(maxFrames: number): Promise<Read[]> {
 		const rows = await watch(200);
 		return { scales, easing, beforeContact, atNewContact, engaged, rows, final: read() };
 	},
-	/**
-	 * Pinch past the cap, lift, let a few frames of the ease run, then a PEN lands as real pointer events, draws a short
-	 * stroke and lifts. Read: the scale and the page's painted rect at pen-down and at pen-up (nothing may move under the
-	 * pen), the frames after the lift (the ease resumes to the cap), and where the stroke landed on the note against a
-	 * control stroke drawn at rest through the same note point.
-	 */
 	async penMidEase(to: number, steps: number, cx: number, cy: number) {
 		const scales = await drive(to, steps, cx, cy);
 		const easing: Read[] = [];
@@ -125,9 +102,6 @@ async function watch(maxFrames: number): Promise<Read[]> {
 		const final = read();
 		const stroke = inlineInk.strokes(PATH)[strokesBefore];
 		const strokeX = stroke ? stroke.points[0]!.x : null, strokeY = stroke ? stroke.points[0]!.y : null;
-		// CONTROL: at rest, a stroke through the same note point, placed by the rest's own rect and scale. Both strokes
-		// are read against the same naive mapping (screen - rect.left) / scale: a constant note offset cancels in the
-		// difference, so the two residuals agree only if the mid-ease mapping honoured the live preview.
 		let control: { x: number; y: number; expX: number; expY: number } | null = null;
 		if (stroke) {
 			const r = rect(), k = final.css;
@@ -143,10 +117,6 @@ async function watch(maxFrames: number): Promise<Read[]> {
 		const expMid = { x: (px - atPenDown.rect.left) / atPenDown.css, y: (py - atPenDown.rect.top) / atPenDown.css };
 		return { scales, easing, atPenDown, beforePenUp, justAfterPenUp, rows, final, strokeX, strokeY, expMid, control };
 	},
-	/**
-	 * A pinch to `to` about the pane's centre, then, spread held, the two fingers travel by (dx, dy) over
-	 * `dragSteps` frames, then lift. Reads the committed pan and the page's painted rect on every drag frame.
-	 */
 	async zoomThenDrag(to: number, dx: number, dy: number, zoomSteps: number, dragSteps: number, cx: number, cy: number) {
 		const o = overlay(), router = o.router, from = o.pinchScaleNow as number;
 		const rect = () => { const r = (o.view.contentDOM as HTMLElement).getBoundingClientRect(); return { left: r.left, top: r.top }; };
@@ -162,7 +132,6 @@ async function watch(maxFrames: number): Promise<Read[]> {
 		const rows = await watch(200);
 		return { zoom, drag, rows, final: { ...read(), pan: { ...o.viewportPan }, rect: rect() } };
 	},
-	/** The zoom button's multiply at the current scale, then a settle; the reader after. */
 	async button(factor: number) {
 		const o = overlay();
 		const accepted = o.zoomNoteBy(factor);

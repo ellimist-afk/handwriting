@@ -1,9 +1,3 @@
-/**
- * A redraw with nothing selected, no lasso and no preview builds no attached-ink boxes: it asks the anchors for no
- * member lists (freeFor), and a held group's tag moves in the committed repaint that paints its moved ink, with the
- * old and the new tag rects in that repaint's work. The chip and mark sync still runs in every redraw. A bare
- * overlay, a fake view whose every layout read throws, a recording tail and committed layer: no DOM, no layout.
- */
 import { describe, expect, it } from "vitest";
 import { Text, type TransactionSpec } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -19,7 +13,6 @@ const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const LINES = 40;
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
-/** Each group is read 6 right and 12 down of its record. */
 const READ = { x: 6, y: 92 };
 
 function strokeAt(id: string, x: number, y: number): InkStroke {
@@ -62,7 +55,6 @@ function rig(path: string, attachments: AttachmentData[], opts: { held?: string[
 		drawHead: () => void calls.push("head"),
 		drawSelectionBox: (_c: unknown, b: { x: number; y: number; width: number; height: number }) => void calls.push(`box ${b.x},${b.y},${b.width},${b.height}`),
 		drawGroupTag: (_c: unknown, b: { x: number; y: number }, label: string) => void calls.push(`tag ${label} @${b.x},${b.y}`),
-		// The selected group's pin (AttachPin.test.ts reads it); not recorded here.
 		drawAttachPin: () => {},
 	};
 	const dom = { isConnected: true, getBoundingClientRect: layoutRead };
@@ -72,7 +64,6 @@ function rig(path: string, attachments: AttachmentData[], opts: { held?: string[
 		lineBlockAt: layoutRead, lineBlockAtHeight: layoutRead, coordsAtPos: layoutRead, posAtCoords: layoutRead,
 	};
 	const camera = { snapshot: { x: 0, y: 0, zoom: 1 }, screenToWorld: (x: number, y: number) => ({ x, y }) };
-	// The committed layer and its damage: a recording context, every rect and every repaint asked for kept.
 	const committed: string[] = [], damage: { x: number; y: number; width: number; height: number }[] = [];
 	let repaints = 0;
 	const recordingCtx = () => new Proxy({} as Record<string, unknown>, {
@@ -122,13 +113,11 @@ const storedTopLeft = (ids: string[]) => {
 	const bs = inlineInkStrokes(ids).map((s) => s.bbox);
 	return `${Math.min(...bs.map((b) => b.x))},${Math.min(...bs.map((b) => b.y))}`;
 };
-/** The held tag's pixels at zoom 1: a pill 6 left of the box and up to 24 above it, as wide as its label. */
 const tagArea = (box: string) => {
 	const [x, y] = box.split(",").map(Number) as [number, number];
 	return { x: x - 6, y: y - 24, width: ATTACH_STRINGS.needs.length * 7 + 8, height: 16 };
 };
 const tagsIn = (ops: string[]) => ops.filter((op) => op.startsWith(`fillText ${ATTACH_STRINGS.needs},`));
-/** The rects a paint cleared, as world boxes (zoom 1, camera at 0). */
 const cleared = (ops: string[]) => ops.filter((op) => op.startsWith("clearRect ")).map((op) => {
 	const [x, y, width, height] = op.slice(10).split(",").map(Number) as [number, number, number, number];
 	return { x, y, width, height };
@@ -136,7 +125,6 @@ const cleared = (ops: string[]) => ops.filter((op) => op.startsWith("clearRect "
 const covers = (r: { x: number; y: number; width: number; height: number }, a: { x: number; y: number; width: number; height: number }) =>
 	r.x <= a.x && r.y <= a.y && r.x + r.width >= a.x + a.width && r.y + r.height >= a.y + a.height;
 
-/** Counts the anchors' freeFor calls from here on. */
 function countFreeFor(anchors: LineAnchors): () => number {
 	let n = 0;
 	const real = anchors.freeFor.bind(anchors);
@@ -144,7 +132,6 @@ function countFreeFor(anchors: LineAnchors): () => number {
 	return () => n;
 }
 
-/** A store move of these strokes by dy: a new stroke list, as the Insert Space release hands the store. */
 function moveStrokes(path: string, ids: string[], dy: number): void {
 	const rec = inlineInk.record(path);
 	rec.strokes = rec.strokes.map((s) => {
@@ -169,7 +156,6 @@ describe("a redraw with nothing selected builds no group boxes", () => {
 		const r = rig((currentPath = "sel-ui-unchanged.md"), [record("g1", ["s1", "s2"], "line 3 words")], { held: ["g1"] });
 		r.redraw();
 		expect(tagsIn(r.paint("all")), "premise: the whole paint draws the held tag").toHaveLength(1);
-		// The same held ids, the same attachment list and the same stroke list: nothing for the tags to work out.
 		const calls = countFreeFor(r.anchors), before = r.repaints();
 		r.redraw();
 		r.paint([]);
@@ -197,14 +183,12 @@ describe("a held group's tag moves in the repaint that paints its moved ink", ()
 		const before = r.repaints();
 		r.redraw();
 		expect(r.repaints() - before, "repaints asked by the redraw").toBeGreaterThan(0);
-		// The repaint's damage is whatever the store move left; the tag rects come from the repaint itself.
 		const ops = r.paint([]);
 		const rects = cleared(ops);
 		expect([rects.some((c) => covers(c, oldArea)), rects.some((c) => covers(c, newArea))], `[old tag cleared, new tag cleared] ${JSON.stringify(rects)}`).toEqual([true, true]);
 		expect(tagsIn(ops), "the tag drawn once, at the moved group").toHaveLength(1);
 		const [x, y] = storedTopLeft(["s1", "s2"]).split(",").map(Number) as [number, number];
 		expect(ops).toContain(`translate ${x - 6},${y - 6}`);
-		// The next repaint with nothing changed carries no tag rect.
 		expect(cleared(r.paint([])), "a repaint after it, nothing changed").toEqual([]);
 	});
 });

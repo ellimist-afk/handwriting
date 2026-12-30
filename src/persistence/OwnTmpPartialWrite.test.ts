@@ -1,17 +1,11 @@
-/**
- * A .tmp this store's own save created is never kept as a conflict copy,
- * even when the write that created it threw. A write
- * that creates the file and then fails (a full disk) leaves partial bytes at
- * the .tmp name; when the store marked the name as its own only after a
- * successful write, the retry took those bytes for a stranded foreign save
- * and kept and announced them, one junk copy per retry.
- */
 import { describe, expect, it } from "vitest";
 import { PageStore } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
 import { PageData, emptyPage, serializePage } from "../model/PageData";
 
 (globalThis as { window?: unknown }).window = globalThis;
+
+const TMP = ".handwriting/X+save-local.json.tmp";
 
 function pageOf(id: string, ...labels: string[]): PageData {
 	const p = emptyPage(id);
@@ -29,7 +23,6 @@ function pageOf(id: string, ...labels: string[]): PageData {
 	return p;
 }
 
-/** The first write to a .tmp creates the file with partial bytes, then throws. */
 class PartialTmpWrite extends FakeAdapter {
 	failNextTmp = true;
 	override async write(path: string, data: string): Promise<void> {
@@ -53,8 +46,8 @@ describe("a partial .tmp left by this store's own failed write", () => {
 		store.onConflict = (_id, keptAs) => conflicts.push(keptAs);
 
 		await store.saveNow("X", pageOf("X", "base", "mine"));
-		expect(fake.files.has(".handwriting/X.json.tmp"), "precondition: the failed write left a partial .tmp").toBe(true);
-		await store.flush(); // the retry
+		expect(fake.files.has(TMP), "precondition: the failed write left a partial .tmp").toBe(true);
+		await store.flush();
 
 		const kept = [...fake.files.keys()].filter((p) => p.includes(".conflict-"));
 		expect(kept, "the store's own partial .tmp was kept as a conflict copy").toEqual([]);
@@ -73,18 +66,14 @@ describe("a .tmp name this store gave up when the note was deleted", () => {
 		const conflicts: string[] = [];
 		store.onConflict = (_id, keptAs) => conflicts.push(keptAs);
 
-		// A save fails after creating its .tmp, so the name is marked as this store's.
 		await store.saveNow("X", pageOf("X", "base", "mine"));
-		expect(fake.files.has(".handwriting/X.json.tmp"), "precondition: the failed write left a partial .tmp").toBe(true);
+		expect(fake.files.has(TMP), "precondition: the failed write left a partial .tmp").toBe(true);
 
-		// The note is deleted: its .tmp goes to the trash.
 		await store.remove("X");
-		expect(fake.files.has(".handwriting/X.json.tmp"), "precondition: the .tmp was recycled").toBe(false);
+		expect(fake.files.has(TMP), "precondition: the .tmp was recycled").toBe(false);
 
-		// Another device or process leaves an interrupted save at the same name.
-		fake.externalWrite(".handwriting/X.json.tmp", serializePage(pageOf("X", "foreign")));
+		fake.externalWrite(TMP, serializePage(pageOf("X", "foreign")));
 
-		// The same id is written again (the note restored, or recreated).
 		await store.saveNow("X", pageOf("X", "again"));
 
 		const holdsForeign = [...fake.files.values()].some((text) => text.includes('"id":"foreign"'));

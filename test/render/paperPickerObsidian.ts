@@ -1,6 +1,5 @@
 export * from "../obsidian-stub";
 
-/** Only the host dialog shell is simulated; the picker and save path are real. */
 export class Modal {
 	modalEl = document.createElement("div");
 	contentEl = document.createElement("div");

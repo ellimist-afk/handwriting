@@ -59,8 +59,6 @@ it("a candidate that never painted cannot be accepted",()=>{
  const r=rig();r.show.mockReturnValue(false);vi.advanceTimersByTime(350);expect(r.p.take(r.builder.finishReleaseFiltered())).toBeNull();
 });
 it("a snap figure sized by the drag keeps the pen's width all along: the speed thinning sees the speed it was drawn at",()=>{
- // A figure at 1.5 units per ms, width 2.2. The drag scales its points and keeps its width; were the times kept, the
- // shaped law would see the speed times the scale and draw it thinner (larger) or thicker (smaller) than the pen.
  const points=Array.from({length:30},(_,i)=>({x:120+i*12,y:210,pressure:0.5,t:i*8}));
  const base:InkStroke={id:"f",tool:"pen",color:"#fff",width:2.2,points,bbox:computeBBox(points,4.4),createdAt:1};
  const want=shapedHalfWidths(base.points,{...EXP7_PEN,baseWidth:base.width});

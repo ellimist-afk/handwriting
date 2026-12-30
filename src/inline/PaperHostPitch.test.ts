@@ -1,19 +1,3 @@
-/**
- * A theme's paper pitch set by a stylesheet rule with a priority.
- *
- * The overlay writes its planned pitch inline on the editor. A stylesheet rule with `!important` beats an inline value
- * without one, so the scroller paints the theme's pitch while the overlay's inline write stands unseen. The scroller
- * route folds the paper's pan by the pitch the overlay recorded; a record of a pitch that does not paint folds the pan
- * by the wrong lattice, and the paper slides against the text through a pinch or a pan.
- *
- * The bound: under a pitch the overlay's inline value does not win, the scroller route's pan is folded by the pitch
- * that paints or not at all, and the overlay records no pitch that does not paint. No style read or write is added on
- * a re-plan that writes nothing (every preview frame's).
- *
- * Rig: the real InkOverlayPlugin off its prototype; writePaperVars and writePaperPan are the real ones. The host's
- * computed style is a small cascade: a stylesheet value with a priority wins, then the inline value, then a stylesheet
- * value without one. Each computed read is counted.
- */
 import { describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -38,11 +22,6 @@ function styleOf() {
 	};
 }
 
-/**
- * The overlay over a host whose stylesheet sets `sheet` for the pitch (with `!important` when `important`), and a
- * scroller (the editor's child, the element that paints the paper) whose stylesheet sets `scrollerSheet`. The scroller
- * inherits the host's computed pitch unless a rule of its own sets one, which wins with or without a priority.
- */
 function rig(sheet: { value: string; important: boolean } | null, scrollerSheet: { value: string } | null = null) {
 	const host = styleOf(), scroller = styleOf();
 	let reads = 0;
@@ -66,11 +45,8 @@ function rig(sheet: { value: string; important: boolean } | null, scrollerSheet:
 	return {
 		o, host, scroller,
 		get reads() { return reads; },
-		/** One plan at 16 px text with 24 px rows written, as updatePaperSpacing writes it. */
 		plan(row = 24): boolean { return o.writePaperVars(paperPlan(16, 0, 2, 0, row)!); },
-		/** The text moved `y` layout px against the scroller; the scroller route writes the paper's pan. */
 		pan(y: number): string | undefined { panY = y; o.writePaperPan(); return scroller.props.get(PAN_Y); },
-		/** The pitch the scroller paints. */
 		painted(): string { return scrollerComputed(PITCH); },
 	};
 }
@@ -81,14 +57,12 @@ describe("a theme's pitch set by a stylesheet rule with a priority", () => {
 		r.plan();
 		expect(r.painted(), "premise: the theme's pitch paints").toBe("calc(20px + 20px)");
 		expect(r.o.paperWritten.get(PITCH), "no record of a pitch that does not paint").toBeUndefined();
-		// 140 = 3.5 x 40: 20 mod 24, 20 mod 40. Folded by the pitch that paints or not at all; never by the 24 that does not.
 		expect(r.pan(140), "the pan of the drag, not folded by the unpainted 24").toBe("140px");
 	});
 
 	it("the same at a second drag, a whole multiple of neither pitch", () => {
 		const r = rig({ value: "calc(20px + 20px)", important: true });
 		r.plan();
-		// 90 = 2.25 x 40 = 3.75 x 24.
 		expect(r.pan(90), "the pan of the drag, not folded by the unpainted 24").toBe("90px");
 	});
 
@@ -97,7 +71,6 @@ describe("a theme's pitch set by a stylesheet rule with a priority", () => {
 		r.plan();
 		expect(r.o.paperWritten.get(PITCH), "no record of a pitch that does not paint").toBeUndefined();
 		const pan = Number.parseFloat(r.pan(140) ?? "");
-		// Folded by the painted 40 (20) or not at all (140); 140 mod 24 = 20 too, so the second drag tells the 24 apart.
 		expect([20, 140], "the pan of the drag at 40 px").toContain(pan);
 		const second = Number.parseFloat(r.pan(90) ?? "");
 		expect([10, 90], "90 mod 40 = 10, not 90 mod 24 = 18").toContain(second);
@@ -108,7 +81,6 @@ describe("a theme's pitch set by a stylesheet rule with a priority", () => {
 			const r = rig(sheet);
 			r.plan();
 			const reads = r.reads, inline = r.host.props.get(PITCH);
-			// A preview frame's re-plan: the same pitch at the new zoom.
 			for (let i = 0; i < 5; i++) r.plan();
 			expect(r.reads, `no computed read on a re-plan that writes nothing (${sheet ? "theme" : "no theme"})`).toBe(reads);
 			expect(r.host.props.get(PITCH), `no inline change on such a re-plan (${sheet ? "theme" : "no theme"})`).toBe(inline);
@@ -153,8 +125,6 @@ describe("a theme's pitch set by a stylesheet rule with a priority", () => {
 });
 
 describe("a theme's pitch set on the scroller, the element that paints", () => {
-	// A rule on .cm-scroller beats the value it inherits from the editor with or without a priority, and the editor's own
-	// computed value still equals the overlay's: the check must read the element that paints.
 	it("a scroller rule without a priority: no record, and the pan of a drag of 3.5 and 2.25 40 px pitches is not folded by 24", () => {
 		const r = rig(null, { value: "calc(20px + 20px)" });
 		r.plan();
@@ -215,8 +185,6 @@ describe("a theme switch to a theme that holds the pitch ends the record (the re
 		registry.instances.add(o as unknown as InkOverlayPlugin);
 		try { fn(); } finally { registry.instances.delete(o as unknown as InkOverlayPlugin); }
 	};
-	// Theme 1 holds nothing: the overlay's 24 paints and is recorded, and a drag of 90 (3.75 x 24, 2.25 x 40) folds to 18.
-	// Theme 2 holds calc(20px + 20px): on the scroller with no priority, or on the editor with one.
 	const arms = [
 		{ name: "rule on the scroller", hold: (r: { scrollerSheet: { value: string }; sheet: { value: string; important: boolean } }) => { r.scrollerSheet.value = "calc(20px + 20px)"; } },
 		{ name: "rule on the editor with a priority", hold: (r: { scrollerSheet: { value: string }; sheet: { value: string; important: boolean } }) => { r.sheet.value = "calc(20px + 20px)"; r.sheet.important = true; } },
@@ -310,7 +278,6 @@ describe("a theme switch to a theme that holds the pitch ends the record (the re
 
 describe("a value the host set inline after the overlay's record (after any at-rest plan each record is absent or the editor's inline value with no priority)", () => {
 	const NAMES = ["--handwriting-paper-pitch", "--handwriting-paper-rule", "--handwriting-paper-dot", "--handwriting-paper-phase", "--handwriting-paper-phase-x"];
-	/** Theme with no pitch; the overlay's plan at 24 px rows written and recorded, and a drag of 90 folded to 18 by it. */
 	const start = () => {
 		const r = rig(null);
 		r.plan();
@@ -319,7 +286,6 @@ describe("a value the host set inline after the overlay's record (after any at-r
 		expect(r.pan(90), "premise: 90 mod 24").toBe("18px");
 		return r;
 	};
-	/** Each record after the plan: absent, or the editor's inline value without a priority. */
 	const bound = (r: ReturnType<typeof rig>) => NAMES.filter(n => {
 		const rec = r.o.paperWritten.get(n);
 		return rec !== undefined && (r.host.props.get(n) !== rec || r.host.style.getPropertyPriority(n) !== "");

@@ -1,11 +1,3 @@
-/**
- * The page guides follow the note's ink at rest: after any change to the ink, the guides equal what a sync gives.
- *
- * Rig: the real InkOverlayPlugin off its prototype, with the real updateExtent (the repaint's last step),
- * syncPageGuideBox, followPageGuideInk, writePageGuidePan, capturePaperOrigin, inkReach, FrontierCache and the
- * shared ink store. Stubbed: layout readers, the left reserve, the scroll axis guard and the reach measure (none
- * touches the guides), and noteStrokes/freeStrokes (the store's list; one cell adds a group's shown move).
- */
 import { afterEach, describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -47,7 +39,6 @@ function stroke(id: string, x: number, y: number, w: number, h: number): InkStro
 	} as InkStroke;
 }
 
-/** One pane on the note `path`: Infinite Canvas on, a 600 px column, the text's foot at 1500. */
 function makePane(path: string) {
 	const state = { writes: 0, syncs: 0 };
 	const H = (globalThis as unknown as { HTMLElement: { prototype: object } }).HTMLElement;
@@ -170,7 +161,6 @@ function makePane(path: string) {
 	o.pageGuideArea = null;
 	o.pageGuidePanWritten = null;
 	o.shownMoves = 0;
-	// The note's strokes as this pane shows them: the store's, a group's shown move added for its members.
 	const shown = { ids: new Set<string>(), dy: 0 };
 	const asShown = (p: string): readonly InkStroke[] => {
 		const list = inlineInk.strokes(p);
@@ -193,15 +183,11 @@ function makePane(path: string) {
 	o.syncPageGuideBox = function (this: unknown) { state.syncs++; return proto.syncPageGuideBox!.call(this); };
 	const call = (name: string, ...args: unknown[]): unknown => (o[name] as Call).call(o, ...args);
 	const box = () => live("handwriting-page-guides");
-	/** The box as it stands: its edges, its height and its pitch. */
 	const read = () => { const b = box(); return b ? { left: b.left, top: b.top, h: b.h, w: b.w, pitch: b.props.get("--handwriting-page-guide-pitch") } : null; };
 	return {
 		o, state, call, box, read, shown,
-		/** Mount: the first forced pass, which puts the spacer and the box up. */
 		mount() { call("updateExtent", true); },
-		/** The repaint's last step: what every repaint after an ink change ends with. */
 		repaint() { call("updateExtent"); },
-		/** What a sync gives now, without touching the box this pane shows. */
 		syncGives() {
 			const before = read(), writes = state.writes, syncs = state.syncs;
 			call("syncPageGuideBox");
@@ -216,7 +202,6 @@ function makePane(path: string) {
 
 function freshPath(): string { notes++; return `guides-follow-${notes}.md`; }
 
-/** The printed page the export decides on for these strokes: pages, pitch. */
 function printed(strokes: readonly InkStroke[]) {
 	return pageGuideFrame(COLUMN, strokes, 1, TEXT_FOOT, LETTER)!;
 }
@@ -296,7 +281,6 @@ describe("the guides follow the ink at rest", () => {
 		const p = makePane(path);
 		p.mount();
 		const generation = inlineInk.generation(path);
-		// An adoption puts the read page's list in place of the record's: same count, edit count unchanged.
 		inlineInk.record(path).strokes = [IN_TEXT(), stroke("low", 40, -220, 260, 100)];
 		expect(inlineInk.generation(path), "no edit counted").toBe(generation);
 		p.repaint();

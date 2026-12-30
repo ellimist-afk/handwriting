@@ -1,0 +1,28 @@
+body {
+	--size-4-1: 4px;
+	--size-4-3: 12px;
+	--anim-motion-swing: cubic-bezier(0, .55, .45, 1);
+	--scrollbar-width: 12px;
+	--scrollbar-height: 12px;
+}
+* { box-sizing: border-box; }
+.pdf-container { flex-grow: 1; min-width: 350px; overflow: hidden; position: relative; }
+.pdf-content-container {
+	--sidebar-width: 140px;
+	min-width: 350px; position: absolute; bottom: 0; inset-inline-start: 0; inset-inline-end: 0; top: 0;
+}
+.pdf-viewer-container {
+	outline: none; overflow: auto; position: absolute; top: 0; inset-inline-end: 0; bottom: 0; inset-inline-start: 0;
+	scroll-padding: var(--size-4-3); z-index: 0;
+}
+.pdf-content-container .pdf-sidebar-container,
+.pdf-content-container .pdf-viewer-container { transition-duration: 275ms; transition-timing-function: var(--anim-motion-swing); }
+.pdf-content-container.sidebarOpen .pdf-viewer-container { inset-inline-start: var(--sidebar-width); transition-property: inset-inline-start; }
+.pdf-toolbar { align-items: stretch; display: flex; padding: var(--size-4-1) var(--size-4-3); position: relative; }
+.pdf-container .pdfViewer .page {
+	margin: 0 auto; position: relative; overflow: visible; background-clip: content-box; background-color: #fff;
+	border: calc(var(--size-4-1) * var(--scale-factor)) solid transparent; box-sizing: content-box; flex-shrink: 0;
+}
+.pdfViewer .canvasWrapper { overflow: hidden; width: 100%; height: 100%; }
+.pdfViewer .canvasWrapper canvas { position: absolute; top: 0; left: 0; margin: 0; display: block; width: 100%; height: 100%; contain: content; }
+body.styled-scrollbars ::-webkit-scrollbar { width: var(--scrollbar-width); height: var(--scrollbar-height); background-color: transparent; }

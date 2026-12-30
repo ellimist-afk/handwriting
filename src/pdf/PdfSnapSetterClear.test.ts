@@ -1,14 +1,3 @@
-/**
- * A shape held on a PDF page goes off at a change of tool, size, the colour of the tool in hand, or Shape snap off, as a
- * note's does. The stroke lands as drawn and the rest of the contact is not ink.
- *
- * Before, the setters walked the open notes only. A PDF's held shape checks the same settings, but only at its next pen
- * sample or the lift, so it stayed on the page after the change and the freehand landed at the lift.
- *
- * Driven as PdfSnapPreview.test.ts drives the held shape: the controller's own pen callbacks, the note's SnapPreview and
- * the real fitter, with only the preview canvas's draw stood in for. The controller here is MOUNTED, the way an open PDF
- * pane's is, since an open view is what the setters must reach.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkStroke } from "../ink/Stroke";
 import { getInkSizeMult, setInkSizeMult, setInlineTool, setShapeSnap } from "../inline/InkOverlayToolState";
@@ -61,7 +50,6 @@ function sample(x: number, y: number, timestamp: number): PenSample {
 	return { x, y, pressure: 0.5, timestamp, tiltX: 0, tiltY: 0 };
 }
 
-/** A mounted controller over one page at zoom 2, its pen wired to stand-ins as PdfSnapPreview.test.ts wires them. */
 function rig() {
 	const zoom = 2;
 	let ink: InkStroke[] = [];
@@ -69,7 +57,6 @@ function rig() {
 	const boxes: PageBox[] = [{ pageNumber: 1, leftPx: 0, topPx: 0, widthPx: PAGE_W * zoom, heightPx: PAGE_H * zoom }];
 	const scroller = {
 		scrollLeft: 0, scrollTop: 0, classList: { add() {}, remove() {} }, querySelector: () => null,
-		// The unmount takes its scroll listener off the bound scroller.
 		addEventListener() {}, removeEventListener() {},
 		getBoundingClientRect: () => ({ left: 0, top: 0, right: 2000, bottom: 4000, width: 2000, height: 4000 }),
 	};
@@ -81,7 +68,6 @@ function rig() {
 		setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, ms) as unknown as number,
 		clearTimeout: (id: number) => clearTimeout(id),
 		getComputedStyle: () => ({ position: "relative" }),
-		// The mount's first sync asks for a frame; no cell runs it, so the pen keeps the stand-in scroller below.
 		requestAnimationFrame: () => 1,
 		cancelAnimationFrame() {},
 	};
@@ -116,8 +102,6 @@ function rig() {
 	pen.backingFor = () => ({ backing: 1.5 });
 	pen.attachPair = () => {};
 	pen.ensureOverlay = () => {};
-	// The page paint after a lift is stood in for: a mounted view paints its pages there, and these cells read the held
-	// shape and what lands, not the page's pixels.
 	pen.sync = () => {};
 	return { pen, ink: () => ink, ops };
 }
@@ -125,7 +109,6 @@ type Rig = ReturnType<typeof rig>;
 
 const BODY = Array.from({ length: 20 }, (_, i) => [i * 12, i % 2 ? 3 : -3] as [number, number]);
 
-/** Pen down and a wobbly line, 16 ms a sample, the pen left down; then held still until the shape shows. */
 function holdShape(r: Rig): { x: number; y: number; t: number; count: number } {
 	const down = { buttons: 1, button: 0, pointerType: "pen" } as PointerEvent;
 	r.pen.penDown(sample(40 + BODY[0]![0], 100 + BODY[0]![1], T0), down);
@@ -145,7 +128,6 @@ function lift(r: Rig, x: number, y: number, t: number): void {
 	r.pen.penUp({ type: "pointerup", pointerType: "pen", clientX: x, clientY: y, timeStamp: t } as PointerEvent);
 }
 
-/** Largest distance of any point from the segment between the stroke's ends. */
 function wobble(s: InkStroke): number {
 	const a = s.points[0]!;
 	const b = s.points[s.points.length - 1]!;
@@ -153,7 +135,6 @@ function wobble(s: InkStroke): number {
 	return Math.max(...s.points.map((p) => Math.abs((b.x - a.x) * (a.y - p.y) - (a.x - p.x) * (b.y - a.y)) / len));
 }
 
-/** After the change: two more pen moves add nothing, and the lift lands the freehand exactly as it was at the hold. */
 function landsAsDrawn(r: Rig, e: { x: number; y: number; t: number; count: number }): void {
 	move(r, e.x + 40, e.y + 20, e.t + 400);
 	move(r, e.x + 80, e.y + 40, e.t + 416);

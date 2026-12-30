@@ -40,8 +40,6 @@ async function setup(bytes?: string, obsidianWrappers = false, referenceStroke?:
  setScrollExpansionEnabled(true);setPenInk(true);await settle();return {...snapshot(),pixels:pixels()};
 }
 function snapshot(){return {saved,loads,strokes:JSON.parse(JSON.stringify(inlineInk.strokes(path))),scaleY:view.scaleY};}
-// Touch ids down now, each with its isPrimary. Pointer Events: the primary touch is the first contact made while no
-// other touch is active; a second concurrent finger is never primary, and every event of a pointer carries its value.
 const touchesDown=new Map<number,boolean>();
 function touchPrimary(type:string,pointerId:number):boolean{
  if(type==="pointerdown"){const primary=![...touchesDown.keys()].some(id=>id!==pointerId);touchesDown.set(pointerId,primary);return primary;}
@@ -66,14 +64,10 @@ async function write(scale:number,measured:boolean,pinch:boolean,cancel:boolean)
   point(cancel?"pointercancel":"pointerup",350-50*scale,220,"touch",501);point("pointerup",350+50*scale,220,"touch",502);
  }else if(!overlay.commitCameraScale(scale,{left:16,top:24}))throw Error("zoom refused");
  if(measured)await settle();
- // Independent physical origin: the first text line's DOM top/left, never camera helpers.
  const line=view.contentDOM.querySelector(".cm-line")!.getBoundingClientRect();
- // Keep fractional counter-sized layout width; offsetWidth rounds and biases the physical oracle.
  const actual=view.dom.getBoundingClientRect().width/parseFloat(getComputedStyle(view.dom).width);
  const x=line.left+400*actual,y=line.top+200*actual;
  const before={scale:actual,cached:view.scaleY,expected:{x:400,y:200},scroll:{left:view.scrollDOM.scrollLeft,top:view.scrollDOM.scrollTop}};
- // Fixed sample intervals keep velocity shaping independent of runner load.
- // At 5ms the warm and serialized ribbons straddle an antialiasing cutoff.
  const t=performance.now();
  point("pointerdown",x,y,"pen",741,t);point("pointermove",x+8,y+4,"pen",741,t+5);point("pointerup",x+12,y+6,"pen",741,t+10);
  await settle();return {...before,...snapshot(),pixels:pixels()};
@@ -102,9 +96,6 @@ async function raster(){
  return {...pixels(),...snapshot()};
 }
 function reference(exact = false){
- // Match the subject's precision: warm geometry retains full precision, while
- // cold geometry has passed through the sidecar's coordinate/pressure rounding.
- // Both are placed at the independently specified physical anchor.
  const page=parsePage(saved,id).data;
  if(exact)page.strokes[page.strokes.length-1]=structuredClone(inlineInk.strokes(path).at(-1)!);
  const stroke=page.strokes.at(-1)!;
@@ -128,15 +119,22 @@ function dense(count: number, mixed: boolean | 'overlap' = false) {
  if(mixed==='overlap'){
   page.strokes.push({id:'wide-wash',tool:'highlighter',color:'#ffff00',width:40,createdAt:999,points:[{x:150,y:300,pressure:.5,t:0},{x:550,y:300,pressure:.5,t:100}],bbox:{x:110,y:260,width:480,height:80}});
   page.strokes.push({id:'wash-crossing',tool:'pen',color:'#000000',width:20,createdAt:1000,points:[{x:350,y:220,pressure:.7,t:0},{x:350,y:380,pressure:.7,t:100}],bbox:{x:310,y:180,width:80,height:240}});
-  // Isolated straight arms make thin-ink continuity independently observable;
-  // their yellow underlay cannot supply the black contrast being checked.
   for(const [width,y] of [[.5,420],[2,450]])for(const tool of ['highlighter','pen'] as const){
    page.strokes.push({id:`thin-arm-${width}-${tool}`,tool,color:tool==='pen'?'#000000':'#ffff00',width:tool==='pen'?width!:16,createdAt:1001,points:[{x:350,y:y!,pressure:.5,t:0},{x:460,y:y!,pressure:.5,t:50},{x:570,y:y!,pressure:.5,t:100}],bbox:{x:330,y:y!-20,width:260,height:40}});
   }
  }
  return serializePage(page);
 }
-function occupiedPixels(canvas:HTMLCanvasElement){const data=canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height).data;let count=0;for(let i=3;i<data.length;i+=4)if(data[i])count++;return count;}
+function crossing(){
+ const page=emptyPage(id);page.surface="inline";let n=0;
+ const line=(x0:number,y0:number,x1:number,y1:number)=>{const highlight=n%2===1,steps=Math.ceil(Math.hypot(x1-x0,y1-y0)/20),pad=highlight?16:4;
+  page.strokes.push({id:`line-${n}`,tool:highlight?"highlighter":"pen",color:highlight?"#ffff00":"#000000",width:highlight?8:2,createdAt:n++,
+   points:Array.from({length:steps+1},(_,i)=>({x:x0+(x1-x0)*i/steps,y:y0+(y1-y0)*i/steps,pressure:.5,t:i*4})),bbox:{x:x0-pad,y:y0-pad,width:x1-x0+2*pad,height:y1-y0+2*pad}});};
+ for(let y=40;y<2500;y+=90)line(40,y,3800,y);
+ for(let x=60;x<3800;x+=130)line(x,40,x,2500);
+ return serializePage(page);
+}
+function occupiedPixels(canvas:HTMLCanvasElement){if(!canvas.width||!canvas.height)return 0;const data=canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height).data;let count=0;for(let i=3;i<data.length;i+=4)if(data[i])count++;return count;}
 function rasterHash(canvas:HTMLCanvasElement){const data=canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height).data,words=new Uint32Array(data.buffer);let hash=2166136261;for(const word of words)hash=Math.imul(hash^word,16777619);return hash>>>0;}
 function blankLifecycle(){
  const canvas=()=>{const c=document.createElement('canvas');c.width=320;c.height=180;return c;};
@@ -147,17 +145,11 @@ function blankLifecycle(){
  write(20);tail.drawHead(cam,DEFAULT_PEN,{x:20,y:80},{x:70,y:85},.7);sample('occupied');
  wet.clearStroke(320,180);tail.clear();sample('cleared');
  write(20);tail.drawSelectionBox(cam,{x:120,y:30,width:70,height:40},'#ff0000');sample('occupied-again');
- // A second begin does not clear the first stroke; a tracked tip does not
- // account for selection UI that is already in the same canvas.
  write(200);tail.drawHead(cam,DEFAULT_PEN,{x:20,y:100},{x:60,y:105},.7);wet.clearStroke(320,180);tail.clear();sample('partial-keeps-prior');
  wet.clear(320,180);tail.clearAll(320,180);sample('full-clear');
  write(30);tail.drawHead(cam,DEFAULT_PEN,{x:30,y:100},{x:90,y:105},.7);sample('restored');
  return rows;
 }
-// THE HELD RASTER. On a pinch's first preview frame the raster held at the start zoom goes up (putUpHeldRaster): one
-// sibling of the scroller holding its pen canvas and, on a note with highlighter ink, its highlighter canvas, with the pane's
-// committed and highlight canvases hidden. watchHeldPutUp wraps that call on the instance for one gesture and reads the sibling as
-// the first call leaves it; null means the call never ran.
 function watchHeldPutUp(overlay:any){
  let first:{up:boolean;canvases:number;paneHidden:string[]}|null=null;
  const original=overlay.putUpHeldRaster;
@@ -168,21 +160,13 @@ function watchHeldPutUp(overlay:any){
  };
  return {first:()=>first,stop:()=>{delete overlay.putUpHeldRaster;}};
 }
-// The landing: the pane's committed canvas is shown once the raster lands, waited for as the setup action waits for the stand-in,
-// at most 4 s, so a raster that never comes down reads true and the cell reds, never hangs.
 async function waitHeldDown(overlay:any){const t0=performance.now();while(overlay.heldRaster&&performance.now()-t0<4000)await new Promise<void>(r=>requestAnimationFrame(()=>r()));return !!overlay.heldRaster;}
-async function layerVisual(action:string,zoom=.4){
+async function layerVisual(action:string,zoom=.4,at={left:0,top:0}){
  const overlay=overlayForPath(path)! as any;
- // The zoom stand-in (zoom settle design) is replaced by the sharp raster once its build is whole: the baseline is read after
- // that swap, waiting at most 4 s, so a stand-in that is never released reads standInHeld true and the cell reds, never hangs.
  let standInHeld=false;
  if(action==='setup'){overlay.commitCameraScale(zoom,{left:0,top:0});await settle();const t0=performance.now();
   while(overlay.standIn&&performance.now()-t0<4000)await new Promise<void>(r=>requestAnimationFrame(()=>r()));standInHeld=!!overlay.standIn;}
  if(action==='preview')overlay.hideBlankPinchLayers();
- // THE KNOB: the extent raster and the stand-in retired by the product's own path just before the preview, so
- // the composite these cells read is not refused for a raster the first preview frame would hold up. dropStandIn frees a stand-in
- // already held, extentToStandIn hands the extent raster to the stand-in slot (extentRaster null), dropStandIn frees that: no
- // raster element is left behind. heldSource is the premise, read with no side effect before the preview: heldRasterSource null.
  let heldSource:boolean|null=null,heldFirst:ReturnType<ReturnType<typeof watchHeldPutUp>['first']>=null,heldUp:boolean|null=null;
  if(action==='retired-preview'){
   const strokes=()=>overlay.committedStrokes(overlay.noteStrokes(overlay.filePath()));
@@ -191,23 +175,19 @@ async function layerVisual(action:string,zoom=.4){
   overlay.hideBlankPinchLayers();
  }
  if(action==='thin-gap-plant'){
-  // Remove a middle segment only from the borrowed preview, keeping its wash.
   const target=overlay.wetCanvas as HTMLCanvasElement,ctx=target.getContext('2d')!,cam=overlay.lastPaintCam,dpr=target.width/overlay.cssWidth;
   const x=(430-cam.x)*cam.zoom*dpr,y=(417-cam.y)*cam.zoom*dpr,w=60*cam.zoom*dpr,h=6*cam.zoom*dpr;
   ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(x,y,w,h);ctx.globalAlpha=Number(getComputedStyle(overlay.highlightCanvas).opacity);ctx.drawImage(overlay.highlightCanvas,x,y,w,h,x,y,w,h);ctx.restore();
  }
  if(action.startsWith('shift-plant')){
-  // Move the whole borrowed preview right by 'shift-plant:<backing px>' (default 1): the same ink, off by that much.
   const target=overlay.wetCanvas as HTMLCanvasElement,ctx=target.getContext('2d')!;
   ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation='copy';ctx.drawImage(target,Number(action.split(':')[1]??1),0);ctx.restore();
  }
- // 4:1 bilinear drops a one-device-px hairline by its layer's sub-pixel snap, so the 0.4 cell previews at 2:1; the
- // picture's content is checked at 4x in the 0.1 cell. The device's own 4:1 look is the stand-in hairline floor, a 1.5.1 candidate.
  if(action==='scaled-preview'){const watch=watchHeldPutUp(overlay);try{overlay.pinch('start',1,{x:30,y:10});overlay.pinch('move',zoom===.1?4:.5,{x:30,y:10});for(let i=0;i<3;i++)await new Promise<void>(r=>requestAnimationFrame(()=>r()));}finally{heldFirst=watch.first();watch.stop();}overlay.pinchScrollAt=performance.now()+60000;}
- // The scaled cells' landing: the fingers run back to the start zoom and lift. An end at the scale the layer was painted
- // at takes the sibling down in endPreviewPaper with no whole paint, so the restore after it reads the same layer at the same zoom.
  if(action==='land'){overlay.pinch('move',1,{x:30,y:10});await new Promise<void>(r=>requestAnimationFrame(()=>r()));overlay.pinch('end',1,{x:30,y:10});await settle();heldUp=await waitHeldDown(overlay);}
- // The scaled cells' take-down mid-gesture, by the product's own path; the return reads it in the same call.
+ if(action==='lift'){overlay.pinchScrollAt=performance.now();overlay.pinch('end',.5,{x:30,y:10});}
+ if(action==='bar')overlay.commitCameraScale(zoom,at);
+ if(action==='lift'||action==='bar'){await settle();heldUp=await waitHeldDown(overlay);for(let i=0;i<240&&(overlay.standIn||overlay.bounceState||overlay.pinchPreview||i<60);i++)await new Promise<void>(r=>requestAnimationFrame(()=>r()));standInHeld=!!overlay.standIn;}
  if(action==='held-down'){overlay.takeDownHeldRaster();heldUp=!!overlay.heldRaster;}
  if(action==='restore')overlay.restorePinchLayers();
  if(action==='tail')overlay.tail.drawSelectionBox(overlay.camera.snapshot,{x:overlay.camera.x+120,y:overlay.camera.y+120,width:80,height:60},'#ff0000');
@@ -220,32 +200,25 @@ async function layerVisual(action:string,zoom=.4){
  if(action==='pen'){point('pointerdown',350,220,'pen',951);point('pointermove',390,240,'pen',951);point('pointerup',410,250,'pen',951);await settle();}
   const canvases=[overlay.highlightCanvas,overlay.highlightWetCanvas,overlay.committedCanvas,overlay.wetCanvas,overlay.tailCanvas] as HTMLCanvasElement[];
  if(action==='background'){overlay.visualSavedVisibility=canvases.map(c=>c.style.visibility);for(const c of canvases)c.style.visibility='hidden';}
- // A FOREIGN placement on one input: the composite must refuse it (the
- // pixels would land elsewhere than the target's), leaving all five visible.
  if(action==='foreign-transform'){const c=overlay.committedCanvas as HTMLCanvasElement;overlay.foreignSaved={transform:c.style.transform,origin:c.style.transformOrigin};c.style.transform='scale(10.5)';c.style.transformOrigin='0 0';}
- // NOT '50% 50%': that is the property's own initial value, so it plants
- // nothing wherever the path leaves the origin unset - which is what the
- // canvases get whenever their box carries no transform. A plant must differ
- // from the value in effect on EVERY path, or the arm passes by luck on one
- // of them and guards nothing.
  if(action==='foreign-origin'){const c=overlay.committedCanvas as HTMLCanvasElement;overlay.foreignSaved={transform:c.style.transform,origin:c.style.transformOrigin};c.style.transformOrigin='13px 17px';}
  if(action==='foreign-translate'||action==='foreign-rotate'||action==='foreign-scale'){const c=overlay.committedCanvas as HTMLCanvasElement,prop=action.slice(8) as 'translate'|'rotate'|'scale';overlay.foreignSaved={transform:c.style.transform,origin:c.style.transformOrigin,prop,value:(c.style as any)[prop]};(c.style as any)[prop]=prop==='translate'?'7px 0':prop==='rotate'?'1deg':'1.05';}
  if(action==='foreign-restore'){const c=overlay.committedCanvas as HTMLCanvasElement;c.style.transform=overlay.foreignSaved.transform;c.style.transformOrigin=overlay.foreignSaved.origin;if(overlay.foreignSaved.prop)(c.style as any)[overlay.foreignSaved.prop]=overlay.foreignSaved.value;delete overlay.foreignSaved;}
  if(action==='background-restore'){canvases.forEach((c,i)=>c.style.visibility=overlay.visualSavedVisibility[i]);delete overlay.visualSavedVisibility;}
  const rect=overlay.committedCanvas.getBoundingClientRect(),sx=rect.width/overlay.cssWidth,sy=rect.height/overlay.cssHeight,cam=overlay.lastPaintCam;
  const thinArms=[{width:.5,y:420},{width:2,y:450}].map(arm=>({width:arm.width,x0:rect.left+(380-cam.x)*cam.zoom*sx,x1:rect.left+(540-cam.x)*cam.zoom*sx,y:rect.top+(arm.y-cam.y)*cam.zoom*sy}));
- return {thinArms,composite:overlay.pinchComposite,visible:canvases.map(c=>getComputedStyle(c).visibility),tailBacking:{w:overlay.tailCanvas.width,h:overlay.tailCanvas.height,bandW:overlay.wetCanvas.width,bandH:overlay.wetCanvas.height},pixels:canvases.map(occupiedPixels),originalHashes:action==='setup'||action==='restore'?[rasterHash(overlay.highlightCanvas),rasterHash(overlay.committedCanvas)]:null,blank:[overlay.highlightBlank,overlay.highlightWet.provenBlank,overlay.committedBlank,overlay.wet.provenBlank,overlay.tail.provenBlank],strokes:JSON.stringify(inlineInk.strokes(path)),standInHeld,heldSource,heldFirst,heldUp};
+ return {thinArms,composite:overlay.pinchComposite,visible:canvases.map(c=>getComputedStyle(c).visibility),tailBacking:{w:overlay.tailCanvas.width,h:overlay.tailCanvas.height,bandW:overlay.wetCanvas.width,bandH:overlay.wetCanvas.height},pixels:canvases.map(occupiedPixels),originalHashes:action==='setup'||action==='restore'?[rasterHash(overlay.highlightCanvas),rasterHash(overlay.committedCanvas)]:null,blank:[overlay.highlightBlank,overlay.highlightWet.provenBlank,overlay.committedBlank,overlay.wet.provenBlank,overlay.tail.provenBlank],strokes:JSON.stringify(inlineInk.strokes(path)),standInHeld,heldSource,heldFirst,heldUp,place:{k:overlay.pinchScaleNow as number,left:view.scrollDOM.scrollLeft,top:view.scrollDOM.scrollTop,panX:overlay.panX() as number,panY:overlay.panY() as number}};
 }
-async function continuousPinch(target: number, cancel: boolean, measure = false, costPlant = false, diagnostic?: { startScale: number; hover: boolean; moving: boolean }) {
+async function continuousPinch(target: number, cancel: boolean, measure = false, costPlant = false, diagnostic?: { startScale: number; hover: boolean; moving: boolean; stand?: { left: number; top: number; pan: number } }) {
  const overlay=overlayForPath(path)! as any;
  if(diagnostic){if(!overlay.commitCameraScale(diagnostic.startScale,{left:160,top:160}))throw Error('diagnostic scale refused');await settle();}
  const from=overlay.pinchScaleNow;
- // At small scales use a corner gesture so the requested scroll stays
- // nonnegative. The maximum horizontal range can still clamp independently.
  const cx=diagnostic?400:target<.5?60:400,cy=diagnostic?220:target<.5?40:220,startHalf=diagnostic?45:target<.5?40:100;
  view.scrollDOM.scrollLeft=160;view.scrollDOM.scrollTop=160;await settle();
+ if(diagnostic?.stand){const {left,top,pan}=diagnostic.stand;overlay.commitCameraScale(diagnostic.startScale,{left,top});view.scrollDOM.scrollLeft=left;view.scrollDOM.scrollTop=top;await settle();
+  for(let i=0;i<240&&(!overlay.extentRaster||overlay.extentBuild||overlay.standIn);i++)await new Promise<void>(r=>requestAnimationFrame(()=>r()));
+  overlay.viewportPan.x=-pan;overlay.viewportPan.y=-pan;overlay.writeViewportPan();overlay.scheduleRepaint('scroll');await settle();}
  const before=snapshot(),column=view.contentDOM.offsetWidth;
- // Whether the scroll above released the wet canvas (the pinch's composite then sizes it once at its start).
  const wetReleasedBefore=(overlay as any).wetDeferred===true;
  let live=true,backingWrites=0,wetBackingWrites=0,liveClears=0,liveTransactions=0,finalTransactions=0;
  const named:[string,HTMLCanvasElement,()=>unknown][]=[['committed',overlay.committedCanvas,()=>overlay.committedBlank],['highlight',overlay.highlightCanvas,()=>overlay.highlightBlank],['highlightWet',overlay.highlightWetCanvas,()=>overlay.highlightWet?.provenBlank],['wet',overlay.wetCanvas,()=>overlay.wet?.provenBlank],['wetTile',overlay.wetTileCanvas,()=>null],['tail',overlay.tailCanvas,()=>overlay.tail?.provenBlank]];
@@ -266,7 +239,6 @@ async function continuousPinch(target: number, cancel: boolean, measure = false,
     const previous=activeMethod;activeMethod=name;const start=performance.now(),entry=timing.methods[name]!;
     if(name==='applyPinchScale'&&!timing.firstPreviewAt)timing.firstPreviewAt=start;
     try{
-     // Deliberate timing-sensor control, enabled only by the test runner.
      if(costPlant&&name==='applyPreviewInkOffset')while(performance.now()-start<8){}
      return original.apply(this,args);
     }finally{
@@ -326,7 +298,6 @@ async function continuousPinch(target: number, cancel: boolean, measure = false,
   point(cancel?"pointercancel":"pointerup",endX-startHalf*target,endY,"touch",501);
   point("pointerup",endX+startHalf*target,endY,"touch",502);
   await settle();
-  // The diagnostic gestures wait for the held raster's landing before the final read; the others read as before.
   const heldUp=diagnostic?await waitHeldDown(overlay):!!overlay.heldRaster;
   const rect=view.contentDOM.getBoundingClientRect(),a=anchor!;
   const viewport=view.scrollDOM.getBoundingClientRect();
@@ -352,7 +323,6 @@ async function pendingPinchPen(measured:boolean,cancel:boolean){
   const c=overlay.committedCanvas.getBoundingClientRect(),v=view.scrollDOM.getBoundingClientRect();
   let bluePixels=0;
   for(const canvas of view.dom.querySelectorAll("canvas")){
-   // A layer with no backing yet (the highlight pair before any highlighter use) holds no pixels, and getImageData refuses a 0 width.
    if(canvas.width===0||canvas.height===0)continue;
    const data=canvas.getContext("2d")!.getImageData(0,0,canvas.width,canvas.height).data;
    for(let i=0;i<data.length;i+=4)if(data[i+3]!>10&&data[i+2]!>data[i]!+40&&data[i+2]!>data[i+1]!+10)bluePixels++;
@@ -364,32 +334,18 @@ async function pendingPinchPen(measured:boolean,cancel:boolean){
  point(cancel?"pointercancel":"pointerup",367.8,240,"touch",501);point("pointerup",432.2,240,"touch",502);
  if(measured)await settle();
  const before=coverage();
- // CONTACT WHERE THE INK SURFACE IS. The focal anchor holds the pinch with a
- // translate on the scroller's children, and a zoom-out from scrollLeft 0 is
- // exactly the case the scroll cannot express: measured here, the settle keeps
- // 294.18px of it as pan and the committed canvas starts at client x=191 with
- // the pane still starting at 0. A fixed 150 lands in the empty strip the pan
- // opened to the left of the note - outside every canvas, so nothing paints and
- // the arm measures the strip rather than the held ink. Offset from the canvas
- // itself, clamped into the pane, so the contact follows the note at any pan.
  const surface=overlay.committedCanvas.getBoundingClientRect(),pane=view.scrollDOM.getBoundingClientRect();
  const hx=Math.max(surface.left,pane.left)+60,hy=Math.max(surface.top,pane.top)+20;
- // CodeMirror's measure calls made by the contact itself, counted only inside the pointerdown's dispatch: a contact
- // inside a zoom lift's first measure runs it once (InkOverlayLifecycle onViewportInput), any other runs none.
  const measureCalls={held:0,plain:0},viewAny=view as unknown as {measure:(...a:unknown[])=>unknown},realMeasure=viewAny.measure;
  let counting:null|"held"|"plain"=null;
  viewAny.measure=function(this:unknown,...a:unknown[]){if(counting)measureCalls[counting]++;return realMeasure.apply(this,a);};
  counting="held";point("pointerdown",hx,hy);counting=null;
- // ABSOLUTE: the note point the text's DOM gives for the contact, read in the same synchronous block as the down,
- // after its dispatch (the form of scrollColumnAnchorPage.ts expected). A drift common to both paths is invisible to
- // the two-path compare; this leg sees it.
  const domScale=view.dom.getBoundingClientRect().width/parseFloat(getComputedStyle(view.dom).width),domTop=view.contentDOM.getBoundingClientRect().top+parseFloat(getComputedStyle(view.contentDOM).paddingTop)*domScale;
  const expected={x:(hx-contentOriginLeft(view.contentDOM)!)/domScale/(overlay.fontZoom||1),y:(hy-domTop)/domScale/(overlay.fontZoom||1),cssScale:overlay.cssScale};
  point("pointermove",hx+10,hy+5);
  await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
  const held=coverage();point("pointerup",hx+20,hy+10);await settle();
  const after=coverage(),stroke=snapshot().strokes.at(-1);
- // A plain pen down: no lift waiting, so the contact runs no measure.
  counting="plain";point("pointerdown",hx+40,hy+30);counting=null;point("pointerup",hx+50,hy+30);await settle();
  viewAny.measure=realMeasure;
  return {before,held,after,stroke,measureCalls,expected};
@@ -413,8 +369,6 @@ async function focusReturn(changed:boolean,zoom:number){
   const result=resize.apply(this,args);
   if(host.clientWidth>0&&host.clientHeight>0){
    returns.push(read());
-   // Deliver contact between recovery callbacks, through actual hit testing.
-   // Waiting eight frames would mask the failed first recovery transaction.
    if(wasHidden&&!scheduled){scheduled=true;queueMicrotask(()=>{
     contact=read();
     try{
@@ -429,9 +383,6 @@ async function focusReturn(changed:boolean,zoom:number){
  try{
   if(changed){host.style.width="740px";host.style.height="420px";host.style.flex="none";}
   host.style.display="";window.dispatchEvent(new Event("focus"));view.requestMeasure();await settle();
-  // The old-ink pass's first take may write the pane style on its own timer, after every retry the return makes; the
-  // observer then asks a frame of its own. The read waits for that pass to have run (its timer clear, checked once a frame,
-  // at most 600 frames), then one frame more.
   const pass=await new Promise<{armed:boolean;frames:number;timer:number;waits:boolean}>(done=>{const armed=!!overlay.lineAnchorPassTimer;let frames=0;const tick=()=>{if(overlay.lineAnchorPassTimer&&frames<600){frames++;requestAnimationFrame(tick);return;}requestAnimationFrame(()=>done({armed,frames,timer:overlay.lineAnchorPassTimer,waits:!!overlay.lineAnchorPassWaits}));};requestAnimationFrame(tick);});
   return {before,hidden,returns,scheduled,contact,error,pass,after:read(),bytesBefore:bytes,bytesAfter:snapshot().saved};
  }finally{overlay.handleResize=resize;}
@@ -451,14 +402,13 @@ async function editorFocus(zoom:number,locked:boolean,focus:boolean){
   point("pointermove",110,310);point("pointerup",110,310);
  }catch(e){
   error=String(e);
-  // Cleanup through the original captured surface; not a hit-target pass.
   view.scrollDOM.dispatchEvent(new PointerEvent("pointerup",{bubbles:true,pointerType:"pen",pointerId:741,clientX:110,clientY:310,buttons:0}));
  }
  await settle();
  const strokes=inlineInk.strokes(path),after=read();
  return {before,focused,blurred,refocused,after,error,oldUnchanged:JSON.stringify(withoutLineAnchor(strokes.slice(0,JSON.parse(old).length)))===withoutLineAnchor(old),added:strokes.length-JSON.parse(old).length};
 }
-function desktopPlatform(){Object.assign(Platform,{isMobile:false,isDesktop:true,isIosApp:false,isDesktopApp:true,isMobileApp:false,isPhone:false,isWin:true});}
+function desktopPlatform(){Object.assign(Platform,{isMobile:false,isDesktop:true,isIosApp:false,isAndroidApp:false,isDesktopApp:true,isMobileApp:false,isPhone:false,isWin:true});}
 async function viewportOwnership(){
  const overlay=overlayForPath(path)! as any,has=()=>view.dom.classList.contains("handwriting-note-viewport");
  view.focus();await settle();const before=has();
@@ -467,9 +417,6 @@ async function viewportOwnership(){
  view.setState(EditorState.create({doc:"detached"}));await settle();const detached=has();
  return {before,active,restored,detached};
 }
-// Reuse the mounted editor and committed-pixel oracle for first JSON arrival.
-// The installer is the existing node-side LiveReloadTestHarness function,
-// supplied by the render test, not a second copy of the production poll.
 async function lateSidecar(installPoll: Function) {
  const adapter=new FakeAdapter(),store=new PageStore({vault:{adapter}} as never,"handwriting");
  inlineInk.attachHost({readPageId:()=>id,claimId:async()=>({pageId:id}),loadSidecar:async i=>{loads++;return store.load(i);},
@@ -487,8 +434,6 @@ async function lateSidecar(installPoll: Function) {
  callback();await pending;await settle();
  return {before,eligible,after:{...snapshot(),pixels:pixels()},errors,live:adapter.files.get(`handwriting/${id}.json`)};
 }
-// THE HIGHLIGHTER ARM (diagnostic, HW_Z1_HL_ARM): one highlighter stroke by the pen pointer path after a landing. Reads
-// the highlight canvas's computed and style visibility, its occupied pixels and blank flag before and after, then sets the pen back.
 async function highlighterArm(){
  const overlay=overlayForPath(path)! as any;
  const count=(c:HTMLCanvasElement)=>c.width>0&&c.height>0?occupiedPixels(c):0;
@@ -499,4 +444,4 @@ async function highlighterArm(){
  finally{setInlineTool('pen');}
  return {tool,before,after:read(),highlighterStrokes:inlineInk.strokes(path).filter((s:any)=>s.tool==='highlighter').length};
 }
-(window as any).zoomDrift={setup,write,raster,reference,pixels,dense,continuousPinch,pendingPinchPen,focusSeed,focusReturn,editorFocus,desktopPlatform,viewportOwnership,lateSidecar,blankLifecycle,layerVisual,highlighterArm};
+(window as any).zoomDrift={setup,write,raster,reference,pixels,dense,continuousPinch,pendingPinchPen,focusSeed,focusReturn,editorFocus,desktopPlatform,viewportOwnership,lateSidecar,blankLifecycle,layerVisual,highlighterArm,crossing,overlay:()=>overlayForPath(path)};

@@ -1,4 +1,3 @@
-// A capture names a held note read again, and a font reference an open pane took outside a note open.
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { setDiagnosticsEnabled } from "./DiagSwitch";
 import { clearInlinePenTrace, formatInlinePenTrace } from "../inline/InlinePenRouterTrace";
@@ -28,7 +27,6 @@ function stroke(id: string, y: number): InkStroke {
 	} as InkStroke;
 }
 
-/** A store whose reads answer in turn: "throws" is a read that threw, "rejects" one whose throw reaches the caller, a page is the file. */
 function storeOver(answers: Array<"throws" | "rejects" | PageData>): InlineInkStore {
 	const host: InlineInkHost = {
 		readPageId: (p) => (p === PATH ? ID : null),
@@ -104,7 +102,6 @@ it("a held note whose read again throws writes its row, still held and nothing t
 
 const proto = InkOverlayPlugin.prototype as unknown as { releaseHeldFontRef(this: unknown): number };
 
-/** A mounted pane at reference 10 whose note's store holds 12. */
 async function paneAt10(path: string) {
 	m = mountOverlay(path);
 	for (let i = 0; i < 10; i++) await Promise.resolve();

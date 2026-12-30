@@ -1,4 +1,3 @@
-// PDF take-back: the plugin's own start-up on a stand-in app, a PDF whose ink went to trash/ comes back at its path.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Platform, TFile } from "obsidian";
 import { installFakeWindow } from "../test/routerHarness";
@@ -29,10 +28,8 @@ vi.stubGlobal("MutationObserver", class {
 	disconnect() {}
 	takeRecords() { return []; }
 });
-// Obsidian's createFragment global: a sink that takes any element call.
 const domSink: unknown = new Proxy(() => {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => "" : domSink), apply: () => domSink });
 vi.stubGlobal("createFragment", (fill?: (f: unknown) => void) => { fill?.(domSink); return domSink; });
-// window.setInterval built on window.setTimeout, so the fake clock drives intervals too.
 const intervalTimers = new Map<number, number>();
 let nextInterval = 1;
 Object.assign(window, {
@@ -69,19 +66,16 @@ const GRACE = 10_000;
 const NOW = Date.parse("2026-11-26T12:00:00Z");
 const DAY = 86_400_000;
 
-// The PDF id's hash, crypto.subtle.digest (src/pdf/PdfIdentity.ts:111), runs on Node's thread pool, not on the fake clock.
 const realNow = performance.now.bind(performance);
 const REAL_WAIT_MS = 5_000;
 let digests = { out: 0 };
 
-// Until done(), up to REAL_WAIT_MS of real time; the fake clock runs what is due but does not move.
 async function untilReal(done: () => boolean): Promise<boolean> {
 	const end = realNow() + REAL_WAIT_MS;
 	while (!done() && realNow() < end) await vi.advanceTimersByTimeAsync(0);
 	return done();
 }
 
-// One call on the disk held at `path` until let go; `met` runs when the call reaches it.
 type Hold = { path: string; until: Promise<void>; met: () => void };
 
 function holdAt(path: string) {
@@ -91,7 +85,6 @@ function holdAt(path: string) {
 	return { h, reached: () => reached, letGo: () => letGo() };
 }
 
-// A fake disk that lists folders, answers a folder stat, and can fail a listing, read or stat, act on a read, or hold a call.
 class DiskAdapter extends FakeAdapter {
 	listFails = new Set<string>();
 	readFails = new Map<string, number>();
@@ -100,16 +93,12 @@ class DiskAdapter extends FakeAdapter {
 	listHold: Hold | undefined;
 	readHold: Hold | undefined;
 	renameHold: Hold | undefined;
-	// The next rename it names throws, once.
 	renameFailWhen: ((from: string, to: string) => boolean) | undefined;
 	statFails = new Map<string, Error>();
 	statThrown: string[] = [];
 	writeFails = new Set<string>();
-	// Every write of a path it names throws.
 	writeFailWhen: ((path: string) => boolean) | undefined;
-	// The next write of a path it names stops halfway: half its bytes land, then it throws.
 	cutWrite: ((path: string) => boolean) | undefined;
-	// Runs as each write starts.
 	onWrite: ((path: string) => void) | undefined;
 
 	async write(path: string, data: string): Promise<void> {
@@ -276,7 +265,6 @@ function standInApp(disk: DiskAdapter, local: Map<string, unknown>, problems: st
 			metadataCache.resolved = true;
 			await fire(metaOn, "resolved");
 		},
-		// A PDF on disk before the app starts: no create event, as at a vault load.
 		seed: (path: string, bytes = PDF_BYTES) => { pdfs.set(path, { bytes, file: pdfTfile(path, bytes.length) }); },
 		deletePdf: async (path: string) => {
 			const got = pdfs.get(path);
@@ -285,13 +273,11 @@ function standInApp(disk: DiskAdapter, local: Map<string, unknown>, problems: st
 			expect((vaultOn.get("delete") ?? []).length, "precondition: the plugin registered a delete handler").toBeGreaterThan(0);
 			await fire(vaultOn, "delete", got?.file);
 		},
-		// A sync or a copy wrote the bytes at a path: the file is there, then every create handler hears it.
 		createPdf: async (path: string, bytes = PDF_BYTES) => {
 			const file = pdfTfile(path, bytes.length);
 			pdfs.set(path, { bytes, file });
 			await fire(vaultOn, "create", file);
 		},
-		// A sync wrote other bytes over a PDF already there: the same file, a new stat, then every modify handler hears it.
 		modifyPdf: async (path: string, bytes = PDF_BYTES) => {
 			const got = pdfs.get(path);
 			if (!got) throw new Error(`precondition: the vault lists ${path}`);
@@ -339,7 +325,6 @@ async function start(disk: DiskAdapter, local: Map<string, unknown>, problems: s
 	});
 	await plugin.onload();
 	if (!opts.defer) await host.finishStartup();
-	// A PDF pane opened as the plugin sees one: a leaf, its controller, then the plugin's own identification.
 	const open = async (path: string) => {
 		const file = host.app.vault.getFileByPath(path);
 		if (!(file instanceof TFile)) throw new Error(`precondition: the vault lists ${path}`);
@@ -356,7 +341,6 @@ async function start(disk: DiskAdapter, local: Map<string, unknown>, problems: s
 		(root as unknown as { isConnected: boolean }).isConnected = false;
 		plugin.syncPdfControllers();
 	};
-	// The open, then every retry run out (10 s doubling to 5 min): what the pane shows at the open and after.
 	const look = async (path: string, keepOpen = false) => {
 		const o = await open(path);
 		const atOpen = plugin.pdfStore.strokes(o.id).length;
@@ -398,7 +382,6 @@ const INK_A = [stroke("a1", 10), stroke("a2", 40), stroke("a3", 70)];
 const INK_B = [stroke("b1", 15), stroke("b2", 45)];
 const INK_C = [stroke("c1", 20), stroke("c2", 50), stroke("c3", 80), stroke("c4", 110)];
 
-// The ink folders as path, sha256, and for an ink file its pageId, claimed paths and stroke count.
 async function inkListing(disk: DiskAdapter): Promise<string[]> {
 	const rows = ["path\tsha256\tpageId\tpdfPaths\tstrokes"];
 	for (const p of [...disk.files.keys()].filter((k) => k.startsWith(`${INK}/`) || k.startsWith(`${SYNCED}/`)).sort()) {
@@ -415,7 +398,6 @@ async function inkListing(disk: DiskAdapter): Promise<string[]> {
 	return rows;
 }
 
-// Real ink files, as the plugin writes them: a run on a disk of its own draws each stroke set on P and flushes.
 async function realInk(sets: readonly (readonly InkStroke[])[]): Promise<{ family: string; texts: string[] }> {
 	const disk = new DiskAdapter();
 	const s = await start(disk, new Map(), [], [[P]]);
@@ -434,7 +416,6 @@ async function realInk(sets: readonly (readonly InkStroke[])[]): Promise<{ famil
 	return { family: o.id, texts };
 }
 
-// That file under another id or claim: the same writer's shape, two fields changed.
 function as(text: string, pageId: string, paths: string[]): string {
 	const obj = JSON.parse(text) as Record<string, unknown>;
 	const shape = [(o: unknown) => JSON.stringify(o), (o: unknown) => JSON.stringify(o, null, 2), (o: unknown) => JSON.stringify(o, null, "\t")]
@@ -448,7 +429,6 @@ function trashName(folder: string, id: string, stamp: number, tag = ""): string 
 	return `${folder}/trash/${id}-${stamp}${tag ? `-${tag}` : ""}.json`;
 }
 
-// Node's file system for the evidence files; the stand-in is desktop, as the stub's Platform says.
 async function nodeFs() {
 	if (Platform.isDesktop) return await import("node:fs");
 	throw new Error("the evidence files need a desktop run");
@@ -484,7 +464,6 @@ function cellState(cell: string) {
 	return { disk, local, problems, v };
 }
 
-// Every check a cell makes on a file it put down: still there, at that name, with those bytes.
 function stays(v: Verdict, path: string, text: string, what: string): void {
 	const now = v.disk.files.get(path);
 	v.steps.push(`${what} ${path}: ${now === undefined ? "gone" : now === text ? "same bytes" : "changed"}`);
@@ -495,7 +474,6 @@ function trashOf(disk: DiskAdapter, id: string): string[] {
 	return [...disk.files.keys()].filter((k) => k.includes("/trash/") && (k.split("/").pop() ?? "").startsWith(`${id}-`)).sort();
 }
 
-// Organic setup: P with ink, closed, deleted, and the 10 s wait run out, so the ink file went whole into trash/.
 async function inkRetired(s: Session, disk: DiskAdapter, v: Verdict) {
 	await vi.advanceTimersByTimeAsync(5_000);
 	const first = await s.open(P);
@@ -609,7 +587,6 @@ it("PDF-TAKEBACK-AFTER-DELETE-ALL (E2): older ink in trash/, Delete all on the n
 	await finish(v);
 });
 
-// A leave file and a -wipe copy, both claiming P, as the disk holds them after a restart.
 async function leaveAndWipe(cell: string, leaveAfterWipe: boolean) {
 	const { disk, local, problems, v } = cellState(cell);
 	const ink = await realInk([INK_B, INK_C]);
@@ -775,7 +752,6 @@ it("PDF-TAKEBACK-NEWEST-ACROSS-FOLDERS (E5): the newest trash copy is in the oth
 	await finish(v);
 });
 
-// One trash copy claiming P, no live ink, P in the vault: the base for E6 to E8.
 async function oneInTrash(cell: string, tag = "") {
 	const { disk, local, problems, v } = cellState(cell);
 	const ink = await realInk([INK_A]);
@@ -870,7 +846,6 @@ for (const tag of ["external", "superseded"]) {
 	});
 }
 
-// A restart with another PDF's deletion still in its wait, so the vault's list is not full at launch; P's tab is restored.
 for (const drawn of [false, true]) {
 	it(`PDF-TAKEBACK-RESTORED-TAB (${drawn ? "drawn on" : "undrawn"}): P's tab restored before the list is full on the trash copy's own id; ${drawn ? "drawn on, it keeps its own ink" : "it stays blank"}, the trash copy stays`, async () => {
 		const c = await oneInTrash(`restored-tab-${drawn ? "drawn" : "undrawn"}`);
@@ -962,7 +937,6 @@ it("PDF-TAKEBACK-ID-HELD-ELSEWHERE (E4, pane still opening): a copy at Q mid-ope
 	await finish(v);
 });
 
-// Live ink files, not in trash/, that claim `path`, with their stroke counts.
 function liveClaiming(disk: DiskAdapter, path: string): [string, number][] {
 	const out: [string, number][] = [];
 	for (const [k, text] of [...disk.files.entries()].sort(([a], [b]) => a.localeCompare(b))) {
@@ -977,7 +951,6 @@ function liveClaiming(disk: DiskAdapter, path: string): [string, number][] {
 	return out;
 }
 
-// A second pane opens P while the first pane's take-back waits on the trash list, read or rename.
 for (const phase of ["list", "read", "rename"] as const) {
 	it(`PDF-TAKEBACK-TWO-PANES (${phase}): a second pane opens P while the first pane's take-back waits on the trash ${phase}; the ink comes back, both end on its id with its strokes, one live ink file claims P`, async () => {
 		const { disk, local, problems, v } = cellState(`two-panes-${phase}`);
@@ -1011,7 +984,6 @@ for (const phase of ["list", "read", "rename"] as const) {
 		const live = liveClaiming(disk, P);
 		v.steps.push(`live ink files claiming P: ${live.map(([p, n]) => `${p} (${n} strokes)`).join(", ") || "none"}`);
 		if (live.length !== 1 || live[0]![0] !== set.live || live[0]![1] !== INK_A.length) v.red.push(`live ink files claiming P are not ${set.live} alone with ${INK_A.length} strokes`);
-		// Both closed, P opened again: the ink is there whole.
 		s.close(a.root);
 		s.close(b.root);
 		const again = await s.look(P);
@@ -1024,7 +996,6 @@ for (const phase of ["list", "read", "rename"] as const) {
 	});
 }
 
-// Another pane already on P, under an id that is neither the pick nor the open's fresh id.
 it("PDF-TAKEBACK-PATH-HELD: pane A shows P's other bytes when a sync puts back the bytes whose ink is in trash/; pane B opens P before that change settles: P blank, the trash copy stays", async () => {
 	const { disk, local, problems, v } = cellState("path-held-other-pane");
 	const s = await start(disk, local, problems, [[P]]);
@@ -1043,7 +1014,6 @@ it("PDF-TAKEBACK-PATH-HELD: pane A shows P's other bytes when a sync puts back t
 	const atOpen = s.plugin.pdfStore.strokes(b.id).length;
 	v.steps.push(`pane B opened P inside the settle: id ${b.id}, ${atOpen} strokes; pane A still on ${aAtB}`);
 	await vi.advanceTimersByTimeAsync(11 * 60_000);
-	// Wait until both panes on P are identified again.
 	await vi.waitFor(() => expect([a.root, b.root].map((r) => s.plugin.pdfIds.get(r) ?? ""), "precondition: both panes on P were identified again").not.toContain(""));
 	await s.plugin.store.flush();
 	const ids = [a.root, b.root].map((r) => s.plugin.pdfIds.get(r) ?? "");
@@ -1057,7 +1027,6 @@ it("PDF-TAKEBACK-PATH-HELD: pane A shows P's other bytes when a sync puts back t
 	await finish(v);
 });
 
-// A restart with another PDF's deletion still in its wait (the list is not full at launch), or with none; P's tab restored.
 async function restoredTab(c: { disk: DiskAdapter; local: Map<string, unknown>; problems: string[]; v: Verdict }, waiting = true) {
 	if (waiting) {
 		const s1 = await start(c.disk, c.local, c.problems, [[R, OTHER_BYTES]]);
@@ -1079,7 +1048,6 @@ async function restoredTab(c: { disk: DiskAdapter; local: Map<string, unknown>; 
 	return { s2, tab, store };
 }
 
-// Up to 1 s of fake time for a held disk call to be reached; false when nothing reaches it. Each step waits for the digests out.
 async function reachedWithin(at: { reached(): boolean }): Promise<boolean> {
 	const landed = () => digests.out === 0 || at.reached();
 	for (let i = 0; i < 20 && !at.reached(); i++) {
@@ -1090,7 +1058,6 @@ async function reachedWithin(at: { reached(): boolean }): Promise<boolean> {
 	return at.reached();
 }
 
-// A stroke drawn on the restored blank as the layout settles.
 it("PDF-TAKEBACK-STROKE-ON-RESTORED-BLANK: a stroke on the restored blank as the layout settles stays on the page and in its file; the trash copy stays; no other ink file", async () => {
 	const c = await oneInTrash("stroke-on-restored-blank");
 	const { s2, tab, store } = await restoredTab(c);
@@ -1117,7 +1084,6 @@ function statError(bare: boolean): Error {
 	return bare ? new Error("stat failed") : Object.assign(new Error("EIO injected stat"), { code: "EIO" });
 }
 
-// A stat that throws reads as a file there unless its code says ENOENT; an error with no code is no proof of nothing there.
 for (const bare of [true, false]) {
 	it(`PDF-TAKEBACK-STAT-ERROR-LIVE (${bare ? "no code" : "EIO"}): a live file arrives after the trash copy is read and its stat throws; no rename over it`, async () => {
 		const c = await oneInTrash(`stat-error-live-${bare ? "no-code" : "eio"}`);
@@ -1173,7 +1139,6 @@ for (const bare of [true, false]) {
 	});
 }
 
-// X-2's copy alone in trash/ claiming P, no live ink, X (the family id) free.
 async function x2InTrash(cell: string) {
 	const st = cellState(cell);
 	const ink = await realInk([INK_C]);
@@ -1186,9 +1151,6 @@ async function x2InTrash(cell: string) {
 	return { ...st, X, X2, trash, text };
 }
 
-// P's tab restored before the layout on the family id X; the only copy claiming P is X-2's. With a deletion still
-// waiting the tab is an early blank, without one a plain blank. The tab stays blank and X-2's copy stays in trash/; a
-// stroke drawn there, as the layout settles or a moment after, stays on the page in X's own file.
 for (const waiting of [true, false]) {
 	for (const when of ["undrawn", "drawn at the layout", "drawn after the layout"] as const) {
 		it(`PDF-TAKEBACK-RESTORED-OTHER-ID (${when}, ${waiting ? "deletion waiting" : "no deletion waiting"}): P's tab restored on X, X-2's copy in trash/ claims P; the tab stays on X${when === "undrawn" ? " blank" : " with its stroke"}, X-2's copy stays in trash/ with the same bytes`, async () => {
@@ -1227,7 +1189,6 @@ for (const waiting of [true, false]) {
 	}
 }
 
-// Report: the restored tab that stayed blank is closed, then P opened again with the list full; what P opens with.
 for (const other of [false, true]) {
 	it(`PDF-TAKEBACK-RESTORED-TAB-REOPENED (report, ${other ? "X-2's copy" : "own id's copy"}): the restored blank tab closed, P opened again once the list is full`, async () => {
 		const c = other ? await x2InTrash("restored-reopened-other-id") : await oneInTrash("restored-reopened-own-id");
@@ -1247,7 +1208,6 @@ for (const other of [false, true]) {
 	});
 }
 
-// Report: P with ink shown in two tabs, deleted (both tabs close), its ink gone to trash/, then P back and opened in two tabs at once.
 it("PDF-TAKEBACK-TWO-TABS-DELETED-BACK (report): P with ink in two tabs, deleted, back after the wait, two tabs open it at once", async () => {
 	const { disk, local, problems, v } = cellState("two-tabs-deleted-back");
 	const s = await start(disk, local, problems, [[P]]);
@@ -1275,14 +1235,12 @@ it("PDF-TAKEBACK-TWO-TABS-DELETED-BACK (report): P with ink in two tabs, deleted
 	await finish(v);
 });
 
-// The pane root a pending open made for `path`.
 function rootOn(s: Session, path: string): HTMLElement {
 	const hit = [...s.plugin.pdfFiles].find(([, p]) => p === path);
 	if (!hit) throw new Error(`precondition: a pane is on ${path}`);
 	return hit[0];
 }
 
-// The first pane closes while its take-back's rename is under way; a second pane on P waits on it and ends on that ink.
 it("PDF-TAKEBACK-FIRST-PANE-CLOSES: the first pane on P closes during its take-back's rename, a second pane waiting on it opens on the ink that came back; one live ink file claims P after a stroke", async () => {
 	const c = await x2InTrash("first-pane-closes");
 	const s = await start(c.disk, c.local, c.problems, [[P]]);
@@ -1317,7 +1275,6 @@ it("PDF-TAKEBACK-FIRST-PANE-CLOSES: the first pane on P closes during its take-b
 	await finish(c.v);
 });
 
-// A pane closed while its take-back lists trash/ reads no trash copy after that.
 it("PDF-TAKEBACK-CLOSED-PANE-STOPS: the pane on P closes while its take-back lists trash/; the take-back reads no trash copy after that and takes nothing", async () => {
 	const c = await x2InTrash("closed-pane-stops");
 	const extra = trashName(INK, c.X, NOW - 3 * DAY);
@@ -1342,10 +1299,8 @@ it("PDF-TAKEBACK-CLOSED-PANE-STOPS: the pane on P closes while its take-back lis
 	await finish(c.v);
 });
 
-// A pane closed during its take-back's first trash read, a second copy still to read, reads no trash copy after that.
 it("PDF-TAKEBACK-CLOSED-PANE-MID-READ: the pane on P closes during its take-back's first trash read, a second copy still to read; no trash read after that, both copies keep their bytes, nothing taken", async () => {
 	const c = await x2InTrash("closed-pane-mid-read");
-	// Newer than X-2's copy, so read first; it claims Q, so the scan goes on to X-2's.
 	const first = trashName(INK, c.X, NOW - DAY / 2);
 	const firstText = as(c.text, c.X, [Q]);
 	c.disk.files.set(first, firstText);
@@ -1369,11 +1324,6 @@ it("PDF-TAKEBACK-CLOSED-PANE-MID-READ: the pane on P closes during its take-back
 	await finish(c.v);
 });
 
-// Two copies of P's bytes deleted together, each with ink: a second pane opens P and pairs by name. Its pairing reads
-// run past their grace; a first pane opens P after it, pairs with nothing, and its take-back starts. The second pane's
-// reads end while that take-back runs: its wait after those reads takes the id in.
-// A second pane's pairing reads on P end while a first pane's take-back of P runs ("runs"), or only once that take-back
-// has ended: with the first pane closed during its rename ("ended-closed"), and the control with it left open.
 async function secondWait(how: "runs" | "ended-closed" | "ended-open"): Promise<void> {
 	const { disk, local, problems, v } = cellState(how === "runs" ? "second-wait" : `second-wait-${how}`);
 	const ink = await realInk([INK_C]);
@@ -1404,7 +1354,6 @@ async function secondWait(how: "runs" | "ended-closed" | "ended-open"): Promise<
 	await s.host.deletePdf(Q);
 	await s.host.deletePdf(Q2);
 	expect(waiting(), "precondition: both deletions wait in their grace").toBe(2);
-	// R's ink file is read by no open of P but in its pairing reads (every ink file's claims).
 	const pairing = holdAt(`${INK}/${idR}.json`);
 	let readBy = "";
 	const met = pairing.h.met;
@@ -1481,8 +1430,6 @@ for (const how of ["ended-closed", "ended-open"] as const) {
 	it(`PDF-TAKEBACK-SECOND-WAIT-ENDED${how === "ended-open" ? " (control)" : ""}: a first pane's take-back of P ends${how === "ended-closed" ? ", its pane closed during the rename," : ", its pane left open,"} before a second pane's pairing reads on P end; the second pane ends on the ink that came back, one live ink file claims P after a stroke`, () => secondWait(how));
 }
 
-// A second pane's ink-folder list is made before a first pane's take-back renames X-2 back, and handed to it only once
-// that take-back has ended. With the first pane closed during the rename, and the control with it left open.
 for (const closeA of [true, false]) {
 	it(`PDF-TAKEBACK-LIST-BEFORE-RENAME${closeA ? "" : " (control)"}: a second pane's ink list is made before the first pane's take-back renames X-2 back; ${closeA ? "the first pane closes, " : "the first pane stays, "}the rename lands and the take-back ends before the second pane goes on; it ends on X-2, one live ink file claims P after a stroke`, async () => {
 		const c = await x2InTrash(`list-before-rename${closeA ? "" : "-control"}`);
@@ -1541,7 +1488,6 @@ for (const closeA of [true, false]) {
 	});
 }
 
-// A first pane's take-back of P held at its rename, and a second pane's open of `path` held at its ink list, made before that rename.
 async function heldAtList(cell: string, path: string) {
 	const c = await x2InTrash(cell);
 	const s = await start(c.disk, c.local, c.problems, path === P ? [[P]] : [[P], [path]]);
@@ -1570,7 +1516,6 @@ async function heldAtList(cell: string, path: string) {
 	await vi.waitFor(() => expect(armed, "precondition: the second pane listed the ink folder").toBe(false));
 	const rootB = [...s.plugin.pdfFiles.keys()].find((r) => r !== rootA);
 	if (!rootB) throw new Error("precondition: the second pane is open");
-	// The first pane's take-back lands and ends while the second pane still waits on its list.
 	const land = async (closeA: boolean) => {
 		if (closeA) s.close(rootA);
 		at.letGo();
@@ -1658,25 +1603,20 @@ it("PDF-TAKEBACK-END-OTHER-PATH: a pane opening Q, a copy of P's bytes, waits on
 	await finish(h.v);
 });
 
-// Ink taken back from trash/ never brings a claim a live ink holds.
 const OWED_KEY = "handwriting-pdf-owed-leaves";
 
 type LeaveCalls = { pairedInkLeaves(id: string, path: string, from: string): Promise<void>; pdfLeftForTrash(id: string): boolean };
 type ClaimCalls = { claimedInstances(match: (id: string) => boolean): { id: string; paths: string[] }[] };
 
-// Trash copies of `id` itself, not of `id-2` or `id-3`.
 function ownTrash(disk: DiskAdapter, id: string): string[] {
 	const own = new RegExp(`^${id}-[0-9]{6,}`);
 	return [...disk.files.keys()].filter((k) => k.includes("/trash/") && own.test(k.split("/").pop() ?? "")).sort();
 }
 
-// A trash/ file of `id` itself, any tag.
 const ownTrashName = (path: string, id: string): boolean => path.includes("/trash/") && new RegExp(`^${id}-[0-9]{6,}`).test(path.split("/").pop() ?? "");
 
-// A trash file name's tag: "" for a plain copy.
 const tagOf = (path: string): string => /-([a-z]+)\.json$/.exec(path)?.[1] ?? "";
 
-// That file with no strokes, in the same writer's shape.
 function noStrokes(text: string): string {
 	const obj = JSON.parse(text) as Record<string, unknown>;
 	const shape = [(o: unknown) => JSON.stringify(o), (o: unknown) => JSON.stringify(o, null, 2), (o: unknown) => JSON.stringify(o, null, "\t")]
@@ -1685,11 +1625,8 @@ function noStrokes(text: string): string {
 	return shape({ ...obj, strokes: [] });
 }
 
-// One byte-order mark, as a tool that saves the file with one writes it.
 const MARK = String.fromCharCode(0xfeff);
 
-// X only in trash/ claiming P and Q (2 strokes); F = X-2 live on P (4 strokes, or none); `owed`: the leave of F off P for X owed from the last quit;
-// `bom`: X's trash copy starts with one byte-order mark.
 async function twoClaims(cell: string, opts: { owed: boolean; fEmpty?: boolean; more?: string[]; bom?: boolean }) {
 	const c = cellState(cell);
 	const ink = await realInk([INK_B, INK_C]);
@@ -1712,8 +1649,6 @@ type TwoClaims = Awaited<ReturnType<typeof twoClaims>>;
 
 const sayLive = (l: [string, number][]) => l.map(([k, n]) => `${k} (${n} strokes)`).join(", ") || "none";
 
-// The bound on disk and in the session: F live on P alone with its 4 strokes, X live on Q alone with its 2; no plain copy of
-// either in trash/, X's trash copy set aside there with its bytes; no leave owed.
 function twoClaimsBound(h: TwoClaims, s: Session, when: string): void {
 	const { disk, v, X, F } = h;
 	const onP = liveClaiming(disk, P);
@@ -1734,7 +1669,6 @@ function twoClaimsBound(h: TwoClaims, s: Session, when: string): void {
 	if (h.local.has(OWED_KEY)) v.red.push(`${when}: a leave is still owed`);
 }
 
-// Q opens and X comes back from trash/ with all its strokes; Q's pane stays open, so the session holds X's claims.
 async function qTakesBack(h: TwoClaims, s: Session) {
 	const q = await s.look(Q, true);
 	h.v.steps.push(`open Q: id ${q.idAfter}, ${q.after} strokes after 11 min; live ${INK}/${h.X}.json ${h.disk.files.has(`${INK}/${h.X}.json`)}`);
@@ -1743,7 +1677,6 @@ async function qTakesBack(h: TwoClaims, s: Session) {
 	return q;
 }
 
-// P opens on F with its 4 strokes.
 async function pShowsF(h: TwoClaims, s: Session, when: string): Promise<void> {
 	const p = await s.look(P);
 	h.v.steps.push(`${when}: open P: id ${p.idAfter}, ${p.after} strokes after 11 min (${h.F} holds ${INK_C.length}, ${h.X} holds ${INK_B.length})`);
@@ -1878,7 +1811,6 @@ it("PDF-TWO-CLAIMS cut-off write (red first): the trimmed copy's write stops hal
 it("PDF-TWO-CLAIMS claim taken while it came back: X claims P, Q and S; another ink claims S as the trimmed copy is written; Q opens blank, the trash copy keeps its bytes; Q opened again takes X back without S", async () => {
 	const S = "Docs/Third.pdf";
 	const h = await twoClaims("two-claims-taken-mid-write", { owed: false, more: [S] });
-	// The taker: an ink of X's family that claims S, a file in the vault.
 	const G = `${h.X}-9`;
 	const xText = as(h.xText, h.X, [P, Q, S]);
 	h.disk.files.set(h.xTrash, xText);
@@ -1909,7 +1841,6 @@ it("PDF-TWO-CLAIMS claim taken while it came back: X claims P, Q and S; another 
 
 it("PDF-TWO-CLAIMS quit between the disk steps: the disk as the take-back's rename starts, launched again: C1's end", async () => {
 	const h = await twoClaims("two-claims-quit-between", { owed: false });
-	// The rename of the copy the take-back wrote in trash/; at a take-back that writes nothing, of X's trash copy.
 	let hold = holdAt(h.xTrash);
 	h.disk.renameHold = hold.h;
 	h.disk.onWrite = (p) => {
@@ -1929,7 +1860,6 @@ it("PDF-TWO-CLAIMS quit between the disk steps: the disk as the take-back's rena
 	hold.letGo();
 	await opening;
 	await h.s.quit();
-	// The same steps and red lines, read against the disk the quit left.
 	const again = { ...h, disk: left, v: { ...h.v, disk: left } };
 	const s2 = await start(left, new Map(h.local), h.problems, [[P], [Q]]);
 	await vi.advanceTimersByTimeAsync(5_000);
@@ -1974,7 +1904,6 @@ it("PDF-TWO-CLAIMS set aside fails once, launched again: X only in trash/ claimi
 	await qTakesBack(h, h.s);
 	if (h.disk.renameFailWhen !== undefined) h.v.red.push("precondition: the set-aside's rename of X's trash copy was never tried");
 	await pShowsF(h, h.s, "after Q");
-	// F on P alone with 4, X on Q alone with 2, X's plain copy alone in trash/ with its bytes, nothing of F in trash/.
 	const endDisk = (when: string): void => {
 		const onP = liveClaiming(h.disk, P);
 		const onQ = liveClaiming(h.disk, Q);

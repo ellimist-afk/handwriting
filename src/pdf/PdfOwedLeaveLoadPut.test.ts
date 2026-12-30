@@ -1,5 +1,3 @@
-// An owed leave's run (pairedInkLeaves) whose kept ink's claims are not read: no file forgets the leave, a failed look keeps it owed.
-// The rig is PdfClaimReadFailNotKept.test.ts's session, with no pane and with local storage for the owed leaves.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "../persistence/PageStore";
@@ -24,7 +22,6 @@ const settle = async (until: () => boolean) => {
 	for (let i = 0; i < 500 && !until(); i++) await Promise.resolve();
 };
 
-/** The kept ink's page, claiming the copy's path. */
 function keptPage(): string {
 	const p = emptyPage(FROM);
 	p.surface = "pdf";
@@ -67,13 +64,11 @@ function session() {
 		},
 		store, pdfStore, pdfInk: new Map(), pdfIds: new Map(), pdfFiles: new Map(),
 	});
-	/** The leaves owed now, as saved for the next launch. */
 	const owed = () =>
 		(JSON.parse((local.get(OWED_KEY) as string | undefined) ?? "[]") as { id: string; path: string; from: string }[]).map((o) => [o.id, o.path, o.from]);
 	return { adapter, store, plugin, owed };
 }
 
-/** The kept ink's file damaged, with an interrupted save's .tmp beside it that a load promotes over it. */
 async function damagedWithTmp(s: ReturnType<typeof session>) {
 	const live = await s.store.resolvePath(FROM);
 	s.adapter.files.set(live, "{ damaged");

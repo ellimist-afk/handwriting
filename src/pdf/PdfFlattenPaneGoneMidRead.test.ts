@@ -1,25 +1,3 @@
-/**
- * Flatten takes the PDF's ink before it waits for the file, so a pane that closes or moves to another file during that
- * wait cannot leave it a copy with no ink that says "exported".
- *
- * The case: an inked PDF, "Flatten ink into a copy of this PDF". The command checks that the ink is ready and not empty,
- * then the flatten reads the whole file. On a phone or tablet that read waits its turn in the adapter's queue and can
- * take seconds. The user closes the pane, or opens another file in it. The close releases the PDF's id, nothing waits to
- * be saved, so the session record is forgotten at once. When the read lands, the flatten asked the store for the ink of
- * a record that is gone, got none, wrote the PDF's own bytes as `<name>.flattened.pdf` and said "exported". The PDF's
- * ink is safe in its ink file; the copy is wrong and the notice says it worked.
- *
- * Wanted: the copy holds the ink the command checked, the list as it stood when the command ran, whatever happens to the
- * pane, the record or the ink while the file is read (the pane closed, the tab switched, the PDF changed on disk, ink
- * drawn or erased). The list is taken as a copy, so a later change to the record cannot reach it. Never the source's own
- * bytes under "exported", and no refusal in place of the copy.
- *
- * Real code: the flatten command as registerExportSelectionCommands registers it, the real flattenPdf, firstFreePath and
- * appendInkToPdf, the real syncPdfControllers sweep and releasePdfId, resolvePdfId and pdfIdForPath, on a plugin built
- * without its constructor, over the real PageStore and PdfInkStore wired as main.ts wires them. Fakes: an in-memory
- * adapter with a one-level list(), the leaves, the controllers, the vault's readBinary (held on a promise for the
- * flatten's read) and createBinary (recorded).
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const seen = vi.hoisted(() => ({ notices: [] as string[] }));
@@ -47,7 +25,6 @@ const B = "B.pdf";
 const bytesOfText = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0) & 0xff);
 const A_BYTES = bytesOfText(document(1));
 const B_BYTES = bytesOfText(document(2));
-/** A's bytes after a sync replaces the file: a new document, so a new ink id. */
 const A_CHANGED_BYTES = bytesOfText(document(3));
 
 const vaultFile = (path: string) =>
@@ -68,7 +45,6 @@ function stroke(id: string, x: number): InkStroke {
 
 const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 
-/** What a right copy of A holds: A's bytes with exactly these strokes flattened in. */
 function copyOfA(strokes: readonly InkStroke[]): Uint8Array {
 	const result = appendInkToPdf(A_BYTES, strokes, "darken");
 	expect(result.ok, "precondition: A takes ink").toBe(true);
@@ -106,7 +82,6 @@ function harness() {
 		acceptExternalAdoption: (prepared) => store.acceptExternalAdoption(prepared),
 	});
 	const pdfs = new Map<string, Uint8Array>([[A, A_BYTES], [B, B_BYTES]]);
-	/** The next read of A waits here when armed: the flatten's read, queued behind the adapter's other work. */
 	let armed = false;
 	const heldReads: (() => void)[] = [];
 	const writes: { path: string; bytes: Uint8Array }[] = [];
@@ -148,7 +123,6 @@ function harness() {
 		return command;
 	};
 	plugin.registerExportSelectionCommands();
-	// The real flatten runs; only its promise is kept, so a cell can wait for the whole of it.
 	const realFlatten = plugin.flattenPdf as (...args: unknown[]) => Promise<void>;
 	let flattening: Promise<void> | undefined;
 	plugin.flattenPdf = function (this: unknown, ...args: unknown[]) {
@@ -156,7 +130,6 @@ function harness() {
 		return flattening;
 	};
 
-	/** A pane showing A: the controller mount() would have built, then the real resolvePdfId. */
 	async function openA() {
 		const root = { isConnected: true } as unknown as HTMLElement;
 		const controller = { refresh() {}, refreshStrip() {}, unmount() {}, forgetHistory() {}, idle: true };
@@ -170,26 +143,19 @@ function harness() {
 		expect(pdfStore.inkReady(id), "precondition: A's ink is ready").toBe(true);
 		return { root, leaf, id };
 	}
-	/** The pane closes: its leaf is gone and the next workspace sync runs the real sweep. */
 	function close(root: HTMLElement) {
 		leaves.splice(leaves.findIndex((l) => l.view.containerEl === root), 1);
 		(root as unknown as { isConnected: boolean }).isConnected = false;
 		plugin.syncPdfControllers();
 	}
-	/** The same pane opens B: the next workspace sync sees the new path on the old root. */
 	function switchToB(leaf: { view: { file: { path: string } } }) {
 		leaf.view.file = { path: B };
 		plugin.syncPdfControllers();
 	}
-	/**
-	 * A sync replaces A's bytes and the plugin's own change check runs. The flatten's read, already under way, still
-	 * returns the bytes it started on.
-	 */
 	async function changeAOnDisk() {
 		pdfs.set(A, A_CHANGED_BYTES);
 		await plugin.onPdfModified(A);
 	}
-	/** "Flatten ink into a copy of this PDF", run on A, with the flatten's read held. */
 	function flatten() {
 		armed = true;
 		seen.notices.length = 0;
@@ -209,7 +175,6 @@ function harness() {
 
 type H = ReturnType<typeof harness>;
 
-/** Ink on A, on disk, so a close has nothing left to save and forgets the record at once. */
 async function inkedA(h: H) {
 	const a = await h.openA();
 	const ink = [stroke("before-1", 100), stroke("before-2", 300)];
@@ -218,7 +183,6 @@ async function inkedA(h: H) {
 	return { ...a, ink };
 }
 
-/** The flatten's outcome is a copy holding exactly `ink`, or no file and a notice that does not say "exported". */
 function expectNoInklessCopy(h: H, ink: readonly InkStroke[]) {
 	const exported = h.notices.filter((n) => n.startsWith("Handwriting: exported"));
 	if (h.writes.length === 0) {
@@ -232,11 +196,6 @@ function expectNoInklessCopy(h: H, ink: readonly InkStroke[]) {
 	expect(exported, "the copy was written and nothing said so").toHaveLength(1);
 }
 
-/**
- * The take route, held strictly: a copy holding exactly `ink` is written and called exported. A refusal is not this
- * route; it would need new words and cancels a copy the user asked for. Only the flatten's own notice is counted: a
- * change on disk says its own words about the carried ink.
- */
 function expectCopyOfCheckedInk(h: H, ink: readonly InkStroke[]) {
 	expect(h.writes.map((w) => w.path), "no copy was written: the flatten refused instead of taking the ink it checked").toEqual(["A.flattened.pdf"]);
 	expect(same(h.writes[0]!.bytes, A_BYTES), "the copy is A's own bytes, no ink in it, and the notice says exported").toBe(false);

@@ -10,8 +10,9 @@ Handwriting draws pen ink over ordinary Markdown notes in Obsidian. The note sta
 a normal Markdown file. The ink is kept in a separate JSON file beside the vault's
 other data, and the plugin draws it on a canvas laid over the note. The same
 engine also inks PDFs and the core Slides presentation. Nothing in the plugin needs
-a network. The one thing that can send data out is the bug-report Upload button,
-described at the end.
+a network. Two things use one: the check for a newer version, which runs once a week,
+can be turned off and sends nothing of the person or the vault (see `src/update/`), and
+the bug-report Upload button, described at the end, the only one that sends data.
 
 Most files are small and named for one job. Where a class grew past a thousand
 lines it was split by installing groups of methods onto its prototype (see the
@@ -32,6 +33,29 @@ keeps one message on screen per topic. `CodeOnly.ts` is a helper for tests that
 read source text. The many `*.test.ts` files at this level check that the pieces
 above are wired together and that user-facing wording stays fixed.
 
+### `src/blocks/`
+
+Handwriting blocks: a block is a second page of a note, kept under its own id.
+`BlockIdentity.ts` makes and reads those ids. `BlockSvgWriter.ts` writes the block's
+SVG picture beside the note after each saved change of the block's page, and
+`BlockSvgWiring.ts` connects it to the plugin's saves and the vault.
+`BlockEmbed.ts` and `BlockEmbedExtension.ts` draw the block in Live Preview from
+its page, in place of the picture.
+
+### `src/board/`
+
+Ink on canvas boards, one file per job:
+
+- `BoardStore.ts` saves and loads a board's ink.
+- `BoardId.ts` names a board's ink file.
+- `BoardInkHistory.ts` puts ink steps into the board's undo and redo.
+- `BoardProbe.ts` reads the parts of a board that the ink uses.
+- `BoardPenRules.ts` decides which input is ink and which is the board's.
+- `BoardPenRouter.ts` sends each input where those rules say.
+- `BoardInkPath.ts` turns a pen or mouse contact into strokes.
+- `BoardBand.ts` draws the saved ink over the board.
+- `BoardBandFit.ts` fits that drawing to the screen's pixels.
+
 ### `src/camera/`
 
 The camera: the pure coordinate maths between the page and the screen, and a small
@@ -45,7 +69,7 @@ Every command the plugin registers in the command palette, in three files so non
 grows too large. `RegisterCommands.ts` has the pen, tool and note commands,
 `RegisterExportCommands.ts` the export, PDF and selection commands, and
 `RegisterDiagCommands.ts` the bug-report and diagnostics commands, including the
-only network call in the plugin.
+only network call that sends anything.
 
 ### `src/diag/`
 
@@ -67,6 +91,13 @@ free file name and creates the file without two exports colliding.
 Screen words. `en.ts` is the English table; `tl.ts` gives a sentence in Obsidian's
 language, and English when that language has none; `tables.ts` maps a language code
 to its table.
+
+### `src/images/`
+
+Images on a note's page. `NoteImageInput.ts` holds the note's last input, writing or
+typing, one value per open note: the caret hides while writing, and paste and drop read
+it to choose the page or the text.
+`NoteImageStore.ts` keeps each image’s place on the page. `NoteImageFiles.ts` keeps a copy beside the page’s ink file. `NoteImageLayer.ts` draws the image under the ink.
 
 ### `src/ink/`
 
@@ -177,6 +208,13 @@ off.
 
 `WhatsNew.ts` holds the release notes shown once after an update. They are part of
 the build, so the popup works offline.
+
+`UpdateNotice.ts` is the update check behind the toolbar's blue dot. Once a week, after
+the layout is ready, it reads `manifest.json` from the public repository on GitHub, and
+`versions.json` when this Obsidian is too old for the newest version. Both are plain
+reads with no query, body or added header. When it last looked and what it found stay in
+Obsidian's local store for this vault on this device. The "Update dot" row in the
+settings turns it off, and then nothing is asked.
 
 ### `src/util/`
 
@@ -353,14 +391,16 @@ The top level has `v` (the format number, 1), `env`, `events`, `traceMeta` and
 
 **What is not sent.** No note text, file name, file path, page id or vault content.
 The report never reads them: none of the trace code is given a note's text or path.
-The window says the same in its own words: "pen coordinates, timing and device
-info, never your note text".
 
 **Where it goes.** One request, made with Obsidian's `requestUrl` in
 `RegisterDiagCommands.ts`: a `POST` of the JSON to `TRACE_UPLOAD_URL` + `/upload`,
 where `TRACE_UPLOAD_URL` is the constant in `src/main.ts`
 (`https://handwriting-traces.trace-worker.workers.dev`). It is the only network call
-in `src/`. If the constant is the empty string the Upload button is not built at all.
+in `src/` that sends data. The other one is the update check in
+`src/update/UpdateNotice.ts`: a plain GET of
+`https://raw.githubusercontent.com/ellimist-afk/handwriting/master/manifest.json`, and of
+`versions.json` beside it when this Obsidian is too old for the newest version. If the
+constant is the empty string the Upload button is not built at all.
 The reply must be status 200 with an id, which the window shows so the person can
 quote it; otherwise the window reports a failed upload, and a request with no reply
 is given up after 30 seconds. One recording is uploaded once per window.

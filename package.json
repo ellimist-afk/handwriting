@@ -1,6 +1,6 @@
 {
 	"name": "handwriting",
-	"version": "1.5.5",
+	"version": "1.6.0",
 	"description": "Handwrite, highlight, erase and lasso on your notes and PDFs. Your notes stay Markdown.",
 	"main": "main.js",
 	"private": true,
@@ -25,6 +25,7 @@
 	"license": "CC-BY-NC-ND-4.0",
 	"devDependencies": {
 		"@codemirror/commands": "6.10.2",
+		"@codemirror/language": "6.12.4",
 		"@codemirror/state": "6.5.0",
 		"@codemirror/view": "6.38.6",
 		"esbuild": "^0.28.2",

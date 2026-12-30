@@ -1,24 +1,3 @@
-/**
- * E4 probe for audit item 160 (finding id Input-6): the pen probe's document
- * tracer ignores popouts and never reaches the JSON export.
- *
- * Claim: PenDiagnosticsView.onOpen binds its capture-phase pen tracer to the
- * global `document`, the main window's, so a probe opened in a popout never
- * sees that window's pen contacts. And the tracer's rows go through
- * recordNote, which draws a DOM row and never pushes to `entries`, so Show
- * JSON leaves them out even in the main window.
- *
- * Production code driven: the real PenDiagnosticsView.onOpen and its Show JSON
- * button, with showDiagnosticText captured. The view's elements are the
- * smallest stand-ins onOpen touches, owned by a popout built by
- * test/popoutWindow.ts; the global `document` and `window` are the main
- * window's, recorded.
- *
- * Asserts the CORRECT behaviour: the tracer sits on the popout's document and
- * nothing on the main one, a popout pen contact is traced, and the trace row
- * is in the JSON. The control proves the capture box's own rows reach the JSON
- * through the same button.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makePopoutWindow, PopoutWindow } from "../../test/popoutWindow";
 
@@ -51,7 +30,6 @@ interface FakeEl {
 	readonly childElementCount: number;
 }
 
-/** An element stand-in: children, text, listeners by type, all in one document. */
 function el(ownerDocument: unknown, text = ""): FakeEl {
 	const listeners = new Map<string, Fn[]>();
 	const node: FakeEl = {

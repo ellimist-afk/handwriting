@@ -1,43 +1,9 @@
-/**
- * A FINGER AT AN END GIVES EVEN WHEN THERE IS NOTHING TO SCROLL.
- *
- * THE SYMPTOM, Alan on the device (vault test 2, 20c182e1, Infinite Canvas off): with the note
- * fitting the pane at 10 percent, a one-finger drag down at the top - or right at the left edge -
- * moves nothing at all. No give, no settle. And: "if I start a little not flush with the top, a
- * flick with momentum reproduces the bounce; if the viewport is flush with the top, one finger
- * cannot scroll to reproduce it."
- *
- * THE MECHANISM. The give is the remainder `carryScrollBy` refuses, and `carryScrollBy` only runs
- * while the ASSIST owns the drag. Ownership is decided once, at the contact, by the gate at
- * InlinePenRouter.ts:2711 - `canvasMomentumDisabled || (d.assistThisGesture && guardEnabled)`. When
- * that is false the touch is passed through to the native scroller instead, which is why a drag
- * that starts INSIDE the range looks fine: native scrolling carries it and nobody notices who owns
- * it. At an end native scrolling has nothing to do, so the gesture is dropped on the floor and
- * there is no refused remainder for the give to carry. The decision is made before any range
- * exists to carry, so it cannot be fixed later in the move.
- *
- * THE FIX. With an allowance on offer - which is Infinite Canvas OFF, since the host answers 0 when
- * it is on - the assist also takes a touch drag that BEGINS against an end, or with no range at all
- * on either axis. From there the give works exactly as it does at 400 percent: refused remainder,
- * capped at the allowance, released at the lift.
- *
- * WHAT MUST MOVE AND WHAT MUST NOT. Moving: a drag starting flush at an end now reports a pull and
- * a release, on a note that fits the pane and on one that does not. Not moving: a drag starting at
- * an end but heading INTO the range still scrolls and reports no pull; and the pen path is untouched -
- * this gate is inside the touch branch.
- *
- * THE GIVE MOVED INTO INFINITE CANVAS, so the flag's meaning is inverted and every row here is
- * restated against the new one. The rig now defaults to the canvas being ON, which is where a give
- * exists at all; the control at the bottom is the canvas being OFF, where the note scrolls like any
- * other Obsidian note and an end gives nothing.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
 import { resetPenToolsForTest } from "./PenToolsMode";
 import { fakeEl, installFakeWindow, penEvent, recorder } from "../../test/routerHarness";
 
-/** The allowance the host offers, painted px. 96 x external scale; external is 1 here. */
 const ALLOWANCE = 96;
 
 let undoWindow: () => void;
@@ -55,10 +21,6 @@ afterEach(() => {
 	for (const r of routers.splice(0)) r.dispose();
 });
 
-/**
- * `rangeY` 0 models the note fitting the pane, which is Alan's 10 percent case; 3000 models a note
- * taller than its pane, where the same drag at the top still has an end under it.
- */
 function rig(opts: { rangeX?: number; rangeY?: number; top?: number; left?: number; infiniteCanvas?: boolean } = {}) {
 	const { rangeX = 0, rangeY = 0, top = 0, left = 0, infiniteCanvas = true } = opts;
 	resetPenToolsForTest();
@@ -77,7 +39,6 @@ function rig(opts: { rangeX?: number; rangeY?: number; top?: number; left?: numb
 			...record.cb,
 			fingerInk: () => false,
 			penOff: () => false,
-			// Mirrors the host (InkOverlay.ts `overscrollAllowancePx`): the canvas gives, canvas off does not.
 			overscrollAllowancePx: () => (infiniteCanvas ? ALLOWANCE : 0),
 			onOverscrollPull: (x: number, y: number) => pulls.push({ x, y }),
 			onOverscrollRelease: () => void releases++,
@@ -107,11 +68,6 @@ function rig(opts: { rangeX?: number; rangeY?: number; top?: number; left?: numb
 		handler(ev);
 	}
 
-	/**
-	 * One finger down and straight up again, with the event's own `preventDefault` recorded: a tap
-	 * whose default is prevented never reaches the editor, and that is what swallowing a tap looks
-	 * like from here.
-	 */
 	function tap(x: number, y: number): { defaultPrevented: boolean } {
 		let prevented = false;
 		for (const type of ["pointerdown", "pointerup"]) {
@@ -134,12 +90,10 @@ function rig(opts: { rangeX?: number; rangeY?: number; top?: number; left?: numb
 		panned: () => (router as unknown as { gesturePanned: boolean }).gesturePanned,
 		lastPull: () => pulls.at(-1) ?? { x: 0, y: 0 },
 		releaseCount: () => releases,
-		/** Which side of the :2711 gate the contact went, as the router recorded it. */
 		gate: () => (router as unknown as { assistGateReadout: Record<string, unknown> }).assistGateReadout,
 	};
 }
 
-/** One finger down at `from`, dragged in `steps` of `stepPx` along `axis`, then lifted. */
 function drag(h: ReturnType<typeof rig>, axis: "x" | "y", stepPx: number, steps: number, from = { x: 400, y: 100 }): void {
 	const at = (i: number): { x: number; y: number } =>
 		axis === "y" ? { x: from.x, y: from.y + i * stepPx } : { x: from.x + i * stepPx, y: from.y };
@@ -169,7 +123,6 @@ describe("a lift against an end leaves the guard armed", () => {
 
 describe("a drag that starts against an end", () => {
 	it("the note FITS the pane: a finger dragged down still gives, capped at the allowance, and springs back on the lift", () => {
-		// Alan's case: 10 percent, nothing to scroll in either direction.
 		const h = rig({ rangeX: 0, rangeY: 0 });
 		drag(h, "y", 20, 12);
 		expect(h.pulls.length, `the drag reported a pull (gate ${JSON.stringify(h.gate())})`).toBeGreaterThan(0);
@@ -179,8 +132,6 @@ describe("a drag that starts against an end", () => {
 	});
 
 	it("flush at the top WITH range below: the same drag down gives, rather than being dropped", () => {
-		// Alan's second sighting: a flick from a little way down reproduces the bounce, but flush at
-		// the top one finger does nothing. Same page, same finger, different starting offset.
 		const h = rig({ rangeY: 3000, top: 0 });
 		drag(h, "y", 20, 12);
 		expect(h.pulls.length, `the drag reported a pull (gate ${JSON.stringify(h.gate())})`).toBeGreaterThan(0);
@@ -197,15 +148,6 @@ describe("a drag that starts against an end", () => {
 		expect(h.el.scrollLeft, "and the scroller never left the left edge").toBe(0);
 	});
 
-	/**
-	 * THE SECOND TRY, which is what a person actually does when the first does nothing.
-	 *
-	 * The assist only takes the FIRST finger of a gesture while the guard is armed. The guard starts
-	 * armed, so a first drag is owned - which is why every cell above passes without any fix. It
-	 * leaves the guard open on the lift and re-arms a second later, on a timer. A second drag inside
-	 * that second is therefore NOT owned, is handed to the native scroller, and at an end the native
-	 * scroller has nothing to do: no movement, no give, nothing to spring back from.
-	 */
 	it("a SECOND drag straight after the first, still at the end: it gives too", () => {
 		const h = rig({ rangeX: 0, rangeY: 0 });
 		drag(h, "y", 20, 12);
@@ -224,17 +166,6 @@ describe("a drag that starts against an end", () => {
 		expect(h.releaseCount(), "and there was nothing to release").toBe(0);
 	});
 
-	/**
-	 * A TAP IS NOT A DRAG, and on a note that fits the pane EVERY touch now begins against an end,
-	 * so every touch takes the edge branch - including the tap that places the caret. The review's
-	 * read, and the right one to check: taking the assist must not swallow a tap.
-	 *
-	 * What is asserted is what a swallowed tap would break: the contact's default is not prevented,
-	 * so it still reaches the editor; the assist never ENGAGES, which is what claims the pointer and
-	 * takes the gesture off the editor; the gesture is not marked as panned; and nothing is pulled
-	 * or released. Ownership at the contact is recorded rather than denied - `took` is true - because
-	 * that is exactly what changed, and a row that hid it would be lying about the mechanism.
-	 */
 	it("CONTROL: a tap on a fitting note still reaches the editor - ownership is taken, but nothing is engaged, pulled or prevented", () => {
 		const h = rig({ rangeX: 0, rangeY: 0 });
 		expect(h.tap(400, 100).defaultPrevented, "the tap's default was left alone").toBe(false);
@@ -248,7 +179,6 @@ describe("a drag that starts against an end", () => {
 	it("CONTROL: a tap that wobbles under the slop is still a tap, not a give", () => {
 		const h = rig({ rangeX: 0, rangeY: 0 });
 		h.pointer("pointerdown", 400, 100);
-		// ASSIST_SLOP_PX is 8; 3 px of wobble across two moves stays under it either way it is summed.
 		h.pointer("pointermove", 401, 101);
 		h.pointer("pointermove", 400, 102);
 		h.pointer("pointerup", 400, 102);
@@ -257,12 +187,6 @@ describe("a drag that starts against an end", () => {
 		expect(h.releaseCount(), "and nothing released").toBe(0);
 	});
 
-	/**
-	 * THE OWNERSHIP MUST NOT STEAL A PEN. The edge condition is evaluated inside the touch branch,
-	 * after the two-finger check, so neither a pen nor a second finger can reach it - but that is an
-	 * argument about the code, and the whole point of this file is that such arguments have been
-	 * wrong. These two rows measure it instead.
-	 */
 	it("CONTROL: a pen landing straight after a finger drag at the end is still a pen, not a give", () => {
 		const h = rig({ rangeX: 0, rangeY: 0 });
 		drag(h, "y", 20, 12);

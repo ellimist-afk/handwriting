@@ -51,16 +51,13 @@ describe("an older failed save, retried, never lands over a newer save that alre
 		const g = gate();
 		fake.writeGate = g.promise;
 
-		// Save A leaves the queue and stalls at its .tmp write (slow disk / sync lock).
 		store.schedule("p1", pageWith("a0", "a1"));
 		await vi.advanceTimersByTimeAsync(701);
 		expect(fake.writeAttempts, "precondition: A is in flight").toBe(1);
 
-		// The user keeps drawing; B's debounce fires and B queues behind A.
 		store.schedule("p1", pageWith("a0", "a1", "b1"));
 		await vi.advanceTimersByTimeAsync(701);
 
-		// A's write fails (transient EBUSY/EIO); B's goes through.
 		fake.failWriteTimes = 1;
 		fake.writeGate = null;
 		g.release();
@@ -68,7 +65,6 @@ describe("an older failed save, retried, never lands over a newer save that alre
 		await vi.advanceTimersByTimeAsync(0);
 		expect(idsOnDisk(fake), "precondition: B landed").toEqual(["a0", "a1", "b1"]);
 
-		// Nothing new drawn. Let every retry timer run, then the view closes.
 		await vi.advanceTimersByTimeAsync(10_000);
 		await store.flush();
 
@@ -102,14 +98,12 @@ describe("an older failed save, retried, never lands over a newer save that alre
 		store.schedule("p1", pageWith("a0", "a1", "b1"));
 		await vi.advanceTimersByTimeAsync(701);
 
-		// The lock fails A and then B, which runs right behind it.
 		fake.failWriteTimes = 2;
 		fake.writeGate = null;
 		g.release();
 		await vi.advanceTimersByTimeAsync(0);
 		await vi.advanceTimersByTimeAsync(0);
 
-		// The lock clears; retries run; the view closes.
 		await vi.advanceTimersByTimeAsync(10_000);
 		await store.flush();
 		expect(idsOnDisk(fake), "b1 was dropped: the older failed A occupied the queue").toEqual(["a0", "a1", "b1"]);

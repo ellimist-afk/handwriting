@@ -1,18 +1,3 @@
-/**
- * GitHub issue 53, the PDF half of the two-pane fix. A finger or palm landing in a pane whose own glass is empty fans
- * `onHandOnGlass` out to every live router (InlinePenRouterInput.ts:217). The note's callback returns while its own
- * pane holds a contact (InkOverlayLifecycle.ts, `if (this.router?.isStroking) return;`). The PDF's callback was a bare
- * `hideCursor` (PdfInkBind.ts), on the reasoning that the router asks only when its own `handOnGlass()` was false. The
- * fan-out breaks that: the router that asks is the other pane's. So a palm resting beside a PDF that a pen was erasing
- * or lassoing took the ring down mid-stroke and `handwriting-pdf-hover` off the viewer, which restyles it.
- *
- * The fix is the note's guard on the PDF: this pane's contact, not any pane's. A mouse ring parked over this PDF while
- * a pen writes in another pane is still stood down by a palm, as the 1.4.12 rule says.
- *
- * The PDF is a real `PdfInkController` bound to the harness element, as PdfMouseReticleUnderHand.test.ts builds one,
- * so its pen contact goes through the router's own pointerdown branch and its callbacks are the production ones. The
- * other pane is a bare real router on its own harness element, there only to be landed on.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PenSample } from "../input/PointerRouter";
 import { resetTipModeForTest, setTipMode } from "../inline/TipMode";
@@ -45,7 +30,6 @@ function sample(x: number, y: number): PenSample {
 	return { x, y, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 };
 }
 
-/** The cursor fixture with its owned clipping parent, as PdfMouseReticleUnderHand.test.ts builds it. */
 function cursorChildren(createCursor: () => any): (options?: { cls?: string }) => any {
 	return (options) => {
 		const cursor = createCursor();
@@ -70,7 +54,6 @@ interface Router {
 	dispose(): void;
 }
 
-/** A bare real router on its own element: the next pane, only there to be landed on. */
 function otherPane(): { router: InlinePenRouter; fire(ev: PointerEvent): void } {
 	const el = fakeEl();
 	const noop = (): void => undefined;
@@ -117,11 +100,9 @@ describe("a hand landing in another pane leaves this PDF's ring and hover class 
 		return p;
 	}
 
-	/** A pen down on this PDF, through the router's own pointerdown branch, with the in-gesture ring painted. */
 	function penDownWithRing(): void {
 		fire(penEvent("pointerdown", 1, { pointerType: "pen", pointerId: 7, x: 120, y: 300, buttons: 1 }));
 		expect(priv.router?.isStroking, "precondition: the pen's contact was not claimed here").toBe(true);
-		// The in-gesture paint the eraser, lasso and space rings use (showEraserCursor and its twins).
 		priv.showCursor(sample(120, 300));
 		expect(cursorStyle.display, "precondition: the eraser's ring did not paint mid-stroke").toBe("block");
 		expect(scroller.classList.contains(HOVER), "precondition: the ring's paint did not put the hover class on").toBe(true);
@@ -155,8 +136,6 @@ describe("a hand landing in another pane leaves this PDF's ring and hover class 
 		};
 		const win = {
 			devicePixelRatio: 1,
-			// Desktop, non-Apple, as PdfMouseReticleUnderHand.test.ts: the palm shield and the pinch bridge take only
-			// touch events, so neither shadows the router's pointer handlers on this one-handler-per-type fake.
 			navigator: { userAgent: "", platform: "", maxTouchPoints: 0 },
 			setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, ms),
 			clearTimeout: (id: unknown) => clearTimeout(id as ReturnType<typeof setTimeout>),
@@ -203,8 +182,6 @@ describe("a hand landing in another pane leaves this PDF's ring and hover class 
 		expect(scroller.classList.contains(HOVER), "the stand-down took the hover class off during the contact").toBe(true);
 	});
 
-	// The guard is THIS pane's contact, not any pane's: a mouse ring parked over this PDF, with a pen writing in the
-	// next pane, is still stood down by a palm, as the 1.4.12 rule says.
 	it("control: a pen down in the next pane does not keep a mouse ring parked on this PDF up under a palm", () => {
 		priv.showCursor(sample(10, 10), "mouse");
 		expect(cursorStyle.display, "precondition: the mouse ring did not paint").toBe("block");

@@ -1,32 +1,3 @@
-/**
- * AUDIT PROBE EmbedFold-7 (read-only audit of 1.4.21, tag 1a05f62c).
- *
- * Claim: embedInkChanged (EmbedInk.ts:460-467) repaints every registered root
- * showing the path, and the only registry removal on that path is
- * `!root.isConnected` (EmbedInk.ts:477). Obsidian 1.13.7 keeps a MarkdownView's
- * reading view in the DOM when the tab switches to Live Preview: setMode runs
- * `n.hide(),this.currentMode=e,e.show()`, the preview mode's hide is
- * `this.containerEl.hide()` on the `.markdown-reading-view` div, and
- * enhance.js's HTMLElement.prototype.hide only sets `style.display = "none"`.
- * So once a note has been shown in reading view, every pen-up in Live
- * Preview in that tab redraws all of the note's ink into a canvas under a
- * display:none ancestor.
- *
- * Production code driven: the real InlineInkStore (fresh instance loaded
- * through ensureLoaded with a fake host, as InlineInkStore.reload.test.ts and
- * EmbedFold-1 do), its real commitGesture -> notifyInkChanged (InkEvents.ts),
- * the real attachEmbedInkOnceReady / initEmbedInkRefresh / embedInkChanged /
- * paint / drawStroke. The two wiring lines from main.ts (2124-2125) are
- * asserted present verbatim and then made with the same real functions.
- * The DOM is a minimal stand-in reproducing the element shapes Obsidian
- * 1.13.7 builds (MarkdownView contentEl > div.markdown-reading-view >
- * div.markdown-preview-view > div.markdown-preview-sizer > section) plus
- * display:none semantics (0x0 rect, null offsetParent) under a hidden
- * ancestor, which is what the browser gives.
- *
- * Assertions state the CORRECT behaviour (a pen-up does no drawing into a
- * canvas nobody can see): green = no bug, red = bug.
- */
 import { afterEach, describe, expect, it } from "vitest";
 import mainSource from "../main.ts?raw";
 import onloadSource from "../PluginOnload.ts?raw";
@@ -43,13 +14,10 @@ import { InlineInkStore, InlineInkHost } from "../inline/InlineInkStore";
 import { PageData, ParseResult, emptyPage } from "../model/PageData";
 import { InkStroke } from "../ink/Stroke";
 
-// ---- the wiring main.ts does at plugin load (asserted verbatim) -------------
-// The onload phases live in PluginOnload.ts, read here with main.ts.
 const source = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 expect(source).toContain("\t\tinitEmbedInkRefresh((p) => inlineInk.strokes(p));\n");
 expect(source).toContain("\t\tthis.register(onInkChanged((p) => embedInkChanged(p)));\n");
 
-// ---- minimal DOM with display:none semantics --------------------------------
 type Call = [string, unknown[]];
 class MiniDoc {
 	readonly documentElement: MiniEl;
@@ -59,7 +27,6 @@ class MiniDoc {
 		devicePixelRatio: 1,
 		getComputedStyle: (el: MiniEl) => {
 			this.computedStyleReads++;
-			// Obsidian's stylesheet makes .markdown-preview-view position: relative.
 			const cssPos = el.classes.has("markdown-preview-view") ? "relative" : "static";
 			return { position: el.style.position || cssPos };
 		},
@@ -68,8 +35,6 @@ class MiniDoc {
 		matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 		setTimeout: (): number => 0,
 		clearTimeout: (): void => {},
-		// Observers exist (as in Electron / mobile WebView); callbacks are
-		// recorded so the probe could fire them, never fired implicitly.
 		ResizeObserver: class {
 			constructor(readonly cb: () => void) {}
 			observe(): void {}
@@ -114,7 +79,6 @@ class MiniEl {
 		while (n.parentElement) n = n.parentElement;
 		return n === this.ownerDocument.documentElement;
 	}
-	/** Rendered at all: connected and no display:none on itself or an ancestor. */
 	get rendered(): boolean {
 		if (!this.isConnected) return false;
 		for (let n: MiniEl | null = this; n; n = n.parentElement) if (n.style.display === "none") return false;
@@ -147,9 +111,6 @@ class MiniEl {
 	querySelector<T = MiniEl>(sel: string): T | null {
 		const scoped = /^:scope > (.+)$/.exec(sel);
 		if (scoped) return (this.children.find((k) => k.matches(scoped[1]!)) ?? null) as unknown as T | null;
-		// Any other selector is a descendant query: depth first, in document
-		// order, as the browser walks it. One these fakes cannot read still
-		// throws, in matches.
 		this.matches(sel);
 		const walk = (n: MiniEl): MiniEl | null => {
 			for (const k of n.children) {
@@ -206,7 +167,6 @@ class MiniEl {
 	}
 }
 
-// ---- the note, loaded by the real store --------------------------------------
 const NOTE = "note.md";
 function stroke(id: string, y: number, points = 24): InkStroke {
 	const pts = [];
@@ -247,19 +207,16 @@ async function openNoteWithInk(strokeCount: number): Promise<InlineInkStore> {
 	return store;
 }
 
-/** One MarkdownView tab: contentEl holding the source view and the reading view as siblings. */
 function markdownTab(doc: MiniDoc) {
 	const leaf = doc.body.createDiv("workspace-leaf-content");
 	const contentEl = leaf.createDiv("view-content");
 	contentEl.createDiv("markdown-source-view cm-s-obsidian mod-cm6 is-live-preview");
-	// app.js 1.13.7 $W ctor: i = t.contentEl.createDiv("markdown-reading-view")
 	const readingView = contentEl.createDiv("markdown-reading-view");
 	const previewView = readingView.createDiv("markdown-preview-view markdown-rendered");
 	const sizer = previewView.createDiv("markdown-preview-sizer markdown-preview-section");
 	const section = sizer.createDiv();
 	return { readingView, previewView, sizer, section };
 }
-/** Obsidian enhance.js HTMLElement.prototype.hide, verbatim semantics. */
 function obsidianHide(el: MiniEl): void {
 	const t = el.style.display;
 	if (t !== "none") {
@@ -284,19 +241,15 @@ async function scenario(strokeCount: number) {
 	const store = await openNoteWithInk(strokeCount);
 	expect(store.isLoaded(NOTE)).toBe(true);
 	expect(store.strokes(NOTE)).toHaveLength(strokeCount);
-	// main.ts:2124-2125, same real functions.
 	initEmbedInkRefresh((p) => store.strokes(p));
 	unsubscribe = onInkChanged((p) => embedInkChanged(p));
 
 	const doc = new MiniDoc();
 	const tab = markdownTab(doc);
-	// Control root: the same note embedded, visible, in another pane.
 	const other = doc.body.createDiv("workspace-leaf-content").createDiv("view-content");
 	const embedRoot = other.createDiv("internal-embed markdown-embed").createDiv("markdown-embed-content");
 	const embedSection = embedRoot.createDiv("markdown-preview-sizer markdown-preview-section").createDiv();
 
-	// 1. The note is shown in reading view: the post-processor's route 1
-	//    (section already in the tree) attaches the layer to .markdown-preview-view.
 	attachEmbedInkOnceReady(tab.section as unknown as HTMLElement, tab.sizer as unknown as HTMLElement, NOTE, () =>
 		store.strokes(NOTE)
 	);
@@ -306,13 +259,11 @@ async function scenario(strokeCount: number) {
 	const embedCanvas = inkCanvas(embedRoot);
 	expect(hiddenCanvas).not.toBeNull();
 	expect(embedCanvas).not.toBeNull();
-	// The counter works: the visible first paint drew.
 	expect(hiddenCanvas!.calls.length).toBeGreaterThan(0);
 
-	// 2. Ctrl+E: setMode -> previewMode.hide() -> containerEl.hide().
 	obsidianHide(tab.readingView);
 	expect(tab.readingView.style.display).toBe("none");
-	expect(tab.previewView.isConnected).toBe(true); // hidden, not detached
+	expect(tab.previewView.isConnected).toBe(true);
 	expect(tab.previewView.rendered).toBe(false);
 	expect(hiddenCanvas!.rendered).toBe(false);
 
@@ -321,11 +272,8 @@ async function scenario(strokeCount: number) {
 	tab.previewView.rectReads = 0;
 	doc.computedStyleReads = 0;
 
-	// 3. One pen-up in Live Preview: InkOverlay -> handoffFinishedStroke ->
-	//    store() -> inlineInk.commitGesture (the real one).
 	store.commitGesture(NOTE, [stroke("new1", 30 + strokeCount * 12)]);
 	expect(store.strokes(NOTE)).toHaveLength(strokeCount + 1);
-	// Control: the notification reached embedInkChanged and a visible root repainted.
 	expect(embedCanvas!.calls.length).toBeGreaterThan(0);
 
 	return {

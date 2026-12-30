@@ -1,25 +1,3 @@
-/**
- * The ink controls and setting appliers live in PluginApply.ts and are
- * installed on HandwritingPlugin.prototype when main.ts loads. Four things a
- * type check cannot see are held here, as the install tests of the other split
- * files hold them for theirs.
- *
- * LOAD ORDER. main.ts imports the install function; PluginApply.ts imports only
- * a type from main, so there is no cycle. This file imports the new file first,
- * and one cell loads main first in a fresh module graph, so a value import added
- * back from main fails here, in either order, at load and not on a device.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the
- * descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when that
- * path ran on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * new file declares each once, so a half-finished move cannot pass with the old
- * copy still shadowing the new one.
- *
- * ONE DOOR. The new file names nothing of main beyond the list below.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installPluginApply } from "./PluginApply";
@@ -54,13 +32,11 @@ const MOVED = [
 	"checkEinkHint",
 ] as const;
 
-/** Every name the new file takes from main, and nothing else. */
 const FROM_MAIN = ["HandwritingPlugin"];
 
 const mainSrc = mainRaw.replace(/\r\n/g, "\n");
 const fileSrc = fileRaw.replace(/\r\n/g, "\n");
 
-/** A plugin built without its constructor, as the other install tests build theirs: the prototype and the fields a method reads. */
 function barePlugin(fields: Record<string, unknown> = {}): HandwritingPlugin {
 	const plugin = Object.create(HandwritingPlugin.prototype) as HandwritingPlugin;
 	for (const [key, value] of Object.entries(fields)) {

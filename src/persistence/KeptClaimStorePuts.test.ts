@@ -1,4 +1,3 @@
-// A PDF ink file's claim kept by readPdfClaim, then other claim bytes put at its name by the store's load in the same mtime tick and size.
 import { expect, it, vi } from "vitest";
 import { FakeAdapter } from "./FakeAdapter";
 import { contentStamp, PageStore } from "./PageStore";
@@ -21,14 +20,12 @@ function page(claim: string): PageData {
 	return p;
 }
 
-/** The page's bytes as the store writes them back (parsed, then serialized). */
 const bytes = (claim: string) => serializePage(parsePage(serializePage(page(claim)), ID).data);
 
 const settle = async (until: () => boolean) => {
 	for (let i = 0; i < 500 && !until(); i++) await Promise.resolve();
 };
 
-/** A fake disk whose stat answers the tick an mtime falls in, as a 2 s FAT tick does, with the claim Old.pdf read and kept. */
 async function keptOld() {
 	const fake = new FakeAdapter() as FakeAdapter & { list(folder: string): Promise<{ files: string[]; folders: string[] }> };
 	fake.list = async (folder) => ({
@@ -57,7 +54,6 @@ async function keptOld() {
 
 type Disk = Awaited<ReturnType<typeof keptOld>>["fake"];
 
-/** The four store puts at the live name, each set up to put New.pdf's bytes there at the next load. */
 const sites: Array<{ name: string; arrange: (fake: Disk) => void }> = [
 	{
 		name: "a background flush's carrier promoted over the live file (recoverFlushCarrier)",
@@ -174,7 +170,6 @@ it("control: after a put has ended, an unchanged file's claim is read at most on
 	expect(counts[0], "the file was read more than once after the put").toBeLessThanOrEqual(1);
 });
 
-/** The put held where the ink file's name has no file: just after the live file is moved aside, or before the put lands on an empty name. */
 function holdEmptyName(fake: Disk) {
 	const rename = fake.rename.bind(fake);
 	let release!: () => void;
@@ -190,7 +185,6 @@ function holdEmptyName(fake: Disk) {
 	return put;
 }
 
-/** The first stat of the ink file's name: asked at once, it looks when `take` is called and answers when `answer` is called. */
 function holdLook(fake: Disk) {
 	const stat = fake.stat.bind(fake);
 	let take!: () => void;
@@ -292,7 +286,6 @@ for (const site of sites) {
 	});
 }
 
-/** The put held just before it first moves a file to or from the ink file's name: the old bytes are still there. */
 function holdBeforeLanding(fake: Disk) {
 	const rename = fake.rename.bind(fake);
 	let release!: () => void;
@@ -307,7 +300,6 @@ function holdBeforeLanding(fake: Disk) {
 	return put;
 }
 
-// Only the carrier site has a claim to read at the ink file's name while its put is out and before it lands.
 const carrierSite = sites[0]!;
 
 it(`${carrierSite.name}: a claim read made while the put is out, before its bytes land, is not answered again after the put`, async () => {
@@ -344,7 +336,6 @@ it(`${carrierSite.name}: a claim read asked before the put and answered while it
 	expect((await store.readPdfClaim(ID))?.paths, "answered from the claim read while the put was out").toEqual(["New.pdf"]);
 });
 
-/** Holds the store's save just after it moved the ink file aside; `held` settles then. */
 function holdSaveAside(fake: Disk) {
 	const rename = fake.rename.bind(fake);
 	let release!: () => void;
@@ -363,7 +354,6 @@ function holdSaveAside(fake: Disk) {
 }
 
 it("a claim read while the store's own save of the page has the ink file moved aside answers a failed look, not no file", async () => {
-	// A slow save slice pauses on window.setTimeout.
 	vi.stubGlobal("window", globalThis);
 	try {
 		const { fake, store } = await keptOld();

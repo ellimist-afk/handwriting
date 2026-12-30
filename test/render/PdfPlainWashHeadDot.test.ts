@@ -1,29 +1,3 @@
-/**
- * A highlighter held on a PDF page: across the tip's start the live stroke reads as its trail (no darker dot), and a
- * page whose highlights have a layer of their own keeps today's pixels there.
- *
- * Before F1 a page read as dark (a page drawn dark, the app's dark pages, or the reader's "Lighten for dark pages"
- * setting) had no layer of its own, and the live pair wore the wash itself: the wet canvas and the head canvas each took
- * the 0.35 opacity (PdfInkCommit.ts dressWet), so the strip's end disc under the tip's round back end was washed twice,
- * as on a note (NoteHighlighterHeadDot.test.ts). Since F1 every PDF page is layered: the pair sits at full opacity
- * inside the highlight group, which carries the wash once (blending normal on a page read as dark): no dot, and the cut
- * must never run there (a cut inside the group leaves a seam about 21 levels lighter).
- *
- * THE PAGE: the PDF page stand-in (pdfHighlightPage.ts), white paper, device scale 1. The highlighter (#ffd60a) is held
- * through the controller's own pen callbacks, 20 px a sample, one a frame, and not lifted. The tip is placed by the
- * page's camera (PdfInkPenPath.ts cameraFor), from the wet renderer's last ribbon point and head.
- *
- * CELL: "Lighten for dark pages" ("lighten"), a page read as dark, under the bound of d3Bound.ts (red first on the plain
- * route before F1; since F1 it holds on the layered route, the group blending normal).
- * GUARDS: a layered page ("darken"), every pixel across the join within 2 of the trail, every
- * pixel recorded, and within 2 of the 685ce486 record when HW_D3_LAYERED_BASE names it; the same page flipped to the dark
- * answer mid-stroke with no dressing of the pair (the pair still sits in the group at full opacity, so
- * a cut gated on a fresh read of the answer would run inside the group; since F1 the group then blends normal).
- *
- * HW_D3_HEAD_EVIDENCE=<dir> writes each screenshot and record there.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/PdfPlainWashHeadDot.test.ts
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -39,7 +13,6 @@ declare const process: { env: Record<string, string | undefined> };
 let browser: Browser, bundle: string;
 beforeAll(async () => {
 	const result = await build({
-		// The shared page, with shape snap off: a held pen shows no shape preview over the trail in any shot.
 		stdin: {
 			contents: `import "./pdfHighlightPage"; import { setShapeSnap } from "../../src/inline/InkOverlayToolState"; setShapeSnap(false);`,
 			resolveDir: fileURLToPath(new URL(".", import.meta.url)),
@@ -64,7 +37,6 @@ const A = 0.35;
 const yellow: RGB = [255, 214, 10];
 const plainWash = (b: RGB) => b.map((v, i) => v * (1 - A) + A * yellow[i]!) as RGB;
 const LEVEL: Pt = { x: 1, y: 0 };
-/** A page screenshot, typed from playwright itself: the render tsconfig has no node types, so no `Buffer` by name. */
 type Png = Awaited<ReturnType<Page["screenshot"]>>;
 
 async function openPdf(assumption: "darken" | "lighten", errors: string[]): Promise<Page> {
@@ -85,10 +57,6 @@ function keep(name: string, png: Png, record: unknown): void {
 	writeFileSync(join(directory, `${name}.json`), JSON.stringify(record, null, 1));
 }
 
-/**
- * Place the held tip by the page's camera and read the screenshot under the bound; the paper and trail by name. The same
- * frame is shot again with the head canvas hidden (the strip alone), then the head canvas shown again.
- */
 async function readHeld(page: Page, paperAt: Pt) {
 	const raw = await page.evaluate(() => window.pdfHighlight.place());
 	const placed = raw ? placedOf(raw, LEVEL) : null;
@@ -129,8 +97,6 @@ it("D3 PDF, Lighten for dark pages: a highlighter held, level, 20 px a sample, t
 		keep("d3-pdf-plain-held", rd.png, record);
 		keep("d3-pdf-plain-held-strip-alone", rd.pngAlone, { cell: "pdf-plain-held", tail: rd.tail });
 		expect(errors, brief).toEqual([]);
-		// PREMISES: a page read as dark is layered too (F1): a group at the wash blending normal, the live pair at full opacity
-		// inside it, placed by the camera, white paper, a trail of the one plain wash.
 		expect(rd.raw?.layered, `premise: the page has a highlight layer (${brief})`).toBe(true);
 		expect(groupNormal, `premise: a highlight group at ${A} blends normal while the stroke is held (${brief})`).toBeGreaterThanOrEqual(1);
 		expect(pairFull, `premise: the live pair sits in the group at full opacity (${brief})`).toBeGreaterThanOrEqual(2);
@@ -146,7 +112,6 @@ it("D3 PDF, Lighten for dark pages: a highlighter held, level, 20 px a sample, t
 	}
 }, 120_000);
 
-/** A layered page's read: the premises of the layered route, then every pixel across the join within 2 of the trail and of the 685ce486 record. */
 async function layeredGuard(name: string, flip: boolean): Promise<void> {
 	const errors: string[] = [];
 	const page = await openPdf("darken", errors);
@@ -156,13 +121,11 @@ async function layeredGuard(name: string, flip: boolean): Promise<void> {
 		const before = await page.evaluate(() => window.pdfHighlight.place());
 		const layersBefore = await page.evaluate(() => window.pdfHighlight.layers());
 		if (flip) {
-			// The answer flips to dark with no event behind it: nothing dresses the pair again, so it stays in the group at full opacity.
 			await page.evaluate(() => window.pdfHighlight.setAssumption("lighten"));
 			await page.evaluate((b) => window.pdfHighlight.holdTo(b), { x: X1, y: Y });
 		}
 		const rd = await readHeld(page, PAPER);
 		await page.evaluate(() => window.pdfHighlight.lift());
-		// The lift's paint is the first since the flip: there the group takes the dark answer's blend.
 		const layersLift = flip ? await page.evaluate(() => window.pdfHighlight.layers()) : [];
 		const pixels = rd.px.map((q) => ({ x: q.x, y: q.y, rgb: q.rgb }));
 		const basePath = process.env.HW_D3_LAYERED_BASE;
@@ -196,7 +159,6 @@ async function layeredGuard(name: string, flip: boolean): Promise<void> {
 		console.log(`D3_HEAD ${name} ${brief}`);
 		keep(`d3-${name}`, rd.png, { ...record, pixels });
 		expect(errors, brief).toEqual([]);
-		// PREMISES: the layered route at pen-down (a group carries the wash, the pair at full opacity inside it), placed by the camera.
 		expect(before?.layered, `premise: the page has a highlight layer at pen-down (${brief})`).toBe(true);
 		expect(groupWash, `premise: a highlight group wears the wash (${brief})`).toBeGreaterThanOrEqual(1);
 		expect(pairFull, `premise: the live pair sits in the group at full opacity (${brief})`).toBeGreaterThanOrEqual(2);
@@ -205,7 +167,6 @@ async function layeredGuard(name: string, flip: boolean): Promise<void> {
 		expect(gap(rd.paper, white), `premise: the paper reads white ${rd.paper}`).toBeLessThanOrEqual(2);
 		expect(gap(rd.trail, white), `premise: the trail shows the wash ${rd.trail}`).toBeGreaterThanOrEqual(40);
 		expect(rd.px.length, `premise: pixels across the join (${brief})`).toBeGreaterThanOrEqual(50);
-		// GUARD: every pixel across the join within 2 of the trail, and of the 685ce486 record when named.
 		expect.soft(worst.gap, `${name}: a pixel across the join off the trail ${rd.trail} at ${JSON.stringify(worst.at)}`).toBeLessThanOrEqual(2);
 		if (base) {
 			expect.soft(base.missing, `${name}: pixels with no 685ce486 record (${JSON.stringify(base)})`).toBe(0);

@@ -1,18 +1,3 @@
-/**
- * NO PRESSURE CURVE VARIANT (Alan: "no settings bloat, we
- * either take the curve or not"). The flatter pressure curve trial is not taken:
- * its setting, its switch and its width-law branches are gone, and exp7 ink has
- * one law. What the trial shipped alongside it stays: the lift hold, no geometric
- * tip taper on pressure ink, and the uniform style that carries no pressure
- * profile (the gate every one of those keys on).
- *
- * The finger control that found the uniform-profile leak lives here now, without
- * the curve: a uniform style built from EXP7_PEN must draw the same with the
- * pre-1.4.20 tip taper planted on or off, committed and wet, because a uniform
- * style has no pressure profile for that gate to read. The same samples as a pen
- * stroke DO change under the plant.
- */
-
 import { describe, expect, it } from "vitest";
 import HandwritingPlugin, { HandwritingSettingTab } from "./main";
 import mainSource from "./main.ts?raw";

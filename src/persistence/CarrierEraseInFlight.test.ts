@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** Notices captured through the real `obsidian` binding, as CarrierMovedStroke.test.ts does. */
 const notices = vi.hoisted(() => ({ messages: [] as string[] }));
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -22,32 +21,10 @@ import { PageStore, contentStamp, newPageWriter } from "./PageStore";
 import { PageData, emptyPage, parsePage, serializePage } from "../model/PageData";
 import { bindRecoveryNotices } from "../main";
 
-/**
- * A quit or a phone hide while one save of a big ink file is still writing, after an erase.
- *
- * Save D1 is writing. The user erases a stroke, so D2 is queued. Backgrounding writes the carrier from D2,
- * naming D1's stamp among the saves in flight. D1 lands, and the app is killed before D2 does. The next open
- * finds D1 live and the carrier beside it.
- *
- * The carrier names the live bytes' exact stamp: those bytes are a save of this page that left the queue
- * before the carrier's page was composed, so the carrier is the newer page whatever it erased, split or undid.
- * Before this, the carrier also had to hold every stroke id of the live page, so an erase sent it aside and
- * the older save showed with the erased stroke back.
- *
- * Pins kept: a carrier that cannot say which bytes its saves wrote (an older build's carrier with no list, or
- * a save whose bytes were not known yet) still needs every stroke id; bytes no save of this page wrote are never
- * replaced; and a save whose bytes were merged with another writer's file names no stamp, so its carrier falls
- * to the stroke-id test.
- *
- * The real PageStore over the fake adapter, the real bindRecoveryNotices from main.ts, and a fresh store over
- * the frozen files for the restart.
- */
-
 const LIVE = ".handwriting/p1.json";
-const TMP = `${LIVE}.tmp`;
+const TMP = ".handwriting/p1+save-local.json.tmp";
 const CARRIER = `${LIVE}.flush`;
 
-/** One stroke per id; `x` is where its first point sits, so a move changes the points and not the id. */
 function pageWith(...strokes: Array<[id: string, x: number]>): PageData {
 	const p = emptyPage("p1");
 	p.surface = "inline";
@@ -66,7 +43,6 @@ function pageWith(...strokes: Array<[id: string, x: number]>): PageData {
 	return p;
 }
 
-/** Each stroke as `id@x`, in page order. */
 function shape(text: string | undefined): string[] {
 	if (text === undefined) return [];
 	return parsePage(text, "p1").data.strokes.map((s) => `${s.id}@${s.points[0]!.x}`);
@@ -75,20 +51,24 @@ function shape(text: string | undefined): string[] {
 let fake: FakeAdapter;
 let held: Array<() => void>;
 
-/** Every write of the page's .tmp waits until the test releases it, in order. */
 function holdTmpWrites(): void {
 	const write = fake.write.bind(fake);
+	const into = held;
 	fake.write = (path: string, data: string) => {
 		if (path !== TMP) return write(path, data);
 		let release!: () => void;
 		const gate = new Promise<void>((r) => (release = r));
-		held.push(release);
+		into.push(release);
 		return gate.then(() => write(path, data));
 	};
 }
 
 async function settle(): Promise<void> {
 	for (let i = 0; i < 50; i++) await Promise.resolve();
+}
+
+async function untilHeld(n: number, message: string): Promise<void> {
+	await vi.waitFor(() => expect(held, message).toHaveLength(n), { timeout: 10_000, interval: 1 });
 }
 
 function freeze(from: FakeAdapter): FakeAdapter {
@@ -112,7 +92,6 @@ function carrierInFlight(files: FakeAdapter): unknown {
 	return (JSON.parse(files.files.get(CARRIER)!) as { flushInFlight?: unknown }).flushInFlight;
 }
 
-/** Rewrite the carrier's saves-in-flight list as `list` says; undefined takes the field away, as an older build writes it. */
 function setInFlight(frozen: FakeAdapter, list: Array<string | null> | undefined): void {
 	const raw = JSON.parse(frozen.files.get(CARRIER)!) as Record<string, unknown>;
 	const next: Record<string, unknown> = { flushBase: raw.flushBase };
@@ -123,10 +102,6 @@ function setInFlight(frozen: FakeAdapter, list: Array<string | null> | undefined
 
 const kept = (files: FakeAdapter, kind: string) => [...files.files.keys()].filter((k) => k.includes(`.${kind}-`));
 
-/**
- * D0 is live and loaded. Save D1 is held after its bytes and stamp are made; D2 is queued and backgrounding
- * writes the carrier from it; D1 lands; D2's own write is still held when the app is killed.
- */
 async function killedAfterTheSaveInFlightLanded(d0: PageData, d1: PageData, d2: PageData): Promise<FakeAdapter> {
 	fake.files.set(LIVE, serializePage(d0));
 	fake.mtimes.set(LIVE, ++fake.clock);
@@ -134,8 +109,7 @@ async function killedAfterTheSaveInFlightLanded(d0: PageData, d1: PageData, d2: 
 	await store.load("p1");
 	holdTmpWrites();
 	const save1 = store.saveNow("p1", d1);
-	await settle();
-	expect(held, "precondition: D1's write is held").toHaveLength(1);
+	await untilHeld(1, "precondition: D1's write is held");
 	store.schedule("p1", d2);
 	store.flushDispatch();
 	await settle();
@@ -148,6 +122,41 @@ async function killedAfterTheSaveInFlightLanded(d0: PageData, d1: PageData, d2: 
 	const list = carrierInFlight(fake);
 	expect(list, "precondition: the carrier names D1's stamp, the live bytes").toEqual([contentStamp(fake.files.get(LIVE)!)]);
 	return freeze(fake);
+}
+
+function holdFolderLooks(): () => void {
+	const exists = fake.exists.bind(fake);
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	fake.exists = async (path: string) => {
+		if (path === ".handwriting") await gate;
+		return exists(path);
+	};
+	return release;
+}
+
+async function killedAfterTheSaveWithNoBytesYetLanded(d0: PageData, d1: PageData, d2: PageData): Promise<{ frozen: FakeAdapter; list: unknown }> {
+	fake.files.set(LIVE, serializePage(d0));
+	fake.mtimes.set(LIVE, ++fake.clock);
+	const store = new PageStore({ vault: { adapter: fake } }, ".handwriting");
+	await store.load("p1");
+	const letGo = holdFolderLooks();
+	holdTmpWrites();
+	const save1 = store.saveNow("p1", d1);
+	await settle();
+	expect([...store.savesInFlight.get("p1")!].map((f) => f.stamp), "precondition: D1 is in flight, its bytes not made").toEqual([null]);
+	store.schedule("p1", d2);
+	store.flushDispatch();
+	await settle();
+	expect(shape(JSON.stringify((JSON.parse(fake.files.get(CARRIER)!) as { page: unknown }).page)), "precondition: the carrier holds D2").toEqual(shape(serializePage(d2)));
+	const list = carrierInFlight(fake);
+	letGo();
+	await untilHeld(1, "precondition: D1's write is held");
+	held[0]!();
+	await save1;
+	await settle();
+	expect(shape(fake.files.get(LIVE)), "precondition: D1 is live").toEqual(shape(serializePage(d1)));
+	return { frozen: freeze(fake), list };
 }
 
 beforeEach(() => {
@@ -193,6 +202,80 @@ describe("a quit mid-save after an erase: the carrier names the live bytes' stam
 		const frozen = await killedAfterTheSaveInFlightLanded(pageWith(["a", 0], ["b", 20]), pageWith(["a", 0], ["b", 20], ["c", 40]), pageWith(["a", 0], ["b", 20]));
 		await promoted(frozen, ["a@0", "b@20"], ["a@0", "b@20", "c@40"]);
 	});
+
+	it("a stroke drawn, the app hidden, the stroke erased, the app hidden again before the first save made its bytes: the stroke stays erased", async () => {
+		const { frozen } = await killedAfterTheSaveWithNoBytesYetLanded(pageWith(["a", 0]), pageWith(["a", 0], ["b", 20]), pageWith(["a", 0]));
+		await promoted(frozen, ["a@0"], ["a@0", "b@20"]);
+	});
+
+	it("a save whose bytes are not made yet: the carrier names the very stamp the save then writes, and null beside it", async () => {
+		const { frozen, list } = await killedAfterTheSaveWithNoBytesYetLanded(pageWith(["a", 0]), pageWith(["a", 0], ["b", 20]), pageWith(["a", 0]));
+		expect(list).toEqual([contentStamp(frozen.files.get(LIVE)!), null]);
+	});
+
+	it("a save in flight whose page cannot be made into text: named null alone, and the carrier is written all the same", async () => {
+		fake.files.set(LIVE, serializePage(pageWith(["a", 0])));
+		fake.mtimes.set(LIVE, ++fake.clock);
+		const store = new PageStore({ vault: { adapter: fake } }, ".handwriting");
+		await store.load("p1");
+		const broken: PageData = { ...pageWith(["a", 0]), strokes: null as never };
+		store.savesInFlight.set("p1", new Set([{ stamp: null, data: broken, writer: undefined }]));
+		holdTmpWrites();
+		store.schedule("p1", pageWith(["a", 0], ["b", 20]));
+		store.flushDispatch();
+		await settle();
+		expect(fake.files.has(CARRIER), "the carrier was not written").toBe(true);
+		expect(carrierInFlight(fake)).toEqual([null]);
+	});
+
+	it("a save of a page of more than 20,000 points whose bytes are not made yet: named null alone, its text not made, and the carrier is written", async () => {
+		fake.files.set(LIVE, serializePage(pageWith(["a", 0])));
+		fake.mtimes.set(LIVE, ++fake.clock);
+		const store = new PageStore({ vault: { adapter: fake } }, ".handwriting");
+		await store.load("p1");
+		const older = pageWith(["a", 0], ["b", 20]);
+		older.strokes[1]!.points = Array.from({ length: 19_999 }, (_, i) => ({ x: 20 + (i % 10), y: 0, pressure: 0.5, t: i * 8 }));
+		expect(older.strokes.reduce((n, s) => n + s.points.length, 0), "precondition: one point over").toBe(20_001);
+		let texts = 0;
+		const boxes = older.textBoxes;
+		Object.defineProperty(older, "textBoxes", { enumerable: true, get: () => (texts++, boxes) });
+		const letGo = holdFolderLooks();
+		holdTmpWrites();
+		const save1 = store.saveNow("p1", older);
+		await settle();
+		expect([...store.savesInFlight.get("p1")!].map((f) => f.stamp), "precondition: the save is in flight, its bytes not made").toEqual([null]);
+		store.schedule("p1", pageWith(["a", 0], ["c", 40]));
+		texts = 0;
+		store.flushDispatch();
+		expect(texts, "the older page was made into text").toBe(0);
+		await settle();
+		expect(shape(JSON.stringify((JSON.parse(fake.files.get(CARRIER)!) as { page: unknown }).page)), "the carrier does not hold the newest page").toEqual(["a@0", "c@40"]);
+		expect(carrierInFlight(fake)).toEqual([null]);
+		letGo();
+		await untilHeld(1, "the older save's write is held");
+		expect(texts, "control: the save itself makes the text").toBeGreaterThan(0);
+		held[0]!();
+		await save1;
+	});
+
+	it("a save of another writer whose bytes are not made yet: named null alone, as the carrier's page never had its strokes", async () => {
+		fake.files.set(LIVE, serializePage(pageWith(["a", 0])));
+		fake.mtimes.set(LIVE, ++fake.clock);
+		const store = new PageStore({ vault: { adapter: fake } }, ".handwriting");
+		await store.load("p1");
+		const letGo = holdFolderLooks();
+		holdTmpWrites();
+		const saveA = store.saveNow("p1", pageWith(["a", 0], ["b", 20]), newPageWriter("pane-a"));
+		await settle();
+		store.schedule("p1", pageWith(["a", 0], ["c", 40]), newPageWriter("pane-b"));
+		store.flushDispatch();
+		await settle();
+		expect(carrierInFlight(fake)).toEqual([null]);
+		letGo();
+		await untilHeld(1, "A's write is held");
+		held[0]!();
+		await saveA;
+	});
 });
 
 describe("pins: a carrier that cannot say, or bytes no save of this page wrote, keep today's rule", () => {
@@ -226,10 +309,6 @@ describe("pins: a carrier that cannot say, or bytes no save of this page wrote, 
 		await keptAside(frozen, ["a@100", "b@20", "c@40"], ["a@0", "c@40"]);
 	});
 
-	/**
-	 * Two writers of one page. A's save lands; B never saw A's stroke b, so B's save is merged with the file and
-	 * its bytes hold b, which B's page never had. B's next page is queued and carried, then the app is killed.
-	 */
 	async function mergedSaveThenKilled(): Promise<FakeAdapter> {
 		fake.files.set(LIVE, serializePage(pageWith(["a", 0])));
 		fake.mtimes.set(LIVE, ++fake.clock);
@@ -241,8 +320,7 @@ describe("pins: a carrier that cannot say, or bytes no save of this page wrote, 
 		await settle();
 		holdTmpWrites();
 		const saveB = store.saveNow("p1", pageWith(["a", 0], ["c", 40]), B);
-		await settle();
-		expect(held, "precondition: B's write is held").toHaveLength(1);
+		await untilHeld(1, "precondition: B's write is held");
 		store.schedule("p1", pageWith(["a", 0], ["c", 40], ["d", 60]), B);
 		store.flushDispatch();
 		await settle();

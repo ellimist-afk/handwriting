@@ -1,4 +1,3 @@
-// The names the two drawing exports show in the command palette, read by id where they are registered and listed.
 import { describe, expect, it } from "vitest";
 
 import { installRegisterExportCommands } from "./RegisterExportCommands";

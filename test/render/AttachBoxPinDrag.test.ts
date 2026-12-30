@@ -1,4 +1,3 @@
-/** One box round attached ink, and the page reach covering it, after its pin is dragged far up and dropped. */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -10,19 +9,14 @@ import { penMove, penPress, penRelease, penStroke } from "./cdpPen";
 
 declare const process: { env: Record<string, string | undefined> };
 const MINIMAL_CSS = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
-/** ATTACH_BOX_OUT=<folder>: one JSON per cell. */
 const OUT = process.env.ATTACH_BOX_OUT;
 const PAGE_ID = "attachbox-0001";
 const WORDS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliett"];
-/** Forty short lines, no blank line between them. */
 const TEXT = Array.from({ length: 40 }, (_, i) => `${WORDS[i % WORDS.length]} line ${i + 1} ${WORDS[(i + 3) % WORDS.length]}`).join("\n");
-/** The line the ink is written over and attached to, 1-based. */
 const INK_LINE = 30;
 const PANE = { w: 900, h: 700, top: 40 };
-/** Scrolled so line 30 sits in the lower half of the view and the first lines are above it. */
 const START_SCROLL = 340;
 const SCROLL_AFTER = -150;
-/** A desktop settings copy's runtime keys, as the plugin applies them at load. */
 const SETTINGS = {
 	penTools: "show", noteZoomControls: "show", toolbarCorner: "top-right",
 	stripFoldOrder: ["editor:redo", "handwriting:inline-tool-pan", "handwriting:pen-ink-toggle", "handwriting:paste-ink", "handwriting:copy-selected-ink", "handwriting:inline-tool-space"],
@@ -65,7 +59,6 @@ const measured = view => new Promise(res => view.requestMeasure({ read: () => nu
 const quiet = async view => { await settle(8); await measured(view); await settle(8); };
 const path = "AttachBox.md";
 let p = null;
-/** Every drawSelectionBox call of the last selection redraw: the outline's carry three arguments, the selection box's more. */
 let calls = [], lastCalls = [];
 
 function applySettings(st) {
@@ -78,7 +71,6 @@ function applySettings(st) {
 	setPenInk(true); setInlineTool("pen");
 }
 
-/** The sizer and content container. */
 function installSizer(view) {
 	const sizer = document.createElement("div"); sizer.className = "cm-sizer";
 	const container = document.createElement("div"); container.className = "cm-contentContainer";
@@ -86,7 +78,6 @@ function installSizer(view) {
 	void view.scrollDOM.clientWidth;
 }
 
-/** The tail's box calls, wrapped once per tail object. */
 function wrapTail(o) {
 	const t = o.tail;
 	if (!t || t.__boxWrapped) return;
@@ -95,7 +86,6 @@ function wrapTail(o) {
 	t.__boxWrapped = true;
 }
 
-/** A world rect as a client rect, css px. */
 function clientRect(b) {
 	const o = p.overlay, cam = o.camera, box = o.container.getBoundingClientRect();
 	const a = cam.worldToScreen(b.x, b.y), c = cam.worldToScreen(b.x + b.width, b.y + b.height);
@@ -113,7 +103,6 @@ function clientToWorld(c) {
 	const s = r.sampleFrom({ clientX: c.x, clientY: c.y, pressure: 0.5, tiltX: 0, tiltY: 0, timeStamp: performance.now(), pointerType: "pen", width: 1, height: 1 });
 	return o.camera.screenToWorld(s.x, s.y);
 }
-/** The painted pixels' bounds (alpha over 40) on a canvas inside a client rect, as a client rect; null when none. */
 function paintedIn(c, cr0) {
 	if (!c || !c.width || !c.height) return null;
 	const g = c.getContext("2d"), cr = c.getBoundingClientRect();
@@ -188,7 +177,6 @@ window.arm = {
 		const c = worldToClient(pinHead(pin.at, o.camera.snapshot.zoom, o.cssScale));
 		return { x: c.x, y: c.y, at: { x: pin.at.x, y: pin.at.y }, hit: o.attachPinAt(clientToWorld(c), "pen")?.id ?? null };
 	},
-	/** Where the pen lifts so the pin's point lands on the target point. */
 	dragEnd(head, at, target) {
 		const hw = clientToWorld(head), tw = clientToWorld(target);
 		const c = worldToClient({ x: hw.x + (tw.x - at.x), y: hw.y + (tw.y - at.y) });
@@ -198,7 +186,6 @@ window.arm = {
 	target(id) { const a = inlineInk.attachments(path).find(x => x.id === id); return a && a.target ? [a.target.from, a.target.to] : null; },
 	lineOf(pos) { return p.view.state.doc.lineAt(pos).number; },
 	async scrollBy(dy) { p.view.scrollDOM.scrollTop += dy; await synced(); return p.view.scrollDOM.scrollTop; },
-	/** Two lines added at line n's start, or the two lines above line n removed. */
 	async edit(kind, n) {
 		const v = p.view, doc = v.state.doc;
 		if (kind === "add") v.dispatch({ changes: { from: doc.line(n).from, insert: "added line one\\nadded line two\\n" } });
@@ -206,7 +193,6 @@ window.arm = {
 		await synced();
 		return { kind, at: n, lines: v.state.doc.lines, selected: [...p.overlay.selection.strokeIds].length };
 	},
-	/** Deselects as a tool change does (dissolveSelection), or as Escape does when that is missing. */
 	async deselect() {
 		const o = p.overlay;
 		let how = "dissolve";
@@ -221,7 +207,6 @@ window.arm = {
 		await synced();
 		return [...o.selection.strokeIds].length;
 	},
-	/** The last redraw's boxes, the painted ink round them, the selection, the scroll, line refLine's top and the page reach. */
 	async read(refLine) {
 		const o = p.overlay;
 		o.redrawSelectionUI();
@@ -231,7 +216,6 @@ window.arm = {
 		const u = [outline, sel].filter(Boolean), pad = 80;
 		const region = u.length ? { l: Math.min(...u.map(r => r.l)) - pad, t: Math.min(...u.map(r => r.t)) - pad, r: Math.max(...u.map(r => r.r)) + pad, b: Math.max(...u.map(r => r.b)) + pad } : null;
 		const layer = o.attachedLayer ? o.attachedLayer.pen : null, ref = lineMid(refLine);
-		// For the record, not asserted: each group's follow offset and its members' stored top and bottom, in note px.
 		let groups;
 		try {
 			const all = inlineInk.strokes(path), follow = o.lineAnchors ? o.lineAnchors.follow : null;
@@ -242,7 +226,6 @@ window.arm = {
 				return { id: a.id, line, off: follow ? follow.groupOffset(a.id) : null, follows: follow ? follow.followsText(a.id) : null, storedTop: top, storedBottom: bottom };
 			});
 		} catch (e) { groups = String(e); }
-		// The page reach as the surface extent reads it: the frontier's right and bottom, from the left reach, as a client rect.
 		let reach;
 		try {
 			const r = o.inkReach(path), f = r.frontier;
@@ -259,7 +242,6 @@ type Rect = { l: number; t: number; r: number; b: number };
 type Read = { boxes: Array<{ selection: boolean; rect: Rect }>; outline: Rect | null; sel: Rect | null; ink: Rect | null; inkCommitted: Rect | null; selected: number; scrollTop: number; ref: number | null; groups?: unknown; reach?: { frontier: Pt; left: number; client: Rect } | string };
 type LineAt = { left: number; top: number; bottom: number; x: number; y: number };
 type Opened = { scrollTop: number; ink: LineAt | null; lineH: number; pane: { top: number } };
-/** The follow offset: two lines added above the pinned text before the drag, or removed or added after the drop. */
 type Edit = "add-before" | "remove-after" | "add-after";
 type Cell = { name: string; up: number | "top"; edit: Edit | null };
 
@@ -297,7 +279,6 @@ async function newPage(): Promise<{ context: BrowserContext; page: Page }> {
 
 const call = <T>(p: Page, method: string, ...args: unknown[]): Promise<T> => p.evaluate(([m, a]) => (window as any).arm[m](...a), [method, args] as const) as Promise<T>;
 
-/** A pen drag from a to b in 20 moves, a frame after each. */
 async function penDrag(page: Page, cdp: CDPSession, a: Pt, b: Pt): Promise<void> {
 	await penPress(cdp, a.x, a.y);
 	for (let i = 1; i <= 20; i++) {
@@ -307,7 +288,6 @@ async function penDrag(page: Page, cdp: CDPSession, a: Pt, b: Pt): Promise<void>
 	await penRelease(cdp, b.x, b.y);
 }
 
-/** Three wavy pen strokes across a line's height, quick, no hold at the end. */
 async function writeInk(page: Page, cdp: CDPSession, at: { left: number; top: number; bottom: number }): Promise<void> {
 	const y = (at.top + at.bottom) / 2;
 	for (let k = 0; k < 3; k++) {
@@ -318,28 +298,23 @@ async function writeInk(page: Page, cdp: CDPSession, at: { left: number; top: nu
 	}
 }
 
-/** Each edge's distance between two rects, css px; Infinity when either is missing. */
 function apart(a: Rect | null, b: Rect | null): number {
 	if (!a || !b) return Infinity;
 	return Math.max(Math.abs(a.l - b.l), Math.abs(a.t - b.t), Math.abs(a.r - b.r), Math.abs(a.b - b.b));
 }
-/** How many boxes differ from the first by more than 1 css px on any edge, plus one. */
 function distinct(r: Read): number {
 	const out: Rect[] = [];
 	for (const b of r.boxes) if (!out.some((o) => apart(o, b.rect) <= 1)) out.push(b.rect);
 	return out.length;
 }
-/** The painted ink's place inside the selection box: each edge's offset from the box's. */
 function inside(r: Read): Rect | null {
 	return r.ink && r.sel ? { l: r.ink.l - r.sel.l, t: r.ink.t - r.sel.t, r: r.ink.r - r.sel.r, b: r.ink.b - r.sel.b } : null;
 }
-/** How far the painted ink moved between two reads, each edge, after the scroll between them (the reference line's move). */
 function inkMoved(a: Read, b: Read): number {
 	if (!a.ink || !b.ink || a.ref === null || b.ref === null) return Infinity;
 	const dy = b.ref - a.ref;
 	return Math.max(Math.abs(b.ink.l - a.ink.l), Math.abs(b.ink.r - a.ink.r), Math.abs(b.ink.t - a.ink.t - dy), Math.abs(b.ink.b - a.ink.b - dy));
 }
-/** How far the painted ink reaches past the page reach, right or bottom edge, css px: 0 or less when the reach covers it. */
 function pastReach(r: Read): number {
 	const c = r.reach && typeof r.reach === "object" ? r.reach.client : null;
 	if (!r.ink || !c) return Infinity;
@@ -365,7 +340,6 @@ it.each(CELLS)("$name", async (c) => {
 		let fromLine = firstLine;
 		let follow: { pre: Read; post: Read; edit: unknown; deselect: unknown; reselect: number } | null = null;
 		if (c.edit === "add-before") {
-			// Two lines added above the pinned text: the ink follows it down, so the group's offset is no longer 0.
 			const refLine = firstLine - 3;
 			const pre = await call<Read>(page, "read", refLine);
 			const edit = await call(page, "edit", "add", firstLine);
@@ -389,7 +363,6 @@ it.each(CELLS)("$name", async (c) => {
 		const toLine = target ? await call<number>(page, "lineOf", target[0]) : null;
 		let edited: { edit: unknown; read: Read } | null = null;
 		if ((c.edit === "remove-after" || c.edit === "add-after") && toLine !== null) {
-			// Still selected: two lines removed or added above the pinned text, so the ink follows it.
 			const edit = await call(page, "edit", c.edit === "remove-after" ? "remove" : "add", toLine);
 			edited = { edit, read: await call<Read>(page, "read", toLine) };
 		}
@@ -410,7 +383,6 @@ it.each(CELLS)("$name", async (c) => {
 		expect(before.ink, "premise: the ink is painted").not.toBeNull();
 		if (c.up !== "top") expect(toLine, "premise: the drop hooked the target line").toBe(fromLine - c.up);
 		if (follow) {
-			// The ink's move against the line above the edit: two lines' pitch down.
 			const moved = follow.pre.ink && follow.post.ink && follow.pre.ref !== null && follow.post.ref !== null ? follow.post.ink.t - follow.pre.ink.t - (follow.post.ref - follow.pre.ref) : null;
 			expect(moved, "premise: the ink is painted before and after the lines are added").not.toBeNull();
 			expect(Math.abs(moved! - 2 * opened.lineH), "premise: the ink followed its text two lines down").toBeLessThanOrEqual(opened.lineH / 4);

@@ -1,22 +1,3 @@
-/**
- * Delete all ink pressed while a held gesture is in flight (the pen still down).
- *
- * Three gestures in InkOverlay.ts hold a transaction: each changes the store live and records its own history step
- * only at the lift, against a snapshot taken at pen-down, and each has a teardown that puts the note back when the
- * contact is torn down with no lift (a note switch, a close, a blur):
- * - the selection (lasso) drag: dragIds, dragTotal, dragHistoryIdentity; lift lassoUp, teardown rollbackLiveGesture;
- * - the eraser drag: erased, erasePieces, eraseFrom, eraseHistoryIdentity; lift endPenGesture, teardown
- *   rollbackLiveGesture;
- * - the insert-space drag: spaceIds, spaceTotalDy, spacePlan, spaceHistoryIdentity; lift spaceUp, teardown
- *   rollbackSpaceMove.
- * Delete all ink is one history step that a single undo takes back whole. Contract checked here, for each gesture:
- * the deleted ink stays deleted after the lift and after a teardown, in the store and in the saved page, and one undo
- * after the lift brings back every stroke, once.
- *
- * The real clearAllInk, applyInkOp, resetGestureState and the gestures' lift methods, with CodeMirror history over
- * the real store; host I/O in memory, keeping the last page written. The router is a stand-in that records being
- * let go. Same rig as UndoDuringLiveGesture.test.ts.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import { history, undo } from "@codemirror/commands";
@@ -75,7 +56,6 @@ async function rig() {
 		filePath: () => path, selection: new SelectionModel(),
 		scheduleRepaint: noop, repaintPath: noop, redrawSelectionUI: noop, frontierCache: { invalidate: noop },
 		mode: "ink", router, frame: { locked: true, cancel() { this.locked = false; }, end() { this.locked = false; } },
-		// The gesture state resetGestureState clears, as the class initialises it.
 		dragFrom: null, dragTotal: null, dragIds: [], dragBox: null, dragHistoryIdentity: null, lassoActive: false, lassoPts: [],
 		erased: [], erasePieces: new Set<string>(), eraseFrom: [], eraseWhole: false, eraseHistoryIdentity: null,
 		spaceLineY: null, spaceIds: [], spaceBounds: null, spacePlan: null, spaceTotalDy: 0, spaceHistoryIdentity: null,
@@ -87,7 +67,6 @@ async function rig() {
 		tail: { clearAll: noop, clear: noop, prepareLive: noop }, activeWet: { clearStroke: noop }, cssWidth: 800, cssHeight: 600,
 		camera: { screenToWorld: (x: number, y: number) => ({ x, y }) }, damage: { addRect: noop, addAll: noop },
 	});
-	// A getter on the class: the erase lift's empty-note notice, which this rig does not show.
 	Object.defineProperty(overlay, "emptyNotice", { value: { claim: noop } });
 	const dispatch = (input: Transaction | TransactionSpec) => {
 		const tr = input instanceof Transaction ? input : state.update(input);
@@ -103,7 +82,6 @@ async function rig() {
 		run: (c: StateCommand) => c({ state, dispatch }),
 		draw(s: InkStroke) { inlineInk.commit(path, s); overlay.dispatchInk({ type: "add", path, strokes: [s] }); },
 		deleteAll: () => overlay.clearAllInk(path) as number | null,
-		/** A teardown with the pen still down: what a note switch runs. */
 		teardown: () => proto.resetGestureState!.call(overlay),
 	};
 	r.draw(stroke("S"));
@@ -113,7 +91,6 @@ async function rig() {
 }
 type Rig = Awaited<ReturnType<typeof rig>>;
 
-/** Each held gesture: its pen-down and live change on T, as the gesture code sets them, and its real lift. */
 const gestures: { name: string; start(r: Rig): void; lift(r: Rig): void }[] = [
 	{
 		name: "eraser drag",

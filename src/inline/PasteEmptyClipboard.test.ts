@@ -1,13 +1,3 @@
-/**
- * Pasting with nothing on the ink clipboard does nothing at all. pasteInkHere asks the clipboard first and
- * returns 0, before the question of whether this editor owns the note. In a table cell or a cell editor that
- * second question fails, and it answers with a notice telling the user to click in the note to paste ink. With
- * nothing to paste that notice is wrong: no paste was attempted, so there is nothing to click out of.
- *
- * Held with the same non-owner editor the cell-paste ownership cell uses: an overlay with a file path and no
- * editor root. With ink on the clipboard that editor draws exactly one notice, which proves the recorder here
- * sees it; with the clipboard empty it draws none.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices: string[] = [];
@@ -29,7 +19,6 @@ const source: InkStroke = {
 	bbox: { x: 8, y: 8, width: 24, height: 24 },
 };
 
-/** The production pasteInkHere on an unmounted overlay that has the note's path and no editor root. */
 function nonOwnerOverlay() {
 	const overlay = Object.create(InkOverlayPlugin.prototype) as Record<string, unknown>;
 	const dispatched: unknown[] = [];

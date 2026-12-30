@@ -1,45 +1,3 @@
-/**
- * Grid paper stays on the text through a pinch mid-page and at the lift, under Alan's settings.
- *
- * Alan on Orion: the grid lines move very slightly while he pinches in and out mid-page, then jump more right after he
- * lets go. The product rule: at the lift the page stays where the last preview frame painted it, the paper included.
- *
- * Setup mirrors Orion: grid paper, Readable line length on, Infinite Canvas on (the rig's scroll expansion), scrolled
- * mid-page (scrollTop 1200), outer scale 0.913 and 1 (a CSS transform on the editor's host, read by the plugin as the
- * external scale), device scale 1.8257 and 2. Regime: the device scale is forced with Chromium's
- * --force-device-scale-factor launch flag, never a page deviceScaleFactor; every log line says which.
- *
- * Each arm pinches 100 to 30 percent and, from a committed 30 percent, 30 back to 100 percent, without a pause at the
- * end. The paper's lattice origin is read on every preview frame, then 14 times after the lift: in the lift's own
- * task, after each of the next 12 rendered frames (logged, not asserted: a settle ease may be gliding), and 300 ms later. One vertical rule against the text column's left edge and one
- * horizontal rule against the first line's top, modulo the pitch, in device px at that reading's own zoom. Two
- * invariants, each within 1 device px: the rules sit on the text (the column's left edge and the first line's top are
- * lattice lines) on every reading; and the lift moves nothing, so every reading after it equals the last preview frame.
- * Not "equal to the value at rest before the gesture": the paper's phase is put on the device px grid at the committed
- * zoom, so at 30 percent the rest reading may sit up to half a device px off the text, which the preview carries back out
- * and which reads as 1.67 device px once the zoom is back at 100 percent. The lattice origin comes from what the stylesheet reads (the rig's
- * paperOrigin: the preview element during a preview, the scroller's own background at rest); it is checked against
- * real screenshot pixels at rest and on the last live frame first, so it cannot be a model of something else. Those
- * shots are taken with the floating toolbar hidden: its face's border is the rule grey in this rig and reads as a band.
- *
- * Plants, each built into the page by an exact source substitution, the count applied asserted:
- *   HW_GRID_PINCH_PLANT_DRIFT=1   the column's re-centring handed to the paper carries a quarter pitch more painted px
- *                                 (a drift error: the vertical rules leave the column on live frames; a whole pitch
- *                                 would be invisible modulo the pitch);
- *   HW_GRID_PINCH_PLANT_SLOW_AFTER=1    a 150 ms main-thread block in the first task after the settle task, as Orion's
- *                                       raster repaint of 4313 strokes blocks it (a slow landing, not a defect plant);
- *   HW_GRID_PINCH_PLANT_SLOW_MEASURE=1  a 150 ms main-thread block before the settle's first measure attempt (same).
- * The two slow plants change no product logic: green under them clears the slow landing, red names the frame and layer.
- * Under either slow plant every arm asserts that the first read after the lift came at least 100 ms after it.
- *   HW_GRID_PINCH_PLANT_SCROLL_OUTSIDE=1  the scroll taken under the fingers is put back outside the multiplication by
- *                                 the scale, not inside it: reds the scrolled-sideways arms (about 3 device px on the
- *                                 tenth, where the scroll is taken at scale 0.5).
- *   HW_GRID_PINCH_PLANT_FORM_NO_OUTER=1  the scroll taken under the fingers is put back without the outer scale: reds
- *                                 the nudged twin (outer 0.913, 20 px at scale 0.5), where only the outer scale tells
- *                                 the two forms apart; at outer 1 the forms are equal.
- *   HW_GRID_PINCH_TRACE=1  not a plant: diagnostics on and every probe extent line copied to the console, so each arm
- *                          logs its "settle paper" lines and asserts the settle, measure and 12 frame stages printed.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -52,7 +10,6 @@ import REAL_OBSIDIAN_CSS from "./obsidianReadableWidth";
 declare const process: { env: Record<string, string | undefined> };
 
 const OBSIDIAN_CAMERA_CSS = readFileSync(fileURLToPath(new URL("./noteViewportCamera.css", import.meta.url)), "utf8");
-/** No pitch constant: the paper's pitch is one plain body row's height, and every reading carries the one the rig read off the page. */
 const TOL_DEV = 1, SCROLL_TOP = 1200;
 const PAGE_GREY = 255, RULE_GREY = 0x77;
 const SETUPS = [
@@ -84,7 +41,7 @@ beforeAll(async () => {
 	const b = await build({
 		entryPoints: [fileURLToPath(new URL("./noteViewportCameraPage.ts", import.meta.url))],
 		bundle: true, write: false, format: "iife", platform: "browser",
-		alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) },
+		alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) },
 		plugins: active.length ? [{ name: "grid-pinch-plants", setup(builder) {
 			builder.onLoad({ filter: /src[\\/](inline[\\/](InkOverlay|InkOverlayPanSettle|InkOverlayZoomApi|InkOverlayPinch|ScrollProbe)|diag[\\/]DiagSwitch)\.ts$/ }, args => {
 				let text = readFileSync(args.path, "utf8").replace(/\r\n/g, "\n");
@@ -104,11 +61,9 @@ beforeAll(async () => {
 }, 180_000);
 afterAll(async () => { for (const b of browsers.values()) await b.close(); });
 
-/** Grid paper, Readable line length on with a 320 px column in the 640 px editor, outer scale on the host, mid-page. */
 async function mount(p: Page, outer: number, zoom: number, left = 0) {
 	await p.setContent(`<!doctype html><body class="handwriting-paper-grid" style="margin:0; background:#ffffff; --background-modifier-border:#777777"></body>`);
 	await p.addStyleTag({ content: css + OBSIDIAN_CAMERA_CSS });
-	// The page guides' line is the rule grey here and reads as a rule: the box stays in the page, not painted.
 	await p.addStyleTag({ content: ".handwriting-page-guides { visibility: hidden !important; }" });
 	await p.addStyleTag({ content: `${REAL_OBSIDIAN_CSS}\nbody { --file-line-width: 320px; }` });
 	await p.evaluate(() => {
@@ -139,11 +94,9 @@ async function mount(p: Page, outer: number, zoom: number, left = 0) {
 	}, { outer, zoom, top: SCROLL_TOP, left });
 }
 
-/** `pitch`: the paper's pitch the rig read off the page for this reading, layout px; `sx`/`sy` are already modulo it. */
 type Reading = { k: number; source: string; pitch: number; sx: number; sy: number; dsf: number; scrollLeft: number; scrollTop: number; preview: boolean; sizer: string; at?: string; t?: number };
 const model = (p: Page, dsf: number): Promise<Reading> => p.evaluate(d => (window as any).__gridModel(d), dsf);
 
-/** Weighted bands along one projection: runs above a quarter of the projection's range, each with its centre and peak. */
 function bandRuns(profile: number[]): { c: number; peak: number }[] {
 	const lo = Math.min(...profile), hi = Math.max(...profile);
 	if (hi - lo < 0.03) return [];
@@ -157,12 +110,6 @@ function bandRuns(profile: number[]): { c: number; peak: number }[] {
 	}
 	return out;
 }
-/**
- * The floating toolbar hidden (true) or back (false), by visibility, for the instrument's shot. The rig sets
- * --background-modifier-border to the rule grey, so the toolbar face's bottom border reads as a short band of rule grey under
- * the column's top; a paper rule landing 2 device px from it made the lattice filter keep it as a rule. Two frames pass
- * after. Returns each toolbar root's and face's computed visibility as it then stands.
- */
 async function toolbarHidden(p: Page, hidden: boolean): Promise<string[]> {
 	return await p.evaluate(async (hidden) => {
 		document.getElementById("instrument-hide-toolbar")?.remove();
@@ -177,13 +124,6 @@ async function toolbarHidden(p: Page, hidden: boolean): Promise<string[]> {
 	}, hidden);
 }
 
-/**
- * The instrument: the screenshot's rule positions against the model's lattice origin, device px, modulo the pitch.
- * A rule's centre sits half a rule width before the lattice line (the rule is drawn just before the pitch boundary).
- * The clip is shot twice: as the page stands (logged only), then with the floating toolbar hidden, which is the shot
- * the offsets and counts are read from. Right after that shot the model is read again (`atShot`), then the toolbar
- * comes back and two frames pass, so the caller goes on with the page as it was.
- */
 async function pixelVsModel(p: Page, dsf: number) {
 	const g = await p.evaluate(() => {
 		const sc = (document.querySelector(".cm-scroller") as HTMLElement).getBoundingClientRect();
@@ -212,11 +152,7 @@ async function pixelVsModel(p: Page, dsf: number) {
 	const toolbarBack = await toolbarHidden(p, false);
 	const circ = (a: number, q: number) => { const r = ((a % q) + q) % q; return Math.min(r, q - r); };
 	const off = (cs: number[], origin: number) => cs.length ? Math.max(...cs.slice(0, 6).map(c => circ(c - (origin - ruleDev / 2), pDev))) : Number.NaN;
-	// Per rule, signed, device px: a constant offset is a phase the model and the paint disagree on; one that grows
-	// rule by rule is a painted tile that is not the pitch the model reads (logged in every instrument message).
 	const signedOffs = (cs: number[], origin: number) => cs.slice(0, 6).map(c => { const r = (((c - (origin - ruleDev / 2)) % pDev) + pDev) % pDev; return Math.round((r > pDev / 2 ? r - pDev : r) * 100) / 100; });
-	// Log only: every band found before the lattice filter with its peak, device px from the clip's top or left, and the
-	// rules the lattice keeps, with the toolbar hidden (bands, rules) and shown (shown); the two differ by its band only.
 	const tenth = (v: number) => Math.round(v * 10) / 10, hundredth = (v: number) => Math.round(v * 100) / 100;
 	const runs = (rs: { c: number; peak: number }[]) => rs.map(r => [tenth(r.c), hundredth(r.peak)]);
 	return { x: off(cx, (g.ox - clip.x) * dsf), y: off(cy, (g.oy - clip.y) * dsf), counts: [cx.length, cy.length], pDev,
@@ -226,13 +162,8 @@ async function pixelVsModel(p: Page, dsf: number) {
 		toolbar: { off: toolbarOff, back: toolbarBack }, atShot, clipTop: clip.y };
 }
 
-/** The toolbar was hidden for the shot (every root and face computed hidden, at least one) and is back after it. */
 const toolbarPremise = (px: Awaited<ReturnType<typeof pixelVsModel>>) => ({ hidden: px.toolbar.off.length > 0 && px.toolbar.off.every(v => v === "hidden"), back: px.toolbar.back.every(v => v !== "hidden") });
 
-/**
- * Probe, log only, no check: the rest read again with the page guides hidden, beside where the guides' box sits. The
- * guides come back and two frames pass before the caller goes on, so the arm runs as before.
- */
 async function probeGuides(p: Page, dsf: number, label: string, shown: Awaited<ReturnType<typeof pixelVsModel>>) {
 	const guides = await p.evaluate(() => {
 		const box = document.querySelector(".handwriting-page-guides") as HTMLElement | null;
@@ -250,7 +181,6 @@ async function probeGuides(p: Page, dsf: number, label: string, shown: Awaited<R
 	console.log(`GRIDMID PROBE ${label} ${JSON.stringify({ guides, shown, hidden })}`);
 }
 
-/** Circular distance in layout px between two places modulo the pitch, converted to device px at zoom k. */
 const offDev = (a: number, b: number, k: number, dsf: number, pitch: number) => { const r = (((a - b) % pitch) + pitch) % pitch; return Math.min(r, pitch - r) * k * dsf; };
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -276,7 +206,6 @@ for (const setup of SETUPS) for (const arm of ARMS) {
 			expect(Math.min(...restPx.counts), `premise: rules found at rest on both axes ${JSON.stringify(restPx)}`).toBeGreaterThanOrEqual(3);
 			expect(Math.max(restPx.x, restPx.y), `instrument: at rest the model's lattice agrees with the pixels within 1.5 device px ${JSON.stringify(restPx)}`).toBeLessThanOrEqual(1.5);
 
-			// Fingers down mid-pane; one move per rendered frame, read after the overlay's own frame ran.
 			const steps = 16, ratio = arm.to / arm.from, cx = Math.round(300 * setup.outer), cy = Math.round(220 * setup.outer);
 			const spread0 = ratio < 1 ? 300 : 90;
 			const live = await p.evaluate(async ({ steps, ratio, cx, cy, spread0, dsf }) => {
@@ -322,7 +251,6 @@ for (const setup of SETUPS) for (const arm of ARMS) {
 			}, setup.dsf) as Reading[];
 			expect(after.at(-1)!.preview, "frame identity: 300 ms after the lift the preview has ended").toBe(false);
 
-			// x, y: the rules against the text, absolute. lx, ly: against the last preview frame (readings after the lift only).
 			const rows = [...live, ...after].map((r, i) => ({ at: r.at, ...(r.t === undefined ? {} : { t: r.t }), source: r.source, k: Math.round(r.k * 1e4) / 1e4,
 				x: r2(offDev(r.sx, 0, r.k, setup.dsf, r.pitch)), y: r2(offDev(r.sy, 0, r.k, setup.dsf, r.pitch)),
 				vsRestX: r2(offDev(r.sx, rest.sx, r.k, setup.dsf, r.pitch)), vsRestY: r2(offDev(r.sy, rest.sy, r.k, setup.dsf, r.pitch)),
@@ -349,19 +277,6 @@ for (const setup of SETUPS) for (const arm of ARMS) {
 	}, 120_000);
 }
 
-/**
- * NINTH ARM: scrolled sideways as well as down, one gesture from 100 to 30 percent and back to 100 with
- * no commit between the legs, as Alan's probes show (scrollLeft 1299 to 1300 moved by touch while he pinched). The eight
- * arms above hold scrollLeft at 0 on every preview frame, so they cannot see a term that follows a scroll moving under the
- * fingers. scrollLeft is logged on every frame, and the arm's premise is that it moved: an arm where it stays put is not a
- * test of that term. dpr 2, outer 1 is the test; dpr 1.8257, outer 0.913 is its twin, run as a probe.
- * The tenth arm is the test arm with the fingers down and, at scale about 0.5 on the way out,
- * the scroller scrolled 3 px right by the rig, as Alan's probe shows touch scroll events while he pinches. A scroll taken
- * away from scale 1 separates a term that scales with the zoom from one that does not. Every row carries rx, the vertical
- * rules' signed offset from the column's edge in device px.
- * The nudged twin is the tenth arm at dpr 1.8257, outer 0.913 with a 20 px scroll: the outer scale
- * converts the scroll's layout px into the column's outer px, and only an outer scale other than 1 tests that factor.
- */
 const ONE_GESTURE = [
 	{ dsf: 2, outer: 1, role: "test", nudge: 0 },
 	{ dsf: 2, outer: 1, role: "test, scroller scrolled 3 px right at scale 0.5", nudge: 3 },
@@ -410,8 +325,7 @@ for (const setup of ONE_GESTURE) {
 						send("pointermove", 701, cx - half0 * ratio, cy);
 						send("pointermove", 702, cx + half0 * ratio, cy);
 						await raf();
-						out.push({ ...read(dsf), at: `${tag} ${i}` });
-						// Scale 0.3 ** (10 / 18) = 0.512 on the way out: the touch scroll lands with the fingers still down.
+						out.push({ ...read(dsf), at: `${tag} ${i}`, own: (document.querySelector(".cm-editor") as HTMLElement).style.transform.includes("scale(") });
 						if (nudge && tag === "out" && i === 10) {
 							(document.querySelector(".cm-scroller") as HTMLElement).scrollLeft += nudge;
 							await raf();
@@ -421,7 +335,7 @@ for (const setup of ONE_GESTURE) {
 				}
 				(window as any).__lift = () => { send("pointerup", 701, cx - half0 * ratio, cy); send("pointerup", 702, cx + half0 * ratio, cy); };
 				return out;
-			}, { steps, cx, cy, half0, dsf: setup.dsf, nudge: setup.nudge }) as Reading[];
+			}, { steps, cx, cy, half0, dsf: setup.dsf, nudge: setup.nudge }) as (Reading & { own?: boolean })[];
 			const last = live.at(-1)!;
 			expect(last.preview, "frame identity: the preview is live on the last move frame").toBe(true);
 			expect(last.k / setup.outer, "premise: the gesture came back to 100 percent").toBeCloseTo(1, 1);
@@ -450,7 +364,12 @@ for (const setup of ONE_GESTURE) {
 			const liveLeft = live.map(r => r.scrollLeft), moved = Math.max(...liveLeft) - Math.min(...liveLeft);
 			// eslint-disable-next-line no-console
 			console.log(`GRID-PINCH-ONE-GESTURE regime=forced-dsf ${setup.dsf} outer ${setup.outer} ${setup.role} scrollLeft moved ${r2(moved)} (${r2(Math.min(...liveLeft))} to ${r2(Math.max(...liveLeft))})`, JSON.stringify({ rest: { sx: rest.sx, sy: rest.sy, k: rest.k, scrollLeft: rest.scrollLeft }, restPx, livePx, rows }));
-			expect(moved, "premise: scrollLeft moved under the fingers during the gesture; an arm where it does not is not a test of the scroll term").toBeGreaterThan(0.5);
+			const own = live.filter(r => r.at?.startsWith("out") && r.own !== undefined).every(r => r.own);
+			if (setup.nudge || !own) expect(moved, "premise: scrollLeft moved under the fingers during the gesture; an arm where it does not is not a test of the scroll term").toBeGreaterThan(0.5);
+			if (!setup.nudge) {
+				const end = after.at(-1)!;
+				expect(Math.max(Math.abs(end.scrollLeft - rest.scrollLeft), Math.abs(end.scrollTop - rest.scrollTop)), `the zoom came back to 100 percent: 300 ms after the lift the pane stands at ${end.scrollLeft}, ${end.scrollTop}, before the fingers at ${rest.scrollLeft}, ${rest.scrollTop}`).toBeLessThan(0.05);
+			}
 			const liveRows = rows.slice(0, live.length), liftRows = rows.slice(live.length).filter(r => r.at === "lift task" || r.at === "300 ms");
 			if (process.env.HW_GRID_PINCH_PLANT_SLOW_AFTER || process.env.HW_GRID_PINCH_PLANT_SLOW_MEASURE)
 				expect(after[1]!.t ?? 0, `slow plant: the first read after the lift came at least 100 ms after it ${JSON.stringify(after.map(r => [r.at, r.t]))}`).toBeGreaterThanOrEqual(100);

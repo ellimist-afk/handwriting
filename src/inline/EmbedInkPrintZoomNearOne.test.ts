@@ -4,9 +4,6 @@ import { shiftedStroke } from "./LineAnchor";
 import { inkSvgLayers } from "../ink/SvgExport";
 import type { InkStroke } from "../ink/Stroke";
 
-// A desktop PDF export of a note whose screen call ran under a zoom within 1 px of the block's own height, above or
-// below 100%. The zoom is modelled on the block's own box and rows only, about the block's top; the print runs at 1.
-
 function tall(id: string, y0: number, y1: number): InkStroke {
 	return {
 		id,
@@ -120,7 +117,6 @@ class FEl {
 	}
 }
 
-/** A text node of a block: one rect per line it lays out on, read in the screen layout or the paged print layout. */
 interface FText {
 	nodeType: 3;
 	rects(print: boolean): Rect[];
@@ -131,7 +127,6 @@ class FDoc {
 	readonly documentElement = { clientHeight: 0 };
 	printMedia = true;
 	computed: Record<string, string> = { position: "relative", paddingLeft: "32px", paddingRight: "32px", boxSizing: "border-box" };
-	/** Each block's text nodes in text order (document order), as a tree walk meets them. */
 	readonly texts = new Map<FEl, FText[]>();
 	readonly defaultView = {
 		devicePixelRatio: 1,
@@ -171,12 +166,10 @@ class FDoc {
 }
 
 const FIRST_TOP = 100;
-/** A paragraph 100 px tall, then the long block: 20 lines of 24 px, 480 px in layout. */
 const BLOCK_TOP = 100;
 const LINES = 20;
 const LINE = 24;
 const BLOCK_H = LINES * LINE;
-/** With a page end, it falls between line 14 and line 15 (0-based): from line 15 down the block prints GAP lower. */
 const CUT_LINE = 15;
 const GAP = 40;
 const STRIP_CLS = "handwriting-embed-ink-strip";
@@ -187,11 +180,8 @@ function rect(top: number, height = LINE): Rect {
 
 let doc: FDoc;
 let ink: InkStroke[];
-/** The zoom the screen call runs under; the print runs at 1. */
 let zoom = 1;
-/** One stroke on line 17 (408 to 432 from the block's top), below where a page end falls. */
 const LOW = (): InkStroke => tall("low", BLOCK_TOP + 410, BLOCK_TOP + 428);
-/** One stroke on line 2 (48 to 72 from the block's top), above every row a zoom near 100% reads off its line. */
 const HIGH = (): InkStroke => tall("high", BLOCK_TOP + 50, BLOCK_TOP + 68);
 
 beforeEach(() => {
@@ -206,7 +196,6 @@ afterEach(() => {
 	teardownEmbedInk();
 });
 
-/** A paragraph, then the long block, with or without a page end in it. On screen the block's box and rows are drawn `zoom` times their layout size about its top. */
 function longNote(pageEnd: boolean): { root: FEl; blocks: FEl[]; block: FEl } {
 	const root = new FEl("div", doc);
 	root.attrs.set("class", "markdown-preview-view markdown-rendered");
@@ -236,7 +225,6 @@ function longNote(pageEnd: boolean): { root: FEl; blocks: FEl[]; block: FEl } {
 	return { root, blocks, block };
 }
 
-/** The screen call, then the print-media call, as Chromium makes them for one export. */
 function exportCalls(): void {
 	doc.printMedia = false;
 	doc.fire("beforeprint");
@@ -246,7 +234,6 @@ function exportCalls(): void {
 
 const strips = (block: FEl): FEl[] => block.children.filter((c) => c.attrs.get("class") === STRIP_CLS);
 
-/** Each strip in the block that draws a stroke: its paths and whether its top matches its viewBox. */
 function drawnStrips(block: FEl): Array<{ d: string[]; placed: boolean }> {
 	return strips(block)
 		.filter((s) => s.children.some((p) => p.tag === "path"))

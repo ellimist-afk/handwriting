@@ -1,23 +1,3 @@
-/**
- * The pen router's stroke end (finishing a live stroke the way a lift would, and
- * abandoning one when the surface switches) lives in InlinePenRouterEnd.ts and is
- * installed on InlinePenRouter.prototype when InlinePenRouter.ts loads. Four
- * things a type check cannot see are held here, as the install tests of the other
- * split files hold them for theirs.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the
- * descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when a
- * window blur or a note switch ran on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares neither name, and the stroke end
- * file declares each once.
- *
- * THE ORDER. The router installs the stroke end once, after the class, and
- * before the input install, which stays the last statement.
- *
- * ONE DOOR. The stroke end file names nothing of the router at run time.
- */
 import { describe, expect, it } from "vitest";
 
 import { installInlinePenRouterEnd } from "./InlinePenRouterEnd";
@@ -30,7 +10,6 @@ const MOVED = ["finishActiveStroke", "abandonActiveStroke"] as const;
 const routerSrc = routerRaw.replace(/\r\n/g, "\n");
 const endSrc = endRaw.replace(/\r\n/g, "\n");
 
-/** A router with no host, as the other install tests build theirs: the prototype and the fields a method reads. */
 function bareRouter(fields: Record<string, unknown>): InlinePenRouter {
 	const router = Object.create(InlinePenRouter.prototype) as InlinePenRouter;
 	for (const [name, value] of Object.entries(fields)) {
@@ -39,7 +18,6 @@ function bareRouter(fields: Record<string, unknown>): InlinePenRouter {
 	return router;
 }
 
-/** Every term of the abandon's live-gesture test, at rest. */
 function idleFields(): Record<string, unknown> {
 	return {
 		activePenId: null,

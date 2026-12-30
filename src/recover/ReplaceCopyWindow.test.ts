@@ -1,4 +1,3 @@
-// Replace onto an open note while another pane on it begins an erase or a selection drag inside Replace's copy.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
 import { history, undo } from "@codemirror/commands";
@@ -8,8 +7,8 @@ vi.mock("obsidian", async (importOriginal) => {
 	return {
 		...actual,
 		Notice: class {
-			constructor(_message: string) { /* recorded nowhere */ }
-			hide(): void { /* no-op */ }
+			constructor(_message: string) { }
+			hide(): void { }
 		},
 	};
 });
@@ -44,7 +43,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	for (const o of made.splice(0)) {
-		try { (o.destroy as () => void)(); } catch { /* inert rig: teardown of unmounted parts */ }
+		try { (o.destroy as () => void)(); } catch { }
 	}
 	for (const p of paths) inlineInk.handleDelete(p);
 	paths.clear();
@@ -60,11 +59,8 @@ function stroke(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#000000", width: 2, points, bbox: { x, y, width: 40, height: 6 }, createdAt: 0 };
 }
 
-/** The live page: twelve strokes in a grid. */
 const LIVE = Array.from({ length: 12 }, (_, i) => stroke(`s${i}`, (i % 4) * 60, Math.floor(i / 4) * 40));
-/** The copy Replace puts back: no s1 or s5, and a stroke of its own, o1. */
 const MINE = [...LIVE.filter((s) => s.id !== "s1" && s.id !== "s5"), stroke("o1", 300, 0)];
-/** The live page with s1 and s5 erased, and s1 and s5 alone. */
 const LIVE_LESS = LIVE.filter((s) => s.id !== "s1" && s.id !== "s5");
 const S1_S5 = LIVE.filter((s) => s.id === "s1" || s.id === "s5");
 
@@ -75,7 +71,6 @@ const inlinePage = (id: string, strokes: readonly InkStroke[]): PageData => {
 	return p;
 };
 
-/** One editor pane on the note: a constructed overlay with inert paint parts, its own CodeMirror history. */
 function pane(path: () => string) {
 	const win = {
 		requestAnimationFrame: () => 1, cancelAnimationFrame: noop, setTimeout: () => 0, clearTimeout: noop,
@@ -121,7 +116,6 @@ function pane(path: () => string) {
 }
 type Pane = ReturnType<typeof pane>;
 
-/** One open note whose live page starts empty on disk, a kept copy holding MINE, and the plugin's Replace host over the real store. */
 async function rig(opts: { realLookups?: boolean } = {}) {
 	const n = ++serial;
 	const path = `replace-window-${n}.md`;
@@ -136,7 +130,6 @@ async function rig(opts: { realLookups?: boolean } = {}) {
 	const copyText = serializePage(inlinePage(pageId, MINE));
 	adapter.externalWrite(copyPath, copyText);
 	const store = new PageStore({ vault: { adapter } } as never);
-	// As PluginOnload.ts wires it.
 	inlineInk.attachHost({
 		readPageId: (p) => (p === path ? pageId : null),
 		claimId: async () => ({ pageId }),
@@ -163,7 +156,6 @@ async function rig(opts: { realLookups?: boolean } = {}) {
 			damagedLockLosesNothing: () => true, isEarlyBlank: () => false, waitingDeletions: () => new Set<string>(),
 		},
 		pdfInk: new Map(), pdfIds: new Map(), pdfFiles: new Map(),
-		// What the plugin's own lookups read: the census, the owner ledger and its waits.
 		pageIdWatchReady: true,
 		recentPageIdFor: (file: { path: string }) => (file.path === path ? pageId : undefined),
 		pageIds: { owner: () => undefined, idsOf: (p: string) => (p === path ? [pageId] : []) },
@@ -179,13 +171,11 @@ async function rig(opts: { realLookups?: boolean } = {}) {
 	return {
 		path, pageId, b, store, row, host,
 		note: () => inlineInk.strokes(path),
-		/** The page on disk as it stands, no queued write flushed. */
 		file(): readonly InkStroke[] {
 			const text = adapter.files.get(live);
 			expect(text, "the live ink file is on disk").toBeDefined();
 			return parsePage(text!, pageId).data.strokes;
 		},
-		/** The page on disk once every queued write has landed. */
 		async disk(): Promise<readonly InkStroke[]> {
 			await store.flush();
 			const text = adapter.files.get(live);
@@ -205,7 +195,6 @@ function samePage(got: readonly InkStroke[], want: readonly InkStroke[], what: s
 	check([...got].map(key).sort(), what).toEqual([...want].map(key).sort());
 }
 
-/** B's whole-stroke eraser drag: pen-down fields, then the live erase of s1 and s5. */
 function eraseStart(r: Rig, b: Pane): void {
 	const o = b.o;
 	(o.erasePieces as Set<string>).clear();
@@ -220,7 +209,6 @@ function eraseStart(r: Rig, b: Pane): void {
 	expect((o.erased as unknown[]).length, "precondition: the erase recorded both originals").toBe(2);
 }
 
-/** B's selection drag: the grab inside the selection carries s0 and s2 as a picture until the lift. */
 function dragStart(r: Rig, b: Pane): void {
 	const o = b.o;
 	(o.selection as { selectExactly(ids: readonly string[]): void }).selectExactly(["s0", "s2"]);
@@ -233,7 +221,6 @@ function dragStart(r: Rig, b: Pane): void {
 }
 const lift = (b: Pane): void => (b.o.endPenGesture as () => void)();
 
-/** Counts Replace's copies of the live page; with `during`, runs it inside the first one; with `after`, once it is made. */
 function wrapCopy(r: Rig, during?: () => void, after?: () => void): () => number {
 	const store = r.store as unknown as { preserve(id: string): Promise<unknown> };
 	const orig = store.preserve.bind(store);
@@ -248,7 +235,6 @@ function wrapCopy(r: Rig, during?: () => void, after?: () => void): () => number
 	return () => copies;
 }
 
-/** Seeds strokes in memory on the open note without writing the live file on disk. */
 function seedLive(r: Rig, strokes: readonly InkStroke[] = LIVE): void {
 	const rec = inlineInk.record(r.path);
 	rec.strokes = strokes.map((s) => structuredClone(s));
@@ -292,10 +278,11 @@ describe("Replace onto an open note while another pane on it begins a gesture in
 		eraseStart(r, r.b);
 		const copies = wrapCopy(r);
 		const out = await replaceRow(r.row, r.host);
-		expect(out, "the note holds ink once the copy is made: refused").toEqual({ replaced: false, reason: REPLACE_WORDS.noteHasInk });
-		expect(copies(), "precondition: Replace made one copy").toBe(1);
+		expect(out, "the note holds ink after the eraser ends").toEqual({ replaced: false, reason: REPLACE_WORDS.noteHasInk });
+		expect(copies(), "Replace refuses before making a safety copy").toBe(0);
 		samePage(r.note(), S1_S5, "the note keeps s1 and s5");
-		samePage(r.file(), S1_S5, "the live file holds the note's own s1 and s5 and nothing of the copy");
+		samePage(r.file(), [], "Replace did not flush the queued strokes");
+		samePage(await r.disk(), S1_S5, "the ordinary save keeps both strokes and nothing of the copy");
 		lift(r.b);
 		r.b.undo();
 		expect(ids(r.note()), "nothing of the copy reached the note").not.toContain("o1");

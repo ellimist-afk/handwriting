@@ -1,26 +1,3 @@
-/**
- * Insert space on a heavy page: ink below the divider moves and ink above it
- * stays, however much writing the page holds; and the labels at the divider
- * start inside the pane on a note that scrolls sideways.
- *
- * The page is generated here with the shape of a heavy imported note (19,736
- * strokes): a column of short items (dashes, two-letter words) above one low,
- * wide drawing at its foot, a column of writing beside it, and a larger
- * drawing to the right. On that note the floating-mark pass let the low
- * drawing take the item above it, then judged it grown, so it took the next
- * item too, and so on up the page, until one row ran from near the note's top
- * to near its bottom. A divider anywhere then moved that whole row (ink above
- * the line went with it) or kept it (ink below the line stayed), and the
- * preview drew it that way.
- *
- * Every divider below sits in a gap between lines that no stroke crosses, so
- * the strokes that should move are exactly the strokes wholly below it.
- *
- * Label rig: the REAL InkOverlayPlugin.prototype queueSpaceFeedback,
- * planSpace, previewSpace and redrawSelectionUI with the REAL inlineInk store
- * (memory mode), as SpaceHoverSkip.test.ts builds it, and the REAL
- * TailRenderer.drawSpaceLabel on a context that tracks its transform.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { InsertSpaceRows, strokeIdsBelow } from "./InsertSpace";
@@ -41,12 +18,9 @@ function mk(id: string, x0: number, y0: number, x1: number, y1: number): InkStro
 }
 
 const LINES = 200;
-/** Line i's ink sits in the 22 px above this y; the 18 px below it are clear in every column. */
 const baseOf = (i: number) => 100 + 40 * i + 20;
-/** Dividers: in the clear gap under every tenth line, except line 105's, which the large drawing spans. */
 const DIVIDERS = Array.from({ length: 20 }, (_, k) => 5 + 10 * k).filter(i => i !== 105).map(i => baseOf(i) + 3);
 
-/** The heavy page: ids of its two drawings and its strokes, in a store order that is not spatial order. */
 function heavyPage(): { strokes: InkStroke[]; drawing: string[]; seed: string[] } {
 	let s = 7;
 	const rnd = () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648);
@@ -54,7 +28,6 @@ function heavyPage(): { strokes: InkStroke[]; drawing: string[]; seed: string[] 
 	let n = 0;
 	for (let i = 0; i < LINES; i++) {
 		const base = baseOf(i);
-		// Writing from x 700: words of three to five joined letters, a dot over some letters, ending before x 1250.
 		let x = 700 + rnd() * 10;
 		for (let w = 0; w < 6 && x < 1180; w++) {
 			for (let k = 3 + Math.floor(rnd() * 3); k > 0; k--) {
@@ -65,15 +38,12 @@ function heavyPage(): { strokes: InkStroke[]; drawing: string[]; seed: string[] 
 			}
 			x += 8 + rnd() * 10;
 		}
-		// The item column, x 120 to 580: a dash or a two-letter word.
 		const ix = 120 + rnd() * 380;
 		if (rnd() < 0.5) out.push(mk(`m${n++}`, ix, base - 6, ix + 12, base - 4));
 		else out.push(mk(`i${n++}`, ix, base - 10, ix + 18, base), mk(`i${n++}`, ix + 20, base - 10, ix + 40, base));
 	}
-	// The low wide drawing under the item column: 26 strokes, 476 by 75, 20 px under the last line.
 	const top = baseOf(LINES - 1) + 20, seed: string[] = [];
 	for (let k = 0; k < 26; k++) { const x0 = 100 + k * 456 / 25; seed.push(`s${k}`); out.push(mk(`s${k}`, x0, top, x0 + 20, top + 75)); }
-	// The large drawing to the right: 235 strokes, about 300 by 290, across lines 100 to 107.
 	const drawing: string[] = [];
 	for (let k = 0; k < 235; k++) { const x0 = 1700 + k * 1.2; drawing.push(`g${k}`); out.push(mk(`g${k}`, x0, baseOf(100) - 20, x0 + 20, baseOf(100) + 270)); }
 	for (let i = out.length - 1; i > 0; i--) {
@@ -126,8 +96,6 @@ describe("insert space on a heavy page", () => {
 	});
 });
 
-// ---- the labels -----------------------------------------------------------------
-
 const BODY = 24;
 let serial = 0;
 const paths = new Set<string>();
@@ -148,7 +116,6 @@ afterEach(() => {
 interface FakeLine { nodeType: 1; top: number; closest(sel: string): FakeLine | null; getBoundingClientRect(): { top: number; left: number } }
 type LabelCall = { label: string; landing: boolean; cssScale: number; left: number | undefined; y: number };
 
-/** A note of one-line paragraphs scrolled `scrollLeft` sideways, its band's left edge at `bandLeft`; labels recorded. */
 async function labelRig(scrollLeft: number, bandLeft: number) {
 	const path = `space-label-left-${++serial}.md`;
 	paths.add(path);
@@ -219,7 +186,6 @@ async function labelRig(scrollLeft: number, bandLeft: number) {
 	};
 }
 
-/** Where drawSpaceLabel's first text starts, in the tail's css px, read from a context that tracks translate and scale. */
 function textStart(call: LabelCall): number {
 	const m = { sx: 1, tx: 0 }, stack: { sx: number; tx: number }[] = [], xs: number[] = [];
 	const ctx = new Proxy({}, {
@@ -242,7 +208,6 @@ function textStart(call: LabelCall): number {
 describe("insert space labels start at the pane's left edge", () => {
 	it("on a note scrolled sideways, the hover label and the release label start inside the pane", async () => {
 		setTipMode("space");
-		// The band reaches 320 px left of the pane, the widest margin a band takes.
 		const r = await labelRig(2000, 1680);
 		r.hover(100); r.frame();
 		expect(r.overlay.spacePreview, "premise: the hover drew a preview").toBeTruthy();
@@ -254,7 +219,6 @@ describe("insert space labels start at the pane's left edge", () => {
 		const hover = r.labels.filter(c => !c.landing), release = r.labels.filter(c => c.landing);
 		expect(hover.length, "premise: hover labels drawn").toBeGreaterThan(0);
 		expect(release.length, "premise: the release label drawn").toBe(1);
-		// The pane begins 320 css px into the tail canvas.
 		for (const c of [...hover, ...release]) {
 			expect(c.left, c.label).toBe(320);
 			expect(textStart(c), c.label).toBeGreaterThanOrEqual(320);
@@ -279,5 +243,36 @@ describe("insert space labels start at the pane's left edge", () => {
 		const call: LabelCall = { label: "Text boundary", landing: false, cssScale: 1.25, left: 320, y: 100 };
 		expect(textStart(call)).toBeCloseTo(320 + 8 / 1.25, 9);
 		expect(textStart({ ...call, landing: true })).toBeCloseTo(320 + 36 / 1.25, 9);
+	});
+});
+
+describe("the release label's count", () => {
+	async function releaseLabels(changes: { dy: number; lines: number }[], text?: false) {
+		setTipMode("space");
+		const r = await labelRig(0, 0);
+		r.hover(100); r.frame();
+		expect(r.overlay.spacePreview, "premise: the hover drew a preview").toBeTruthy();
+		r.overlay.spacePlan = text === false ? { ...r.overlay.spacePreview.plan, text: false } : r.overlay.spacePreview.plan;
+		r.overlay.spaceLineY = r.overlay.spacePlan.y;
+		return changes.map((change) => {
+			r.overlay.spaceTotalDy = change.dy;
+			r.overlay.spaceTextChange = () => change;
+			r.labels.length = 0;
+			r.overlay.redrawSelectionUI();
+			const release = r.labels.filter(c => c.landing);
+			expect(release.length, `premise: one release label at ${change.lines} lines`).toBe(1);
+			return release[0]!.label;
+		});
+	}
+
+	it("a move of one line, up or down, reads line; every other count reads lines", async () => {
+		const counts = [1, -1, 2, 0, -2, 3];
+		const got = await releaseLabels(counts.map((lines) => ({ dy: lines * BODY, lines })));
+		expect(got).toEqual(["Release: 1 line", "Release: -1 line", "Release: 2 lines", "Release: 0 lines", "Release: -2 lines", "Release: 3 lines"]);
+	});
+
+	it("control: an ink gap's release label reads its gap as before", async () => {
+		const got = await releaseLabels([{ dy: 1, lines: 0 }, { dy: 12.34, lines: 0 }, { dy: -24, lines: 0 }], false);
+		expect(got).toEqual(["Release: 1 gap", "Release: 12.3 gap", "Release: -24 gap"]);
 	});
 });

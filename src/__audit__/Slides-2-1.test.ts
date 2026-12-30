@@ -1,19 +1,3 @@
-/**
- * Audit probe Slides-2-1 (1.4.21 tag 1a05f62c).
- *
- * Claim: with mouse ink on, a mouse button held still is read as a silent pen
- * lift. The silence deadline (SILENT_LIFT_QUIET_MS, 300 ms) is armed for every
- * claimed contact, mouse included, and `lastPointerAt` only moves when an
- * event arrives. A still mouse sends no events, so the deadline ends the
- * stroke: a held dot is thrown away as a tap, and after a pause mid-drag the
- * rest of the same drag is dropped.
- *
- * The cells assert the CORRECT behaviour, so they go red only if the bug is
- * real. The rig below is copied from src/slides/SlidesInkSurface.test.ts
- * (FakeEl/FakeDoc/FakeWin/makeRig, trimmed); the surface under test is the
- * real production SlidesDeck.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -289,23 +273,18 @@ class FakeWin {
 	}
 
 	addEventListener(): void {
-		/* never fired here */
 	}
 
 	removeEventListener(): void {
-		/* ditto */
 	}
 
 	readonly MutationObserver = class {
 		observe(): void {
-			/* not driven */
 		}
 		disconnect(): void {
-			/* nothing */
 		}
 	};
 
-	/** Pending timers with their delays, for the precondition asserts. */
 	pendingDelays(): number[] {
 		return [...this.timers.values()].map((t) => t.delay);
 	}
@@ -337,7 +316,6 @@ function makeRig(): Rig {
 	reveal.rect = { left: 0, top: 0, width: 1000, height: 800 };
 	reveal.clientWidth = 1000;
 	reveal.clientHeight = 800;
-	// A 960x700 deck drawn at half scale: k = 0.5.
 	slides.rect = { left: 20, top: 25, width: 480, height: 350 };
 	slides.clientWidth = 960;
 	slides.clientHeight = 700;
@@ -410,7 +388,6 @@ function sessionPhase(rig: Rig): string {
 	return (rig.deck as unknown as { session: { phase: string } }).session.phase;
 }
 
-/** Screen x -> deck-logical x at the rig's k = 0.5 (slides.left = 20). */
 const lx = (screenX: number): number => (screenX - 20) * 2;
 
 describe("Slides-2-1: a still mouse button under mouse ink", () => {
@@ -446,17 +423,11 @@ describe("Slides-2-1: a still mouse button under mouse ink", () => {
 		const rig = makeRig();
 		await new Promise((r) => setTimeout(r, 0));
 		rig.dispatch("pointerdown", { timeStamp: 1000 });
-		// The contact is claimed and live. A mouse contact arms no silence
-		// deadline (only a pen can go silent without a button-up).
 		expect(sessionPhase(rig)).toBe("drawing");
 		expect(rig.win.pendingDelays()).not.toContain(SILENT_LIFT_QUIET_MS);
-		// The button stays down, the mouse does not move: a real mouse sends
-		// nothing. 301 ms later the deadline fires, as it would in a browser
-		// before the 400 ms release arrives.
 		clock.mockReturnValue(1301);
 		rig.win.runTimers(SILENT_LIFT_QUIET_MS);
 		const silent = deckLogs.some((l) => l.includes("reason=silent-lift") || l.includes("reason=tap"));
-		// Release at 400 ms, still at the same spot.
 		clock.mockReturnValue(1400);
 		rig.dispatch("pointerup", { buttons: 0, pressure: 0, timeStamp: 1400 });
 		await new Promise((r) => setTimeout(r, 0));
@@ -509,13 +480,10 @@ describe("Slides-2-1: a still mouse button under mouse ink", () => {
 		clock.mockReturnValue(1032);
 		rig.dispatch("pointermove", { clientX: 180, clientY: 100, timeStamp: 1032 });
 		expect(sessionPhase(rig)).toBe("drawing");
-		// Pause at the corner, button still held: no events for 400 ms. The
-		// deadline (re-armed for the remainder) fires inside that pause.
 		clock.mockReturnValue(1432);
 		rig.win.runTimers(SILENT_LIFT_QUIET_MS);
 		rig.win.runTimers(SILENT_LIFT_QUIET_MS);
 		const liveAfterPause = sessionPhase(rig);
-		// Keep dragging down from the corner without releasing.
 		clock.mockReturnValue(1448);
 		rig.dispatch("pointermove", { clientX: 180, clientY: 140, timeStamp: 1448 });
 		clock.mockReturnValue(1464);

@@ -46,30 +46,14 @@ it("committed ink at 12.5% pinch reads back at least one device pixel wide (peak
 			const r = (res as any)[key];
 			console.log(`${key.padEnd(14)} zoom=${r.zoomBefore} pressure=${r.pressure} backing=${r.backing} dpr=${r.dpr} strokes=${r.strokeCount} peakAlpha=${r.stats?.peakAlpha} countAtLeast128=${r.stats?.countAtLeast128} countAboveZero=${r.stats?.countAboveZero}`);
 		}
-		// Pass condition per the ruling: peak alpha >= 128 AND count > 0, at
-		// the low-pressure ("hairline") arm, which is the one the floor must
-		// rescue. This is the assertion that goes RED without the floor.
 		expect(res.at12_5Thin.stats.peakAlpha).toBeGreaterThanOrEqual(128);
 		expect(res.at12_5Thin.stats.countAtLeast128).toBeGreaterThan(0);
-		// The default-pressure arm was already borderline-visible before the
-		// floor (peak 176); it must stay visible too.
 		expect(res.at12_5Default.stats.peakAlpha).toBeGreaterThanOrEqual(128);
 		expect(res.at12_5Default.stats.countAtLeast128).toBeGreaterThan(0);
 	} finally { await p.close(); }
 }, 60_000);
 
 it("committedBacking does not move just because cssScale was mutated with no reallocation in between", async () => {
-	// NOT a pixel-identity test: a direct cssScale mutation (with no
-	// handleResize/reallocation) also perturbs the router's screen->world
-	// conversion for the pen input the fixture draws with (cssScale is the
-	// divisor `InlinePenRouter.sampleFrom`'s scaleProvider uses), so the
-	// drawn stroke's own WORLD geometry differs between a mutated and an
-	// unmutated run - a confound unrelated to the floor. Comparing painted
-	// pixels across that mutation does not isolate the floor's behaviour, so
-	// this asserts the one thing a cssScale mutation can prove cheaply and
-	// unconfounded: the STORED field itself is untouched by it. See
-	// HANDBACK.md for why the full locked-frame paint scenario is not
-	// reproduced end-to-end.
 	const p = await mounted();
 	const errors: string[] = [];
 	p.on("pageerror", e => errors.push(String(e)));

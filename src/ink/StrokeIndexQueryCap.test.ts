@@ -1,12 +1,3 @@
-/**
- * A query rect far larger than the ink does not walk every cell it spans.
- *
- * The cell walk costs the AREA of the rect in buckets. A damage rect around
- * one far-flung stroke (a hand-edited or damaged sidecar) spans millions of
- * empty cells, and the note froze while erasing or dragging near it. A rect
- * with more cells than the index has buckets walks the buckets instead; the
- * answer must be the one the cell walk gives.
- */
 import { describe, expect, it } from "vitest";
 import { StrokeIndex } from "./StrokeIndex";
 import { BBox, InkStroke } from "./Stroke";
@@ -25,7 +16,6 @@ function brute(strokes: readonly InkStroke[], r: BBox): string[] {
 	).map((s) => s.id);
 }
 
-/** Counts the bucket map lookups a query makes. */
 function counted(index: StrokeIndex): { gets: number } {
 	const buckets = (index as unknown as { buckets: Map<string, InkStroke[]> }).buckets;
 	const tally = { gets: 0 };

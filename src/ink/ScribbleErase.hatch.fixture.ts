@@ -1,9 +1,3 @@
-/**
- * Two long hatch strokes from a city drawing and the strokes under them that 1.5.0's scribble to erase took when the
- * drawing was replayed, in page coordinates. Source: the drawing's art strokes moved by the replay's page offset (dx 34.9400,
- * dy 5.8800); points rounded to 0.01. Generated, do not edit by hand. xy is x0, y0, x1, y1, ...
- */
-
 export interface HatchStroke {
 	id: string;
 	name: string;

@@ -1,31 +1,3 @@
-/**
- * A note and its copy carry the same page id, and only the copy is duplicate-locked. Both are open on the shared page, which
- * holds attached groups. While the copy is locked the original edits a group and saves; the copy only types, or acts on a
- * group itself. Then the copy's lock clears and it reads the shared file again.
- *
- * At the clear a group is the copy's only when a user action on the copy acted on that group and was not yet handed to a
- * save: Attach, Detach, a re-attach, a member cut, the group's ink moved. Text typed on the copy maps a group's target and
- * moves the correction it is shown at; neither makes the group the copy's, and the file's record of it stands, whole. A
- * group the copy saved is the file's again at a later clear.
- *
- * A read that fails at the clear leaves that merge owed: when the file is next read, by a reopen or by the sync poll, the
- * groups are merged as the clear would have merged them, and nothing is written unless the copy changed ink itself. A file
- * gone by then keeps every group the copy holds.
- *
- * An Attach or a Detach the copy made while locked, through the app's own step, is in the file after the clear, with its
- * members whole, once, in the group; a clear whose read throws with one waiting says at once the file could not be read.
- *
- * A stroke the copy saved is the file's again at a later clear: one the original erased since stays gone. A stroke whose
- * save has not landed (queued, failed, or replaced in the queue by the original's) stays the copy's, once. One whose save
- * landed before the lock stays too when the original, open since before that save, saves a page without it.
- *
- * An Attach or a Detach the copy saved, whose page the original's save took the place of in the queue before it landed,
- * is the copy's at the clear, with its strokes as the copy left them.
- *
- * Real InlineInkStore (the plugin's), real PageStore over FakeAdapter, the real delete handler on a plugin built without
- * its constructor; typing and Attach, Detach and a re-attach on a bare overlay over a CodeMirror Text, as an editor pane
- * runs them.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import { ChangeSet, Text } from "@codemirror/state";
@@ -47,12 +19,11 @@ const N = "Original.md";
 const C = "Original 1.md";
 const X = "shared-id";
 const FILE = `.handwriting/${X}.json`;
-/** Line height of the bare pane's height map, px. */
+const ofFile = (path: string): boolean => path.startsWith(FILE) || path.startsWith(`.handwriting/${X}+save-`);
 const LH = 30;
 
 const DOC = "One line.\nThe word benzene here.\nAnd toluene below, benzene again.\n";
 
-/** Top of the line holding `pos` in `text`, in the bare pane's height map. */
 function topAt(text: string, pos: number): number {
 	return (text.slice(0, pos).split("\n").length - 1) * LH;
 }
@@ -72,7 +43,6 @@ function stroke(id: string, x = 10, y = 40): InkStroke {
 	} as InkStroke;
 }
 
-/** A stroke long enough to cut in two: across the page at y 100. */
 function line(id: string): InkStroke {
 	const points = Array.from({ length: 101 }, (_, i) => ({ x: i * 2, y: 100, pressure: 0.5, t: i }));
 	return { id, tool: "pen", color: "#000", width: 2, points, bbox: { x: 0, y: 99, width: 200, height: 2 }, createdAt: 1 };
@@ -80,7 +50,6 @@ function line(id: string): InkStroke {
 
 const ids = (list: readonly { id: string }[]): string[] => list.map((s) => s.id);
 
-/** Group `id` of `members` attached to the `nth` (0-based) `word` in DOC, its reference point on that word's line. */
 function group(id: string, members: string[], word = "benzene", nth = 0, shown?: { dx: number; dy: number }): AttachmentRecord {
 	let from = -1;
 	for (let i = 0; i <= nth; i++) from = DOC.indexOf(word, from + 1);
@@ -91,14 +60,8 @@ function group(id: string, members: string[], word = "benzene", nth = 0, shown?:
 	};
 }
 
-/** `rec` moved by the user: shown at a new correction. */
 const moved = (rec: AttachmentData, dy: number): AttachmentRecord => ({ ...(rec as AttachmentRecord), shown: { dx: 0, dy } });
 
-/**
- * Two notes on one id, the shared file holding `strokes` and `groups`. Saves and reads are counted as the store is asked
- * for them. `throwNext` makes the next read of the shared file throw in the adapter, as a busy disk or a sync client
- * mid-write does, so the store answers that the file is not readable yet.
- */
 function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentRecord[] } = {}) {
 	const fake = new FakeAdapter();
 	let throwing = 0;
@@ -113,7 +76,7 @@ function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentRecord[] } = {}) 
 	};
 	const write = fake.write.bind(fake);
 	fake.write = async (path: string, data: string): Promise<void> => {
-		if (failing && path.startsWith(FILE)) throw new Error("ENOSPC: no space left on the disk");
+		if (failing && ofFile(path)) throw new Error("ENOSPC: no space left on the disk");
 		return write(path, data);
 	};
 	const store = new PageStore({ vault: { adapter: fake } } as never);
@@ -162,9 +125,7 @@ function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentRecord[] } = {}) 
 		},
 		notify: (m) => void notices.push(m),
 		hasQueuedWrite: (pageId) => store.hasQueuedWrite(pageId),
-		// As the plugin's host answers: whether this page's own write landed.
 		sidecarLanded: (page) => store.hasLanded(page),
-		// The sync poll's adoption: a damaged record never reaches these, it is read again through the heal.
 		prepareExternalAdoption: async () => ({ kind: "unavailable" }) as never,
 		acceptExternalAdoption: () => undefined,
 	} as InlineInkHost;
@@ -181,11 +142,9 @@ function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentRecord[] } = {}) 
 	const throwNext = (times = 1): void => {
 		throwing = times;
 	};
-	/** Every write of the shared file fails (a full disk) while `on`. */
 	const failWrites = (on: boolean): void => {
 		failing = on;
 	};
-	/** The original is deleted: the plugin's delete handler, then the inline store's, as Obsidian calls them. */
 	const deleteOriginal = async (): Promise<void> => {
 		listed.delete(N);
 		const handled = plugin.onFileDeleted(files.get(N));
@@ -200,21 +159,15 @@ function rig(opts: { strokes?: InkStroke[]; groups?: AttachmentRecord[] } = {}) 
 	return { store, fake, notices, saves, onDisk, groupsOnDisk, throwNext, failWrites, deleteOriginal, drain };
 }
 
-/** The copy locked alone, as a failed repair leaves it; both notes open on the shared page, their lists resolved. */
 async function lockedCopyOpen(): Promise<void> {
 	inlineInk.markDuplicateLocked(C, N);
 	await inlineInk.ensureLoaded(C);
 	await inlineInk.ensureLoaded(N);
-	// As an open note's resolve does: the file's list becomes the session's.
 	for (const p of [C, N]) inlineInk.setAttachments(p, inlineInk.attachments(p), false);
 	expect(inlineInk.isDuplicateLocked(C), "precondition: the copy is locked").toBe(true);
 	expect(inlineInk.isDuplicateLocked(N), "precondition: the original is writable").toBe(false);
 }
 
-/**
- * A bare editor pane on `path` over DOC: its follow holds the store's list, and `followed` groups are read in this layout
- * (their correction moves when their line moves). `type` runs one editor change through the pane's update.
- */
 function pane(path: string, followed: readonly string[] = []) {
 	const state = { doc: Text.of(DOC.split("\n")) };
 	const view = {
@@ -240,10 +193,6 @@ function pane(path: string, followed: readonly string[] = []) {
 	return { overlay, follow, state, type };
 }
 
-/**
- * An editor pane on `path` over DOC that runs the lasso's Attach as the app does: the selection's box, the measure's read
- * and write in one frame, then the step just after. Each character is 8 px wide, its letters 16 px high in a 30 px line.
- */
 function attachPane(path: string) {
 	const state = { doc: Text.of(DOC.split("\n")) };
 	const block = (n: number) => {
@@ -274,14 +223,12 @@ function attachPane(path: string) {
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
 	Object.assign(overlay, {
 		view, filePath: () => path, fontZoom: 1, lineAnchorState: anchors, selection, selectionBounds: () => box,
-		// The pane's place on screen, one css px a world unit: the Attach reads its words and its reference point through it.
 		container: { getBoundingClientRect: () => ({ left: 0, top: 0, right: 900, bottom: 900, width: 900, height: 900 }) },
 		inkInputPanX: () => 0, inkInputPanY: () => 0, cssScale: 1, scale: 1, pinchScaleNow: 1, pinchRefScale: null, pinchPreview: false,
 		camera: { snapshot: { x: 0, y: 0, zoom: 1 }, screenToWorld: (x: number, y: number) => ({ x, y }) },
 		lineAnchorsMoved() {}, followMoved() {}, retakeLineAnchors() {}, requestFollowMeasure() {}, dispatchInk() {}, redrawSelectionUI() {},
 	});
 	anchors.follow.setList(inlineInk.attachments(path));
-	/** The lasso's Attach on the strokes `chosen`, its box around them, run to its step. */
 	const attach = async (chosen: string[]): Promise<boolean> => {
 		selection.selectExactly(chosen);
 		const held = inlineInk.strokes(path).filter((s) => chosen.includes(s.id)).map((s) => s.bbox);
@@ -294,12 +241,10 @@ function attachPane(path: string) {
 	return { overlay, attach };
 }
 
-/** One line typed at the top of the pane's text: every group below moves down a line. */
 const typeLineAtTop = (p: ReturnType<typeof pane>): void => p.type(ChangeSet.of([{ from: 0, insert: "A new line.\n" }], p.state.doc.length));
 
 const groupIn = (list: readonly AttachmentData[], id: string): AttachmentRecord | undefined => list.find((g) => g.id === id) as AttachmentRecord | undefined;
 
-/** The original edits its own list and saves; the file then holds that list. */
 async function originalSetsGroups(r: ReturnType<typeof rig>, list: AttachmentData[]): Promise<void> {
 	inlineInk.setAttachments(N, list, true);
 	await r.drain();
@@ -385,15 +330,37 @@ describe("a group the copy only typed above is the file's at the clear", () => {
 		expect(groupIn(r.groupsOnDisk(), "g2")?.shown, "the clear wrote the copy's mapped g2 over the original's edit").toEqual({ dx: 0, dy: 20 });
 	});
 });
+function lockAndCheckRefusal(r: ReturnType<typeof rig>, attempt: () => void, overlay?: InkOverlayPlugin) {
+	const rec = inlineInk.byPath.get(C)!;
+	expect(inlineInk.isDuplicateLocked(C)).toBe(false);
+	const snapshot = () => structuredClone({
+		strokes: rec.strokes, groups: rec.attachments, generation: rec.mutationGeneration,
+		bytes: r.fake.files.get(FILE), saves: r.saves, queued: r.store.latestUnlanded(X),
+	});
+	const before = snapshot(), history = rec.historyIdentity;
+	inlineInk.markDuplicateLocked(C, N);
+	expect(inlineInk.isDuplicateLocked(C)).toBe(true);
+	const dispatch = overlay && vi.spyOn(overlay, "dispatchInk");
+	try {
+		attempt();
+		expect(snapshot()).toEqual(before);
+		expect(rec.historyIdentity).toBe(history);
+		if (dispatch) expect(dispatch).not.toHaveBeenCalled();
+	} finally {
+		dispatch?.mockRestore();
+	}
+}
+
 
 describe("a group the copy acted on is the copy's at the clear", () => {
 	it("re-attached to the same words at another place: the copy's group, over the original's move of it", async () => {
 		const r = rig({ groups: [group("g0", ["p0"])] });
-		await lockedCopyOpen();
+		await bothOpen();
 		const p = pane(C);
 		const again = group("g0", ["p0"], "benzene", 1);
 		const { step } = attachGroup(inlineInk.attachments(C), again);
 		expect(p.overlay.applyAttachSettle({ ...step!, path: C }, false, true), "precondition: the re-attach applied").toBe(true);
+		lockAndCheckRefusal(r, () => { p.overlay.applyAttachSettle({ ...step!, path: C }, true, true); }, p.overlay);
 		await originalSetsGroups(r, inlineInk.attachments(N).map((g) => moved(g, 20)));
 
 		await r.deleteOriginal();
@@ -405,10 +372,11 @@ describe("a group the copy acted on is the copy's at the clear", () => {
 
 	it("detached in the copy's pane: no group in the copy, over the original's move of it", async () => {
 		const r = rig({ groups: [group("g0", ["p0"])] });
-		await lockedCopyOpen();
+		await bothOpen();
 		const p = pane(C);
 		const { step } = detachGroup(inlineInk.attachments(C), "g0");
 		expect(p.overlay.applyAttachSettle({ ...step!, path: C }, false, true), "precondition: the Detach applied").toBe(true);
+		lockAndCheckRefusal(r, () => { p.overlay.applyAttachSettle({ ...step!, path: C }, true, true); }, p.overlay);
 		await originalSetsGroups(r, inlineInk.attachments(N).map((g) => moved(g, 20)));
 
 		await r.deleteOriginal();
@@ -420,11 +388,12 @@ describe("a group the copy acted on is the copy's at the clear", () => {
 
 	it("a member cut by the copy's eraser: the copy's group with its pieces, over the original's move of it", async () => {
 		const r = rig({ strokes: [line("A")], groups: [group("g0", ["A"])] });
-		await lockedCopyOpen();
+		await bothOpen();
 		const taken = inlineInk.takeLive(C, ["A"]);
 		const { stroke: a, index } = taken[0]!;
 		inlineInk.reinsertLive(C, [{ index, pieces: splitStrokeByCircle(a, 110, 100, 14, newStrokeId), parent: "A" }]);
 		const cut = groupIn(inlineInk.attachments(C), "g0")!.strokeIds;
+		lockAndCheckRefusal(r, () => { expect(inlineInk.takeLive(C, [cut[0]!])).toEqual([]); });
 		expect(cut.length, "precondition: the cut put A's pieces in the group").toBe(3);
 		await originalSetsGroups(r, inlineInk.attachments(N).map((g) => moved(g, 20)));
 
@@ -436,8 +405,9 @@ describe("a group the copy acted on is the copy's at the clear", () => {
 
 	it("edited and saved at one clear, then edited by the original under a second lock: the original's group at the second clear", async () => {
 		const r = rig({ groups: [group("g0", ["p0"])] });
-		await lockedCopyOpen();
+		await bothOpen();
 		inlineInk.setAttachments(C, inlineInk.attachments(C).map((g) => moved(g, 20)), true);
+		lockAndCheckRefusal(r, () => inlineInk.setAttachments(C, [], true));
 		inlineInk.clearDuplicateLock(C);
 		await r.drain();
 		expect(groupIn(r.groupsOnDisk(), "g0")?.shown, "precondition: the first clear saved the copy's edit").toEqual({ dx: 0, dy: 20 });
@@ -458,12 +428,11 @@ describe("a group the copy acted on is the copy's at the clear", () => {
 });
 
 describe("a stroke the copy saved is the file's at a later clear", () => {
-	// A whole erase leaves nothing of the stroke in the file, as a page that never held it does: the clear cannot tell the
-	// two apart, and a saved stroke nobody erased is not lost. So the erased stroke comes back, once, as in 1.5.1.
 	it("drawn and saved at one clear, erased whole by the original under a second lock: back once after the second clear, as in 1.5.1", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await bothOpen();
 		inlineInk.commit(C, stroke("s", 70));
+		lockAndCheckRefusal(r, () => inlineInk.commit(C, stroke("rejected", 90)));
 		inlineInk.clearDuplicateLock(C);
 		await r.drain();
 		expect(r.onDisk(), "precondition: the first clear saved the copy's stroke").toEqual(["p0", "s"]);
@@ -486,14 +455,18 @@ describe("a stroke the copy saved is the file's at a later clear", () => {
 describe("an Attach or a Detach made on a locked copy is in the file after the clear", () => {
 	it("an Attach made the app's way, no stroke changed: the group is in the file, beside the original's later stroke", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await bothOpen();
 		inlineInk.commit(N, stroke("s1", 60, 70));
 		await r.drain();
 		expect(r.onDisk(), "precondition: the original's stroke reached the file").toEqual(["p0", "s1"]);
 		const p = pane(C);
-		const before = r.saves.length;
+
 		const { step } = attachGroup(inlineInk.attachments(C), group("g2", ["p0"]));
 		expect(p.overlay.applyAttachSettle({ ...step!, path: C }, false, true), "precondition: the Attach applied").toBe(true);
+		lockAndCheckRefusal(r, () => { p.overlay.applyAttachSettle({ ...step!, path: C }, true, true); }, p.overlay);
+		inlineInk.save(N);
+		const before = r.saves.length;
+		inlineInk.commit(C, stroke("refused", 90));
 		await r.drain();
 		expect(r.saves.length - before, "precondition: the lock refused the Attach's save").toBe(0);
 
@@ -508,7 +481,7 @@ describe("an Attach or a Detach made on a locked copy is in the file after the c
 
 	it("the original cut a stroke, then the copy attached it: the stroke whole, once, in the group, none of the original's pieces, in the copy and the file", async () => {
 		const r = rig({ strokes: [line("A")] });
-		await lockedCopyOpen();
+		await bothOpen();
 		const taken = inlineInk.takeLive(N, ["A"]);
 		const { stroke: a, index } = taken[0]!;
 		inlineInk.reinsertLive(N, [{ index, pieces: splitStrokeByCircle(a, 110, 100, 14, newStrokeId), parent: "A" }]);
@@ -518,6 +491,8 @@ describe("an Attach or a Detach made on a locked copy is in the file after the c
 		const p = pane(C);
 		const { step } = attachGroup(inlineInk.attachments(C), group("g2", ["A"]));
 		expect(p.overlay.applyAttachSettle({ ...step!, path: C }, false, true), "precondition: the Attach applied").toBe(true);
+		lockAndCheckRefusal(r, () => { p.overlay.applyAttachSettle({ ...step!, path: C }, true, true); }, p.overlay);
+		inlineInk.save(N);
 
 		await r.deleteOriginal();
 		await r.drain();
@@ -530,14 +505,18 @@ describe("an Attach or a Detach made on a locked copy is in the file after the c
 
 	it("an Attach through the lasso on the copy's pane: the group is in the file after the clear", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await bothOpen();
 		inlineInk.commit(N, stroke("s1", 60, 70));
 		await r.drain();
 		const p = attachPane(C);
-		const before = r.saves.length;
+
 		expect(await p.attach(["p0"]), "precondition: Attach is offered").toBe(true);
 		const made = ids(inlineInk.attachments(C));
 		expect(made.length, "precondition: the Attach made one group").toBe(1);
+		lockAndCheckRefusal(r, () => inlineInk.setAttachments(C, [], true), p.overlay);
+		inlineInk.save(N);
+		const before = r.saves.length;
+		inlineInk.commit(C, stroke("refused", 90));
 		expect(r.saves.length - before, "precondition: the lock refused the Attach's save").toBe(0);
 
 		await r.deleteOriginal();
@@ -547,12 +526,39 @@ describe("an Attach or a Detach made on a locked copy is in the file after the c
 		expect(r.onDisk(), "the clear lost a stroke").toEqual(["p0", "s1"]);
 	});
 
+	it.each(["landed", "untouched", "relocked", "replaced"])("a failed clear stays quiet for %s groups", async mode => {
+		const r = rig();
+		await bothOpen();
+		if (mode !== "untouched") {
+			const { step } = attachGroup(inlineInk.attachments(C), group("g2", ["p0"]));
+			expect(pane(C).overlay.applyAttachSettle({ ...step!, path: C }, false, true)).toBe(true);
+			if (mode !== "landed") inlineInk.save(N);
+			await r.drain();
+			expect(ids(r.groupsOnDisk())).toEqual(mode === "landed" ? ["g2"] : []);
+		}
+		const bytes = r.fake.files.get(FILE);
+		const saves = r.saves.length;
+		inlineInk.markDuplicateLocked(C, N);
+		r.throwNext();
+		inlineInk.clearDuplicateLock(C);
+		if (mode === "relocked") inlineInk.markDuplicateLocked(C, N);
+		if (mode === "replaced") inlineInk.handleDelete(C);
+		await r.drain();
+		expect(r.notices.filter(n => n.includes("could not be read yet"))).toEqual([]);
+		expect(r.fake.files.get(FILE)).toBe(bytes);
+		expect(r.saves).toHaveLength(saves);
+	});
+
 	it("the clear's read throws with an Attach waiting: the note says at once its ink file could not be read yet", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await bothOpen();
 		const p = pane(C);
 		const { step } = attachGroup(inlineInk.attachments(C), group("g2", ["p0"]));
 		expect(p.overlay.applyAttachSettle({ ...step!, path: C }, false, true), "precondition: the Attach applied").toBe(true);
+		lockAndCheckRefusal(r, () => { p.overlay.applyAttachSettle({ ...step!, path: C }, true, true); }, p.overlay);
+		inlineInk.save(N);
+		await r.drain();
+		expect(r.groupsOnDisk()).toEqual([]);
 		r.throwNext();
 
 		await r.deleteOriginal();
@@ -679,9 +685,6 @@ describe("a stroke the copy saved before its lock is kept when the original, ope
 		expect({ strokes: r.onDisk(), members: groupIn(r.groupsOnDisk(), "g0")?.strokeIds }, "the file holds the copy's kept stroke outside the group it was saved in").toEqual({ strokes: ["p0", "o", "c"], members: ["p0", "c"] });
 	});
 
-	// Typing on either side maps the group's target in that side's list: the two records then differ in offsets alone,
-	// which place nothing (a pane finds the target again by its words), and the stroke still joins the group. The group is
-	// on the second "benzene", so the word typed at the top is outside its 32 characters of context.
 	it.each([
 		{ side: "the copy, locked", typist: C },
 		{ side: "the original", typist: N },
@@ -724,7 +727,6 @@ describe("a stroke the copy saved before its lock is kept when the original, ope
 		inlineInk.setAttachments(N, inlineInk.attachments(N), false);
 		expect({ strokes: ids(inlineInk.strokes(N)), groups: ids(inlineInk.attachments(N)) }, "precondition: the original read the copy's save").toEqual({ strokes: ["p0", "c"], groups: ["g2"] });
 		inlineInk.markDuplicateLocked(C, N);
-		// The whole erase as the pane makes it: the stroke taken, its group left with no member removed, then the save.
 		inlineInk.takeLive(N, ["c"]);
 		inlineInk.setAttachments(N, [], false, true);
 		inlineInk.save(N);
@@ -774,7 +776,6 @@ describe("a stroke the copy saved before its lock is kept when the original, ope
 		inlineInk.setAttachments(N, inlineInk.attachments(N), false);
 		expect({ strokes: ids(inlineInk.strokes(N)), groups: ids(inlineInk.attachments(N)) }, "precondition: the original read the copy's save").toEqual({ strokes: ["p0", "c"], groups: ["g2"] });
 		inlineInk.markDuplicateLocked(C, N);
-		// The Detach as the store takes it: the member baked to where it is shown, the group gone, acted on, then the save.
 		inlineInk.moveStrokes(N, ["c"], 0, 30);
 		inlineInk.setAttachments(N, [], false, true);
 		inlineInk.save(N);
@@ -822,21 +823,16 @@ describe("a stroke the copy saved before its lock is kept when the original, ope
 
 type FilePage = ReturnType<typeof parsePage>["data"];
 
-/**
- * Every page written toward the shared file (its scratch file included), parsed, in order. The spy goes on before rig(),
- * which binds the adapter's write when it is built; a write the rig fails never reaches it.
- */
 function pagesWritten(): () => FilePage[] {
 	const write = FakeAdapter.prototype.write;
 	const written: string[] = [];
 	vi.spyOn(FakeAdapter.prototype, "write").mockImplementation(async function (this: FakeAdapter, path: string, data: string) {
 		await write.call(this, path, data);
-		if (path.startsWith(FILE)) written.push(data);
+		if (ofFile(path)) written.push(data);
 	});
 	return () => written.map((t) => parsePage(t, X).data);
 }
 
-/** Both notes open on the shared page, neither locked, their lists resolved as an open note's resolve does. */
 async function bothOpen(): Promise<void> {
 	await inlineInk.ensureLoaded(C);
 	await inlineInk.ensureLoaded(N);
@@ -845,17 +841,11 @@ async function bothOpen(): Promise<void> {
 
 const yIn = (list: readonly InkStroke[], id: string): number | undefined => list.find((s) => s.id === id)?.points[0]?.y;
 
-/** The two queue orders in which the original's save takes the place of the copy's last save before that one lands. */
 const orders = [
 	{ order: "inside the copy's 700 ms wait", failFirst: false },
 	{ order: "after the copy's write failed, before its retry", failFirst: true },
 ];
 
-/**
- * The copy runs `act`, which saves; the copy is locked; the original draws o and saves, and its page takes the queue
- * before the copy's lands: at the same moment, inside the copy's wait, or once the copy's write has failed. Then writes
- * work and everything drains.
- */
 async function copySavesThenOriginalTakesTheQueue(r: ReturnType<typeof rig>, failFirst: boolean, act: () => void): Promise<void> {
 	if (failFirst) r.failWrites(true);
 	act();
@@ -878,7 +868,6 @@ describe.each(orders)("a group the copy acted on and saved, the original's save 
 		await bothOpen();
 		expect(groupIn(inlineInk.attachments(C), "g0")?.shown, "precondition: the group is shown off its words").toEqual({ dx: 0, dy: 30 });
 		expect(yIn(inlineInk.strokes(C), "p0"), "precondition: the member is stored at y 40").toBe(40);
-		// The Detach as the store takes it: the member baked to where it is shown, the group gone, acted on, then the save.
 		await copySavesThenOriginalTakesTheQueue(r, failFirst, () => {
 			inlineInk.moveStrokes(C, ["p0"], 0, 30);
 			inlineInk.setAttachments(C, [], false, true);
@@ -919,7 +908,6 @@ describe.each(orders)("a group the copy acted on and saved, the original's save 
 });
 
 describe("a read that fails at the clear leaves the group merge owed", () => {
-	/** The copy loaded g0 on p0 and did nothing; the original drew t0, attached g2 to it, and saved, while the copy was locked. */
 	async function originalAddedGroup(r: ReturnType<typeof rig>): Promise<void> {
 		await lockedCopyOpen();
 		inlineInk.commit(N, stroke("t0", 60, 70));
@@ -985,8 +973,15 @@ describe("a read that fails at the clear leaves the group merge owed", () => {
 
 	it("a group the copy edited while locked: the copy's edit and the original's new group, written once at the heal", async () => {
 		const r = rig({ groups: [group("g0", ["p0"])] });
-		await originalAddedGroup(r);
+		await bothOpen();
+		inlineInk.commit(N, stroke("t0", 60, 70));
+		await originalSetsGroups(r, [...inlineInk.attachments(N), group("g2", ["t0"], "toluene")]);
+		expect(r.onDisk()).toEqual(["p0", "t0"]);
 		inlineInk.setAttachments(C, inlineInk.attachments(C).map((g) => moved(g, 20)), true);
+		lockAndCheckRefusal(r, () => inlineInk.setAttachments(C, [], true));
+		inlineInk.save(N);
+		await r.drain();
+		expect(groupIn(r.groupsOnDisk(), "g0")?.shown).toBeUndefined();
 		r.throwNext();
 		await r.deleteOriginal();
 		await r.drain();
@@ -1030,7 +1025,15 @@ describe("a read that fails at the clear leaves the group merge owed", () => {
 		await r.drain();
 		expect(inlineInk.isDamagedLocked(C), "precondition: the clear's read threw and holds the copy").toBe(true);
 		r.fake.files.delete(FILE);
+		const saves = r.saves.length;
 
+		await inlineInk.ensureLoaded(C);
+		await r.drain();
+		expect(inlineInk.isDamagedLocked(C)).toBe(true);
+		expect(r.saves).toHaveLength(saves);
+		expect(r.fake.files.has(FILE)).toBe(false);
+		expect(inlineInk.strokes(C).map(s => s.id)).toEqual(["p0"]);
+		expect(ids(inlineInk.attachments(C))).toEqual(["g0"]);
 		await inlineInk.ensureLoaded(C);
 		await r.drain();
 
@@ -1057,17 +1060,9 @@ describe("a read that fails at the clear leaves the group merge owed", () => {
 	});
 });
 
-/**
- * A group both notes hold. The copy adds its stroke c to it and saves, and the save lands; the original, open since
- * before that save, then changes that group's record another way than its members, and saves. At the clear c is kept as
- * the copy's. One record carries one follow, so c cannot join the file's record and still show where it showed: it stays
- * in the copy's record, pruned to c, under an id of its own, and the file's group keeps its members. Each stroke is in one
- * group, shows where it showed on the copy, and follows its own words.
- */
 describe("a stroke the copy saved into a group both notes hold, whose record the original then changed", () => {
 	const holding = (list: readonly AttachmentData[], id: string): AttachmentRecord[] =>
 		list.filter((a): a is AttachmentRecord => "strokeIds" in a && a.strokeIds.includes(id));
-	/** Where stroke `id` shows on the copy's pane over DOC: its stored point moved by its group's follow, if it is in one. */
 	const shownY = (list: readonly AttachmentData[], strokes: readonly InkStroke[], id: string): number => {
 		const y = yIn(strokes, id)!;
 		const g = holding(list, id)[0];
@@ -1075,7 +1070,6 @@ describe("a stroke the copy saved into a group both notes hold, whose record the
 	};
 	const filePage = (r: ReturnType<typeof rig>) => parsePage(r.fake.files.get(FILE)!, X).data;
 
-	/** g0 holds p0 in both notes; the copy adds c to it the app's way and saves, landed; then the copy is locked. */
 	async function copyAddsToSharedGroup(r: ReturnType<typeof rig>): Promise<{ step: AttachStep; p: ReturnType<typeof pane>; saved: AttachmentRecord; shown: { c: number; p0: number } }> {
 		await bothOpen();
 		inlineInk.commit(C, stroke("c", 70));
@@ -1092,7 +1086,6 @@ describe("a stroke the copy saved into a group both notes hold, whose record the
 		return { step: step!, p, saved, shown };
 	}
 
-	/** After the clear, in `list` over `strokes`: c in one group, the copy's record under its own id; p0 in one, the file's g0. */
 	function eachInItsOwn(where: string, list: readonly AttachmentData[], strokes: readonly InkStroke[], saved: AttachmentRecord, fileG0: AttachmentRecord, shown: { c: number; p0: number }): void {
 		const ofC = holding(list, "c"), ofP0 = holding(list, "p0");
 		expect({ c: ofC.length, p0: ofP0.length }, `${where}: a stroke is in no group, or in two`).toEqual({ c: 1, p0: 1 });
@@ -1120,8 +1113,6 @@ describe("a stroke the copy saved into a group both notes hold, whose record the
 	it("the original used Insert Space above the group, which moved its record and p0 down, and saved: c in the copy's record under its own id, p0 in the file's g0, each where it showed", async () => {
 		const r = rig({ groups: [group("g0", ["p0"])] });
 		const { saved, shown } = await copyAddsToSharedGroup(r);
-		// As Insert Space writes a group its text change does not move: the members and the record's reference point and
-		// probe moved by the same dy.
 		const g0 = groupIn(inlineInk.attachments(N), "g0")!;
 		inlineInk.moveStrokes(N, ["p0"], 0, 30);
 		await originalSetsGroups(r, [{ ...g0, ref: { ...g0.ref, y: g0.ref.y + 30 }, probe: { ...g0.probe, y: g0.probe.y + 30 } }]);
@@ -1155,26 +1146,19 @@ describe("a stroke the copy saved into a group both notes hold, whose record the
 	});
 });
 
-/**
- * One stroke, two groups, at the clear. The original attaches a stroke to one word and saves; the copy, locked, attaches the
- * same stroke to another word the app's way. At the clear the copy's group keeps the stroke: a stroke in a group the copy
- * acted on and in one it did not leaves the one it did not, trimmed as a load trims, that group dropped only when left with
- * no stroke. An opaque group (a newer build's) and a file's own two groups on one stroke are left as they are, and a load
- * changes no list. In the copy and the file alike each stroke is then in one readable group, and an undo or a redo of the
- * copy's Attach after the clear leaves it in one group at most.
- */
 describe("a stroke the original attached to one word and the locked copy to another", () => {
 	const holding = (list: readonly AttachmentData[], id: string): string[] =>
 		list.filter((a): a is AttachmentRecord => "strokeIds" in a && a.strokeIds.includes(id)).map((a) => a.id);
 	const yOf = (strokes: readonly InkStroke[], id: string): number | undefined => strokes.find((s) => s.id === id)?.points[0]?.y;
 
-	/** The original attaches `fileGroup` and saves; then the copy, locked, attaches p0 to the word "toluene" as g2. */
 	async function bothAttach(r: ReturnType<typeof rig>, fileGroup: AttachmentRecord): Promise<{ step: AttachStep; p: ReturnType<typeof pane> }> {
-		await lockedCopyOpen();
+		await bothOpen();
 		await originalSetsGroups(r, [fileGroup]);
 		const p = pane(C);
 		const { step } = attachGroup(inlineInk.attachments(C), group("g2", ["p0"], "toluene"));
 		expect(p.overlay.applyAttachSettle({ ...step!, path: C }, false, true), "precondition: the copy's Attach applied").toBe(true);
+		lockAndCheckRefusal(r, () => { p.overlay.applyAttachSettle({ ...step!, path: C }, true, true); }, p.overlay);
+		inlineInk.save(N);
 		return { step: step!, p };
 	}
 
@@ -1220,11 +1204,13 @@ describe("a stroke the original attached to one word and the locked copy to anot
 		const future = { v: 2, id: "gx", strokeIds: ["p0"], kind: "a newer build's" };
 		raw.attachments = [...(raw.attachments ?? []), future];
 		r.fake.files.set(FILE, JSON.stringify(raw));
-		await lockedCopyOpen();
+		await bothOpen();
 		await originalSetsGroups(r, [...inlineInk.attachments(N), group("g1", ["p0"])]);
 		const p = pane(C);
 		const { step } = attachGroup(inlineInk.attachments(C), group("g2", ["p0"], "toluene"));
 		expect(p.overlay.applyAttachSettle({ ...step!, path: C }, false, true), "precondition: the copy's Attach applied").toBe(true);
+		lockAndCheckRefusal(r, () => { p.overlay.applyAttachSettle({ ...step!, path: C }, true, true); }, p.overlay);
+		inlineInk.save(N);
 
 		await clear(r);
 
@@ -1235,10 +1221,11 @@ describe("a stroke the original attached to one word and the locked copy to anot
 
 	it("the file holds one stroke in two groups of its own, and the copy acted on another stroke: both groups stay as they are", async () => {
 		const r = rig({ strokes: [stroke("p0", 5), stroke("t", 80)], groups: [group("g1", ["p0"]), group("g3", ["p0"], "toluene")] });
-		await lockedCopyOpen();
+		await bothOpen();
 		const p = pane(C);
 		const { step } = attachGroup(inlineInk.attachments(C), group("g2", ["t"], "benzene", 1));
 		expect(p.overlay.applyAttachSettle({ ...step!, path: C }, false, true), "precondition: the copy's Attach applied").toBe(true);
+		lockAndCheckRefusal(r, () => { p.overlay.applyAttachSettle({ ...step!, path: C }, true, true); }, p.overlay);
 
 		await clear(r);
 
@@ -1271,17 +1258,9 @@ describe("a stroke the original attached to one word and the locked copy to anot
 		expect.soft(holding(r.groupsOnDisk(), "p0"), "after the redo the file holds the stroke in two groups, or not in the copy's").toEqual(["g2"]);
 	});
 
-	/**
-	 * A known limit, before and after the fix (it.fails). The copy's Attach settles a stroke shown where it is stored by no
-	 * move, so the stroke is not the copy's (moveStrokes moves nothing for none), and the clear's read takes the file's
-	 * stroke, settled by the original: on the copy and in the file it is drawn by the copy's group as far off where it showed
-	 * on the copy as the original's settle moved it. The copy's group itself stays as the copy made it.
-	 */
 	it.fails("the original's Attach settled the stroke, moving it, and saved; the copy attached it to another word through the lasso: the stroke where it showed on the copy, in the copy and the file", async () => {
 		const r = rig();
 		await lockedCopyOpen();
-		// As the original's Attach writes a member it settles (applyAttachSettle): the stroke's stored points moved to where the
-		// original showed it, then the list with the group, one save.
 		inlineInk.moveStrokes(N, ["p0"], 0, 30);
 		await originalSetsGroups(r, [{ ...group("g1", ["p0"]), probe: { id: "p0", x: 5, y: 70 } }]);
 		const filePage = () => parsePage(r.fake.files.get(FILE)!, X).data;
@@ -1293,7 +1272,6 @@ describe("a stroke the original attached to one word and the locked copy to anot
 		expect({ groups: made.length, members: made[0]?.strokeIds }, "precondition: the copy's Attach made one group of the stroke").toEqual({ groups: 1, members: ["p0"] });
 		const mine = made[0]!;
 		expect(mine.id !== "g1" && mine.target.from !== groupIn(r.groupsOnDisk(), "g1")!.target.from, "precondition: the copy attached the stroke to another word, under an id of its own").toBe(true);
-		/** Where the stroke shows by the copy's group over DOC: its stored point moved by that group's follow. */
 		const shownBy = (list: readonly AttachmentData[], strokes: readonly InkStroke[]): number | undefined => {
 			const g = groupIn(list, mine.id), y = yOf(strokes, "p0");
 			return g === undefined || y === undefined ? undefined : y + topAt(DOC, g.target.from) - g.ref.y;
@@ -1308,10 +1286,9 @@ describe("a stroke the original attached to one word and the locked copy to anot
 		expect.soft({ copy: groupIn(inlineInk.attachments(C), mine.id), file: groupIn(r.groupsOnDisk(), mine.id) }, "the copy's group is not as the copy made it").toEqual({ copy: mine, file: mine });
 	});
 
-	/** The known limit's plain twin: the same case, its group want alone, so a break of the copy's group here shows. */
 	it("the original's Attach settled the stroke, moving it, and saved; the copy attached it to another word through the lasso: the copy's group stays as the copy made it, in the copy and the file", async () => {
 		const r = rig();
-		await lockedCopyOpen();
+		await bothOpen();
 		inlineInk.moveStrokes(N, ["p0"], 0, 30);
 		await originalSetsGroups(r, [{ ...group("g1", ["p0"]), probe: { id: "p0", x: 5, y: 70 } }]);
 		const filePage = () => parsePage(r.fake.files.get(FILE)!, X).data;
@@ -1321,8 +1298,9 @@ describe("a stroke the original attached to one word and the locked copy to anot
 		expect(await p.attach(["p0"]), "precondition: Attach is offered").toBe(true);
 		const made = inlineInk.attachments(C).filter((a): a is AttachmentRecord => "strokeIds" in a);
 		expect({ groups: made.length, members: made[0]?.strokeIds }, "precondition: the copy's Attach made one group of the stroke").toEqual({ groups: 1, members: ["p0"] });
-		// A copy, not the store's own record: a change made in place to the copy's group must not change the want too.
 		const mine = structuredClone(made[0]!);
+		lockAndCheckRefusal(r, () => inlineInk.setAttachments(C, [], true), p.overlay);
+		inlineInk.save(N);
 		expect(mine.id !== "g1" && mine.target.from !== groupIn(r.groupsOnDisk(), "g1")!.target.from, "precondition: the copy attached the stroke to another word, under an id of its own").toBe(true);
 
 		await clear(r);

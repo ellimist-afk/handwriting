@@ -1,8 +1,3 @@
-/**
- * An export of an attached group this pane has not read yet, after lines typed above it: the group is drawn at the
- * correction its record kept, moved by the text changes above it since this pane last measured. The editor still never
- * paints a pending group. Each cell names the defect that must turn it red.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { AttachFollow, keptShownStrokes, type FollowMeasure } from "./AttachFollow";
@@ -10,7 +5,6 @@ import { targetAt, type AttachmentData, type AttachmentRecord } from "./InkAttac
 import { computeBBox, type InkStroke } from "../ink/Stroke";
 
 const DOC = "Intro line here.\nSecond line.\nThird line.\nThe word benzene sits in this line.\nLast line of the note.\n";
-/** Editor px per line, and editor px per world unit: a line is 20 world units. */
 const LH = 40, PX = 2, LINE = LH / PX;
 const lineOf = (doc: string, pos: number) => doc.slice(0, pos).split("\n").length - 1;
 const blockTopIn = (doc: string) => (pos: number) => lineOf(doc, pos) * LH;
@@ -28,7 +22,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 }
 const S1 = strokeAt("s1", 40, 64), S2 = strokeAt("s2", 60, 66), FREE = strokeAt("free", 10, 10);
 
-/** A measure over `doc`: nothing in view unless told; reference points at the target's line top. */
 function measureOver(doc: string, inView: (pos: number) => boolean = () => false): FollowMeasure {
 	return { inView, refAt: (pos) => ({ x: 36, y: blockTopIn(doc)(pos) / PX }), blockTop: blockTopIn(doc) };
 }
@@ -36,7 +29,6 @@ const rec = (list: readonly AttachmentData[], id = "att-1") => list.find((a) => 
 const y0 = (s: InkStroke) => s.points[0]!.y;
 const x0 = (s: InkStroke) => s.points[0]!.x;
 
-/** A pane that opened the note and measured with the group out of view: the group is pending (unread). */
 function opened(shown = { dx: 0, dy: 40 }, list?: AttachmentData[]) {
 	const f = new AttachFollow();
 	f.setList(list ?? [record(DOC, "benzene", "att-1", ["s1", "s2"], shown)]);
@@ -46,7 +38,6 @@ function opened(shown = { dx: 0, dy: 40 }, list?: AttachmentData[]) {
 
 describe("export of an unread attached group after lines typed above it", () => {
 	it("three lines typed above an unread group: the export draws it three lines lower than its kept correction", () => {
-		// Defect: the export takes the record's kept correction from before the reopen and misses the lines typed since.
 		const f = opened();
 		const cs = insert(DOC, 0, "a\nb\nc\n");
 		const mapped = f.docChanged(cs, blockTopIn(apply(DOC, cs)), PX);
@@ -59,7 +50,6 @@ describe("export of an unread attached group after lines typed above it", () => 
 	});
 
 	it("the editor still never paints the pending group: no correction, members left out", () => {
-		// Defect: the unread move leaks into groupOffset, and a pending group is painted at a guessed place.
 		const f = opened();
 		const cs = insert(DOC, 0, "a\nb\nc\n");
 		f.docChanged(cs, blockTopIn(apply(DOC, cs)), PX);
@@ -69,7 +59,6 @@ describe("export of an unread attached group after lines typed above it", () => 
 	});
 
 	it("a read group moves once: by its read, not again by an unread move", () => {
-		// Defect: the unread move runs for read groups too, and their record keeps a correction moved twice.
 		const f = opened();
 		f.measure(measureOver(DOC, () => true));
 		expect(f.groupOffset("att-1")).toEqual({ dx: 0, dy: 0 });
@@ -81,7 +70,6 @@ describe("export of an unread attached group after lines typed above it", () => 
 	});
 
 	it("held, collapsed and free ink are unchanged by a change above", () => {
-		// Defect: the unread move reaches a group whose target needs reattachment or was deleted, or free ink.
 		const held = record(DOC, "benzene", "att-1", ["s1"], { dx: 0, dy: 40 });
 		const from = DOC.indexOf("Last"), gone: AttachmentRecord = { ...record(DOC, "Last", "att-2", ["s2"], { dx: 0, dy: 40 }), target: { ...targetAt(DOC, from, from + 4, "range"), to: from } };
 		const f = new AttachFollow();
@@ -95,7 +83,6 @@ describe("export of an unread attached group after lines typed above it", () => 
 	});
 
 	it("the first read after a stamp lands at the measured place, and the next change moves it once", () => {
-		// Defect: the unread entry outlives the read, so the read group is moved by both its read and the entry.
 		const f = opened();
 		const cs = insert(DOC, 0, "a\nb\nc\n"), doc1 = apply(DOC, cs);
 		f.docChanged(cs, blockTopIn(doc1), PX);
@@ -110,13 +97,11 @@ describe("export of an unread attached group after lines typed above it", () => 
 	});
 
 	it("two panes, one change, one move: the pane that reads the writer's list takes its correction, never adds to it", () => {
-		// Defect: the reading pane adds its own delta to the stamped record, or keeps its own stale entry over it.
 		const a = opened(), b = opened();
 		const cs = insert(DOC, 0, "a\nb\nc\n"), doc1 = apply(DOC, cs);
 		const l1 = a.docChanged(cs, blockTopIn(doc1), PX);
 		b.setList(l1);
 		expect(y0(b.exported(S1))).toBeCloseTo(y0(S1) + 40 + 3 * LINE, 9);
-		// The reading pane becomes the writer for the next change: it reseeds at its own next measure first.
 		b.measure(measureOver(doc1));
 		const cs2 = insert(doc1, 0, "d\ne\nf\n"), doc2 = apply(doc1, cs2);
 		const l2 = b.docChanged(cs2, blockTopIn(doc2), PX);
@@ -127,17 +112,13 @@ describe("export of an unread attached group after lines typed above it", () => 
 	});
 });
 
-/** A measure over `doc` with every block top `shift` editor px lower: the heights a measure finds, nothing in view. */
 function measureShifted(doc: string, shift: number): FollowMeasure {
 	return { inView: () => false, refAt: (pos) => ({ x: 36, y: (blockTopIn(doc)(pos) + shift) / PX }), blockTop: (pos) => blockTopIn(doc)(pos) + shift };
 }
-/** A short edit on the second line: the line count holds and the change keeps the line's old height (CodeMirror's replace). */
 const keystroke = (doc: string) => insert(doc, doc.indexOf("Second") + 6, " and more words");
 
 describe("an unread group keeps the move the measure after a change finds", () => {
 	it("a keystroke whose wrapped row the next layout finds: the export draws the group one row lower", () => {
-		// Defect (blind B1): the new layout epoch reseeds the entry from the record and the block's top now, so the row the
-		// keystroke added, found only by the measure after it, is never counted.
 		const f = opened();
 		const cs = keystroke(DOC), doc1 = apply(DOC, cs);
 		f.docChanged(cs, blockTopIn(doc1), PX);
@@ -148,8 +129,6 @@ describe("an unread group keeps the move the measure after a change finds", () =
 	});
 
 	it("CodeMirror's order, a read in the change's layout and one in the next: the row is counted once", () => {
-		// The measure loop reads the follow before it sends the heightChanged update, then reads again in the new layout.
-		// Defect: the first read keeps its old base (same epoch) and the reseed drops the row; or both reads count it.
 		const f = opened();
 		const cs = keystroke(DOC), doc1 = apply(DOC, cs);
 		f.docChanged(cs, blockTopIn(doc1), PX);
@@ -161,8 +140,6 @@ describe("an unread group keeps the move the measure after a change finds", () =
 	});
 
 	it("Enter that splits a line at an estimate: the measure's correction is kept, not thrown away", () => {
-		// The change moves the group by the estimate (one line); the measure finds the real move (two lines).
-		// Defect: the reseed at the new epoch keeps only the estimate's move.
 		const f = opened();
 		const cs = insert(DOC, DOC.indexOf("\nSecond"), "\n"), doc1 = apply(DOC, cs);
 		f.docChanged(cs, blockTopIn(doc1), PX);
@@ -173,7 +150,6 @@ describe("an unread group keeps the move the measure after a change finds", () =
 	});
 
 	it("the next edit writes the measured move on the page", () => {
-		// Defect: a move only the measure found stays in this pane, and the page (export with no pane) keeps the old one.
 		const f = opened();
 		const cs = keystroke(DOC), doc1 = apply(DOC, cs);
 		f.docChanged(cs, blockTopIn(doc1), PX);
@@ -185,8 +161,36 @@ describe("an unread group keeps the move the measure after a change finds", () =
 		expect(y0(keptShownStrokes([S1], mapped)[0]!)).toBeCloseTo(y0(S1) + 40 + LINE, 9);
 	});
 
+	for (const first of [false, true])
+		it(`a letter in the frame of a zoom step, ${first ? "measured before and after" : "measured after"} the new layout: it moves the group by nothing, and the next line by a line`, () => {
+			const f = opened(), k = 1.04;
+			f.measure({ ...measureOver(DOC), px: PX });
+			const cs = keystroke(DOC), doc1 = apply(DOC, cs);
+			const zoomed: FollowMeasure = { ...measureOver(doc1), blockTop: (pos) => blockTopIn(doc1)(pos) * k, px: PX * k };
+			f.docChanged(cs, blockTopIn(doc1), PX);
+			if (first) f.measure(zoomed);
+			f.layoutChanged();
+			f.measure(zoomed);
+			expect(y0(f.exported(S1))).toBeCloseTo(y0(S1) + 40, 9);
+			const cs2 = insert(doc1, 0, "a\n"), doc2 = apply(doc1, cs2);
+			const mapped = f.docChanged(cs2, (pos) => blockTopIn(doc2)(pos) * k, PX * k);
+			expect(y0(f.exported(S1)), "a line typed").toBeCloseTo(y0(S1) + 40 + LINE, 9);
+			expect(rec(mapped).shown!.dy, "kept").toBeCloseTo(40 + LINE, 9);
+		});
+
+	it("a line typed in the frame of a new text size, told at the new size with the old heights: the measure after it moves the group by nothing more", () => {
+		const f = opened(), k = 1.5;
+		f.measure({ ...measureOver(DOC), px: PX });
+		const cs = insert(DOC, 0, "a\n"), doc1 = apply(DOC, cs);
+		f.docChanged(cs, blockTopIn(doc1), PX * k);
+		const printed = [y0(f.exported(S1)) - y0(S1) - 40];
+		f.layoutChanged();
+		f.measure({ ...measureOver(doc1), blockTop: (pos) => blockTopIn(doc1)(pos) * k, px: PX * k });
+		printed.push(y0(f.exported(S1)) - y0(S1) - 40);
+		expect(printed.map((y) => Math.round(y * 10) / 10), "[after the line, after the measure]").toEqual([13.3, 13.3]);
+	});
+
 	it("a layout change with no edit (lines above measured on a scroll) moves no unread group", () => {
-		// Defect: every new layout epoch carries the block's top change, so an estimate corrected far above moves the ink.
 		const f = opened();
 		f.layoutChanged();
 		f.measure(measureShifted(DOC, 5 * LH));
@@ -196,8 +200,13 @@ describe("an unread group keeps the move the measure after a change finds", () =
 		expect(y0(f.exported(S1))).toBeCloseTo(y0(S1) + 40, 9);
 	});
 
+	it("heights found while the rows are read for an export, and a line typed right then: the group moves by that line alone", () => {
+		const f = opened(), cs = insert(DOC, 0, "a\n"), after = blockTopIn(apply(DOC, cs));
+		f.heightsFound((pos) => blockTopIn(DOC)(pos) + 30);
+		expect(rec(f.docChanged(cs, (pos) => after(pos) + 30, PX)).shown).toEqual({ dx: 0, dy: 40 + LINE });
+	});
+
 	it("only the measures right after a change carry: a later scroll's heights move nothing", () => {
-		// Defect: the change's window never closes, and a scroll long after it is counted as the change's move.
 		const f = opened();
 		const cs = keystroke(DOC), doc1 = apply(DOC, cs);
 		f.docChanged(cs, blockTopIn(doc1), PX);
@@ -210,7 +219,6 @@ describe("an unread group keeps the move the measure after a change finds", () =
 	});
 
 	it("another pane's new stamp on the same target: this pane's entry starts from it", () => {
-		// Defect: the entry kept over a layout epoch outlives a peer's stamp and the export keeps the old correction.
 		const f = opened();
 		f.setList([record(DOC, "benzene", "att-1", ["s1", "s2"], { dx: 0, dy: 60 })]);
 		expect(y0(f.exported(S1)), "before the next measure").toBeCloseTo(y0(S1) + 60, 9);
@@ -219,8 +227,6 @@ describe("an unread group keeps the move the measure after a change finds", () =
 	});
 
 	it("a peer's stamp, then a scroll, then an edit that moves nothing: the group stays at the stamp", () => {
-		// Defect: the measure keeps an entry older than the peer's stamp, with its old base; the edit then takes the stamp
-		// and adds the scroll's height change since that old base as a move.
 		const f = opened();
 		f.setList([record(DOC, "benzene", "att-1", ["s1", "s2"], { dx: 0, dy: 60 })]);
 		f.layoutChanged();
@@ -234,8 +240,6 @@ describe("an unread group keeps the move the measure after a change finds", () =
 
 describe("the change's window closes at the first measure after it", () => {
 	it("a keystroke that keeps every height, then a scroll: the scroll's heights move no unread group", () => {
-		// Defect: the measure in the change's layout finds no move and leaves the window open, so the
-		// next layout change (a scroll, any time later) carries the estimate fixes above the group as the edit's move.
 		const f = opened();
 		const cs = keystroke(DOC), doc1 = apply(DOC, cs);
 		f.docChanged(cs, blockTopIn(doc1), PX);
@@ -246,8 +250,6 @@ describe("the change's window closes at the first measure after it", () => {
 	});
 
 	it("two layout changes after a keystroke with no measure between, then a scroll: the scroll's heights move nothing", () => {
-		// Defect: the window has no epoch bound, so a change whose first measure comes two layouts later (measures held)
-		// carries that layout's estimate fixes above the group as the edit's move.
 		const f = opened();
 		const cs = keystroke(DOC), doc1 = apply(DOC, cs);
 		f.docChanged(cs, blockTopIn(doc1), PX);
@@ -258,8 +260,6 @@ describe("the change's window closes at the first measure after it", () => {
 	});
 
 	it("a measure capped before it reaches an unread group: the next measure still carries the change's move", () => {
-		// Defect: the window closes at the first measure even when the read cap stopped it before the unread group, so the
-		// group never gets the row the keystroke added.
 		const list = [
 			record(DOC, "Intro", "att-a", ["a1"]),
 			record(DOC, "Third", "att-b", ["b1"]),
@@ -285,8 +285,6 @@ describe("a capped run of reads after a change: a layout change before it ends i
 	};
 
 	it("the unread group first in the list, a capped measure, then a scroll before the next: the scroll moves nothing", () => {
-		// Defect: a capped measure leaves the change's window open for every unread group, also one it already carried, so
-		// the scroll's height fixes in the next layout are counted as the edit's move.
 		const f = opened(undefined, list3(true));
 		const cs = keystroke(DOC), doc1 = apply(DOC, cs);
 		f.docChanged(cs, blockTopIn(doc1), PX);
@@ -297,7 +295,6 @@ describe("a capped run of reads after a change: a layout change before it ends i
 	});
 
 	it("reads that stay capped over many measures (no reference point, pinch held), then a scroll: the scroll moves nothing", () => {
-		// Defect: the window stays open while the run never ends, and a group the reads never reach takes the scroll's move.
 		const f = opened(undefined, list3(false));
 		const cs = keystroke(DOC), doc1 = apply(DOC, cs);
 		f.docChanged(cs, blockTopIn(doc1), PX);
@@ -309,7 +306,6 @@ describe("a capped run of reads after a change: a layout change before it ends i
 	});
 
 	it("a second keystroke during a capped run: the measure after it carries the row once, and closes", () => {
-		// Defect: the second change's move is lost, or counted twice, or a later scroll is carried after the run ends.
 		const f = opened(undefined, list3(false));
 		const cs = keystroke(DOC), doc1 = apply(DOC, cs);
 		f.docChanged(cs, blockTopIn(doc1), PX);
@@ -321,5 +317,33 @@ describe("a capped run of reads after a change: a layout change before it ends i
 		f.layoutChanged();
 		f.measure(shiftedNear(doc2, 4 * LH));
 		expect(y0(f.exported(S1)), "closed after the finish").toBeCloseTo(y0(S1) + 40 + LINE, 9);
+	});
+});
+
+describe("a note that got shorter while it was closed is measured before its groups are looked for in it", () => {
+	const strict = (doc: string, inView = (_: number) => false): FollowMeasure => {
+		const at = <T,>(read: (pos: number) => T) => (pos: number): T => { if (pos > doc.length) throw new RangeError(`Invalid position ${pos} in document of length ${doc.length}`); return read(pos); };
+		return { inView, refAt: at((pos) => ({ x: 36, y: blockTopIn(doc)(pos) / PX })), blockTop: at(blockTopIn(doc)), length: doc.length, px: PX };
+	};
+	const NOW = DOC.slice(DOC.indexOf("The word")).replace("Last line of the note.\n", ""), FAR = "Last line";
+	it("a group whose place is past the end is not read, and another group in the same measure is", () => {
+		const f = new AttachFollow(), far = record(DOC, "note.", "att-far", ["s1"], { dx: 0, dy: 40 }), near = record(NOW, "benzene", "att-near", ["s2"]);
+		expect(far.target.from, "premise").toBeGreaterThan(NOW.length);
+		f.setList([far, near]);
+		expect(f.measure(strict(NOW, (pos) => pos < NOW.length)).changed).toBe(true);
+		expect(f.groupOffset("att-far"), "no place of another line is taken for its own").toBeNull();
+		expect(y0(f.exported(S1)), "the export has it where its record kept it").toBeCloseTo(y0(S1) + 40, 9);
+		expect(f.groupOffset("att-near")).toEqual({ dx: 0, dy: -60 });
+	});
+	it("found further up it is read there, and the words that went with the text leave no move behind", () => {
+		const f = new AttachFollow(), old = record(DOC, "benzene", "att-1", ["s1", "s2"], { dx: 0, dy: 40 }), short = NOW.slice(0, 40);
+		f.setList([old]);
+		expect(old.target.from, "premise").toBeGreaterThan(short.length);
+		f.measure(strict(short));
+		f.setList([{ ...old, target: targetAt(short, short.indexOf("benzene"), short.indexOf("benzene") + 7, "range") }], new Map());
+		f.measure(strict(short));
+		expect(y0(f.exported(S1)), "out of view it stays where its record kept it").toBeCloseTo(y0(S1) + 40, 9);
+		f.measure(strict(short, () => true));
+		expect(f.groupOffset("att-1"), "in view it is on its own words").toEqual({ dx: 0, dy: -60 });
 	});
 });

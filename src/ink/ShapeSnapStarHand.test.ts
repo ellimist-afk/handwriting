@@ -4,15 +4,12 @@ import { DWELL_MS, snapKindOf, snapStroke, type SnappedKind } from "./ShapeSnap"
 import { InkPoint, InkStroke, computeBBox } from "./Stroke";
 import { StrokeBuilder, coarseGridFor } from "./StrokeBuilder";
 
-/** Five-point stars drawn by hand, arms uneven, snap to the regular star; round petals still do not. */
-
 interface Dump {
 	scale: number;
 	strokes: { n: number; points: InkPoint[] }[];
 }
 const dump = report as unknown as Dump;
 
-/** Each device stroke through the pen's builder as the note feeds it (dpr 2), read as the snap preview reads it at the hold. */
 const held = new Map<number, InkStroke[]>();
 for (const s of dump.strokes) {
 	const b = new StrokeBuilder("pen", "#000000", 2);
@@ -28,7 +25,6 @@ function heldFit(n: number): InkStroke | null {
 	return snapStroke(strokes[0]!, true);
 }
 
-/** The corners of a snapped outline: where it turns more than 20 degrees. */
 function corners(s: InkStroke): { x: number; y: number }[] {
 	const ring = s.points.slice(0, -2);
 	const out: { x: number; y: number }[] = [];
@@ -45,7 +41,6 @@ function corners(s: InkStroke): { x: number; y: number }[] {
 	return out;
 }
 
-/** True when a snapped star is the regular one: ten corners, points on one radius 72 degrees apart, inner corners at 0.382 of it. */
 function regularStar(s: InkStroke): string | null {
 	const c = corners(s);
 	if (c.length !== 10) return `${c.length} corners`;
@@ -80,7 +75,6 @@ describe("his five-point stars from the device run snap to the star", () => {
 	});
 });
 
-/** A seeded hand: the same wobble every run. */
 function hand(seed: number): (amp: number) => number {
 	let s = seed | 0;
 	return (amp) => {
@@ -96,7 +90,6 @@ interface Q {
 	y: number;
 }
 
-/** The pen along a path of corners, a sample every 5 units, each off by up to `amp`. */
 function drawn(path: readonly Q[], amp: number, seed: number): InkPoint[] {
 	const jit = hand(seed);
 	const out: InkPoint[] = [];
@@ -121,7 +114,6 @@ function snapsTo(points: InkPoint[]): SnappedKind | null {
 	return s ? (snapKindOf(s) ?? null) : null;
 }
 
-/** The tip radii of his stroke 1, as shares of their mean. */
 const UNEVEN = [0.83, 1.06, 1.03, 1.1, 0.98];
 
 describe("uneven arms against round petals", () => {
@@ -142,7 +134,6 @@ describe("uneven arms against round petals", () => {
 		[80, 1.1, 32],
 		[200, 2.0, 33],
 	])("a pentagram of radius %s turned %s, arms uneven and points up to 14 degrees off their turns, snaps to a star (hand %s)", (r, turn, seed) => {
-		// Stroke 1's points: each off its regular turn by this many degrees.
 		const off = [7.3, -7.2, -9.1, -2.6, 13.8];
 		const tip = (i: number): Q => {
 			const a = turn + (i * 2 * Math.PI) / 5 + (off[i]! * Math.PI) / 180;
@@ -159,7 +150,6 @@ describe("uneven arms against round petals", () => {
 		const pts: InkPoint[] = [];
 		for (let i = 0; i <= 150; i++) {
 			const a = (i / 150) * 2 * Math.PI;
-			// Each petal's size eases from one uneven share to the next.
 			const k = (a / ((2 * Math.PI) / 5)) % 5;
 			const lo = Math.floor(k);
 			const f = (1 - Math.cos((k - lo) * Math.PI)) / 2;

@@ -1,16 +1,3 @@
-/**
- * A note and its copy carry the same page id, and only the copy is duplicate-locked (a repair that failed). The
- * copy's presentation is open and drawn on while locked, so its deck holds the Slides ink it loaded plus that stroke.
- * The original's presentation then saves newer Slides ink under the shared id, through the same store and writer, as a
- * second deck of this session does. When the original is deleted, the delete handler clears the copy's lock and tells
- * the open deck. The deck must not save the page it loaded over that newer ink: the Slides file afterwards holds
- * every stroke it held at the clear, with the copy's own stroke on top, and the open deck shows them.
- *
- * Real pieces and synthetic pieces are those of SlidesHeldInk.test.ts, whose harness this file copies (trimmed): the
- * delete handler, the inline duplicate lock, the production Slides host built by startSlidesInk, SlidesDeck input and
- * persistence, and PageStore are real; FakeAdapter, note metadata from an in-memory text map, and a reduced
- * presentation DOM are synthetic. Not device acceptance.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -26,7 +13,6 @@ import { setPenToolsMode, resetPenToolsForTest } from "../inline/PenToolsMode";
 import { type InkPoint, type InkStroke, computeBBox } from "../ink/Stroke";
 import { emptyPage, parsePage, serializePage, type PageData } from "../model/PageData";
 
-// Every notice the production Slides host gives (it calls blockNotice).
 const noticeLog = vi.hoisted(() => [] as string[]);
 vi.mock("../view/Notices", async (original) => ({
 	...(await original<typeof import("../view/Notices")>()),
@@ -56,8 +42,6 @@ function onDisk(adapter: FakeAdapter, id: string): string[] | null {
 async function drainMicrotasks(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
-
-// ---- a minimal presentation DOM (copied from SlidesHeldInk.test.ts) ----
 
 interface Rect { left: number; top: number; width: number; height: number }
 
@@ -225,8 +209,6 @@ function liveDeck(): SlidesDeck {
 	return found;
 }
 
-// ---- a vault with two notes and the real plugin methods (trimmed from SlidesHeldInk.test.ts) ----
-
 type Plugin = {
 	startSlidesInk(): void;
 	onFileDeleted(file: TFile): Promise<void>;
@@ -247,8 +229,6 @@ function vault(ids: Record<string, string>) {
 		const id = idOf(p);
 		return { frontmatter: id ? { "handwriting-page-id": id } : {}, sections: [{ type: "yaml" }, { type: "paragraph" }] };
 	};
-	// Obsidian's delete event fires while the metadata cache still holds the deleted note's frontmatter; the vault
-	// listing no longer has the file. A path in `unlisted` is that note: gone from the vault, still in the cache.
 	const unlisted = new Set<string>();
 	const file = (p: string) => (texts.has(p) && !unlisted.has(p) ? { path: p, extension: "md", basename: p.slice(0, -3) } : null);
 	let activeFile: string | null = null;
@@ -293,7 +273,6 @@ function vault(ids: Record<string, string>) {
 	} as unknown as InlineInkHost;
 	inlineInk.attachHost(inlineHost);
 	vi.spyOn(console, "info").mockImplementation(() => undefined);
-	/** A Slides page for `id` holding `strokes`, in the shape a deck writes. */
 	const slidesPage = (id: string, strokes: InkStroke[]): PageData => {
 		const sid = slidesSidecarId(id);
 		return {
@@ -304,7 +283,6 @@ function vault(ids: Record<string, string>) {
 	};
 	return {
 		adapter, store, texts, unlisted, plugin, slidesPage,
-		/** Present `note` through the production host and return the live deck. */
 		async present(note: string) {
 			const show = presentation(3);
 			vi.stubGlobal("document", show.doc);
@@ -340,7 +318,6 @@ describe("a duplicate lock cleared on a copy with its presentation open never sa
 		const sid = slidesSidecarId(SHARED);
 		const seeded = v.slidesPage(SHARED, [stroke("orig-saved", 100, 100, pageOfSlide(0))]);
 		v.adapter.externalWrite(sidecarPath(sid), serializePage(seeded));
-		// The copy alone is locked, as a repair that failed leaves it; the original stays writable.
 		inlineInk.markDuplicateLocked(COPY, ORIG);
 		expect(inlineInk.isDuplicateLocked(COPY), "precondition: the copy is locked").toBe(true);
 		expect(inlineInk.isDuplicateLocked(ORIG), "precondition: the original is writable").toBe(false);
@@ -353,13 +330,10 @@ describe("a duplicate lock cleared on a copy with its presentation open never sa
 		for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(2_000);
 		expect(onDisk(v.adapter, sid), "precondition: nothing written while locked").toEqual(["orig-saved"]);
 
-		// The original's presentation saves newer Slides ink through the same store and writer.
 		expect(v.plugin.slidesWriter, "precondition: the Slides writer").toBeTruthy();
 		await v.store.saveNow(sid, v.slidesPage(SHARED, [stroke("orig-saved", 100, 100, pageOfSlide(0)), stroke("orig-later", 200, 200, pageOfSlide(0))]), v.plugin.slidesWriter!);
 		expect(onDisk(v.adapter, sid), "precondition: the original's later stroke reached the file").toEqual(["orig-saved", "orig-later"]);
 
-		// The original is deleted through the plugin's delete handler: the copy survives and owns the id. The handler
-		// runs while the cache still holds the original's frontmatter, then the cache drops it.
 		v.unlisted.add(ORIG);
 		await v.plugin.onFileDeleted(Object.assign(new TFile(), { path: ORIG, extension: "md", basename: "Deck" }));
 		v.texts.delete(ORIG);
@@ -390,7 +364,6 @@ describe("a duplicate lock cleared on a copy with its presentation open never sa
 		for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(2_000);
 		expect(onDisk(v.adapter, sid), "precondition: nothing written while locked").toEqual(["orig-saved", "orig-gone"]);
 
-		// The original's presentation erases one stroke and saves.
 		await v.store.saveNow(sid, v.slidesPage(SHARED, [stroke("orig-saved", 100, 100, pageOfSlide(0))]), v.plugin.slidesWriter!);
 		expect(onDisk(v.adapter, sid), "precondition: the original's erase reached the file").toEqual(["orig-saved"]);
 
@@ -410,10 +383,6 @@ describe("a duplicate lock cleared on a copy with its presentation open never sa
 
 type Vault = ReturnType<typeof vault>;
 
-/**
- * The copy alone is locked, its presentation is opened and drawn on once, and the deck holds that stroke in memory:
- * nothing reaches the Slides ink file while locked, and the lock alone leaves undo, redo and the clears on.
- */
 async function drawnWhileLocked(v: Vault, sid: string, loaded: string[]) {
 	inlineInk.markDuplicateLocked(COPY, ORIG);
 	expect(inlineInk.isDuplicateLocked(COPY), "precondition: the copy is locked").toBe(true);
@@ -429,7 +398,6 @@ async function drawnWhileLocked(v: Vault, sid: string, loaded: string[]) {
 	return { deck, show, held: held! };
 }
 
-/** From here on, the stroke ids of every page the open deck hands the store for its Slides ink file, in order. */
 function slidesSaves(v: Vault, sid: string): () => string[][] {
 	const asked: string[][] = [];
 	const note = (id: string, page: PageData): void => {
@@ -448,7 +416,6 @@ function slidesSaves(v: Vault, sid: string): () => string[][] {
 	return () => asked;
 }
 
-/** The original is deleted through the plugin's delete handler, which clears the copy's lock; then the deck settles. */
 async function deleteOriginal(v: Vault): Promise<void> {
 	v.unlisted.add(ORIG);
 	await v.plugin.onFileDeleted(Object.assign(new TFile(), { path: ORIG, extension: "md", basename: "Deck" }));
@@ -480,7 +447,6 @@ describe("a duplicate lock cleared on a copy with no Slides ink file saves the d
 		const sid = slidesSidecarId(SHARED);
 		v.adapter.externalWrite(sidecarPath(sid), serializePage(v.slidesPage(SHARED, [stroke("orig-saved", 100, 100, pageOfSlide(0))])));
 		const { deck, held } = await drawnWhileLocked(v, sid, ["orig-saved"]);
-		// A sync client takes the file away while the copy is locked.
 		v.adapter.files.delete(sidecarPath(sid));
 		v.adapter.mtimes.delete(sidecarPath(sid));
 		expect(v.adapter.files.has(sidecarPath(sid)), "precondition: the Slides ink file is gone").toBe(false);
@@ -561,7 +527,6 @@ describe("a duplicate lock cleared on a copy whose Slides ink file cannot be rea
 	});
 });
 
-/** A straight file stroke from (x0, y0) to (x1, y1) on slide 0, in slide units, `n` samples. */
 function line(id: string, x0: number, y0: number, x1: number, y1: number, n = 17): InkStroke {
 	const points: InkPoint[] = Array.from({ length: n }, (_, i) => ({
 		x: x0 + ((x1 - x0) * i) / (n - 1), y: y0 + ((y1 - y0) * i) / (n - 1), pressure: 0.5, t: i * 8,
@@ -569,13 +534,8 @@ function line(id: string, x0: number, y0: number, x1: number, y1: number, n = 17
 	return { id, tool: "pen", color: "#1e2a3b", width: 2.2, points, bbox: computeBBox(points, 4.4), createdAt: createdAt++, page: pageOfSlide(0) };
 }
 
-/**
- * The pen's eraser end swept 9 px along x through one slide point and lifted, through the deck's own pointer path. A
- * contact that stays inside the 6 px tap slop is a tap and erases nothing.
- */
 function eraseAt(show: { doc: FakeDoc }, x: number, y: number): void {
 	const reveal = (show.doc.container!.querySelector as unknown as (sel: string) => FakeEl)(".reveal");
-	// The presentation's slides box sits at (20, 25) and draws the 960-wide deck 480 wide: half a slide unit per px.
 	const cx = 20 + x / 2, cy = 25 + y / 2;
 	const ev = (type: string, dx: number, buttons: number) => ({
 		type, pointerId: 9, pointerType: "pen", isPrimary: true, buttons, button: type === "pointerup" ? 5 : -1,
@@ -599,12 +559,7 @@ describe("a stroke cut on a locked copy keeps its place among the file's strokes
 		setEraserWholeStrokes(true);
 	});
 
-	/**
-	 * The file holds A, then B drawn across A. The copy alone is locked; its deck cuts the middle out of A (B is clear
-	 * of the eraser) and draws one stroke of its own. Nothing reaches the file while locked.
-	 */
 	async function cutWhileLocked(v: Vault, sid: string) {
-		// The sweep at x 200 takes A from about 170 to 230; B at x 150 is 20 units clear of it.
 		const a = line("file-a", 40, 200, 260, 200);
 		const b = line("file-b", 150, 120, 150, 280);
 		v.adapter.externalWrite(sidecarPath(sid), serializePage(v.slidesPage(SHARED, [a, b])));
@@ -642,7 +597,6 @@ describe("a stroke cut on a locked copy keeps its place among the file's strokes
 		const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 		const sid = slidesSidecarId(SHARED);
 		const { deck, show, a, b, pieces, drawn } = await cutWhileLocked(v, sid);
-		// A sweep at x 90 takes the left piece from about 60 to 120, clear of B at 150.
 		eraseAt(show, 90, 200);
 		await vi.advanceTimersByTimeAsync(50);
 		const now = deckModel(deck).map((s) => s.id);
@@ -692,7 +646,6 @@ describe("a stroke cut on a locked copy keeps its place among the file's strokes
 	});
 });
 
-/** A file stroke through `corners` on slide 0, `n` samples a side, the corners once each. */
 function polyline(id: string, corners: ReadonlyArray<readonly [number, number]>, n = 8): InkStroke {
 	const points: InkPoint[] = [];
 	for (let c = 0; c < corners.length - 1; c++) {
@@ -703,7 +656,6 @@ function polyline(id: string, corners: ReadonlyArray<readonly [number, number]>,
 	return { id, tool: "pen", color: "#1e2a3b", width: 2.2, points, bbox: computeBBox(points, 4.4), createdAt: createdAt++, page: pageOfSlide(0) };
 }
 
-/** The other note's eraser cuts `s` at (cx, cy), slide units, as its own deck would: real pieces, ids `<prefix>-1`, ... */
 function ownerCut(s: InkStroke, cx: number, cy: number, r: number, prefix: string): InkStroke[] {
 	let n = 0;
 	const pieces = splitStrokeByCircle(s, cx, cy, r, () => `${prefix}-${++n}`);
@@ -723,11 +675,9 @@ describe("one line cut by both notes while the copy was locked is drawn once aft
 		setEraserWholeStrokes(true);
 	});
 
-	// F runs along y 200 from x 40 to 260; X crosses it at x 150. The copy's sweep at x 200 takes F from about 170 to 230.
 	const fileF = () => line("file-f", 40, 200, 260, 200);
 	const fileX = () => line("file-x", 150, 120, 150, 280);
 
-	/** The file holds `file`; the copy alone is locked and its deck is open on it. */
 	async function lockedDeck(v: Vault, sid: string, file: InkStroke[]) {
 		v.adapter.externalWrite(sidecarPath(sid), serializePage(v.slidesPage(SHARED, file)));
 		inlineInk.markDuplicateLocked(COPY, ORIG);
@@ -737,7 +687,6 @@ describe("one line cut by both notes while the copy was locked is drawn once aft
 		return { deck, show };
 	}
 
-	/** The copy's eraser cuts F at x 200 on the locked deck; nothing reaches the file. */
 	async function copyCutsF(v: Vault, sid: string, show: { doc: FakeDoc }, deck: SlidesDeck): Promise<string[]> {
 		const before = v.adapter.files.get(sidecarPath(sid));
 		eraseAt(show, 200, 200);
@@ -756,7 +705,6 @@ describe("one line cut by both notes while the copy was locked is drawn once aft
 		const f = fileF(), x = fileX();
 		const { deck, show } = await lockedDeck(v, sid, [f, x]);
 		const pieces = await copyCutsF(v, sid, show, deck);
-		// The owner cut F near its start, so its first piece is shorter than the copy's first piece.
 		const own = ownerCut(f, 60, 200, 8, "own-f");
 		await v.store.saveNow(sid, v.slidesPage(SHARED, [...own, x]), v.plugin.slidesWriter!);
 
@@ -809,9 +757,7 @@ describe("one line cut by both notes while the copy was locked is drawn once aft
 		const f = fileF(), x = fileX();
 		const { deck, show } = await lockedDeck(v, sid, [f, x]);
 		const pieces = await copyCutsF(v, sid, show, deck);
-		// Another device's sync client writes the owner's page.
 		v.adapter.externalWrite(sidecarPath(sid), serializePage(v.slidesPage(SHARED, [...ownerCut(f, 60, 200, 8, "own-f"), x])));
-		// One tick of the live poll (PluginOnloadReload): the candidate, then the reload.
 		const polled = slidesReloadCandidate();
 		if (polled !== null) await reloadSlidesExternal(polled);
 		await drainMicrotasks();
@@ -849,7 +795,6 @@ describe("one line cut by both notes while the copy was locked is drawn once aft
 		const f = fileF(), x = fileX();
 		const { deck, show } = await lockedDeck(v, sid, [f, x]);
 		const pieces = await copyCutsF(v, sid, show, deck);
-		// Drawn later than F, in F's pen, over F's own samples: only its time tells it from a piece of F.
 		const along = f.points.slice(4, 10).map((p) => ({ ...p }));
 		const y: InkStroke = { ...f, id: "own-y", points: along, bbox: computeBBox(along, 4.4), createdAt: createdAt++ };
 		await v.store.saveNow(sid, v.slidesPage(SHARED, [...ownerCut(f, 60, 200, 8, "own-f"), x, y]), v.plugin.slidesWriter!);
@@ -864,19 +809,15 @@ describe("one line cut by both notes while the copy was locked is drawn once aft
 	it("pin: the owner's pieces of a sibling the copy left alone stay, though they share F's time and sit in F's box", async () => {
 		const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 		const sid = slidesSidecarId(SHARED);
-		// One stroke S, cut earlier into E1 and E2 on its last side: siblings with one time and pen. E1 runs down x 40,
-		// along y 200 and back up the diagonal; E2 carries on up the diagonal, inside E1's box.
 		const s = polyline("file-s", [[40, 120], [40, 200], [240, 200], [140, 160]]);
 		const [e1, e2] = ownerCut(s, 200, 184, 8, "file-e").map((p, i) => ({ ...p, id: `file-e${i + 1}` }));
 		const { deck, show } = await lockedDeck(v, sid, [e1!, e2!]);
-		// The copy cuts E1 at x 100, clear of E2.
 		eraseAt(show, 100, 200);
 		await vi.advanceTimersByTimeAsync(50);
 		const pieces = deckModel(deck).map((p) => p.id).filter((id) => !id.startsWith("file-"));
 		expect(pieces.length, "precondition: the copy's eraser cut E1 in two").toBe(2);
 		expect(deckModel(deck).map((p) => p.id), "precondition: E2 left alone on the copy").toEqual([...pieces, "file-e2"]);
 		for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(2_000);
-		// The owner cuts E1 and E2.
 		const ownE1 = ownerCut(e1!, 40, 160, 8, "own-e1");
 		const ownE2 = ownerCut(e2!, 166, 170.4, 6, "own-e2");
 		const b = e1!.bbox;
@@ -898,7 +839,6 @@ describe("one line cut by both notes while the copy was locked is drawn once aft
 		const { deck, show } = await lockedDeck(v, sid, [f, x]);
 		const pieces = await copyCutsF(v, sid, show, deck);
 		v.adapter.externalWrite(sidecarPath(sid), serializePage(v.slidesPage(SHARED, [...ownerCut(f, 60, 200, 8, "own-f"), x])));
-		// The store's read at the lift rejects once (a sync client mid-write); later reads succeed.
 		const load = v.store.load.bind(v.store);
 		let failed = 0;
 		vi.spyOn(v.store, "load").mockImplementation(async (id, options) => {
@@ -925,7 +865,6 @@ describe("one line cut by both notes while the copy was locked is drawn once aft
 		const sid = slidesSidecarId(SHARED);
 		const f = fileF(), x = fileX();
 		const { deck, show } = await lockedDeck(v, sid, [f, x]);
-		// Another device's sync client writes the owner's newer stroke while the copy is locked and clean.
 		v.adapter.externalWrite(sidecarPath(sid), serializePage(v.slidesPage(SHARED, [f, x, line("orig-later", 400, 100, 500, 150)])));
 
 		v.unlisted.add(ORIG);
@@ -933,7 +872,6 @@ describe("one line cut by both notes while the copy was locked is drawn once aft
 		v.texts.delete(ORIG);
 		inlineInk.handleDelete(ORIG);
 		expect(inlineInk.isDuplicateLocked(COPY), "precondition: the lock cleared").toBe(false);
-		// The copy draws at once, before any poll.
 		show.draw(300, 300);
 		const drawn = deckModel(deck).map((s) => s.id).find((id) => !id.startsWith("file-") && id !== "orig-later");
 		expect(drawn, "precondition: the stroke drawn on the copy's deck at the lift").toBeDefined();
@@ -1007,7 +945,6 @@ describe("one line cut by both notes while the copy was locked is drawn once aft
 		expect(onDisk(v.adapter, sid), "precondition: the copy's cut reached the file").toEqual([...pieces.map((s) => s.id), "file-x"]);
 		inlineInk.markDuplicateLocked(COPY, ORIG);
 		expect(inlineInk.isDuplicateLocked(COPY), "precondition: the copy is locked").toBe(true);
-		// The owner cuts the copy's long left piece (x 40 to about 170) again at x 100.
 		const left = pieces.reduce((a, b) => (a.bbox.x <= b.bbox.x ? a : b));
 		const right = pieces.find((s) => s !== left)!;
 		const own = ownerCut(left, 100, 200, 8, "own-l");
@@ -1050,7 +987,6 @@ describe("pin: a cut the deck has already saved is never a reason to drop the fi
 		await v.store.flush();
 		await drainMicrotasks();
 		expect(onDisk(v.adapter, sid), "precondition: the cut was saved").toEqual([...pieces.map((s) => s.id), "file-x"]);
-		// Another device cuts the left piece again; its sync client writes the file.
 		const again = ownerCut(pieces[0]!, 90, 200, 6, "other");
 		v.adapter.externalWrite(sidecarPath(sid), serializePage(v.slidesPage(SHARED, [...again, pieces[1]!, x])));
 
@@ -1063,12 +999,10 @@ describe("pin: a cut the deck has already saved is never a reason to drop the fi
 	});
 });
 
-// The presentation notices, word for word (SlidesPersistence.ts, SlidesBind.ts).
 const COULD_NOT_READ_YET = "Handwriting: this presentation's ink file could not be read yet. New ink on it is not saved until it loads.";
 const READABLE_AGAIN = "Handwriting: this presentation's ink file is readable again. The saved ink is restored and saving is back on.";
 const NOT_SAVED = "Handwriting: this presentation's ink could not be saved.";
 
-/** From here on the Slides ink file's reads throw (a sync client mid-write) while `on` is true; `count` is how many threw. */
 function throwingReads(v: Vault, sid: string): { on: boolean; count: number } {
 	const state = { on: true, count: 0 };
 	const read = v.adapter.read.bind(v.adapter);
@@ -1082,14 +1016,12 @@ function throwingReads(v: Vault, sid: string): { on: boolean; count: number } {
 	return state;
 }
 
-/** Every slides log line from here on. */
 function slidesLog(): string[] {
 	const lines: string[] = [];
 	vi.spyOn(console, "debug").mockImplementation((m: unknown) => void lines.push(String(m)));
 	return lines;
 }
 
-/** The presentation is closed; teardown and anything it waits on settle, and the store writes. */
 async function closeDeck(v: Vault, deck: SlidesDeck): Promise<void> {
 	deck.dispose();
 	await Promise.all(deck.inFlightWork());
@@ -1115,7 +1047,6 @@ describe("a duplicate lock cleared on a copy whose Slides ink file throws at tha
 		expect(reads.count, "precondition: the lift's read was made and threw").toBeGreaterThan(0);
 		expect(onDisk(v.adapter, sid), "precondition: nothing saved over the file the lift could not read").toEqual(["orig-saved"]);
 		expect(noticeLog.slice(mark), "the lift's read threw on ink drawn while locked and the reader was not told").toEqual([COULD_NOT_READ_YET]);
-		// A poll whose read throws again says nothing more.
 		const again = slidesReloadCandidate();
 		expect(again, "precondition: the held deck takes the poll").toBe(sid);
 		await reloadSlidesExternal(again!);
@@ -1143,7 +1074,6 @@ describe("a duplicate lock cleared on a copy whose Slides ink file throws at tha
 		await deleteOriginal(v);
 		expect(reads.count, "precondition: the lift's read was made and threw").toBeGreaterThan(0);
 		expect(onDisk(v.adapter, sid), "precondition: nothing saved at the lift").toEqual(["orig-saved"]);
-		// The sync client finishes and the original's newer stroke is in the file; the reader closes the presentation.
 		reads.on = false;
 		await v.store.saveNow(sid, v.slidesPage(SHARED, [stroke("orig-saved", 100, 100, pageOfSlide(0)), stroke("orig-later", 200, 200, pageOfSlide(0))]), v.plugin.slidesWriter!);
 		expect(onDisk(v.adapter, sid), "precondition: the original's later stroke reached the file").toEqual(["orig-saved", "orig-later"]);
@@ -1233,10 +1163,6 @@ describe("a duplicate lock cleared on a copy whose Slides ink file throws at tha
 	});
 });
 
-/**
- * The Slides ink file's reads from here on: held open ("hold", each released by `waiting`; "hold-one" holds the next
- * read and passes the ones after it), thrown ("throw"), or passed through ("pass"). `count` is how many were asked for.
- */
 function heldReads(v: Vault, sid: string) {
 	const state = { mode: "hold" as "hold" | "hold-one" | "throw" | "pass", count: 0, waiting: [] as Array<(fail: boolean) => void> };
 	const read = v.adapter.read.bind(v.adapter);
@@ -1253,7 +1179,6 @@ function heldReads(v: Vault, sid: string) {
 	return state;
 }
 
-/** The original is deleted and the copy's lock clears, with no wait on the store: the lift's read may still be open. */
 async function clearOnly(v: Vault): Promise<void> {
 	v.unlisted.add(ORIG);
 	await v.plugin.onFileDeleted(Object.assign(new TFile(), { path: ORIG, extension: "md", basename: "Deck" }));
@@ -1275,10 +1200,6 @@ describe("the read after a lift whose read threw is a live re-read: erases on bo
 		setEraserWholeStrokes(true);
 	});
 
-	/**
-	 * The file holds E and K. The copy alone is locked; its deck erases E whole and draws one stroke. The original erases
-	 * K and saves, so the file holds E alone. The lift's read throws.
-	 */
 	async function erasedBothSides(v: Vault, sid: string) {
 		const e = line("file-e", 40, 100, 260, 100);
 		const k = line("file-k", 40, 400, 260, 400);
@@ -1381,7 +1302,6 @@ describe("a close while the lift's read is still open, and a deck whose ink was 
 		await v.store.flush();
 		await drainMicrotasks();
 
-		// The open read is the lift's; the close reads once more after it fails.
 		expect(reads.count, "the close did not read once more after the lift's open read failed").toBe(2);
 		expect(v.adapter.files.get(sidecarPath(sid)), "the close wrote over a file it could not read").toBe(bytes);
 		expect(noticeLog.slice(mark), "a close while the lift's read was open lost the ink with no word").toEqual([COULD_NOT_READ_YET, NOT_SAVED]);
@@ -1447,9 +1367,6 @@ describe("a close while the lift's read is still open, and a deck whose ink was 
 		await deleteOriginal(v);
 		expect(reads.count, "precondition: the lift's read was made and threw").toBeGreaterThan(0);
 
-		// The presentation is closed and opened again on the same note: the old container leaves, a new one comes, and
-		// the controller's scan closes the old deck and builds the new one. The close's read is held open; the new
-		// deck's own read passes.
 		reads.mode = "hold-one";
 		const beforeClose = reads.count;
 		show.doc.container!.isConnected = false;
@@ -1488,7 +1405,6 @@ describe("a duplicate lock cleared on a copy whose Slides ink file is damaged or
 	const seed = (v: Vault, sid: string): void =>
 		v.adapter.externalWrite(sidecarPath(sid), serializePage(v.slidesPage(SHARED, [stroke("orig-saved", 100, 100, pageOfSlide(0))])));
 
-	/** Ink drawn on the locked copy, the lock's notice given, then the file damaged before the lift. */
 	async function damagedAtLift(v: Vault, sid: string) {
 		const mark0 = noticeLog.length;
 		const drawn = await drawnWhileLocked(v, sid, ["orig-saved"]);

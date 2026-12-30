@@ -1,29 +1,3 @@
-/**
- * AT OR ABOVE 100 PERCENT A ZOOM COMMIT SHOWS A SOFT PICTURE AT ONCE, THEN THE CRISP REPAINT.
- *
- * Below 100 percent a zoom settle shows a stand-in (the old raster scaled) while the sharp raster builds (ZoomSettleStandIn.test.ts).
- * At or above 100 percent the settle drew every stroke by path in the commit's task: on a heavy note that is the freeze the user sees.
- * Now the stand-in is taken there too, from the committed layer already in memory, and the crisp picture is the
- * by-path repaint a moment later (no extent raster builds above 100 percent).
- *
- *   1. k 1.5 and k 3: the commit's task draws nothing by path; the first frame after it copies the stand-in once and holds ink.
- *   2. The stand-in frame puts the ink where the path draw puts it, within 0.1 device px; the crisp frame that follows is the path
- *      redraw at the same camera, pixel for pixel (zero snap at the swap).
- *   3. A zoom out from k 3 to k 1.5 shows world the old layer never held: no stand-in, by path, ink in the first frame (no blank strip).
- *   4. A copy factor above 4 (from 20 to 150 percent): no stand-in, by path.
- *   5. A second zoom while the stand-in is up: the stand-in goes (never a copy of a copy), by path.
- *   6. A held pinch's pause commit: no stand-in, by path; released, the same commit holds it.
- *   7. The scale-source gap (cssScale against CodeMirror's scaleY) at k 1.5, 3 and 6, measured and recorded, not closed here.
- *   8. On a phone a layer over the 8 million device px cap: no stand-in, by path.
- *   9. A pinch lift to 150 percent (the router's own pinch, the settle path): the lift takes one snapshot and shows it, nothing by path.
- *  10. Timing, with a control arm: the longest task from the commit to the crisp layer is no longer than the control arm's
- *      (no stand-in, by path in the commit) and within 1 s. Run with the timing lock.
- *
- * Rig: the PanBakeRepaint page on the heavy note's real sidecar (HW_ISL_SIDECAR, 28,358 strokes, the staged copy of the vault note, not checked in). Gate arm DSF 2,
- * bounce off (Alan's device). HW_Z1A_DSF=1 runs the DSF 1 probe.
- *
- * Run: HW_ISL_SIDECAR=<sidecar copy> npx vitest run --config vitest.render.mts test/render/ZoomStandInAbove100.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -38,15 +12,12 @@ declare const process: { env: Record<string, string | undefined> };
 const SIDECAR_PATH = process.env.HW_ISL_SIDECAR ?? "";
 const HAVE = SIDECAR_PATH !== "" && existsSync(SIDECAR_PATH);
 const FIXTURE = HAVE ? readFileSync(SIDECAR_PATH, "utf8") : "";
-/** Every stroke in the sidecar copy (28358 in the staged copy; the vault note had 28555 on Orion). */
 const STROKES = HAVE ? (JSON.parse(FIXTURE) as { strokes: unknown[] }).strokes.length : 0;
 const PAGE_ID = "cf77b392-e4c0-47b3-b87a-b9583f5884cb";
 const MINIMAL_CSS = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
 const PANE = { w: 1184, h: 824 };
-/** A taller and wider pane for the phone cap cell: at PANE the layer is about 7.8 million device px, under the 8 million cap. */
 const CAP_PANE = { w: 1400, h: 950 };
 const DSF = Number(process.env.HW_Z1A_DSF ?? "2");
-/** The camera still bar in device px (InkOverlay CAMERA_STILL_BACKING_PX): the bar for where the soft frame's ink stands. */
 const PLACE_BAR_PX = 0.1;
 const cell = HAVE ? it : it.skip;
 
@@ -68,7 +39,6 @@ type FrameRows = { rows: FrameRow[]; first: FrameRow[]; later: FrameRow[]; held:
 const sumOf = (rs: Array<{ pts: number; stand: number }>) => ({ pts: rs.reduce((a, r) => a + r.pts, 0), stand: rs.reduce((a, r) => a + r.stand, 0) });
 type Call = <T>(name: string, ...a: unknown[]) => Promise<T>;
 
-/** Mount the heavy note at canvas zoom 1 with Infinite Canvas on, as desktop (the gate arm) or a phone, then run `body` with the recorder on. */
 async function withRig(body: (api: { page: Page; mounted: any; call: Call }) => Promise<void>, mobile = false, pane = PANE) {
 	const context = await browser.newContext({ viewport: null, hasTouch: true });
 	const page = await context.newPage();
@@ -98,7 +68,6 @@ async function withRig(body: (api: { page: Page; mounted: any; call: Call }) => 
 	} finally { await context.close(); }
 }
 
-/** Commit `to` from where the rig stands, with the pieces held so a stand-in stays up, and read the commit's task and frames. */
 async function commit(call: Call, to: number) {
 	await call("holdPieces", true);
 	const t = await call<TaskRows>("commitThen", to, "none", "none", true);
@@ -137,8 +106,6 @@ for (const to of [1.5, 3]) cell(`2: at ${to * 100} percent the stand-in frame's 
 		expect(softPlace.inked, "premise: the window holds ink").toBeGreaterThan(1000);
 		expect(Math.max(Math.abs(softPlace.dx), Math.abs(softPlace.dy)), `the stand-in frame's ink within ${PLACE_BAR_PX} px of the path draw (${JSON.stringify(softPlace)})`)
 			.toBeLessThanOrEqual(PLACE_BAR_PX);
-		// The sub-pixel fit reads a small residual even on identical rasters (the ink is not symmetric about the window), so the
-		// crisp frame is held to the same bar as the stand-in frame, and to pixel equality with a path redraw at the same camera.
 		expect({ near: Math.max(Math.abs(crispPlace.dx), Math.abs(crispPlace.dy)) <= PLACE_BAR_PX, same: sharp.equals(path) },
 			`the crisp frame is the path redraw at the same camera (${JSON.stringify(crispPlace)})`).toEqual({ near: true, same: true });
 	});
@@ -158,8 +125,6 @@ cell("3: a zoom out from 300 to 150 percent shows world the old layer never held
 	});
 }, 180_000);
 
-// At or above 100 percent the copy factor is the backing ratio only (the camera's zoom is the font zoom, the layer covers the band),
-// at most 2 at one device ratio; a factor above 4 comes from a commit that starts below 100 percent.
 cell("4: a zoom commit from 20 to 150 percent (copy factor above 4) holds no stand-in and draws by path", async () => {
 	await withRig(async ({ call }) => {
 		const z = await call<{ ok: boolean }>("rezoom", 0.2);
@@ -193,8 +158,6 @@ cell("6: a zoom commit to 150 percent while a pinch is held takes no snapshot an
 	const got: Record<string, unknown> = {};
 	for (const pinch of [true, false]) await withRig(async ({ call }) => {
 		await call("gate", "pinch", pinch);
-		// The snapshot count, as in cell 5: a snapshot taken inside a held pinch and dropped by the next paint leaves the
-		// screen the same, so only the count shows the whole-layer copy a held pinch would waste.
 		const s0 = await call<Stand>("standIn");
 		const { t, f } = await commit(call, 1.5);
 		const s1 = await call<Stand>("standIn");
@@ -224,7 +187,6 @@ cell("7: the scale-source gap at 150, 300 and 600 percent, measured and recorded
 
 cell("8: on a phone a stand-in over the 8 million device px cap is refused: a zoom commit to 150 percent draws by path", async () => {
 	await withRig(async ({ call }) => {
-		// The stand-in's source is the layer on screen before the commit, so the cap premise reads that layer.
 		const layer = await call<{ w: number; h: number }>("layerSize");
 		expect(layer.w * layer.h, `premise: the layer is over the mobile cap (${JSON.stringify(layer)})`).toBeGreaterThan(8_000_000);
 		const { t, f } = await commit(call, 1.5);

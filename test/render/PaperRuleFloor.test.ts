@@ -1,41 +1,3 @@
-/**
- * THE RULE FLOOR: lined paper keeps every rule when a rule's stops land on pixel centres, and draws as before wherever
- * a one layout px rule already covers a device px.
- *
- * A rule exactly one device px wide whose top and bottom stops both sit on pixel centres (the stop fraction .5) covers
- * no pixel centre at all, so the rasteriser can paint nothing there: at DSF 2 such a placement lost 3 of 27 rules at 30
- * percent and 12 of 81 at 10 percent in this strip. Where the literal rule falls under one device px it is therefore
- * floored a little over one (`RULE_FLOOR_DEVICE_PX` in PaperPlan.ts), so the band always holds a pixel centre strictly
- * inside it. The cost is a rule painted two rows tall where its bottom stop's fraction lies just past .5, counted below.
- *
- * FLOORED arms, 30 and 10 percent at DSF 2, where rules cycle through sub-pixel fractions down the strip: at f = .5, no
- * rule vanishes or fades, and the two-row count stays at its measured value.
- * EVERYDAY arms, 50 percent at DSF 2 and 100 percent at DSF 1: the literal rule is exactly one device px, the pitch a
- * whole 28 device px, and every rule shares one fraction, so a floor there would double every rule on the page at once
- * on the placements just past .5. The rule stays one device px and no rule paints two rows at f = 0, .5 and three
- * placements inside that window. Disclosed, not asserted: at exactly one device px a rule whose stops tie on pixel
- * centres can still drop (1 of 8 at 100 percent on DSF 1, f = .5, as the 1 px rule always could).
- *
- * Placement: a scroll snaps to whole device px, so the note's origin moves instead - the host's own phase set f device
- * px past the planned one, a value the overlay keeps as the host's. Every rule expected in the strip is found by its
- * own geometry (the bottom stop at phase + m x pitch in the scroller's positioning area, at the painted scale) and read
- * from the pixels: vanished (no row above a tenth of the contrast), rows painted (above a half).
- *
- * Premises, per arm: at least 5 rules in the strip; the phase reads back as set at every placement; at f = 0 the
- * painted rows agree with the rows the stops predict (at least .9), so the reader sees the placement it asked for; at
- * f = .5 on a floored arm, rules on the pixel-centre boundary are present, and the rules off it agree too.
- *
- * SNAP arms, the same two everyday zooms, placed the way a note is: the note's origin moved f device px (the content's
- * top padding), and the paper the overlay plans from it. The at-rest phase is put on the device px grid, so every rule
- * sits on pixel edges: at every f, including .5, none vanishes, fades or paints two rows, every rule's peak is at least
- * .9, and the planned phase is a whole number of device px.
- *
- * Plants: HW_PAPER_FLOOR_PLANT_ONE=1 plans the floor at exactly one device px (the floored arms go red);
- * HW_PAPER_FLOOR_PLANT_EVERYWHERE=1 floors every rule, one device px or not (the everyday arms go red);
- * HW_PAPER_PHASE_PLANT_NO_SNAP=1 leaves the at-rest phase off the device px grid (the snap arms go red).
- * Measurement only: HW_PAPER_FLOOR_VALUE=<n> plans the floor at n device px, and HW_PAPER_FLOOR_PLACES=<f,...> reads
- * those placements too (logged).
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -53,11 +15,8 @@ const PAGE_GREY = 255, RULE_GREY = 0x77;
 const FLOOR_LINE = "export const RULE_FLOOR_DEVICE_PX = 1 + 1 / 64;";
 const CONDITION_LINE = "return literal * devicePx >= 1 ? literal : RULE_FLOOR_DEVICE_PX / devicePx;";
 const SNAP_LINE = "const onGrid = Number.isFinite(devicePx) && devicePx > 0 ? Math.round(folded * devicePx) / devicePx : folded;";
-/** The snap arms' origin offsets in device px. */
 const ORIGIN_PLACES = [0, 0.25, 0.49, 0.5, 0.51, 0.50462, 0.51385, 0.75];
-/** Two-row rules at f = .5 on the floored arms, measured on the floor as planned (DSF@zoom). A rise is red. */
 const TWO_ROWS_AT_MOST: Record<string, number> = { "2@0.3": 3, "2@0.1": 0 };
-/** The everyday arms' placements past f = 0 and .5: inside the (.5, .5 + 1/64] window a floor would double every rule. */
 const WINDOW_PLACES = [0.50462, 0.51, 0.51385];
 const EXTRA_PLACES = (process.env.HW_PAPER_FLOOR_PLACES ?? "").split(",").filter(Boolean).map(Number);
 
@@ -98,7 +57,6 @@ afterAll(async () => { for (const b of browsers.values()) await b.close(); });
 const contrast = (r: number, g: number, b: number) => Math.max(0, Math.min(1, (PAGE_GREY - (r + g + b) / 3) / (PAGE_GREY - RULE_GREY)));
 const frac = (v: number) => v - Math.floor(v);
 
-/** The median contrast of each device row across a narrow strip. */
 async function rowProfile(p: Page, clip: { x: number; y: number; width: number; height: number }): Promise<number[]> {
 	const d = decodePng(await p.screenshot({ clip }));
 	const out: number[] = [];
@@ -111,7 +69,6 @@ async function rowProfile(p: Page, clip: { x: number; y: number; width: number; 
 	return out;
 }
 
-/** Sets the host's phase f device px past `basePhase` and reads every rule in the strip. */
 async function readPlacement(p: Page, dsf: number, z: number, basePhase: number, place: number, setPhase = true) {
 	const target = basePhase + place / (z * dsf);
 	const g = await p.evaluate(async ({ target, setPhase }) => {
@@ -126,7 +83,6 @@ async function readPlacement(p: Page, dsf: number, z: number, basePhase: number,
 	const clip = { x: Math.round(g.left + 2), y: Math.round(g.top + 240), width: 12, height: 230 };
 	const prof = await rowProfile(p, clip);
 	const t = g.rule * g.k * dsf, y0 = clip.y * dsf;
-	// A rule's bottom stop in device rows from the strip's top: phase + m x pitch in the positioning area.
 	const E = (m: number) => dsf * (g.top + (g.clientTop + g.phase + m * g.pitch - g.scrollTop) * g.k) - y0;
 	const stripTopLayout = (clip.y - g.top) / g.k - g.clientTop + g.scrollTop;
 	const m0 = Math.floor((stripTopLayout - g.phase) / g.pitch) - 2, m1 = m0 + Math.ceil(clip.height / (g.k * g.pitch)) + 4;
@@ -164,8 +120,6 @@ async function mountLines(dsf: number, z: number) {
 		(document.querySelector(".cm-scroller") as HTMLElement).scrollTop = 600;
 		await (window as any).viewportFixture.settle();
 	}, z);
-	// The page guides' faint line is a screen line over the paper on an Infinite Canvas note, not a rule of it: hidden
-	// through the test's own style, after the box is seen up and before any read, and the paper's plan read back unchanged.
 	const hide = await p.evaluate(async () => {
 		const host = document.querySelector(".cm-editor") as HTMLElement;
 		const plan = () => { const cs = getComputedStyle(host); return ["--handwriting-paper-pitch", "--handwriting-paper-rule", "--handwriting-paper-phase"].map(n => cs.getPropertyValue(n)).join("|"); };
@@ -178,8 +132,6 @@ async function mountLines(dsf: number, z: number) {
 	});
 	expect(hide.box, `premise: the page guides' box is up before the hide (${dsf}@${z}); none here means the hide proves nothing`).toBe(true);
 	expect(hide.after, `premise: hiding the page guides left the paper plan alone (${dsf}@${z})`).toBe(hide.before);
-	// The host-set placements count from the note origin itself (the content's top padding at scrollTop's whole pitches),
-	// not from the overlay's plan, which puts the phase on the device px grid.
 	const basePhase = await p.evaluate(() => Number.parseFloat(getComputedStyle(document.querySelector(".cm-content") as HTMLElement).paddingTop) || 0);
 	return { ctx, p, basePhase };
 }
@@ -236,9 +188,6 @@ it.each([[2, 0.5], [1, 1]] as const)("RULE FLOOR, lined paper at DSF %s, zoom %s
 		const basePad = 0;
 		const readings = [];
 		for (const place of ORIGIN_PLACES) {
-			// The note's origin moves f device px: a top margin on the content, in the zoomed editor's layout px (CodeMirror reads
-			// the content's padding as a whole px, so a padding change cannot place a fraction). A measure, then a forced extent
-			// update (growing by nothing), captures the origin; either alone left the plan as it was.
 			const origin = await p.evaluate(async ({ pad, z }) => {
 				const content = document.querySelector(".cm-content") as HTMLElement;
 				content.style.marginTop = `${pad}px`;

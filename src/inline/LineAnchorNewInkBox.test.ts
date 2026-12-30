@@ -1,9 +1,3 @@
-/**
- * New ink drawn on a line with no box read yet does not move at the next box read. Once this surface has read line boxes
- * that disagree with the height map, the text is painted off the map; a stroke drawn then is drawn at the painted line,
- * though its anchor was taken under the map, as no box of its line had been read. Its line's first box read takes it
- * again under the box, with no shown move. Ink anchored before any box read follows its box, as before.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -39,8 +33,6 @@ function boxTops(lines: number[], gapPx: (n: number) => number): Map<number, num
 
 describe("new ink drawn on a line with no box read yet does not move at the next box read", () => {
 	it("line 3 read 3 px off the map, a stroke drawn on line 9, both lines read with the same gap: the new stroke stays", () => {
-		// Defect: the new stroke's anchor top is line 9's height-map top, and the first box read of line 9 moves it by the
-		// 3 px the painted line was already off the map when it was drawn.
 		const { a, src } = surface([3]);
 		a.boxesRead(PATH, src, boxTops([3], () => 3), 1);
 		expect(a.dyOf(src[0]!) * PX_PER_WORLD, "premise: line 3's ink follows its box").toBeCloseTo(3, 6);

@@ -1,11 +1,3 @@
-/**
- * The PDF wet pair after a zoom that leaves its band the same box: a page bigger than the viewport keeps a band of the
- * viewport's size at the same scroll, so 200% to 800% gives the pair the same backing and band at a new page size. A held
- * selection's box is then its 100% size on screen, line and dashes, on the pen canvas's box; a stroke a zoom ended leaves
- * no wet pixel; the box is drawn once at the zoom and not again at a sync with nothing changed.
- *
- * The page (test/render/pdfLassoBoxPage.ts) runs the real controller; the box is read off the pair's own pixels.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -33,15 +25,12 @@ afterAll(async () => {
 type Pt = { x: number; y: number };
 type Ink = Array<{ page: number; a: Pt; b: Pt }>;
 
-/** Two strokes at the top left of page 1: their box stays inside the band at 800% with the page unscrolled. */
 const TOP_LEFT: Ink = [
 	{ page: 1, a: { x: 20, y: 60 }, b: { x: 90, y: 60 } },
 	{ page: 1, a: { x: 20, y: 100 }, b: { x: 90, y: 100 } },
 ];
 const LOOP = { x: 8, y: 40, w: 100, h: 80 };
-/** How far the box's line width on screen may be from its 100% width, css px. */
 const LINE_TOL = 0.25;
-/** How far a dash or a gap on screen may be from its 100% length, css px. */
 const DASH_TOL = 0.5;
 
 async function open(ink: Ink): Promise<Page> {
@@ -65,10 +54,6 @@ async function selected(p: Page): Promise<void> {
 
 type Measure = { line: number; dashOn: number | null; dashOff: number | null } | null;
 
-/**
- * The box's top edge on screen, read off the overlay canvas (not the pen canvas) that has it: line width in css px
- * (alpha summed down a column band through the edge, times css px per backing px) and the median dash and gap along it.
- */
 function measure(p: Page, scale: number): Promise<Measure> {
 	return p.evaluate((z) => {
 		const b = window.pdfLassoBox.bounds(1);
@@ -114,7 +99,6 @@ function measure(p: Page, scale: number): Promise<Measure> {
 			const inner = runs.slice(1, -1);
 			const on = inner.filter((r) => r[0]).map((r) => r[1] / kx);
 			const off = inner.filter((r) => !r[0]).map((r) => r[1] / kx);
-			// The column band: 8 css px and at least one dash period (6 backing px) wide, 6 css px either side of the line's row.
 			const cx = Math.max(0, toX((b.x + b.w / 2) * z));
 			const cw = Math.max(1, Math.min(c.width - cx, Math.max(6, Math.round(8 * kx))));
 			const y0 = Math.max(0, lineRow - Math.round(6 * ky));

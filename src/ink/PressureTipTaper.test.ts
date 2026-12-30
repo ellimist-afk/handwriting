@@ -5,27 +5,6 @@ import { flattenStrokeShaped, IncrementalShaper, PEN_SHAPE, type ShapeParams } f
 import { setPressureSensitivity, type PenStyle } from "./PenStyle";
 import type { InkPoint } from "./Stroke";
 
-/**
- * PRESSURE DRAWS THE TIPS (Alan on 1.4.20's dev build:
- * "the start, always. that's the taper getting vanished").
- *
- * The pre-1.4.20 exp7 tip taper eased each end of a committed stroke down to a
- * floor of that end's width over the stroke's widest, over up to 2.4 nib widths.
- * A push starts light, so its start was already thin from pressure and the taper
- * then multiplied it by that small ratio again: on Alan's four pushes the
- * committed start was 0.52-0.59 px against the 3.3-3.5 px the wet layer had
- * shown while he drew, six times thinner the moment he lifted. The wet shaper's
- * own start taper floors at the widest SO FAR, which is about 1 while a push is
- * still light, so wet and commit disagreed by construction.
- *
- * The rule: exp7 pen ink with pressure sensitivity on gets no geometric tip
- * taper at either end, wet or committed. Pressure is the taper. Legacy (1.4.12)
- * ink, pressure-off ink and the highlighter keep theirs, byte for byte.
- *
- * Read against a ribbon no taper can touch on either tree (tipFloor 1), and the
- * plant `exp7TipTaper: true` restores the pre-1.4.20 taper.
- */
-
 const UNTAPERED = { ...PEN_SHAPE, tipFloor: 1 } as ShapeParams;
 const TIP_TAPER = { ...PEN_SHAPE, exp7TipTaper: true } as ShapeParams;
 
@@ -88,13 +67,6 @@ describe("pressure ink has no geometric tip taper", () => {
 	});
 });
 
-/**
- * Alan's four traces (HW_PT_CAPTURES; never committed, skipped by the gate):
- * every stroke of three samples or more draws its committed start at the width
- * the wet layer drew at sample 0, pinned to 4 decimals (+-0.01) at the harness
- * nib (6.56). On d9d091de the committed start was about a sixth of the wet one
- * on the pushes.
- */
 const START: Record<string, Record<number, number>> = {
 	"87828c65": { 0: 1.2449, 1: 1.2145 },
 	"58569933": { 0: 2.1312, 1: 1.8814, 2: 3.44, 3: 2.9774, 4: 1.8527, 6: 2.5456, 7: 2.9124 },

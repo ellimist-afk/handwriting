@@ -1,30 +1,3 @@
-/**
- * THE PAPER THROUGH A TITLE REWRAP: a pinch that rewraps the inline title above the text moves every text line by the
- * title's change in height at once, and the paper must move with them, on every frame of the gesture, as the ink does.
- *
- * The page is WrappedTitlePinch's: a real two-line `.inline-title` with Obsidian's own rules above the text, the
- * router's two-finger pinch from 100 to 300 percent (Readable line length off, the regime where a two-line title
- * rewraps on the way in), plus lined paper. A one-line title that never rewraps is the control.
- *
- * Zoom mechanics, not the canvas-off refusal itself - mounted canvas ON so the pinch still reaches
- * 300 percent once the canvas-off gate is restored; the ruling's canvas-on settle laws apply (no centring, no fit
- * window), which this file never asserted against in the first place.
- *
- * WHAT IS READ, PER FRAME, INSIDE THE FRAME: the lined paper's lattice origin as the stylesheet places it - the
- * scroller's box, its scroll, the phase the host carries and the pan the scroller carries, scaled by the painted scale
- * - against the first `.cm-line`'s top, modulo the pitch, in device rows. A gesture of 30 steps and 16 settle frames
- * runs inside one page call, so a screenshot taken afterwards shows only the final frame; the per-frame reading has
- * to come from the frame itself. It is checked against real DSF-2 pixels where pixels and frame agree in time: at rest
- * before the gesture and after the settle. The pixel reader keeps only bands that sit on the pitch lattice (a band
- * with another band exactly one pitch away), so a glyph of a long text line that strays into the strip is not read as
- * a rule.
- *
- * Plants: HW_PAPER_TITLE_PLANT_NO_SNAP_CARRY=1 (a preview no longer carries the at-rest snap's residual out of the
- * paper: the one-line control goes red once the zoom grows the residual past the tolerance),
- * HW_PAPER_TITLE_PLANT_NO_PAN=1 (the pan writer never hands the pan to the paper: both arms red) and
- * HW_PAPER_TITLE_PLANT_NO_REWRAP=1 (the paper never takes the title's height change: the two-line arm red from its
- * first rewrap on, the one-line arm green).
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -36,7 +9,6 @@ import { decodePng } from "./pngInk";
 
 declare const process: { env: Record<string, string | undefined> };
 
-/** Obsidian 1.13.7 app.css, verbatim, as WrappedTitlePinch.test.ts carries it. */
 const INLINE_TITLE_CSS = `
 body { --h1-line-height: 1.2; --h1-size: 1.618em; --h1-weight: 700; --h1-font: inherit; --h1-style: normal; --h1-variant: normal; --h1-color: inherit;
   --inline-title-color: var(--h1-color); --inline-title-font: var(--h1-font); --inline-title-line-height: var(--h1-line-height);
@@ -65,7 +37,6 @@ inlineInk.attachHost({ readPageId: p => ids.get(p) ?? null, claimId: async (p, i
 	loadSidecar: async id => (sidecars.has(id) ? parsePage(sidecars.get(id), id) : null), scheduleSidecar: save, scheduleSidecarNow: async (id, p) => save(id, p), notify: () => {} });
 
 const frame = () => new Promise(r => requestAnimationFrame(() => r()));
-/** After the frame has rendered: its layout, its ResizeObserver deliveries and its paint have run. */
 const rendered = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
 const PANE_W = 1397.5, PANE_H = 800, HOST_LEFT = 300;
@@ -80,7 +51,6 @@ function installSizer(view) {
 const words = "Handwriting notes on the lecture about amino acids and the structure of proteins in living cells across several weeks of the semester".split(" ");
 const titleLines = title => { const range = document.createRange(); range.selectNodeContents(title); return new Set(Array.from(range.getClientRects()).filter(r => r.width > 0).map(r => Math.round(r.top))).size; };
 
-/** The paper's lattice against the first line, as the stylesheet places it, in this frame; and the geometry a pixel strip needs. */
 function read(tag) {
 	const { view, overlay, title } = rig;
 	const sc = view.scrollDOM, firstLine = view.contentDOM.querySelector(".cm-line");
@@ -89,7 +59,6 @@ function read(tag) {
 	const k = r.height / sc.offsetHeight, pitch = num(cs.getPropertyValue("--handwriting-paper-pitch"), 28);
 	const phase = num(cs.getPropertyValue("--handwriting-paper-phase"), 0), panY = num(cs.getPropertyValue("--handwriting-paper-pan-y"), 0);
 	const lineTop = firstLine.getBoundingClientRect().top;
-	// During a preview (and a bounce) the paper is the preview element: its lattice origin is its own box plus the phase.
 	const element = view.dom.querySelector(":scope > .handwriting-paper-preview");
 	const paperY = element ? element.getBoundingClientRect().top + phase * k : r.top + (sc.clientTop + phase + panY - sc.scrollTop) * k;
 	const rel = ((((lineTop - paperY) / k) % pitch) + pitch) % pitch;
@@ -106,7 +75,6 @@ window.titleRewrap = {
 		const pane = document.body.appendChild(document.createElement("div"));
 		pane.className = "markdown-source-view mod-cm6";
 		pane.style.cssText = "position:relative;margin-left:" + HOST_LEFT + "px;width:" + PANE_W + "px;height:" + PANE_H + "px;overflow:hidden";
-		// Blank lines, not text: nothing but paper in the pixel strip.
 		const doc = Array.from({ length: 400 }, () => "").join("\\n");
 		const view = new EditorView({ parent: pane, state: EditorState.create({ doc, extensions: [history(), EditorView.lineWrapping,
 			editorInfoField.init(() => ({ app: { commands: { executeCommandById: () => false } }, file: { path }, editor: {} })), inkOverlayExtension(),
@@ -150,14 +118,13 @@ const PLANTS: { env: string; file: RegExp; from: string; to: string }[] = [
 
 let browser: Browser, script: string;
 const DSF = 2, TOL_DEV = 2, PAGE_GREY = 255, RULE_GREY = 0x77;
-/** On the preview element the rules land on whole device px: half a device px more. */
 const TOL_PREVIEW_DEV = TOL_DEV + 0.5;
 
 beforeAll(async () => {
 	const active = PLANTS.filter(pl => process.env[pl.env]);
 	let planted = 0;
 	const b = await build({ stdin: { contents: PAGE, resolveDir: fileURLToPath(new URL(".", import.meta.url)), loader: "ts", sourcefile: "paperTitleRewrapPage.ts" },
-		bundle: true, write: false, format: "iife", platform: "browser", alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) },
+		bundle: true, write: false, format: "iife", platform: "browser", alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) },
 		plugins: active.length ? [{ name: "paper-title-plants", setup(builder) {
 			builder.onLoad({ filter: /src[\\/]inline[\\/](InkOverlay|InkOverlayPaperPinch|InkOverlayPanSettle)\.ts$/ }, args => {
 				let text = readFileSync(args.path, "utf8").replace(/\r\n/g, "\n");
@@ -171,7 +138,6 @@ beforeAll(async () => {
 		} }] : [] });
 	if (planted !== active.length) throw new Error(`plants requested ${active.length}, applied ${planted}`);
 	script = b.outputFiles[0]!.text;
-	// The launch flag and no viewport override keep DSF 2 (a page-level viewport resets the device scale to 1).
 	browser = await chromium.launch({ headless: true, args: [`--force-device-scale-factor=${DSF}`, "--window-size=1800,900"] });
 }, 180_000);
 afterAll(async () => { await browser?.close(); });
@@ -181,7 +147,6 @@ const call = (p: Page, method: string, ...args: unknown[]) => p.evaluate(([m, a]
 type Row = { tag: string; k: number; pinch: number; titleLines: number; shifts: number; source: "element" | "scroller"; pitch: number; phase: number; panY: number; scrollTop: number; offDev: number; sizer: string;
 	strip: { left: number; top: number; width: number; height: number; lineTop: number } };
 
-/** Rule bottom edges in device rows from a strip in the blank note, kept only where another edge sits one pitch away. */
 async function pixelOff(p: Page, row: Row) {
 	const clip = { x: Math.round(row.strip.left + 700), y: Math.max(0, Math.round(row.strip.top)), width: 8, height: Math.min(400, Math.floor(row.strip.height - 10)) };
 	const d = decodePng(await p.screenshot({ clip }));

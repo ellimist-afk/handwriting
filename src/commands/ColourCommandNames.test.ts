@@ -4,11 +4,6 @@ import { clearGatedCommandActions, setGatedCommandAction } from "../CommandPalet
 import { HIGHLIGHTER_COLORS, PEN_COLORS, setInkColorHex, setInkPalette } from "../ink/InkColor";
 import { DEFAULT_SETTINGS } from "../settings/SettingsModel";
 
-// The command palette names of the per-colour hotkey commands follow a slot
-// edit made in settings (1.5.0): the stored definition is renamed, and a
-// command registered with the app is handed again under the same id, so the
-// palette shows the slot's colour without a reload. Ids and callbacks stay.
-
 type Cmd = { id: string; name: string; callback?: () => void };
 type Rig = {
 	tab: { setPaletteSlot(tool: "pen" | "highlighter", i: number, hex: string | null): void; resetPalette(tool: "pen" | "highlighter"): void };
@@ -18,7 +13,6 @@ type Rig = {
 
 const COLOUR_IDS = ["ink-color-red", "ink-color-pink", "highlighter-color-green"];
 
-/** A plugin with three colour commands, registered with the app (switch on) or mirrored (switch off). */
 function rig(switchOn: boolean): Rig {
 	clearGatedCommandActions();
 	const settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));

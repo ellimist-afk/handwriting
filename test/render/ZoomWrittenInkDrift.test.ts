@@ -36,8 +36,6 @@ describe("zoomed pen capture uses the physical text anchor",()=>{
    expect(result.scale).toBeCloseTo(scale,3);
    expect(result.scroll.left).toBeGreaterThan(0);expect(result.scroll.top).toBeGreaterThan(0);
    expect(first.x).toBeCloseTo(400,1);expect.soft(first.y).toBeCloseTo(200,1);
-   // The old-ink pass may anchor the old stroke before this read, by design (LineAnchor anchorMeasured, once the editor is
-   // quiet); the anchor is the one field dropped. Points, bbox, colour and id stay exact.
    expect(withoutLineAnchor([result.strokes[0]])).toEqual(withoutLineAnchor([initial.strokes[0]]));
    const stableOld=(r:any)=>{expect(r.black.count).toBeGreaterThan(0);for(const key of ["minX","minY","maxX","maxY"] as const)expect(Math.abs(r.black[key]-initial.pixels.black[key])).toBeLessThan(1);};
    stableOld(result.pixels);
@@ -51,14 +49,10 @@ describe("zoomed pen capture uses the physical text anchor",()=>{
     const warmCorrect=await warmReference.page.evaluate(()=>(window as any).zoomDrift.raster());
     const compare=(actual:any,expected:any)=>{expect(actual.blue.count).toBeGreaterThan(0);for(const key of ["minX","minY","maxX","maxY"] as const)expect.soft(Math.abs(actual.blue[key]-expected.blue[key]),key).toBeLessThan(.75);};
     compare(raster,warmCorrect);
-    // A new browser context loads only captured serialized bytes, never the warm singleton.
     const cold=await open(padding,raster.saved);
-    // As above: the old-ink pass may have anchored the old stroke before the save these bytes came from; the anchor is the
-    // one field dropped.
     try{expect(cold.initial.loads).toBe(1);expect(withoutLineAnchor([cold.initial.strokes[0]])).toEqual(withoutLineAnchor([initial.strokes[0]]));expect.soft(cold.initial.strokes.at(-1).points[0].y).toBeCloseTo(200,1);
      const reopened=await cold.page.evaluate(()=>(window as any).zoomDrift.raster());stableOld(reopened);compare(reopened,correct);
     }finally{await cold.page.close();}
-    // Sensitivity: move actual committed bitmap pixels, with stored points untouched.
     const displaced=await reference.page.evaluate(()=>(window as any).zoomDrift.pixels(8));
     expect(displaced.blue.minY-correct.blue.minY).toBeCloseTo(8,1);
     expect(displaced.black.minY-correct.black.minY).toBeCloseTo(8,1);

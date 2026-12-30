@@ -1,25 +1,3 @@
-/**
- * The strip's drag to anchor lives in MobileToolsDrag.ts and is installed on
- * MobileTools.prototype when MobileTools.ts loads. Four things a type check
- * cannot see are held here, as the install tests of the other split files hold
- * them for theirs.
- *
- * LOAD ORDER. MobileTools.ts imports the install function, and the drag file
- * imports a value back (ANCHOR_FLIGHT_MS), so the two modules form a cycle.
- * Every other test imports MobileTools.ts first. This file imports the drag
- * file first, so a cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when a
- * drag ran on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * drag file declares each once, so a half-finished move cannot pass with the
- * old copy still shadowing the new one.
- *
- * ONE DOOR. The drag file names nothing of the strip beyond the list below.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installMobileToolsDrag } from "./MobileToolsDrag";
@@ -37,13 +15,11 @@ const MOVED = [
 	"consumeDragClick",
 ] as const;
 
-/** Every name the drag file takes from the strip, and nothing else. */
 const FROM_STRIP = ["ANCHOR_FLIGHT_MS", "MobileTools", "ToolbarDragState"];
 
 const stripSrc = stripRaw.replace(/\r\n/g, "\n");
 const dragSrc = dragRaw.replace(/\r\n/g, "\n");
 
-/** A strip with no host, as the other install tests build theirs: the prototype and the fields a call reads. */
 function bareStrip(fields: Record<string, unknown>): MobileTools {
 	const strip = Object.create(MobileTools.prototype) as MobileTools;
 	for (const [key, value] of Object.entries(fields)) {

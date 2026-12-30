@@ -1,20 +1,3 @@
-/**
- * Duplicate resolution writes a save queued under the shared id before it clones, unless a live record names the id: the
- * copy's own record, or a live owner, whose record saves it under the shared id itself.
- *
- * The path: a sync brings `X 2.md`, a conflict copy carrying X's page id P, then deletes and recreates `X.md`. The delete
- * drops X's live record (inlineInk.handleDelete); the create is taken for the copy and resolveDuplicate runs on it. A stroke
- * drawn on X inside the store's 700 ms save delay is then only in P's queue. resolveDuplicate clones P's file from disk and,
- * with no live owner record, drops P's queue, so the stroke was in no file. Now the queue is written under P first and the
- * clone reads it: both files hold the stroke.
- *
- * Cells (real resolveDuplicate on a minimal plugin, real PageStore over FakeAdapter, real inline store):
- * - the sync's delete and create inside the save delay: the stroke is in P's file and in the clone;
- * - control, the copy's own record drew it: the stroke follows the copy to the new id and P's file is not written;
- * - control, the owner is live: it stays on P, its stroke is in P's file, and its next stroke still saves there;
- * - the owner is live: the clone is the shared page as it stood on disk; the owner's stroke still waiting is not in it.
- * - a newer file from outside at P: the write keeps it aside as a conflict copy, and the stroke drawn here is kept too.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -24,7 +7,6 @@ vi.mock("obsidian", async (importOriginal) => {
 		normalizePath: (p: string) => p.replace(/\\/g, "/").replace(/\/+/g, "/"),
 		Notice: class {
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -114,14 +96,12 @@ function rig() {
 		notes.set(path, note(id));
 		indexed.set(path, id);
 	};
-	/** The sync's delete: the file goes, and the vault delete handler drops its live record. */
 	const remove = (path: string) => {
 		files.delete(path);
 		notes.delete(path);
 		indexed.delete(path);
 		inlineInk.handleDelete(path);
 	};
-	/** Every stroke id in every ink file on disk, by file. */
 	const onDisk = () => {
 		const out: Record<string, string[]> = {};
 		for (const [p, text] of fake.files) {
@@ -191,7 +171,6 @@ describe("duplicate resolution keeps a stroke still waiting to be saved under th
 		expect(r.fake.mtimes.get(live(P)), "and was not rewritten").toBe(42);
 	});
 
-	/** The owner X is live with a stroke waiting to be saved; `X 2.md` has no record and is resolved as the copy. */
 	async function ownerLive(tag: string) {
 		const r = rig();
 		const P = `dq-shared-owner-${tag}`, X = `dq-x-owner-${tag}.md`, X2 = `dq-x-owner-${tag} 2.md`;
@@ -233,7 +212,6 @@ describe("duplicate resolution keeps a stroke still waiting to be saved under th
 		await inlineInk.ensureLoaded(X);
 		inlineInk.commit(X, stroke("drawn-on-x"));
 		r.put(X2, P);
-		// The sync also brings a newer shared file from the other device.
 		r.fake.files.set(live(P), inlineBytes(P, ["old-1", "from-other-device"]));
 		r.fake.mtimes.set(live(P), 99);
 		await vi.advanceTimersByTimeAsync(100);

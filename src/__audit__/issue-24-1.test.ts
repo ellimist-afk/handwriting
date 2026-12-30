@@ -1,32 +1,3 @@
-/**
- * AUDIT PROBE issue-24-1 (read-only audit of 1.4.21, tag 1a05f62c).
- *
- * Claim: the markdown post-processor at main.ts:2071 has only a ".md" guard.
- * Obsidian 1.13.7 runs every registered post-processor inside Live Preview's
- * callout widget (I3.initDOM, verified in obsidian-1.13.7.asar at byte
- * ~3712235: s = createDiv("cm-embed-block " + "cm-callout"),
- * l = s.createDiv("markdown-rendered"), then $W.postProcess(app, {sourcePath:
- * r.path, addChild: e => t.addChild(e), containerEl: s, el: l, ...}); the
- * static postProcess at ~2736368 loops AW.postProcessors, which is where
- * Plugin.registerMarkdownPostProcessor puts ours (~3628253); zq.addChild is
- * this.editor.addChild(e), and Component.addChild loads the child at once
- * when the parent is loaded). The open note's ink is loaded, so attach runs
- * synchronously; embedInkRoot (EmbedInk.ts:201-207) falls through to
- * closest(".markdown-rendered"), which is l itself; paint appends a
- * canvas.handwriting-embed-ink with the whole note's ink into the callout,
- * and embedInkChanged repaints it after each saved gesture.
- *
- * Production code driven: the post-processor lambda sliced verbatim out of
- * main.ts and executed; the real attachEmbedInkOnceReady / embedInkChanged /
- * initEmbedInkRefresh / teardownEmbedInk; a fresh real InlineInkStore (the
- * class behind main's `inlineInk` singleton, InkOverlay.ts:927) loaded
- * through its own ensureLoaded; the real runDetached. Only the host (DOM
- * element shapes, ctx object, Component.addChild) is a stand-in, modelled on
- * the asar code quoted above.
- *
- * Assertions state the CORRECT behaviour: no ink canvas inside a Live
- * Preview widget. Green = no bug; red on the "ghost" assertions = bug.
- */
 import { afterEach, describe, expect, it } from "vitest";
 import { transformSync } from "esbuild";
 import { isMarkdownPath, stripMarkdownExtension } from "../util/MarkdownPath";
@@ -48,8 +19,6 @@ import { PageData, ParseResult, emptyPage } from "../model/PageData";
 import { InkStroke } from "../ink/Stroke";
 import { runDetached } from "../util/Detached";
 
-// ---- the production post-processor, verbatim out of main.ts ---------------
-// The onload phases live in PluginOnload.ts and PluginOnloadReload.ts, read here with main.ts.
 const src = [mainSource, onloadSource, reloadSource].join("\n").replace(/\r\n/g, "\n");
 const HEAD = "\t\tthis.registerMarkdownPostProcessor((el, ctx) => {\n";
 const TAIL = "\n\t\t});\n\t}";
@@ -61,7 +30,7 @@ expect(body).toContain('if (!path || !isMarkdownPath(path)) return;');
 expect(body).toContain("if (inlineInk.isLoaded(path)) {");
 expect(body).toContain("cancelRetry = attachEmbedInkOnceReady(el, container, path, () =>");
 expect(body).toContain("ctx.addChild(child);");
-expect(body).not.toMatch(/\bthis\./); // nothing from the plugin instance is needed
+expect(body).not.toMatch(/\bthis\./);
 const makeProcessorRaw = new Function(
 	"MarkdownRenderChild",
 	"attachEmbedInkOnceReady",
@@ -82,8 +51,6 @@ const makeProcessorRaw = new Function(
 	overlay: () => null,
 	linesMoved: typeof onEmbedInkLinesMoved
 ) => (el: unknown, ctx: unknown) => void;
-// 1.4.22 lane R: the post-processor also calls embedInkIsLiveEditorBlock (issue 22 fix).
-// The post-processor also hands each rendered section's text drop to onEmbedInkLinesMoved.
 const makeProcessor = (
 	mrc: unknown,
 	attach: typeof attachEmbedInkOnceReady,
@@ -91,7 +58,6 @@ const makeProcessor = (
 	detached: typeof runDetached
 ) => makeProcessorRaw(mrc, attach, store, detached, embedInkIsLiveEditorBlock, isMarkdownPath, () => null, onEmbedInkLinesMoved);
 
-// ---- host Component semantics (app.js 1.13.7) ------------------------------
 class Component {
 	_loaded = false;
 	_children: Component[] = [];
@@ -103,7 +69,6 @@ class Component {
 		this.onload();
 		for (const c of this._children) c.load();
 	}
-	// addChild=function(e){return this._children.push(e),this._loaded&&e.load(),e}
 	addChild<T extends Component>(c: T): T {
 		this._children.push(c);
 		if (this._loaded) c.load();
@@ -116,7 +81,6 @@ class MarkdownRenderChild extends Component {
 	}
 }
 
-// ---- a minimal DOM with a real closest() and ":scope > x" ------------------
 class Doc {
 	readonly documentElement: El;
 	readonly body: El;
@@ -173,9 +137,6 @@ class El {
 	querySelector<T = El>(sel: string): T | null {
 		const m = /^:scope > (.+)$/.exec(sel);
 		if (m) return (this.children.find((k) => k.matches(m[1]!)) ?? null) as unknown as T | null;
-		// Any other selector is a descendant query: depth first, in document
-		// order, as the browser walks it. One these fakes cannot read still
-		// throws, in matches.
 		this.matches(sel);
 		const walk = (n: El): El | null => {
 			for (const k of n.children) {
@@ -228,7 +189,6 @@ class El {
 	}
 }
 
-// ---- the open note: ink near the top, loaded through the real store -------
 const NOTE = "Bug notes.md";
 function stroke(id: string, y: number): InkStroke {
 	return {
@@ -271,7 +231,6 @@ async function openNote(): Promise<InlineInkStore> {
 	return store;
 }
 
-/** The note's Live Preview leaf; reading view is a SIBLING, never an ancestor. */
 function livePreviewLeaf(doc: Doc) {
 	const viewContent = doc.body.createDiv("workspace-leaf-content").createDiv("view-content");
 	const sourceView = viewContent.createDiv("markdown-source-view cm-s-obsidian mod-cm6 is-live-preview");
@@ -283,7 +242,7 @@ function livePreviewLeaf(doc: Doc) {
 		.createDiv("cm-contentContainer")
 		.createDiv("cm-content");
 	const editor = new Component();
-	editor.load(); // the MarkdownView's editor is loaded while the note is open
+	editor.load();
 	return { sourceView, cmContent, editor };
 }
 
@@ -330,14 +289,12 @@ describe("issue-24-1: Live Preview callout/table widgets must not carry a copy o
 
 	it("callout widget in Live Preview: no ink canvas in the callout, at render or after the next saved stroke", async () => {
 		const store = await openNote();
-		// Preconditions: the note is open with ink, so main.ts attaches synchronously.
 		expect(store.isLoaded(NOTE)).toBe(true);
 		expect(store.strokes(NOTE)).toHaveLength(2);
 		const pp = makeProcessor(MarkdownRenderChild, attachEmbedInkOnceReady, store, runDetached);
 		const doc = new Doc();
 		const { sourceView, cmContent, editor } = livePreviewLeaf(doc);
 
-		// I3.initDOM (L3 passes "cm-callout"), in the asar's order.
 		const s = new El("div", doc, "cm-embed-block cm-callout");
 		const l = s.createDiv("markdown-rendered");
 		l.createDiv("callout").createDiv("callout-title");
@@ -348,7 +305,7 @@ describe("issue-24-1: Live Preview callout/table widgets must not carry a copy o
 			frontmatter: undefined,
 			promises: [],
 			addChild: (c: Component) => {
-				editor.addChild(c); // zq.addChild -> this.editor.addChild(e)
+				editor.addChild(c);
 				if (c._loaded) loaded++;
 			},
 			getSectionInfo: () => null,
@@ -357,15 +314,10 @@ describe("issue-24-1: Live Preview callout/table widgets must not carry a copy o
 			el: l,
 			displayMode: false,
 		});
-		cmContent.appendChild(s); // CodeMirror inserts the widget DOM
-		// 1.4.22 lane R: the fixed post-processor builds no render child for a Live
-		// Preview widget, so the probe's render-child precondition held only at the
-		// defect. The ink assertions below stand.
+		cmContent.appendChild(s);
 		expect(s.closest(".markdown-source-view")).toBe(sourceView);
 
 		const atRender = describeGhosts(inkCanvases(s));
-		// The user draws another stroke: commitGesture -> notifyInkChanged ->
-		// main.ts onInkChanged -> embedInkChanged(path).
 		initEmbedInkRefresh(() => [...store.strokes(NOTE), stroke("c", 120)]);
 		embedInkChanged(NOTE);
 		const afterStroke = describeGhosts(inkCanvases(s));
@@ -406,9 +358,6 @@ describe("issue-24-1: Live Preview callout/table widgets must not carry a copy o
 			el: cell,
 			displayMode: false,
 		});
-		// 1.4.22 lane R: the fixed post-processor builds no render child for a Live
-		// Preview widget, so the probe's render-child precondition held only at the
-		// defect. The ink assertions below stand.
 		expect(describeGhosts(inkCanvases(widget)), "ghost ink canvas inside a Live Preview table").toEqual([]);
 	});
 });

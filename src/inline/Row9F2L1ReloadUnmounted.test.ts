@@ -1,10 +1,3 @@
-/**
- * An overlay the plugin never mounted (a section pop-up's
- * editor) resolves no attached groups when the note's ink file is read again from outside: no write to the session's list,
- * no follow list set, no follow measure asked. A mounted pane on the whole text, with the pop-up made after it, keeps the
- * file's groups in the session's list, in its own follow list and in the next save. Rig as
- * Row9F2L1PopupReread.test.ts: the real constructor (the real mount refuses the pop-up), the real reread fan-out.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Text } from "@codemirror/state";
 import { editorInfoField } from "obsidian";
@@ -107,7 +100,6 @@ class Node {
 const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v));
 type Overlay = InkOverlayPlugin & { requestFollowMeasure(): void; resolveAttachedText(path: string, doc?: Text): void };
 
-/** The note's ink and its file groups in the store; every save is kept. */
 async function store(): Promise<PageData[]> {
 	const written: PageData[] = [];
 	inlineInk.attachHost({
@@ -129,7 +121,6 @@ async function store(): Promise<PageData[]> {
 	return written;
 }
 
-/** An overlay on an editor in a hover pop-up holding `text`; `mounted`: a container set after the real mount refused it. */
 function overlay(text: Text, mounted: boolean) {
 	const win = {
 		setTimeout: () => 0,
@@ -178,7 +169,6 @@ function overlay(text: Text, mounted: boolean) {
 	return { ov, refusedAtMount, measuresAsked: () => measuresAsked };
 }
 
-/** Calls into the list, the follow and the measure on `ov` while `act` runs. */
 function watch(ov: Overlay, act: () => void) {
 	const setAttachments = vi.spyOn(inlineInk, "setAttachments");
 	const setList = vi.spyOn(ov.lineAnchors.follow, "setList");

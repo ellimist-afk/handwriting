@@ -1,25 +1,3 @@
-/**
- * The slides ink controller lives in SlidesController.ts and
- * SlidesInkSurface.ts re-exports it, so every importer keeps its import line.
- * Four things a type check cannot see are held here.
- *
- * LOAD. SlidesController.ts is imported first and alone. It takes the deck class
- * back from the surface file, so the two modules form a cycle. Every other test
- * imports the surface first; a cycle that only works in that order fails here,
- * at load.
- *
- * ONE COPY. Each moved name must be the very same function or set from both
- * files. The teardown drains are the case that matters: the deck pushes into the
- * set and the controller waits on it, and two sets would let a shutdown report
- * settled with a write still in flight. They are compared by identity.
- *
- * THE DOOR. The new file exports exactly the names the surface re-exports, so
- * the module state and the three private helpers stay private to it.
- *
- * NO BODY LEFT BEHIND. The surface file holds no declaration of a moved name,
- * and the new file holds exactly one of each, so a half-finished move cannot
- * pass with the old copy still shadowing the new one.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { codeOnly } from "../CodeOnly";
@@ -134,12 +112,12 @@ describe("no declaration is left behind in SlidesInkSurface.ts", () => {
 		expect(surfaceText).not.toMatch(/export\s*\*\s*from\s*["']\.\/SlidesController/);
 	});
 
-	it("keeps the controller banner above the re-export, after every install", () => {
-		const banner = "// ---- module-level controller";
-		const at = surfaceSrc.indexOf(banner);
+	it("keeps the controller re-export after every install", () => {
+		const close = surfaceSrc.lastIndexOf('} from "./SlidesController";');
+		const at = surfaceSrc.lastIndexOf("\nexport {", close);
 		expect(at).toBeGreaterThan(-1);
-		expect(surfaceSrc.split(banner).length - 1).toBe(1);
+		expect(surfaceSrc.slice(at, close), "the re-export is one statement").not.toContain(";");
 		expect(at).toBeGreaterThan(surfaceSrc.lastIndexOf("(SlidesDeck.prototype);"));
-		expect(at).toBeLessThan(surfaceSrc.lastIndexOf('} from "./SlidesController";'));
+		expect(at).toBeLessThan(close);
 	});
 });

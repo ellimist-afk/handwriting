@@ -1,19 +1,3 @@
-/**
- * Ctrl/Cmd+C and +X on lassoed note ink under a keyboard layout that types another script.
- *
- * A Russian, Greek or Arabic layout reports its own letter in `event.key` ("с" on the C key under Russian) while
- * `event.code` still names the physical key ("KeyC"). The note's copy and cut keys read `event.key` alone, so the press
- * fell through to the editor: Ctrl+X cut the caret's text line and Ctrl+C copied it, while the lassoed ink stayed. The
- * PDF surface's rule is the want (PdfInkCopyCutOtherScript.test.ts): a Latin `event.key` decides, however the layout is
- * remapped, and the physical key decides only when `event.key` is not a Latin letter.
- *
- * The rig is a real InkOverlayPlugin over a headless CodeMirror state with history, mounted as
- * InlineStripSelectionRouting.test.ts mounts one, with its real copy and cut. Each keydown goes to the editor's own dom
- * event handler (`inlineEditorHandlers.keydown`, the object the editor extension is given at Prec.highest). "The editor
- * gets nothing" is read as the two things CodeMirror and the browser go by: the handler answers true, so CodeMirror's
- * keymap does not run, and the default is prevented, so no native cut or copy event reaches the editor. "The editor's"
- * is the opposite: not claimed and not prevented.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import { history, undoDepth } from "@codemirror/commands";
@@ -35,7 +19,6 @@ import { clearInkClipboard, clipboardSize } from "./InkClipboard";
 import { inkApplied, inkEffect, inkHistorySupport, type InkOp } from "./InkHistory";
 import { setRoutineNoticesVisible } from "../diag/RoutineNotices";
 
-/** The gesture path rebinds, which constructs observers Node does not have. */
 class NoopObserver {
 	observe(): void {}
 	unobserve(): void {}
@@ -80,7 +63,6 @@ describe("copy and cut of lassoed note ink under a layout whose letters are not 
 		notices.said = [];
 		live = [];
 		clearInkClipboard();
-		// The copied and cut counts are routine toasts; shown here so the cells can read which one the key gave.
 		setRoutineNoticesVisible(true);
 	});
 
@@ -90,11 +72,6 @@ describe("copy and cut of lassoed note ink under a layout whose letters are not 
 		setRoutineNoticesVisible(false);
 	});
 
-	/**
-	 * A real overlay on a note holding one stroke, s1, with the caret in the text (`selection` a caret at 3 unless the
-	 * cell sweeps a range). `mount()` bails on an undefined `editorInfoField` at construction, so the fields it would
-	 * have set are supplied by hand afterward, as InlineStripSelectionRouting.test.ts does.
-	 */
 	function rig(selection: EditorSelection = EditorSelection.single(3)): Rig {
 		const path = `other-script-${++serial}.md`;
 		inlineInk.applyAdd(path, [stroke("s1")]);
@@ -131,8 +108,6 @@ describe("copy and cut of lassoed note ink under a layout whose letters are not 
 		o.redrawSelectionUI = noop;
 		o.scheduleRepaint = noop;
 		o.repaintPath = noop;
-		// A real editor state and history: the caret or swept range the copy and cut keys test, and the history a cut
-		// lands in.
 		let cm = EditorState.create({ doc: DOC, selection, extensions: [history(), inkHistorySupport()] });
 		view.state = cm;
 		view.dispatch = (trOrSpec: unknown) => {
@@ -221,15 +196,12 @@ describe("copy and cut of lassoed note ink under a layout whose letters are not 
 		const r = rig();
 		r.lasso();
 
-		// Dvorak: the key that types C sits where QWERTY has I, and the QWERTY C key types J.
 		expect(r.press("j", "KeyC", { ctrl: true }), "Dvorak J on the QWERTY C key was taken as copy").toEqual(editors);
 		expect(clipboardSize()).toBe(0);
 		expect(r.press("c", "KeyI", { ctrl: true }), "Dvorak C was not taken as copy").toEqual(ours);
 		expect(notices.said).toEqual([COPIED]);
-		// Dvorak: X sits where QWERTY has B, and the QWERTY X key types Q.
 		expect(r.press("q", "KeyX", { ctrl: true }), "Dvorak Q on the QWERTY X key was taken as cut").toEqual(editors);
 		expect(ink(r)).toEqual(["s1"]);
-		// AZERTY keeps C and X where QWERTY has them.
 		expect(r.press("x", "KeyX", { ctrl: true }), "AZERTY X was not taken as cut").toEqual(ours);
 		expect(notices.said).toEqual([COPIED, CUT]);
 		expect(ink(r)).toEqual([]);

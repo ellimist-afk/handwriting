@@ -1,11 +1,3 @@
-/**
- * The frontmatter side of per-note Infinite Canvas. What a note says, what
- * the global says when the note says nothing, what reaches the listener, and the
- * three things `NotePaper`'s write queue was built for.
- *
- * The fixture is `NotePaper.test.ts`'s, trimmed to this file's surface: no
- * leaves, no modal, no DOM attribute.
- */
 import { describe, expect, it, vi } from "vitest";
 import { type App, type CachedMetadata, type Plugin, TFile } from "obsidian";
 import {
@@ -31,10 +23,6 @@ function fixture() {
 	const contents = new Map<TFile, string>([[a, "a initial"], [b, "b initial"]]);
 	const events = new Map<string, (...args: any[]) => unknown>();
 	const cleanups: (() => void)[] = [];
-	// The real `processFrontMatter` reads, edits and writes the file, and it is not
-	// instant. This fake yields in the middle of that and records whether a second
-	// call ever started while the first was still inside it - which is the thing
-	// the write queue exists to prevent, and which a synchronous fake can never see.
 	let inFlight = 0;
 	let overlapped = false;
 	const processFrontMatter = vi.fn(async (file: TFile, change: (fm: Record<string, unknown>) => void) => {
@@ -137,11 +125,9 @@ describe("CanvasNoteOverride", () => {
 
 	it("reads back what was just written before the metadata cache has caught up", async () => {
 		const f = fixture();
-		// The cache still says nothing for b: the optimistic value is what a read must see.
 		await f.override.save(f.b, true);
 		expect(f.metadata.get(f.b)?.frontmatter?.[NOTE_CANVAS_KEY]).toBeUndefined();
 		expect(f.override.canvasForNote("b.md", false)).toBe(true);
-		// Once the cache agrees, the optimistic value is dropped and the cache answers.
 		await f.changed(f.b, { title: "B", [NOTE_CANVAS_KEY]: true });
 		expect(f.override.canvasForNote("b.md", false)).toBe(true);
 	});
@@ -149,10 +135,8 @@ describe("CanvasNoteOverride", () => {
 	it("does not let a cache event queued before the write undo the value the user just chose", async () => {
 		const f = fixture();
 		await f.override.save(f.b, true);
-		// A stale event: it carries the file's PREVIOUS contents, which no longer match the vault.
 		await f.changed(f.b, { title: "B" }, "b initial");
 		expect(f.override.canvasForNote("b.md", false)).toBe(true);
-		// A genuinely newer external edit carries the current contents and wins.
 		await f.changed(f.b, { title: "B" }, f.contents.get(f.b)!);
 		expect(f.override.canvasForNote("b.md", false)).toBe(false);
 	});

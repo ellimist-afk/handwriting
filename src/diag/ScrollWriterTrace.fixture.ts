@@ -1,9 +1,7 @@
 import { formatInlinePenTrace } from "../inline/InlinePenRouterTrace";
 
-/** The slots the scroll-writer hook may patch on an Element prototype. */
 export const WRITER_SLOTS = ["scrollTop", "scrollTo", "scroll", "scrollBy", "scrollIntoView", "scrollIntoViewIfNeeded"] as const;
 
-/** A stand-in for one window: an Element class with a scrollTop accessor and native-like scroll methods. */
 export function fakeScrollWindow() {
 	const reads = { count: 0 };
 	const clamp = (v: number, max: number) => Math.max(0, Math.min(max, v));
@@ -32,7 +30,6 @@ export function fakeScrollWindow() {
 			if (typeof v !== "number") throw new TypeError("not a number");
 			this.top = clamp(v, this.max);
 		}
-		// Native scroll methods move the box without going through the scrollTop setter or each other.
 		scrollTo(a?: unknown, b?: unknown): void {
 			moveTo(this, a, b);
 		}
@@ -60,7 +57,6 @@ export function fakeScrollWindow() {
 		const s = el.closest("cm-scroller");
 		if (s && s !== el) s.top = clamp(el.at, s.max);
 	};
-	// The global timers, read at each call so vitest's fake timers stand in for them.
 	const timers = () => ({ setTimeout, clearTimeout });
 	const win = {
 		Element: El,
@@ -81,7 +77,6 @@ export function fakeScrollWindow() {
 	return { win, El, reads, scroller, child, other };
 }
 
-/** Each slot's own function (the setter for scrollTop), to compare by identity. */
 export function writerSlots(proto: object): unknown[] {
 	return WRITER_SLOTS.map((key) => {
 		const d: { set?: unknown; value?: unknown } | undefined = Object.getOwnPropertyDescriptor(proto, key);
@@ -89,7 +84,6 @@ export function writerSlots(proto: object): unknown[] {
 	});
 }
 
-/** The pen trace's scroll-write rows, as printed. */
 export function scrollRows(): string[] {
 	return formatInlinePenTrace()
 		.split("\n")

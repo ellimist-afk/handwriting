@@ -1,26 +1,3 @@
-/**
- * The inline strip's trash button acts on its OWN overlay, never on
- * whichever editor `overlayForPath` happens to resolve.
- *
- * Measured on two refs: `activeInkSurface()` (main.ts)
- * routes an inline surface through `overlayForPath(file.path)`
- * (InkOverlay.ts), which answers the FIRST mounted overlay showing that
- * path. With two editors A then B open on the same note and B active,
- * pressing B's strip trash executes the REGISTERED command, which resolves
- * A. If A has no selection the user gets "lasso some ink first" while B
- * still has ink selected; if A has its own selection, B's trash deletes A's
- * stroke and sends the history op into A.
- *
- * `overlayForPath` itself is not touched here - see its own doc comment and
- * `OverlayPick`-shaped tests elsewhere for that lookup's own rules. This
- * file drives the STRIP HOST PATH: the `exec` closure `ensurePenToolsInner`
- * hands to `MobileTools` (InkOverlay.ts, ~1869), which is what a real strip
- * button calls. `commands.executeCommandById` is faked to do exactly what
- * the registered "delete-selected-ink" command does today (main.ts): ask
- * `overlayForPath` and act on whatever it returns - so the buggy fallback
- * path is the real bug, not a guess at it, and the fix is provably a
- * SEPARATE, EARLIER branch in the same `exec` closure.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction } from "@codemirror/state";
 import { history, undoDepth } from "@codemirror/commands";
@@ -37,9 +14,6 @@ vi.mock("obsidian", async (importOriginal) => {
 	return { ...actual, Notice };
 });
 
-/** The counting stand-in `PenToolsEscapeHatch.test.ts` uses, extended to
- *  hand back the `exec` each strip was built with - the thing a button
- *  press actually calls. */
 const strips = vi.hoisted(() => ({ built: [] as Array<{ exec: (id: string) => void }> }));
 vi.mock("./MobileTools", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -64,7 +38,6 @@ import { lassoDeleteNotice } from "./InlineSelectionDelete";
 import { inkApplied, inkEffect, inkHistorySupport, type InkOp } from "./InkHistory";
 import { resetPenToolsForTest, setPenToolsMode } from "./PenToolsMode";
 
-/** The gesture path rebinds, which constructs observers Node does not have. */
 class NoopObserver {
 	observe(): void {}
 	unobserve(): void {}
@@ -89,13 +62,6 @@ function stroke(id: string): InkStroke {
 	} as InkStroke;
 }
 
-/**
- * What the registered "delete-selected-ink" command does today (main.ts's
- * checkCallback, unmodified): resolve the surface through `overlayForPath`
- * and act on whatever it returns. This is `commands.executeCommandById`'s
- * whole job in these fixtures - the thing the strip's `exec` falls through
- * to for every id it does not intercept itself.
- */
 function registeredDeleteCommand(path: string): (id: string) => void {
 	return (id) => {
 		if (id !== "handwriting:delete-selected-ink") return;
@@ -108,20 +74,6 @@ function registeredDeleteCommand(path: string): (id: string) => void {
 
 type Fixture = { overlay: InkOverlayPlugin; exec: (id: string) => void; state: () => EditorState };
 
-/**
- * A real `InkOverlayPlugin`, registered in the real `instances` set (so
- * `overlayForPath` sees it), with its strip's real `exec` closure captured
- * and a REAL headless CodeMirror history behind it - the mechanism `undo`
- * and `dispatchInk` actually use, proven the same way `InkHistory.test.ts`
- * proves it, not stood in for.
- *
- * Modeled on `PenToolsEscapeHatch.test.ts`'s `noteOverlay()`: `mount()`
- * bails on an undefined `editorInfoField` lookup at construction, so the
- * fields it would have set are supplied by hand afterward. `filePath` is
- * overridden directly rather than routed through `editorInfoField`, because
- * that fake field is asked for `app.commands` too (to build the strip) and
- * a single call cannot answer two different callers two different shapes.
- */
 function mountOverlay(path: string, executeCommandById: (id: string) => void): Fixture {
 	let mounted = false;
 	const noop = (): void => undefined;
@@ -161,28 +113,16 @@ function mountOverlay(path: string, executeCommandById: (id: string) => void): F
 	overlay.scheduleRepaint = noop;
 	overlay.repaintPath = noop;
 
-	// Build the strip NOW, while `view.state` is still the fake `.field()`
-	// shim above - `ensurePenToolsInner` reads `app.commands` off exactly
-	// that, once, to close over it in `exec`.
 	const before = strips.built.length;
 	(overlay as unknown as { ensurePenTools(): void }).ensurePenTools();
 	const exec = strips.built[before]!.exec;
 
-	// From here on `view.state`/`view.dispatch` are the real thing: what
-	// proves the op went "only to B" and that B's own undo restores it is
-	// this overlay's own CodeMirror history actually holding (or not
-	// holding) the step, not a bookkeeping stand-in for it.
 	let cm = EditorState.create({ doc: "", extensions: [history(), inkHistorySupport()] });
 	view.state = cm;
 	view.dispatch = (trOrSpec: unknown) => {
 		const tr = trOrSpec instanceof Transaction ? trOrSpec : cm.update(trOrSpec as never);
 		cm = tr.state;
 		view.state = cm;
-		// The real ViewPlugin's `update()` does this first, on every
-		// transaction: apply whatever undo/redo just re-dispatched. The
-		// ORIGINAL gesture (marked `inkApplied`) already put its change in
-		// the store directly, so it is skipped here exactly as `update()`
-		// skips it - the same guard, InkOverlay.ts's own `update()`.
 		if (!tr.annotation(inkApplied)) {
 			for (const effect of tr.effects) {
 				if (effect.is(inkEffect)) {
@@ -206,11 +146,6 @@ describe("the inline strip's trash acts on its own overlay", () => {
 		notices.said = [];
 		live = [];
 		resetPenToolsForTest();
-		// The strip is built by `ensurePenTools()` gated on visibility; "show"
-		// is the one mode that puts a strip on a desktop with no pen ever
-		// seen, without touching anything this fix cares about (`penSeen`,
-		// mouse ink) the way the two hatches in `PenToolsEscapeHatch.test.ts`
-		// do not either.
 		setPenToolsMode("show");
 	});
 
@@ -235,7 +170,6 @@ describe("the inline strip's trash acts on its own overlay", () => {
 		inlineInk.applyAdd(path, [stroke("b")]);
 		const a = mount(path, registeredDeleteCommand(path));
 		const b = mount(path, registeredDeleteCommand(path));
-		// A has nothing selected; B does.
 		selection(b.overlay).selectExactly(["b"]);
 
 		b.exec("handwriting:delete-selected-ink");
@@ -283,12 +217,10 @@ describe("the inline strip's trash acts on its own overlay", () => {
 		const a = mount(path, registeredDeleteCommand(path));
 		const b = mount(path, registeredDeleteCommand(path));
 		selection(a.overlay).selectExactly(["a"]);
-		// B: nothing selected.
 
 		b.exec("handwriting:delete-selected-ink");
 
 		expect(notices.said).toEqual([EMPTY_NOTICE]);
-		// A's stroke is untouched: B's own empty gate must not reach past B.
 		expect(inlineInk.strokes(path).map((s) => s.id)).toEqual(["a"]);
 	});
 
@@ -296,8 +228,6 @@ describe("the inline strip's trash acts on its own overlay", () => {
 		const path = "case5.md";
 		const a = mount(path, registeredDeleteCommand(path));
 		const b = mount(path, registeredDeleteCommand(path));
-		// Nothing in the store matches "ghost" - the predecessor box's
-		// failure shape (InlineSelectionDelete.ts / LassoDeleteHonestFailure).
 		selection(b.overlay).selectExactly(["ghost"]);
 
 		b.exec("handwriting:delete-selected-ink");
@@ -308,20 +238,6 @@ describe("the inline strip's trash acts on its own overlay", () => {
 	});
 });
 
-/**
- * THE SAME DEFECT AS THE TRASH, in the two buttons beside it.
- *
- * The strip's copy and cut still fell through to `executeCommandById`, which
- * resolves through `activeInkSurface` and `overlayForPath`, and that returns
- * the FIRST mounted overlay showing the path. With two editors on one note,
- * A then B, B active: B's copy took A's ink and B's cut DELETED from A. Cut
- * is the worse of the two - it destroys rather than misreads.
- *
- * Ownership is observed by EFFECT, never by which sentence appeared: the
- * clipboard's contents for copy, the store and each overlay's own undo depth
- * for cut. The two strokes carry different colours so the clipboard can say
- * WHOSE stroke it took - `pasteInk` re-mints ids, so an id cannot answer it.
- */
 describe("the inline strip's copy and cut act on their own overlay", () => {
 	let live: InkOverlayPlugin[] = [];
 
@@ -348,14 +264,8 @@ describe("the inline strip's copy and cut act on their own overlay", () => {
 		return (overlay as unknown as { selection: { selectExactly(ids: string[]): void } }).selection;
 	}
 
-	/** A stroke the clipboard can be asked about later. */
 	const tinted = (id: string, color: string): InkStroke => ({ ...stroke(id), color });
 
-	/**
-	 * The registered commands as they route TODAY: through `overlayForPath`,
-	 * which answers the first mounted overlay. Written out rather than
-	 * imported so the red below is the real routing and not a stand-in.
-	 */
 	function registeredCopyCommand(path: string): (id: string) => void {
 		return (id) => {
 			if (id !== "handwriting:copy-selected-ink") return;
@@ -425,15 +335,6 @@ describe("the inline strip's copy and cut act on their own overlay", () => {
 	});
 });
 
-/**
- * The copy sentences MOVED, they were not rewritten.
- *
- * `main.ts` produced both of these from an inline ternary until this box;
- * `copySelectionNotice` owns them now so the strip button and the registered
- * command cannot drift. Pinned by EXECUTION, because the template's variable
- * was renamed (`${n}` -> `${copied}`) and only running it can show that the
- * rendered sentence is unchanged - reading the source cannot.
- */
 describe("copySelectionNotice owns both copy sentences, unchanged", () => {
 	it("says the same thing the ternary said when something was copied", () => {
 		expect(copySelectionNotice(1)).toBe("Handwriting: copied 1 stroke(s)");

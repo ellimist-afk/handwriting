@@ -34,7 +34,7 @@ if you quickly write on the same note on two separate, synced devices before the
 
 Handwriting: fix ink de-sync
 
-in that dialog box, choose either: Keep this device's ink, Take the other, or Keep both. no matter what you choose, nothing gets deleted; both ink files will be saved safely. i am always trying my best to make sure you cannot accidentally get rid of your ink permanently- i think i am always trying to leave at least an option to recover your ink
+in that dialog box, choose either: Keep this device's ink, Take the other, or Do nothing. no matter what you choose, nothing gets deleted; both ink files will be saved safely. i am always trying my best to make sure you cannot accidentally get rid of your ink permanently- i think i am always trying to leave at least an option to recover your ink
 
 ### pdfs
 

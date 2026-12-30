@@ -26,7 +26,6 @@ function stroke(id: string, x = 10): InkStroke {
 	} as InkStroke;
 }
 
-/** YAML of the leading block; a block with no mapping entries parses to null => no frontmatter. */
 function obsidianCache(text: string) {
 	const lines = text.split("\n");
 	const close = lines[0] === "---" ? lines.indexOf("---", 1) : -1;

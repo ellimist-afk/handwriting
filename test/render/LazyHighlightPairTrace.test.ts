@@ -1,38 +1,3 @@
-/**
- * A NOTE WITH NO HIGHLIGHTER INK DRAWS TWO FULL-SIZE LAYERS, AND NO INK CANVAS IS HIDDEN TO GET THERE.
- *
- * What it costs the user: every frame that scrolls, bounces or writes, the compositor blends each full-size ink canvas
- * of the note. There were four (committed ink, the committed highlight layer, the wet layer, the wet highlight layer);
- * on a note with no highlighter ink the highlight pair is blank on every frame. The pair now keeps a 0x0 backing until
- * the note needs it, which leaves two. An earlier try hid blank canvases instead; a canvas that is drawn while hidden
- * is never committed by the compositor, Chromium then builds a per-canvas rate limiter for it, and every later canvas
- * frame blocked the main thread on the GPU (SharedContextRateLimiter::Tick): writing on the device was ruined.
- *
- * THE CELL: OverscrollBounce.test.ts's page (400 lines of monospace 16/24), the pen only, device pixel ratio 2. Traced
- * with the categories the plugin's own ink trace records (src/diag/InkTrace.ts): ten pen strokes, one frame per
- * sample, then one touch fling into the top edge, pen up, a settle. Claims: (i) at rest, no ink canvas (committed,
- * wet, highlight, wet highlight, wet tile) has computed visibility hidden; (ii) the last layer tree the compositor
- * recorded after the writing shows exactly two TextureLayerImpl layers of the band's size that draw content (committed
- * and wet), and the last one after the fling shows one (committed: the fling released the wet canvas to 0x0, arm W).
- * The writing and the fling are traced separately for that. Premises, each asserted: ten
- * strokes stored, the fling played a spring, each trace holds layer trees, the band's layers are found.
- *
- * NOT ASSERTED: the rate limiter's own events. The count of SharedContextRateLimiter::Tick and their time are printed
- * in the readout only. Headless Chromium has no swap chain, so the limiter never waits here: the same count and a
- * fraction of a millisecond came out with two layers, with four, and with the hiding rule planted. The proof that the
- * limiter stays quiet is the device's own ink trace, read after a run on the device.
- *
- * On Windows the browser runs with the GPU (the flags of the lag rig), elsewhere (CI's Linux runner) with software
- * canvases; both claims hold on either.
- *
- * Plant HW_LAZY_HIGHLIGHT_PLANT_HIDE_BLANK=1: the hide-blank-layers rule that failed on the device, applied on top of
- * the page's InkOverlay.ts as the bundle is built. Both claims must go red under it: a hidden canvas, and one full-size
- * layer instead of two after the writing (after the fling the wet canvas is 0x0 either way, so that read does not see the
- * plant). HW_LAZY_HIGHLIGHT_OUT=<file> writes the readout; HW_LAZY_HIGHLIGHT_TRACE=<file> keeps the fling's trace, and
- * <file>.write.json the writing's.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/LazyHighlightPairTrace.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -95,7 +60,6 @@ window.lazyHighlight = {
 		rig = { pane, view, overlay, path };
 		return this.layers();
 	},
-	/** The four full-size canvases as the page holds them (backing and on-screen box), and every ink canvas the rule could hide. */
 	layers() {
 		const o = rig.overlay, box = c => { const r = c.getBoundingClientRect(); return Math.round(r.width) + "x" + Math.round(r.height); };
 		const inkCanvases = { committed: o.committedCanvas, wet: o.wetCanvas, highlight: o.highlightCanvas, highlightWet: o.highlightWetCanvas, wetTile: o.wetTileCanvas };
@@ -103,7 +67,6 @@ window.lazyHighlight = {
 		return { dpr: devicePixelRatio, committed: dims(o.committedCanvas), wet: dims(o.wetCanvas), highlight: dims(o.highlightCanvas),
 			highlightWet: dims(o.highlightWetCanvas), box: box(o.committedCanvas), strokes: inlineInk.strokes(rig.path).length, hidden };
 	},
-	/** Ten pen strokes, each sample on its own frame, the way a 60 Hz pen reaches the page. */
 	async write() {
 		const r = rig.view.scrollDOM.getBoundingClientRect();
 		const pen = (type, px, py, buttons) => document.elementFromPoint(px, py)?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true,
@@ -117,13 +80,11 @@ window.lazyHighlight = {
 		await settle(8);
 		return this.layers();
 	},
-	/** One touch fling into the top edge (BounceRepaint.test.ts's fling), then the spring to its end. */
 	async flingTop() {
 		const { view, overlay } = rig, router = overlay.router, sd = view.scrollDOM;
 		setPenInk(false);
 		sd.scrollTop = 0; sd.scrollLeft = 0;
 		await settle(8);
-		// The assist guard re-arms a second after the last lift, on a real timer (OverscrollBounce.test.ts, giveRegrab).
 		await new Promise(res => setTimeout(res, 1200));
 		await settle(4);
 		const r = sd.getBoundingClientRect(), x0 = r.left + r.width / 2, y0 = r.top + r.height / 2;
@@ -148,11 +109,6 @@ window.lazyHighlight = {
 };
 `;
 
-/**
- * The hide-blank-layers rule that failed on the device (its InkOverlay.ts change), re-expressed as anchored insertions
- * on InkOverlay.ts, InkOverlayPaperPinch.ts and InkOverlayPinch.ts, each insertion naming its file. Each anchor must
- * be found exactly once in its file, or the plant is refused.
- */
 const INK = /src[\\/]inline[\\/]InkOverlay\.ts$/, PAPER = /src[\\/]inline[\\/]InkOverlayPaperPinch\.ts$/, PINCH = /src[\\/]inline[\\/]InkOverlayPinch\.ts$/;
 const PLANT_HIDE_BLANK: { file: RegExp; from: string; to: string }[] = [
 	{ file: PAPER, from: "\tfunction hideBlankPinchLayers(this: InkOverlayPlugin): void {\n\t\tthis.restorePinchLayers();\n",
@@ -177,7 +133,6 @@ const PLANT_HIDE_BLANK: { file: RegExp; from: string; to: string }[] = [
 			"}\n" },
 ];
 const PLANT = !!process.env.HW_LAZY_HIGHLIGHT_PLANT_HIDE_BLANK;
-/** The lag rig's flags: a GPU canvas, the kind the device draws with. */
 const GPU_ARGS = process.platform === "win32" ? ["--ignore-gpu-blocklist", "--enable-gpu-rasterization", "--use-angle=d3d11"] : [];
 
 let browser: Browser, script: string, planted = 0;
@@ -212,11 +167,9 @@ const call = (p: Page, method: string, ...args: unknown[]) => p.evaluate(([m, a]
 type TraceEvent = { name?: string; ph?: string; ts?: number; dur?: number; args?: { snapshot?: unknown } };
 type LayerRow = { type: string; w: number; h: number; draws: boolean };
 
-/** The layers of one "LayerTreeHostImpl:snapshot" event's active tree (disabled-by-default-cc.debug), flattened. */
 function treeLayers(e: TraceEvent): LayerRow[] {
 	const tree = (e.args?.snapshot as { active_tree?: { layers?: unknown[] } } | undefined)?.active_tree;
 	return (tree?.layers ?? []).map(l => {
-		// The layer's class is the id's prefix: "cc::TextureLayerImpl/0x...". draws_content is 0 or 1.
 		const layer = l as { id?: string; bounds?: { width?: number; height?: number }; draws_content?: number | boolean };
 		return { type: String(layer.id ?? "").split("/")[0]!, w: Number(layer.bounds?.width), h: Number(layer.bounds?.height), draws: !!layer.draws_content };
 	});
@@ -231,7 +184,6 @@ it("a pen-only note: after writing and a top fling, no ink canvas is hidden and 
 		await page.addStyleTag({ content: css + REAL_OBSIDIAN_CSS });
 		await page.addScriptTag({ content: script });
 		const mounted = await call(page, "mount") as any;
-		// Two traces: the writing, then the fling, so each ends on its own resting layer tree.
 		await browser.startTracing(page, { categories: INK_TRACE_CATEGORIES });
 		const written = await call(page, "write") as any;
 		const writeBuffer = await browser.stopTracing();
@@ -246,13 +198,10 @@ it("a pen-only note: after writing and a top fling, no ink canvas is hidden and 
 			const trace = JSON.parse(buf.toString("utf8")) as { traceEvents?: TraceEvent[] } | TraceEvent[];
 			const events = Array.isArray(trace) ? trace : trace.traceEvents ?? [];
 			const ticks = events.filter(e => e.name === "SharedContextRateLimiter::Tick");
-			// Many snapshot events carry no tree; the ones that do hold the frame's layers.
 			const trees = events.filter(e => e.name === "LayerTreeHostImpl:snapshot" && treeLayers(e).length > 0)
 				.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
 			const last = trees.length ? treeLayers(trees[trees.length - 1]!) : [];
 			const textures = last.filter(l => l.type === "cc::TextureLayerImpl");
-			// The band: the largest texture layer the tree holds. The committed canvas is that size; so is the wet canvas's
-			// layer while it is sized; the tail and the wet tile are smaller.
 			const band = textures.reduce((m, l) => (l.w * l.h > m.w * m.h ? l : m), { type: "", w: 0, h: 0, draws: false });
 			const bandLayers = textures.filter(l => l.w === band.w && l.h === band.h);
 			return { events: events.length, ticks, trees: trees.length, textures, band, bandLayers, drawing: bandLayers.filter(l => l.draws) };
@@ -267,10 +216,8 @@ it("a pen-only note: after writing and a top fling, no ink canvas is hidden and 
 			texturesWrite: w.textures, textures: f.textures, errors });
 		const brief = JSON.stringify({ planted, mounted, written, flung, ticks: ticks.length, tickMs, tickMaxMs, treesWrite: w.trees, treesFling: f.trees,
 			bandWrite: `${w.band.w}x${w.band.h}`, band: `${band.w}x${band.h}`, texturesWrite: w.textures, textures: f.textures });
-		// Printed, not asserted (see the header): headless Chromium has no swap chain, so these count nothing the user feels.
 		console.log(`LAZY-HIGHLIGHT planted ${planted} ticks ${ticks.length} tickMs ${tickMs} tickMaxMs ${tickMaxMs} hidden [${flung.hidden}] full-size drawing after writing ${w.drawing.length} of ${w.bandLayers.length}, after the fling ${f.drawing.length} of ${f.bandLayers.length}`);
 		expect(errors, brief).toEqual([]);
-		// PREMISES: the strokes were stored, the fling played a spring and it ended, each trace holds layer trees and a band.
 		expect(written.strokes, `premise: ten strokes stored (${brief})`).toBe(10);
 		expect(flung.springFrames, `premise: the fling played a spring (${brief})`).toBeGreaterThanOrEqual(10);
 		expect(flung.ended, `premise: the spring ended (${brief})`).toBeGreaterThanOrEqual(0);
@@ -278,12 +225,8 @@ it("a pen-only note: after writing and a top fling, no ink canvas is hidden and 
 		expect(f.trees, `premise: the fling's trace recorded layer trees (${brief})`).toBeGreaterThan(0);
 		expect(w.band.w * w.band.h, `premise: a full-size texture layer was found after the writing (${brief})`).toBeGreaterThan(0);
 		expect(band.w * band.h, `premise: a full-size texture layer was found after the fling (${brief})`).toBeGreaterThan(0);
-		// (i) Nothing is hidden: at rest after the burst and the fling, every ink canvas is visible.
-		// The claims are soft, so a run reports each on its own line: the plant reddens (i) and (ii) after the writing.
 		expect.soft(flung.hidden, `ink canvases with computed visibility hidden at rest (${brief})`).toEqual([]);
-		// (ii) After the writing: two full-size canvas layers drawing content, committed ink and the wet layer, no highlight pair.
 		expect.soft(w.drawing.length, `full-size texture layers drawing content after the writing (${brief})`).toBe(2);
-		// (ii) After the fling: one, committed ink; the wet canvas was released to 0x0 when the page moved (arm W).
 		expect.soft(f.drawing.length, `full-size texture layers drawing content after the fling (${brief})`).toBe(1);
 	} finally {
 		await page.close();

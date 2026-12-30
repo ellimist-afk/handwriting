@@ -1,4 +1,3 @@
-// One stroke turned 180 degrees by the lasso knob, as the lift writes it, gets its copy: the ink key sees the turn.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AutoSvgCopy, inkKey, type AutoSvgCopyHost } from "./AutoSvgCopy";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
@@ -19,7 +18,6 @@ function arrow(): InkStroke {
 	return { id: "arrow", tool: "pen", color: "#1e1e1e", width, points, bbox: computeBBox(points, width * 2), createdAt: 1 };
 }
 
-/** The knob dragged from above the box to below it, Shift on a mouse: the lift's stroke and the step's angle. */
 function turned(s: InkStroke): { stroke: InkStroke; angle: number } {
 	const b = s.bbox;
 	const cx = b.x + b.width / 2;
@@ -69,7 +67,6 @@ async function run(): Promise<void> {
 	for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** The note read holding the arrow, then its ink set to `change` and saved, then the note left: copies written. */
 async function copiesAfter(change: InkStroke): Promise<number> {
 	const ink = { now: [arrow()] };
 	const r = rig(ink);

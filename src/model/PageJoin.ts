@@ -1,20 +1,6 @@
 import { MarkdownBlock, MarkdownImage } from "./MarkdownPage";
 import { ImageData, TextBoxData } from "./PageData";
 
-/**
- * Join the two halves of a page: text from the Markdown file, geometry from
- * the sidecar (handoff §17–§20).
- *
- * The rule that matters is asymmetric on purpose:
- *
- *   text without geometry  → keep the text, invent a position
- *   geometry without text  → drop the geometry
- *
- * Text is the thing a human wrote and the thing that survives if the plugin
- * vanishes; a position is trivially reconstructible. So a lost or stale
- * sidecar costs layout, never words.
- */
-
 export interface JoinedBox {
 	data: TextBoxData;
 	text: string;
@@ -22,7 +8,6 @@ export interface JoinedBox {
 
 export interface JoinOptions {
 	defaultWidth: number;
-	/** Where orphaned text starts, and how far apart stacked orphans sit. */
 	fallbackX?: number;
 	fallbackY?: number;
 	fallbackStep?: number;
@@ -69,12 +54,6 @@ export interface JoinedImage {
 	target: string;
 }
 
-/**
- * The same asymmetric rule as text, for images: an embed with no saved
- * geometry keeps the picture and invents a position; geometry with no embed is
- * dropped. The user's content is in the vault either way; only the
- * arrangement is ours to lose.
- */
 export function joinImages(
 	embeds: readonly MarkdownImage[],
 	geometry: readonly ImageData[],

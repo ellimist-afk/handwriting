@@ -1,4 +1,3 @@
-// The pen size slider's new bottom (0.165 px, multiplier 0.075): slider, clamp, save, load, presets, stored stroke width.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import HandwritingPlugin from "../main";
 import { MobileTools, type MobileToolsHost, multToPx, pxToMult } from "../inline/MobileTools";

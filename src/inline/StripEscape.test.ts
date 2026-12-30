@@ -42,11 +42,6 @@ describe("stripEscapeVerdict", () => {
 	});
 
 	it("a pop open in pane A, Escape in pane B: closes, never consumes", () => {
-		// Pane A's own strip sees anyOpen=true (it has the open pop) but
-		// ownsTarget=false (the key landed in pane B). It must close its pop
-		// so the strip does not sit open behind the user's back, but must
-		// NOT consume the key - pane B's own Escape handling (its lasso
-		// selection, its held tip) still needs to see this same press.
 		expect(
 			stripEscapeVerdict({
 				key: "Escape",

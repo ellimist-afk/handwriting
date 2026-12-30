@@ -1,35 +1,3 @@
-/**
- * WHAT TEN SECONDS OF FAST WRITING ASKS OF THE MAIN THREAD: A RECORD, NOT A CLAIM.
- *
- * What it is for: Alan's trace of fast writing on Orion showed the plugin waking the main thread far more often than
- * it draws (two frame callbacks in one frame, a timer set and cleared on nearly every pen event). This cell counts
- * that work on the real editor mount so a later change can be held to equal or better.
- *
- * It mounts a plain note (a few lines of text, no ink, Infinite Canvas off) in a real EditorView with the plugin's
- * overlay, Alan's font 12, the Minimal theme, at device pixel ratio 1.8257 (Orion's page zoom). There is no recorder of
- * a real pen stream in the repo, so the stream is synthesized: 29 strokes in 10 s, each a looped written shape of 15
- * frames with the pen down and 5 frames hovering before the next. Every frame carries one pointermove and, on nine
- * frames in ten, two pointerrawupdate events (one on the tenth), the intake's 1.9 raw per move. Each raw event carries
- * two coalesced samples, each made after the clock moves so their timestamps rise. A hovering frame sends the same pair with the buttons up and no pressure. Every event goes
- * through the real router as a PointerEvent. Events are sent from a frame callback the counters do not see.
- *
- * The counters are installed before the plugin's code loads: requestAnimationFrame, cancelAnimationFrame, setTimeout,
- * clearTimeout and getComputedStyle are wrapped on the window, and each request is named by the stack that made it (the
- * stroke's frame ticker, the present probe, the snap preview's timer, the hover watchdog, or other). A MutationObserver
- * on the scroller, the content, the pane, the overlay's container and the pen cursor counts attribute writes.
- *
- * It prints, for the ten seconds: frame callbacks per frame and frames with more than one; timer installs and clears per
- * second by source; getComputedStyle calls per second; events sent per type and samples the stroke received;
- * attribute writes per second by element and attribute; the pointerup handler's time, median and 95th percentile; and
- * what is still pending (frame callbacks, timers) 1 s after the last event.
- *
- * THE CLAIM: the replay ran (no page error, 29 strokes on the note, samples reached the stroke), and each check below
- * holds a cut the baseline numbers named: one frame callback per frame while writing; no timer per pen event; no
- * reticle class rewritten per hover sample.
- *
- * Run: HW_POWER_DRAW=1 npx vitest run --config vitest.render.mts test/render/PowerDrawBaseline.test.ts.
- *   HW_PD_OUT=<file> writes the summary and the raw counts as JSON.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -48,10 +16,6 @@ const HOVER_FRAMES = 5;
 const NOTE_TEXT = "Power draw baseline\n\nA plain note with a few lines of text.\nThe pen writes below them.\n\n\n\n\n\n\n\n\n\n\n\n";
 const MINIMAL_CSS = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
 
-/**
- * Loaded before the plugin bundle, so every reference the plugin takes to these window functions is the counted one.
- * The driver keeps the raw requestAnimationFrame and setTimeout for itself, so its own frames and waits are not counted.
- */
 const COUNTERS = `
 (() => {
 	const raw = { raf: window.requestAnimationFrame.bind(window), caf: window.cancelAnimationFrame.bind(window),
@@ -177,8 +141,6 @@ window.powerDraw = {
 		let down = false;
 		const init = (x, y) => ({ bubbles: true, cancelable: true, pointerType: "pen", pointerId: 932, isPrimary: true, clientX: x, clientY: y,
 			buttons: down ? 1 : 0, pressure: down ? 0.5 : 0 });
-		// An event's timeStamp is taken when it is made, at the browser's timer resolution. Each event waits for the clock to
-		// move first, so coalesced samples carry rising stamps as a real pen's do and the router's timestamp gate keeps them.
 		const tick = () => { const t = performance.now(); while (performance.now() - t < 0.12) { /* wait for the clock */ } };
 		const seen = { raws: 0, coalesced: 0 };
 		const send = (type, x, y, coalesced) => {
@@ -193,7 +155,6 @@ window.powerDraw = {
 			if (pd.recording) sent[type] = (sent[type] || 0) + 1;
 			return ms;
 		};
-		// The pen's place for frame f of stroke s: strokes written left to right in rows, each a small looped shape.
 		const cols = 10, cellW = (r.width - 160) / cols, rowH = 70;
 		const at = (s, f) => {
 			const ox = r.left + 80 + (s % cols) * cellW, oy = r.top + 260 + Math.floor(s / cols) * rowH;
@@ -203,7 +164,6 @@ window.powerDraw = {
 		let samples = 0;
 		const penRaw = overlay.penRaw;
 		overlay.penRaw = function (s, e) { if (pd.recording) samples += s.length; return penRaw.call(this, s, e); };
-		// A warm-up, not recorded: hovers and one short stroke at the pane's top left pay the first pen's one-time setup.
 		{
 			const wx = r.left + 30, wy = r.top + 30;
 			for (let i = 0; i < 6; i++) { send("pointerrawupdate", wx + 3 * i, wy); send("pointermove", wx + 3 * i, wy); await frame(); }
@@ -213,7 +173,6 @@ window.powerDraw = {
 			await settle(6); await sleep(1200); await settle(4);
 		}
 		const warmStrokes = inlineInk.strokes(path).length;
-		// Attribute writes, from here on.
 		const watched = [["scroller", sd], ["content", view.contentDOM], ["pane", pane], ["container", overlay.container], ["cursor", overlay.penCursorEl]];
 		const mut = {};
 		const observers = [];
@@ -253,12 +212,10 @@ window.powerDraw = {
 			lastEvent = performance.now();
 		}
 		const seconds = (lastEvent - t0) / 1000;
-		// Let the last mutation records arrive before the window closes.
 		await sleep(0);
 		pd.recording = false;
 		for (const mo of observers) mo.disconnect();
 		const strokeFrames = [...pd.frames.values()];
-		// What is still waiting 1 s after the last event.
 		await sleep(Math.max(0, lastEvent + 1000 - performance.now()));
 		const pendingRaf = {}, pendingTimers = {};
 		for (const by of pd.rafPending.values()) pendingRaf[by] = (pendingRaf[by] || 0) + 1;
@@ -300,8 +257,6 @@ gated(`fast writing, ${STROKES} strokes in about 10 s on a plain note: the main 
 	page.on("pageerror", e => errors.push(String(e.message).slice(0, 200)));
 	page.on("console", m => { if (m.text().startsWith("PD-STEP")) console.log(m.text()); });
 	try {
-		// getCoalescedEvents exists only in a secure context, which a setContent page is not: the page is served from an
-		// https address the test answers itself.
 		await page.route("https://power-draw.test/", route => route.fulfill({ contentType: "text/html",
 			body: `<!doctype html><body class="theme-dark" style="margin:0; --font-text-size:12px; --background-modifier-border:#777777"></body>` }));
 		await page.goto("https://power-draw.test/");
@@ -336,19 +291,13 @@ gated(`fast writing, ${STROKES} strokes in about 10 s on a plain note: the main 
 		expect(mounted.canvasMode, `premise: Infinite Canvas off${brief}`).toBe(false);
 		expect(r.strokes, `the replay ran: every stroke landed on the note${brief}`).toBe(STROKES);
 		expect(r.samples, `the replay ran: samples reached the stroke${brief}`).toBeGreaterThan(STROKES * DOWN_FRAMES);
-		// One frame callback per frame while writing: the present probe rides the stroke's frame ticker, and asks for a
-		// frame of its own only for a batch still waiting when the stroke lifts. The "other" row stays at its 29.
 		expect(summary.raf.sharedBy["presentProbe+ticker"] ?? 0, `no frame runs the ticker and the present probe both${brief}`).toBe(0);
 		expect(r.rafReq.presentProbe ?? 0, `the present probe's own frames, at most one per stroke${brief}`).toBeLessThanOrEqual(STROKES);
 		expect(r.rafReq.other ?? 0, `other frame requests stay at the baseline's 29${brief}`).toBeLessThanOrEqual(29);
-		// No timer per pen event: the snap dwell and the hover watchdog each keep one timer that re-arms for the rest when
-		// it fires, where the baseline set and cleared one on nearly every sample (87.9 and 15 a second). "Other" stays at 9.
 		const set = summary.timersPerSecond.set as Record<string, number>;
 		expect(set.snapPreview ?? 0, `snap preview timers set per second${brief}`).toBeLessThanOrEqual(10);
 		expect(set.hoverWatchdog ?? 0, `hover watchdog timers set per second${brief}`).toBeLessThanOrEqual(5);
 		expect(set.other ?? 0, `other timers set per second stay at the baseline's 9${brief}`).toBeLessThanOrEqual(9);
-		// A hover sample moves the reticle and writes nothing else: its classes once per mode or shown change, one style
-		// property per sample, and the scroller's hover class only when absent (baseline 60, 21.1 and 15.1 a second).
 		const writes = summary.attributeWritesPerSecond as Record<string, number>;
 		expect(writes["cursor:class"] ?? 0, `cursor class writes per second${brief}`).toBeLessThanOrEqual(1);
 		expect(writes["scroller:class"] ?? 0, `scroller class writes per second${brief}`).toBeLessThanOrEqual(7);

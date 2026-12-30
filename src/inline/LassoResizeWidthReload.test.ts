@@ -1,19 +1,3 @@
-/**
- * A RESIZED STROKE REOPENS AT THE WIDTH IT LANDED AT.
- *
- * Defect (TF-14): a corner pull scales each selected stroke's width with the ink and has no absolute floor or ceiling. The
- * save rounds a width to 3 places and the reader puts back 2.2 for a width not above 0 or over MAX_WIDTH (1000). A highlighter
- * dash of width 16 pulled out to 70 times lands at 1120 and reopens as a 2.2 line; a thin stroke at 0.004 shrunk to the 0.1
- * floor lands at 0.0004, saves 0, and reopens as a 2.2 blob.
- *
- * The bar, through the real lift: (1) the lift lands the width the preview showed, the original width times the step's scale
- * (no jump at the lift); (2) the page saved and parsed again gives each stroke the width it landed at, within the save's
- * rounding, and inside the reader's range (above 0, at or under MAX_WIDTH). The control: a 2 times pull of a width 16 stroke
- * keeps 32 through the reload.
- *
- * The rig is InkOverlayLassoTransform.test.ts's: a bare overlay with the real selection model, the real line anchors and a
- * fake view; no DOM, no layout read, no paint. The save is the real serializePage and parsePage.
- */
 import { describe, expect, it } from "vitest";
 import { Text, type TransactionSpec } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -30,7 +14,6 @@ const LINES = 40;
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 
 function strokeAt(id: string, x: number, y: number, width: number, tool: "pen" | "highlighter"): InkStroke {
-	// Mixed segment lengths, so no axis can agree by accident.
 	const points = [0, 3, 10, 22, 31].map((d, i) => ({ x: x + d, y: y + 4 + (i % 2) * 7, pressure: 0.5, t: i * 8 }));
 	return { id, tool, color: "#111", width, points, bbox: computeBBox(points, width * 2), createdAt: 1 };
 }
@@ -90,7 +73,6 @@ function rig(path: string, stroke: InkStroke) {
 		spaceSnapshot: null,
 		selection,
 	});
-	/** Grab the se corner, one sample at `factor` times the handle's offset from the ink box's nw corner (the pivot), lift. */
 	const pull = (factor: number) => {
 		selection.selectExactly([stroke.id]);
 		const box = overlay.selectionBounds()!;
@@ -111,7 +93,6 @@ function rig(path: string, stroke: InkStroke) {
 }
 
 function check(path: string, stroke: InkStroke, factor: number) {
-	// The lift rewrites the stroke object in place, so the width before is read now.
 	const before = stroke.width;
 	const { pull, landed, reopened } = rig(path, stroke);
 	const scale = pull(factor);

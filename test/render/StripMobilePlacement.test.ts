@@ -1,16 +1,3 @@
-/**
- * ISSUE #10, IN A REAL LAYOUT ENGINE.
- *
- * The reported phone has host controls over both extremes of the editor. The
- * old two-row model can therefore offer only a top placement intersecting the
- * header or a bottom placement intersecting the floating navigation bar. This
- * fixture makes both collisions positive controls, then measures the new
- * middle row under the real stylesheet at the report's phone-like viewport.
- *
- * The boxes standing in for host chrome are parameters, not an assertion
- * about Obsidian's DOM. Hardware remains the final check for Samsung WebView
- * safe-area reporting and touch feel.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launch, openMobileChrome, type Browser } from "./harness";
 
@@ -37,9 +24,6 @@ describe("the mobile toolbar has a usable row between host chrome", () => {
 			expect(bottom.hitsHeader).toBe(false);
 			expect(bottom.hitsBottomNav, "the bottom collision control is inert").toBe(true);
 
-			// At 360 CSS px the real overflow plan renders a 218px strip. The
-			// outer columns use the stylesheet's 8px inset; the centre column
-			// uses the full pane's midpoint rather than either remaining gap.
 			for (const corner of ["middle-left", "middle-center", "middle-right"] as const) {
 				const probe = await mobile.probe(corner);
 				expect(probe.hitsHeader, corner).toBe(false);
@@ -69,8 +53,6 @@ describe("the mobile toolbar has a usable row between host chrome", () => {
 				);
 			}
 
-			// The collapsed form is 34px wide and uses the mobile pill's
-			// concentric 15px side inset, while the centre remains pane-centred.
 			for (const corner of ["middle-left", "middle-center", "middle-right"] as const) {
 				const probe = await mobile.probe(corner, true);
 				expect(probe.hitsHeader, `${corner} pill`).toBe(false);

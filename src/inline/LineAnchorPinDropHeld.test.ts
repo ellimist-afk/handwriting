@@ -1,8 +1,3 @@
-/**
- * A pin dropped, or Attach tapped, while a zoom still holds the page: the read made then is refused, so it is kept and
- * read again once the zoom lets go. A bare overlay with the real drop, Attach and pinch-end follow; a fake view whose
- * measures wait for the cell to run them, and a word read that refuses while the zoom holds, as the app's does.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Text, type TransactionSpec } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -41,7 +36,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** Group n (from 1): two strokes on line 4n - 1, attached to that line's words. */
 function group(n: number): { record: AttachmentRecord; strokes: InkStroke[] } {
 	const line = 4 * n - 1, top = topOf(line), l = DOC_TEXT.line(line), id = `g${n}`;
 	const strokes = [strokeAt(`${id}a`, 10, top + 5), strokeAt(`${id}b`, 40, top + 10)];
@@ -54,10 +48,6 @@ function group(n: number): { record: AttachmentRecord; strokes: InkStroke[] } {
 
 type Measure = { read: () => unknown; write: (m: unknown) => void };
 
-/**
- * Two groups and a loose stroke on line 50, on `path`, under a bare overlay whose measures wait in `measures`.
- * `mounted`: a really mounted overlay to seed instead; its editor's elements and its container stay.
- */
 function rig(path: string, mounted?: InkOverlayPlugin) {
 	const groups = [group(1), group(2)];
 	const rec = inlineInk.record(path);
@@ -102,7 +92,6 @@ function rig(path: string, mounted?: InkOverlayPlugin) {
 		pinchPreview: false,
 		retiring: false,
 		...(mounted ? {} : { container: null }),
-		// The app's word read refuses while the zoom holds the page (followRefAt).
 		followRefAt: (pos: number) => (overlay.pinchHeld() ? null : { x: 6, y: topOf(lineOf(pos)) + 12 }),
 		selectionBounds: () => {
 			const ids = new Set(selection.strokeIds), boxes = inlineInk.strokes(path).filter((s) => ids.has(s.id)).map((s) => s.bbox);
@@ -125,7 +114,6 @@ function rig(path: string, mounted?: InkOverlayPlugin) {
 	});
 	anchors.follow.setList(inlineInk.attachments(path));
 	anchors.follow.measure({ inView: () => true, refAt: (pos: number) => ({ x: 6, y: topOf(lineOf(pos)) + 12 }), blockTop: (pos: number) => topOf(lineOf(pos)) });
-	/** CodeMirror's measure: every waiting read, then every write; a request a write makes runs in the same measure. */
 	const measure = () => {
 		for (let i = 0; i < 6 && measures.length > 0; i++) {
 			const now = measures.splice(0);
@@ -133,9 +121,7 @@ function rig(path: string, mounted?: InkOverlayPlugin) {
 			now.forEach((m, k) => m.write(got[k]));
 		}
 	};
-	/** The zoom takes the page (a preview frame is up). */
 	const hold = () => { (overlay as unknown as { pinchPreview: boolean }).pinchPreview = true; };
-	/** The settle replays the held reads with the zoom still holding the page, then lets go and reads attached ink. */
 	const end = async () => {
 		measure();
 		(overlay as unknown as { pinchPreview: boolean }).pinchPreview = false;
@@ -153,10 +139,6 @@ function rig(path: string, mounted?: InkOverlayPlugin) {
 const ops = (spec: TransactionSpec): InkOp[] => [spec.effects ?? []].flat().map((e) => (e as { value: InkOp }).value).filter((v) => v && typeof v === "object" && "type" in v);
 const flush = () => new Promise<void>((res) => queueMicrotask(res));
 
-/**
- * The rig on a really mounted overlay: the real unmount and the real mount run on it. Its editor places no word, so a drop
- * reads the paragraph as the bare rig's does; the layout reads a remount asks for are not run, as there is no layout here.
- */
 function mountedRig(path: string) {
 	const m = mountOverlay(path);
 	const r = rig(path, m.o as unknown as InkOverlayPlugin);
@@ -362,7 +344,6 @@ describe("the bug report's record", () => {
 		await recording(async () => {
 			const r = rig("pin-rows-ends.md");
 			const o = r.overlay as unknown as { followRefAt: unknown; attachAt: unknown };
-			// A drop off every line reads half a row below: the row pitch needs the camera.
 			Object.assign(r.overlay, { camera: { screenToWorld: (x: number, y: number) => ({ x, y }) }, cssScale: 1 });
 			expect(r.drop("g9", 11), "no group g9: not asked").toBe(false);
 			expect(r.drop("g2", LINES + 1), "below the last line: no text").toBe(false);
@@ -504,7 +485,6 @@ describe("Attach tapped while the zoom holds the page", () => {
 		expect(r.steps(), "one history step").toBe(1);
 	});
 
-	/** The loose stroke selected and Attach tapped while the zoom holds the page; the held read is made and kept. */
 	const heldTap = (path: string) => {
 		const r = rig(path);
 		r.selection.selectExactly(["free"]);

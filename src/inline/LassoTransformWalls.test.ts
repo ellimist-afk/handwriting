@@ -1,18 +1,3 @@
-/**
- * THE TOP AND LEFT WALLS UNDER A LASSO TURN, RESIZE AND DRAG.
- *
- * The walls are the note's top (y = 0) and the column's left border (x = 0); a box already past one at the grab is judged
- * against where it started (no further out). Judged on the ink's own box.
- *
- * Defects (TF-5): ink at the column's left edge or on the first line will not turn, then jumps about 15 degrees, because a
- * turn that carries a corner past the wall is refused whole and the last accepted step stays; the float comparison refuses
- * legal steps (a scale-down about the box's top corner puts that corner at -1.6800000000000002 for -1.68); a lasso drag has
- * no left wall and pushes the ink where no scroll room reaches it.
- *
- * Cells: real beginTransform, stepTransform and transformedBox; for the drag, real lassoDown, lassoMove, lassoUp,
- * selectionBounds, moveLive and SelectionModel on an overlay built with Object.create, as LassoDragBox.test.ts builds it.
- * Substituted: the layer that draws (a proxy that records the box it is asked to draw).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
 import { InsertSpaceRows } from "./InsertSpace";
@@ -27,7 +12,6 @@ const PEN = { shift: false, input: "pen" as const };
 const rad = (deg: number) => (deg * Math.PI) / 180;
 
 describe("a knob turn of ink at a wall", () => {
-	// A wide box 2 past the left wall, and the same box turned on its side 2 past the top wall.
 	for (const box of [{ x: -2, y: 100, width: 300, height: 40 }, { x: 100, y: -2, width: 40, height: 300 }]) {
 		const wall = box.x < 0 ? "left" : "top";
 		it(`at the ${wall} wall: each accepted angle follows the pen within its step, and the box stays no further out`, () => {
@@ -53,8 +37,6 @@ describe("a knob turn of ink at a wall", () => {
 
 describe("the lift of a slid turn", () => {
 	it("transformedShape under a turn slid onto the left wall lands each stroke's box no further out than the wall", () => {
-		// Two strokes down the wide box's left and right edges, so ink reaches every corner: their union is the box 2 past the left
-		// wall, as the selection's box is the union of the strokes' boxes.
 		const mk = (id: string, x0: number, y0: number, x1: number, y1: number): InkStroke => {
 			const points = [{ x: x0, y: y0, pressure: 0.5, t: 0 }, { x: x1, y: y1, pressure: 0.5, t: 8 }];
 			return { id, tool: "pen", color: "#000000", width: 2, points, bbox: { x: Math.min(x0, x1) - 4, y: Math.min(y0, y1) - 4, width: Math.abs(x1 - x0) + 8, height: Math.abs(y1 - y0) + 8 }, createdAt: 1 } as InkStroke;
@@ -79,7 +61,6 @@ describe("a corner resize of ink on the first line", () => {
 			for (let i = 10; i <= 99; i++) {
 				const s = i / 100;
 				const g = beginTransform(box, "se", { x: 110, y: y + 40 }, 1);
-				// Accepted as the pen's own step: the scale it asks, and no slide of a corner the step leaves in place.
 				const step = stepTransform(g, { x: 10 + 100 * s, y: y + 40 * s }, PEN);
 				if (Math.abs(step.scale - s) > 1e-9 || step.shift) refused.push(s);
 			}
@@ -158,8 +139,6 @@ describe("a lasso drag toward the left", () => {
 		expect(truthBox().x, "the lift stored the ink past the left wall").toBeGreaterThanOrEqual(-1e-9);
 	});
 
-	// The wall stops the drag; the pen comes back right by 10 but is still left of where the ink stopped: the grab point followed
-	// the ink, not the pen, so the ink does not move until the pen is back there (the top wall's rule).
 	for (const route of ["picture", "store"] as const) {
 		it(`on the ${route} path: after the wall stops the drag, a pen coming back right but still left of the stop moves nothing`, () => {
 			const { o } = overlay();

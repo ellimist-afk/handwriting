@@ -1,51 +1,3 @@
-/**
- * UNLOAD FLUSH AND COLD REOPEN, EXECUTED - every ink surface (1.4.20 durability).
- *
- * Two claims, each driven through production code rather than read from it:
- *
- * 1. THE UNLOAD FLUSH LANDS. `onunload()` ends by starting `finishPersistence()`
- *    detached (Obsidian's `onunload` is void; README Limitations: a process
- *    killed mid-I/O can still lose ink - this file does not claim otherwise).
- *    What it does claim: once that promise resolves, every write that was
- *    pending when unload began is in storage. "Pending" means each surface's
- *    own waiting states - a debounced batch inside the 700 ms quiet period, a
- *    first-stroke identity claim still running, a sidecar read still running -
- *    because a flush that runs before one of those lands writes nothing.
- *
- * 2. THE BYTES REOPEN AS THE SAME INK. The files those flushes left are copied
- *    into a brand-new adapter, read by a brand-new `PageStore`, and adopted by a
- *    brand-new surface store (a second process, not the same singleton re-read
- *    through `reloadExternal`). Ids, order, point count, every x/y/pressure/t,
- *    and the surface fields (PDF page, slide association) must match.
- *
- * WHAT RUNS FOR REAL. `HandwritingPlugin.prototype.onunload` and
- * `.finishPersistence` on an `Object.create` instance (both are prototype
- * methods; every class field they read is assigned below, listed from a read
- * of both bodies and of `flushSettings`). `startSlidesInk` is the real host
- * wiring for Slides. The inline and PDF host objects are built INSIDE `onload`,
- * which cannot run here, so those two `attachHost({...})` blocks are sliced out
- * of `main.ts` and executed (LiveReloadTestHarness idiom: CRLF normalised, both
- * markers asserted unique, shape asserted).
- * Real `PageStore`, `InlineInkStore` (the `inlineInk` singleton main.ts
- * settles), `PdfInkStore` and `SlidesDeck` over `FakeAdapter`.
- *
- * WHAT IS FAKED. Transport (FakeAdapter), Obsidian metadata (a path -> id map),
- * the Markdown claim write (`claimNotePageId`, a gated stand-in: it is the
- * frontmatter write, not ink storage), and the presentation DOM (testUtils/
- * fakeDom.ts's FakeEl/FakeDoc, built from MobileTools.test.ts's own fake).
- * Timers are fake and
- * NEVER advanced in a flush assertion: a debounce that fired on its own would
- * make every flush look drained.
- *
- * GEOMETRY. Synthetic, no user ink. The shape mirrors a short pen-written word
- * as the stroke builder records one: 3 strokes x 24 samples at 8 ms, pressure
- * ramping 0.137 -> 0.436, plus a highlighter mark. One word sits at negative
- * coordinates (above/left of the content origin, where Insert Space and margin
- * notes put ink) and one at far extent (98 765, 123 456 px, the long-note band).
- * Values are pre-rounded to the sidecar's precision (x/y 0.01, pressure 0.001,
- * t 1 ms) so exact equality is the right comparison, not a tolerance.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformSync } from "esbuild";
 import mainSource from "./main.ts?raw";
@@ -55,6 +7,8 @@ import HandwritingPlugin from "./main";
 import { inlineInk } from "./inline/InkOverlay";
 import { InlineInkStore } from "./inline/InlineInkStore";
 import { PdfInkStore } from "./pdf/PdfInkStore";
+import { PageIdIndex } from "./model/PageIdIndex";
+import { copySaveHold } from "./persistence/PageIdentity";
 import { PageStore } from "./persistence/PageStore";
 import { FakeAdapter, gate } from "./persistence/FakeAdapter";
 import {
@@ -71,10 +25,6 @@ import { FakeDoc, FakeEl } from "./testUtils/fakeDom";
 import { InlinePenRouter } from "./inline/InlinePenRouter";
 import { harness, installFakeWindow, penEvent } from "../test/routerHarness";
 
-// ---- the two host blocks: main.ts builds the inline one inside onload; the PDF
-// ---- one is built in loadSettings, which moved to settings/PluginSettings.ts;
-// ---- the onload phases live in PluginOnload.ts, read here with main.ts
-
 const main = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const pluginSettings = pluginSettingsSource.replace(/\r\n/g, "\n");
 
@@ -90,18 +40,16 @@ function sliceBlock(text: string, start: string, end: string): string {
 const INLINE_WIRING = sliceBlock(main, "\t\tinlineInk.attachHost({", "\n\t\t});");
 const PDF_WIRING = sliceBlock(pluginSettings, "\t\tthis.pdfStore.attachHost({", "\n\t\t});");
 
-/** `this` is the plugin; the parameters are the free names the block closes over. */
 const attachInlineHost = new Function(
 	"inlineInk",
 	"blockNotice",
+	"copySaveHold",
 	transformSync(INLINE_WIRING, { loader: "ts", target: "es2022" }).code
-) as (this: unknown, ink: typeof inlineInk, blockNotice: (m: string) => void) => void;
+) as (this: unknown, ink: typeof inlineInk, blockNotice: (m: string) => void, hold: typeof copySaveHold) => void;
 const attachPdfHost = new Function(
 	"Notice",
 	transformSync(PDF_WIRING, { loader: "ts", target: "es2022" }).code
 ) as (this: unknown, notice: unknown) => void;
-
-// ---- synthetic ink ---------------------------------------------------------------
 
 const r2 = (v: number): number => Math.round(v * 100) / 100;
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;
@@ -132,14 +80,12 @@ function stroke(
 		color: tool === "highlighter" ? "#f7d154" : "#1e2a3b",
 		width,
 		points,
-		// What parsePage recomputes on read (`computeBBox(points, width * 2)`).
 		bbox: computeBBox(points, width * 2),
 		createdAt: createdAt++,
 		...extra,
 	};
 }
 
-/** The fields a reopen must reproduce, in a shape whose diff reads as a sentence. */
 function model(strokes: readonly InkStroke[]): Array<Record<string, unknown>> {
 	return strokes.map((s) => ({
 		id: s.id,
@@ -155,8 +101,6 @@ function anyNegative(strokes: readonly InkStroke[]): boolean {
 	return strokes.some((s) => s.points.some((p) => p.x < 0 && p.y < 0));
 }
 
-// ---- storage helpers ---------------------------------------------------------------
-
 const sidecarPath = (id: string): string => `.handwriting/${id}.json`;
 
 function onDisk(adapter: FakeAdapter, id: string): InkStroke[] | null {
@@ -171,7 +115,6 @@ function idsOnDisk(adapter: FakeAdapter, id: string): string[] {
 	return (onDisk(adapter, id) ?? []).map((s) => s.id);
 }
 
-/** A second machine: the same bytes, none of the first session's objects. */
 function coldCopy(adapter: FakeAdapter): { adapter: FakeAdapter; store: PageStore } {
 	const next = new FakeAdapter();
 	for (const [path, bytes] of adapter.files) next.files.set(path, bytes);
@@ -180,19 +123,15 @@ function coldCopy(adapter: FakeAdapter): { adapter: FakeAdapter; store: PageStor
 	return { adapter: next, store: new PageStore({ vault: { adapter: next } } as never) };
 }
 
-/** Resolve every promise chain the fake I/O started, without touching a timer. */
 async function drainMicrotasks(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
-
-// ---- a minimal presentation DOM (shared fake, see src/testUtils/fakeDom.ts) -------
 
 interface Presentation {
 	doc: FakeDoc;
 	reveal: FakeEl;
 	slides: FakeEl;
 	container: FakeEl;
-	/** One whole pen stroke, screen px, with a pressure per sample. */
 	draw(points: Array<[number, number, number]>): void;
 	advance(to: number): void;
 }
@@ -207,8 +146,6 @@ function presentation(sections = 3): Presentation {
 	reveal.rect = { left: 0, top: 0, width: 1000, height: 800 };
 	reveal.clientWidth = 1000;
 	reveal.clientHeight = 800;
-	// A 960x700 deck drawn at half scale (k = 0.5), inset 20/25 px: the rig
-	// SlidesInkSurface.test.ts uses, so screen -> slide maths is the known one.
 	slides.rect = { left: 20, top: 25, width: 480, height: 350 };
 	slides.clientWidth = 960;
 	slides.clientHeight = 700;
@@ -257,22 +194,14 @@ function presentation(sections = 3): Presentation {
 
 const DECK_SOURCE = "slide 0\n\n---\n\nslide 1\n\n---\n\nslide 2";
 
-/** The committed per-slide lists the painter reads (the deck's own model). */
 function deckModel(deck: SlidesDeck): Map<number, InkStroke[]> {
 	const map = (deck as unknown as { strokes: Map<number, InkStroke[]> }).strokes;
 	return new Map([...map].map(([k, v]) => [k, [...v]]));
 }
 
-/**
- * A pen word in screen px, drawn up and to the left: started at (30, 40) it runs
- * off the slide's top-left corner (slide inset 20/25 px) into negative
- * slide-logical x AND y, the margin a presenter annotates beside a slide.
- */
 function slideWord(x0: number, y0: number): Array<[number, number, number]> {
 	return Array.from({ length: 12 }, (_, i) => [x0 - i * 4, y0 - i * 3 + (i % 2) * 2, r3(0.137 + i * 0.061)]);
 }
-
-// ---- the device ------------------------------------------------------------------
 
 interface Device {
 	adapter: FakeAdapter;
@@ -284,11 +213,9 @@ interface Device {
 		onunload(): void;
 		startSlidesInk(): void;
 	};
-	/** Note path -> page id: what the metadata cache would report. */
 	ids: Map<string, string>;
-	/** Claims the plugin made, in order. */
+	rememberNote(path: string, id: string): void;
 	claims: string[];
-	/** Held open by a test to model a Markdown write that has not landed. */
 	claimGate: { promise: Promise<void>; release: () => void } | null;
 	activeFile: string | null;
 }
@@ -300,22 +227,27 @@ function device(): Device {
 	const d = {} as Device;
 	const plugin = Object.create(HandwritingPlugin.prototype) as Device["plugin"];
 	Object.assign(d, { adapter, store, pdf, plugin, ids: new Map(), claims: [], claimGate: null, activeFile: null });
+	const pageIds = new PageIdIndex();
+	const pageOwners: Record<string, string> = {};
+	d.rememberNote = (path, id) => {
+		d.ids.set(path, id);
+		pageOwners[id] = path;
+	};
 	Object.assign(plugin, {
-		// finishPersistence
+		pageIdWatchReady: false,
+		pageIds,
+		settings: { pageOwners },
+		resolvingDuplicates: new Set(),
 		store,
-		// flushSettings (called by finishPersistence)
 		settingsTimer: null,
 		settingsDirty: false,
 		settingsWriting: null,
 		settingsWriteAgain: false,
-		// onunload
 		unloaded: false,
 		notePaper: null,
 		pendingRecycle: new Map<string, number>(),
 		declaimTimers: new Map<string, number>(),
-		// the PDF host block
 		pdfStore: pdf,
-		// startSlidesInk
 		manifest: { version: "durability-reopen-test" },
 		app: {
 			vault: {
@@ -333,17 +265,16 @@ function device(): Device {
 				iterateAllLeaves: () => undefined,
 			},
 		},
-		// The Markdown half of a claim, not ink storage: gated so a test can hold
-		// it open the way a slow vault write does.
 		claimNotePageId: async (path: string, proposed: string) => {
 			d.claims.push(path);
 			if (d.claimGate) await d.claimGate.promise;
 			const id = d.ids.get(path) ?? proposed;
 			d.ids.set(path, id);
+			pageIds.register(path, id, id === proposed);
 			return { pageId: id };
 		},
 	});
-	attachInlineHost.call(plugin, inlineInk, () => undefined);
+	attachInlineHost.call(plugin, inlineInk, () => undefined, copySaveHold);
 	attachPdfHost.call(plugin, class {});
 	return d;
 }
@@ -368,8 +299,6 @@ afterEach(async () => {
 	vi.useRealTimers();
 });
 
-// ---- the extraction is the shipped code ----------------------------------------------
-
 describe("the host wiring executed here is main.ts's own", () => {
 	it("slices exactly one inline and one PDF attachHost block, each with its write members", () => {
 		expect(INLINE_WIRING.match(/scheduleSidecar: /g)).toHaveLength(1);
@@ -377,7 +306,6 @@ describe("the host wiring executed here is main.ts's own", () => {
 		expect(INLINE_WIRING.trimEnd().endsWith("});")).toBe(true);
 		expect(PDF_WIRING.match(/schedule: /g)).toHaveLength(1);
 		expect(PDF_WIRING.trimEnd().endsWith("});")).toBe(true);
-		// And they bind to THIS device's store: a scheduled write reaches its queue.
 		const d = device();
 		const id = fresh("wiring-pdf");
 		d.pdf.commit(id, stroke(`${id}-s`, 1, 1, "pen", { page: 1 }));
@@ -385,13 +313,10 @@ describe("the host wiring executed here is main.ts's own", () => {
 	});
 });
 
-// ---- inline --------------------------------------------------------------------------
-
-/** A claimed, loaded note with three words pending in the 700 ms quiet period. */
 async function inlineDebounced(d: Device): Promise<{ path: string; id: string; ink: InkStroke[] }> {
 	const path = `${fresh("Inline")}.md`;
 	const id = fresh("inline-page");
-	d.ids.set(path, id);
+	d.rememberNote(path, id);
 	await inlineInk.ensureLoaded(path);
 	const ink = [
 		...word(`${id}-neg`, -1234.56, -78.9),
@@ -439,7 +364,7 @@ describe("inline: finishPersistence drains every pending write", () => {
 		const d = device();
 		const path = `${fresh("Loading")}.md`;
 		const id = fresh("inline-loading");
-		d.ids.set(path, id);
+		d.rememberNote(path, id);
 		const saved = word(`${id}-saved`, 12.5, 30);
 		d.adapter.dirs.add(".handwriting");
 		d.adapter.externalWrite(sidecarPath(id), serializePage({ ...emptyPage(id), surface: "inline", strokes: saved }));
@@ -486,8 +411,6 @@ describe("inline: the flushed bytes reopen as the same ink", () => {
 		expect(reopened.strokes(path)).toEqual(ink);
 	});
 });
-
-// ---- pdf -------------------------------------------------------------------------------
 
 async function pdfDebounced(d: Device): Promise<{ id: string; ink: InkStroke[] }> {
 	const id = fresh("pdf-doc");
@@ -570,9 +493,6 @@ describe("pdf: the flushed bytes reopen as the same ink", () => {
 	});
 });
 
-// ---- slides ------------------------------------------------------------------------------
-
-/** Mount a presentation through the plugin's own `startSlidesInk`. */
 function present(d: Device, note: string, sections = 3): { deck: SlidesDeck; show: Presentation } {
 	const show = presentation(sections);
 	(globalThis as { document?: unknown }).document = show.doc;
@@ -581,7 +501,6 @@ function present(d: Device, note: string, sections = 3): { deck: SlidesDeck; sho
 	return { deck: liveDeck(), show };
 }
 
-/** The module's live deck: `slidesReloadCandidate` asks its `deck` binding, the spy names it. */
 function liveDeck(): SlidesDeck {
 	let found: SlidesDeck | null = null;
 	const spy = vi
@@ -604,8 +523,6 @@ async function slidesDebounced(
 	d.ids.set(note, pageId);
 	const { deck, show } = present(d, note);
 	await drainMicrotasks();
-	// Slide 0: a word that runs off the slide's top-left corner into negative
-	// slide-logical space. Slide 2: a stroke out past the right edge.
 	show.draw(slideWord(24, 40));
 	show.draw(slideWord(120, 200));
 	show.advance(2);
@@ -638,8 +555,6 @@ describe("slides: finishPersistence drains every pending write", () => {
 			const drawn = [...deckModel(deck).values()].flat();
 			expect(drawn).toHaveLength(1);
 			expect(d.claims).toEqual([note]);
-			// Obsidian's registered callbacks may run before onunload: then
-			// `setSlidesInk(false)` has disposed the deck and its write is a drain.
 			if (teardownFirst) setSlidesInk(false);
 
 			const done = d.plugin.finishPersistence();
@@ -708,8 +623,6 @@ describe("slides: the flushed bytes reopen as the same ink on the same slides", 
 	});
 });
 
-// ---- onunload itself --------------------------------------------------------------------
-
 describe("onunload starts the flush, and every surface's pending write lands", () => {
 	it("executing onunload writes inline, PDF and Slides batches that were all pending", async () => {
 		const d = device();
@@ -737,15 +650,6 @@ describe("onunload starts the flush, and every surface's pending write lands", (
 	});
 });
 
-/**
- * THE HIDE FLUSH, for ink parked behind a read or a claim. A hide is the last
- * moment a phone gives JS before it may freeze or kill the app. `flushOnHide`
- * dispatches the page store at once, but a stroke parked behind a sidecar read
- * or a first-stroke claim reaches the page store only when that lands, and
- * then waits out the 700 ms quiet period like any other write. A kill inside
- * that window lost it. Timers are never advanced here, so a write on disk is
- * one the hide path dispatched, not the debounce.
- */
 describe("a hide writes ink parked behind a read or a claim as soon as it lands", () => {
 	async function settleAll(): Promise<void> {
 		for (let i = 0; i < 4; i++) await drainMicrotasks();
@@ -825,7 +729,7 @@ describe("a hide writes ink parked behind a read or a claim as soon as it lands"
 		const d = device();
 		const path = `${fresh("HiddenLoading")}.md`;
 		const id = fresh("inline-hidden-loading");
-		d.ids.set(path, id);
+		d.rememberNote(path, id);
 		const saved = word(`${id}-saved`, 12.5, 30);
 		d.adapter.dirs.add(".handwriting");
 		d.adapter.externalWrite(sidecarPath(id), serializePage({ ...emptyPage(id), surface: "inline", strokes: saved }));
@@ -866,28 +770,12 @@ describe("a hide writes ink parked behind a read or a claim as soon as it lands"
 	});
 });
 
-/**
- * THE HIDE ENDS A STROKE STILL ON THE GLASS. A hide on a phone or tablet can
- * come with no window blur first (iOS sends visibilitychange alone), so a stroke
- * the pen is still drawing when the app goes to the background never reached
- * its commit, and the hide's dispatch wrote the page without it. The hide now
- * ends every live stroke the way a blur does, before it dispatches.
- *
- * Notes and PDFs share InlinePenRouter: a REAL router here (test/routerHarness),
- * fed scroller pointer events with no lift. Its penUp callback stands in for the
- * surface's own penUp, which commits the drawn ink to that surface's store; the
- * commit goes to the REAL inlineInk / PdfInkStore over this device's PageStore.
- * Slides is the real deck mounted through startSlidesInk, its pen left down.
- * Timers are never advanced: a write on disk is one the hide dispatched.
- */
 describe("a hide ends a stroke still on the glass, and the hide's write carries it", () => {
 	let undoWindow: () => void = () => undefined;
 	let pen = 5000;
 	const routers: InlinePenRouter[] = [];
 
 	beforeEach(() => {
-		// The router binds its blur and capture listeners on `window`; the outer
-		// stand-in (globalThis) has none, so these cells use the router harness's.
 		delete (globalThis as { window?: unknown }).window;
 		undoWindow = installFakeWindow();
 	});
@@ -902,7 +790,6 @@ describe("a hide ends a stroke still on the glass, and the hide's write carries 
 		for (let i = 0; i < 4; i++) await drainMicrotasks();
 	}
 
-	/** A real router whose lift commits `commit()`'s ink, the way the surface's penUp does. */
 	function liveRouter(commit: () => void): ReturnType<typeof harness> {
 		const h = harness();
 		routers.push(h.router);
@@ -914,7 +801,6 @@ describe("a hide ends a stroke still on the glass, and the hide's write carries 
 		return h;
 	}
 
-	/** The pen lands and draws; nothing lifts, cancels, loses capture or blurs. */
 	function penStillDown(h: ReturnType<typeof harness>): void {
 		const opts = { pointerId: 9, pointerType: "pen", pressure: 0.5, buttons: 1 };
 		h.fire(penEvent("pointerdown", (pen += 16), { ...opts, x: 200, y: 200 }));
@@ -924,12 +810,6 @@ describe("a hide ends a stroke still on the glass, and the hide's write carries 
 		expect(h.rec.ups, "premise: the stroke is still open").toBe(0);
 	}
 
-	/**
-	 * The stroke is in a file the hide's own synchronous dispatch wrote (the
-	 * page's flush carrier, written with no await in front of it). Read before
-	 * any await: a commit made after the dispatch reaches disk only through a
-	 * later write, and is not here yet.
-	 */
 	const carriedNow = (d: Device, strokeId: string): boolean =>
 		[...(d.adapter as unknown as { files: Map<string, string> }).files.values()].some((text) => text.includes(`"${strokeId}"`));
 
@@ -937,7 +817,7 @@ describe("a hide ends a stroke still on the glass, and the hide's write carries 
 		const d = device();
 		const path = `${fresh("HiddenLive")}.md`;
 		const id = fresh("inline-hidden-live");
-		d.ids.set(path, id);
+		d.rememberNote(path, id);
 		await inlineInk.ensureLoaded(path);
 		const ink = word(`${id}-live`, 410.5, 22.25);
 		const h = liveRouter(() => inlineInk.commitGesture(path, ink));
@@ -1000,7 +880,7 @@ describe("a hide ends a stroke still on the glass, and the hide's write carries 
 		const d = device();
 		const path = `${fresh("BlurThenHide")}.md`;
 		const id = fresh("inline-blur-hide");
-		d.ids.set(path, id);
+		d.rememberNote(path, id);
 		await inlineInk.ensureLoaded(path);
 		const ink = word(`${id}-live`, 90.5, 18.75);
 		const h = liveRouter(() => inlineInk.commitGesture(path, ink));

@@ -1,24 +1,3 @@
-/**
- * A read-only view of a note for the attach rigs: Reading view, an embed of the note, or the print container of Export to
- * PDF, as the plugin's view code reads it (EmbedInkMeasure.ts measureSpans, through EmbedInk.ts placeStrokes).
- *
- * The root holds one block element per section of the note, in order, each laid out in the root (offsetParent the root,
- * offsetTop its top in the root's frame, offsetHeight its height), its first element child the section's own element
- * (a paragraph's p, a table's table). How each view tells the code the block's source lines:
- *  - Reading view: each block's line source answers section() (the renderer's getSectionInfo).
- *  - An embed and a print: section() answers none; cached() answers the note's cached sections and its text, which the
- *    code lays onto the root's blocks in order.
- *  - A print also hands the tops it held before it paged the layout (HeldTops); the blocks' own offsetTop then are the
- *    paged ones, `pagedBy` px lower from the paged block on.
- *
- * What lies inside a block is the caller's: the elements and their client rects (screen px, the root's top-left at 0, 0).
- * The root's classes are chosen so no sizer or print anchor is read (the layer's top is the root's), and every geometry is
- * the caller's (AttachTable.test.ts lays the table block from the Rogue record). Recorded here: a print's blocks are
- * classless divs, Reading view's and an embed's are el-* divs.
- *
- * Reads through the view's own document are counted (`FDoc.reads`): a tree walk (createTreeWalker, querySelectorAll)
- * as a walk, a rect as a rect.
- */
 import { vi } from "vitest";
 import { FDoc, FEl, FNode, FText, SEPARATOR_ROW, type Box } from "./tableWidgetDom.testutil";
 import { recordLines, type HeldTops } from "./EmbedInkMeasure";
@@ -27,12 +6,10 @@ import type { CachedSection } from "./EmbedInkLines";
 export type ViewKind = "reading" | "embed" | "print";
 export const VIEWS: readonly ViewKind[] = ["reading", "embed", "print"];
 
-/** One section as the view lays it out: its source lines (0-based, inclusive), its type, its element, its box in the root. */
 export interface ViewSection {
 	lineStart: number;
 	lineEnd: number;
 	type: string;
-	/** The section's own element (a p, a table), its rects already set. */
 	el: FEl;
 	top: number;
 	height: number;
@@ -40,13 +17,11 @@ export interface ViewSection {
 
 const ELEMENT = 1, TEXT = 3;
 
-/** Node and NodeFilter as the DOM gives them, for code that reads them as globals; set once, only when absent. */
 function domGlobals(): void {
 	if (typeof Node === "undefined") vi.stubGlobal("Node", { ELEMENT_NODE: ELEMENT, TEXT_NODE: TEXT });
 	if (typeof NodeFilter === "undefined") vi.stubGlobal("NodeFilter", { SHOW_ELEMENT: 1, SHOW_TEXT: 4, SHOW_ALL: 0xffffffff, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 });
 }
 
-/** A tree walker over the fake DOM, in document order: whatToShow and a filter's accept, reject (the subtree) or skip. */
 function treeWalker(doc: FDoc, root: FNode, what: number, filter?: { acceptNode(n: FNode): number } | ((n: FNode) => number) | null) {
 	doc.counted("walk");
 	const order: FNode[] = [];
@@ -70,7 +45,6 @@ function treeWalker(doc: FDoc, root: FNode, what: number, filter?: { acceptNode(
 	};
 }
 
-/** Every rect and character box under `n`, `dy` px lower. */
 function shiftTree(n: FNode, dy: number): void {
 	const s = (b: Box): Box => ({ ...b, top: b.top + dy, bottom: b.bottom + dy, y: b.y + dy });
 	if (n instanceof FEl) n.rect = s(n.rect);
@@ -78,7 +52,6 @@ function shiftTree(n: FNode, dy: number): void {
 	n.childNodes.forEach((c) => shiftTree(c, dy));
 }
 
-/** `el` laid out in `root`: offsetParent, offsetTop and offsetHeight, and the element-child links the view code reads. */
 function laidOut(el: FEl, root: FEl, top: number, height: number): void {
 	Object.defineProperties(el, {
 		offsetParent: { value: root, configurable: true },
@@ -89,7 +62,6 @@ function laidOut(el: FEl, root: FEl, top: number, height: number): void {
 	});
 }
 
-/** Element-child links on every element under `n` (firstElementChild, nextElementSibling), as the DOM gives them. */
 function elementLinks(n: FNode): void {
 	if (n instanceof FEl && !Object.getOwnPropertyDescriptor(n, "firstElementChild")) {
 		Object.defineProperties(n, {
@@ -106,10 +78,6 @@ function elementLinks(n: FNode): void {
 	n.childNodes.forEach(elementLinks);
 }
 
-/**
- * The view `kind` of a note whose text is `lines`, drawing `sections` in order. `pagedBy`: a print's paging, the px each
- * block from `pagedFrom` (a section index) on is laid lower than the top held for it before paging.
- */
 export function readOnlyView(
 	doc: FDoc,
 	kind: ViewKind,
@@ -129,11 +97,8 @@ export function readOnlyView(
 	const pagedBy = kind === "print" ? opts.pagedBy ?? 0 : 0, pagedFrom = opts.pagedFrom ?? 0;
 	const blocks: FEl[] = [];
 	sections.forEach((s, k) => {
-		// The print wraps each top-level element in a classless div (as recorded: the PDF table's block is its parent, class "");
-		// Reading view and an embed draw an el-* block.
 		const block = new FEl("div", kind === "print" ? "" : s.type === "table" ? "el-table" : s.type === "heading" ? "el-h1" : "el-p", doc);
 		block.append(s.el);
-		// A paged block's every rect is laid lower with it.
 		if (k >= pagedFrom && pagedBy !== 0) shiftTree(s.el, pagedBy);
 		const top = s.top + (k >= pagedFrom ? pagedBy : 0);
 		block.rect = { left: 0, top, right: width, bottom: top + s.height, width, height: s.height, x: 0, y: top };
@@ -160,11 +125,6 @@ export function readOnlyView(
 	return { root: root as unknown as HTMLElement, held, blocks, doc };
 }
 
-/**
- * The note's sections from its text, as the metadata cache gives them for these rigs: runs of lines; a run of quoted
- * lines (">") a callout; a run holding a "|" a table when its second line is the separator row, else a paragraph (a pipe
- * run with no separator is drawn as text).
- */
 export function sectionsOf(lines: readonly string[]): { lineStart: number; lineEnd: number; type: string }[] {
 	const out: { lineStart: number; lineEnd: number; type: string }[] = [];
 	const quoted = (l: string) => /^\s*>/.test(l);
@@ -185,7 +145,6 @@ export function sectionsOf(lines: readonly string[]): { lineStart: number; lineE
 	return out;
 }
 
-/** A paragraph's p holding one line of text, each character `cw` px wide and `fh` high, its box at (x0, top). */
 export function paragraphEl(doc: FDoc, text: string, x0: number, top: number, lh: number, cw: number, fh: number): FEl {
 	const p = new FEl("p", "", doc), t = new FText(text, doc), ty = top + (lh - fh) / 2;
 	p.rect = { left: x0, top, right: x0 + text.length * cw, bottom: top + lh, width: text.length * cw, height: lh, x: x0, y: top };

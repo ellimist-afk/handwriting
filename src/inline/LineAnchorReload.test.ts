@@ -1,9 +1,3 @@
-/**
- * A note reloaded from its file: its anchors come back with the line tops the file holds. A line top that was not exact to
- * the places the file keeps must still read a correction of 0 on the lines measured as they were, so the surface shows the
- * store's own list, not copies. The anchor's parts this build does not know are written back as found, and a font size
- * computed with more places than the file keeps still matches.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -24,7 +18,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 }
 
 const doc = Text.of(Array.from({ length: 30 }, (_, i) => `line ${i + 1} words`));
-// Line heights with more places than a file keeps: every line top past the first is fractional.
 const heights = Array.from({ length: 30 }, () => 40.123456);
 
 function surface(fontPx: number): LineAnchors {
@@ -68,7 +61,6 @@ describe("ink remembers its line after a reload", () => {
 		const [back] = reload([s]);
 		const after = surface(26.6666667);
 		after.tracks(PATH, [back!]);
-		// One line taller above it: the correction is read, so the anchor is honoured under the computed size.
 		expect(after.dyOf(back!)).toBe(0);
 		after.detached();
 		const taller = [heights[0]! + 7, ...heights.slice(1)];

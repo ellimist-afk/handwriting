@@ -1,25 +1,3 @@
-/**
- * A PDF pane moved to another window with no call from the host: the repaint step's three ways to the new window.
- *
- * The host calls back on a node that changed window only while it is showing, so a pane moved while hidden, or a stroke
- * lifted before the call, reaches the new window through the repaint step instead: the next repaint asked notices the
- * pane's root is in another window and follows it there. Three branches of that step are pinned here, each by the
- * moment it decides:
- *
- * - A stroke open at the move. The repaint it asks does not end it there and then: it waits for the new window's frame,
- *   and that frame ends it, saved once, and moves the pane.
- * - A repaint queued on the old window before the move, that window still running. When its frame comes, it hands the
- *   pane to the new window instead of painting from the old one, so the ink is drawn at the new window's pixel ratio
- *   and the viewer is read through the new window.
- * - The same queued repaint, with the pane followed before its frame came. That late frame paints nothing and does not
- *   clear the new window's queued repaint, so there is one paint, from the new window.
- *
- * THE RIG is PdfWindowMoveKeepsInk.test.ts's, copied unchanged from its imports to its `watchAsks` helper: the real
- * plugin builds, mounts and identifies a real PdfInkController over the real PageStore and PdfInkStore, the pane's
- * first frame binds a real InlinePenRouter to the fake scroller, and two windows from test/popoutWindow.ts each run
- * their own frames and timers. `moveTo(to, false)` is the move with no host call: every element of the pane reports
- * the new window's document, and the viewer reloads into the same scroller.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const probe = vi.hoisted(() => ({
@@ -73,7 +51,6 @@ import type { InkStroke } from "../ink/Stroke";
 
 const A = "Lecture A.pdf";
 
-/** A saved stroke on page 1, inside the box (x, y) to (x + 40, y + 40). */
 function saved(id: string, x: number, y: number): InkStroke {
 	return {
 		id,
@@ -96,12 +73,10 @@ class NoopObserver {
 	disconnect(): void {}
 }
 
-/** Canvas calls that put pixels down. A full clear takes them off. */
 const DRAWS = new Set(["fill", "stroke", "fillRect", "strokeRect", "drawImage", "putImageData", "fillText"]);
 
 type FakeCanvas = Record<string, unknown> & { parentElement: unknown; drawn: number; width: number; height: number };
 
-/** A canvas whose context takes every call and counts the ones that draw since the last clear. */
 function fakeCanvas(parent: unknown): FakeCanvas {
 	const c = {
 		width: 300,
@@ -139,7 +114,6 @@ type Listener = (ev: unknown) => void;
 type Entry = { fn: Listener; capture: boolean };
 const captureOf = (o?: boolean | { capture?: boolean }) => (typeof o === "boolean" ? o : !!o?.capture);
 
-/** Listeners on one fake element, added and taken off by the browser's rule (function and capture). */
 function listenerBag() {
 	const map = new Map<string, Entry[]>();
 	return {
@@ -161,12 +135,10 @@ function listenerBag() {
 	};
 }
 
-/** One window of the app, with what the controller reads off a window beyond the popout fake. */
 interface AppWindow {
 	w: PopoutWindow;
 	win: Window;
 	clipboard: ReturnType<typeof vi.fn>;
-	/** What this window's getSelection answers. */
 	selection: unknown;
 }
 
@@ -182,12 +154,10 @@ function appWindow(devicePixelRatio = 1): AppWindow {
 	return out;
 }
 
-/** Run every frame this window has been asked for, and the ones those frames ask for. */
 function frames(a: AppWindow): void {
 	for (let i = 0; i < 10 && a.w.pendingFrames() > 0; i++) a.w.frame();
 }
 
-/** Calls the host makes on a node that changed window, as Obsidian 1.15.0 does. */
 interface Watch {
 	last: unknown;
 	listener: (win: Window) => unknown;
@@ -206,8 +176,6 @@ beforeEach(() => {
 	probe.byRoot = new Map();
 	probe.reads = [];
 	probe.notices = [];
-	// The plugin's own window, which the pane's window is told apart from. Its listeners go nowhere. The two getters
-	// node checks its receiver on are read here, off the real global.
 	const own = (value: unknown): PropertyDescriptor => ({ value, writable: true, configurable: true, enumerable: true });
 	const main = Object.create(globalThis, {
 		crypto: own(globalThis.crypto),
@@ -229,7 +197,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The controller's fields and methods these cells read or call. */
 type Ctl = {
 	win: Window;
 	router: unknown;
@@ -289,7 +256,6 @@ function harness() {
 
 	let ts = 1000;
 
-	/** A PDF pane opened in window `at`: built by the pass over open views, identified, and bound on its first frame. */
 	async function open(at: AppWindow, path = A) {
 		const loc = { at };
 		const doc = () => loc.at.w.document;
@@ -350,7 +316,6 @@ function harness() {
 			hasAttribute: () => true,
 			getAttribute: () => null,
 			focus() {},
-			// The reticle and its clipping parent, as the cursor cells elsewhere build them.
 			createDiv: (o?: { cls?: string }) => {
 				const cursor = {
 					setAttribute: () => {},
@@ -380,7 +345,6 @@ function harness() {
 			classList: { add: () => {}, remove: () => {}, contains: () => false },
 			querySelector: () => null,
 			contains: (n: unknown) => n === root || (scroller.contains as (n: unknown) => boolean)(n),
-			/** The host's watch on a node that changes window: remembers the window, hands back the call that ends it. */
 			onWindowMigrated(listener: (win: Window) => unknown): () => void {
 				const watch: Watch = { last: loc.at.win, listener, live: true };
 				watches.push(watch);
@@ -420,14 +384,12 @@ function harness() {
 			textNode,
 			page: () => pageEl,
 			cursorShown: () => cursorStyle.display === "block",
-			/** How many strokes page 1 shows now: 0 for none, -1 for a picture older than the store. */
 			shown(): number {
 				const a = controller.overlays.get(1);
 				if (!a || a.canvas.parentElement !== pageEl || a.canvas.drawn === 0) return 0;
 				return a.paintedCount;
 			},
 			canvasWidth: () => controller.overlays.get(1)?.canvas.width ?? 0,
-			/** Ctrl or Cmd with a letter, pressed with focus in the pane; `code` is the physical key, for a layout of another script. */
 			key(letter: string, code = `Key${letter.toUpperCase()}`): { prevented: boolean } {
 				const ev = {
 					key: letter,
@@ -446,7 +408,6 @@ function harness() {
 				rootOn.fire("keydown", ev);
 				return { prevented: ev.defaultPrevented };
 			},
-			/** A pen contact at (x, y) moved 20 px right; lifted unless told not to. */
 			stroke(x: number, y: number, lift = true): void {
 				fire(penEvent("pointerdown", ts++, { x, y }) as unknown as { type: string });
 				fire(penEvent("pointermove", ts++, { x: x + 10, y }) as unknown as { type: string });
@@ -459,12 +420,6 @@ function harness() {
 			hover(x: number, y: number): void {
 				fire(penEvent("pointermove", ts++, { x, y, pressure: 0, buttons: 0 }) as unknown as { type: string });
 			},
-			/**
-			 * The tab dragged to window `to`. Every element of the pane reports that window's document; the host calls
-			 * each watch on the root whose window changed; the viewer reloads into the same scroller, so page 1 is a new
-			 * div and the probe cache is dropped as the root's observer drops it on the reload's records. `call` false: the
-			 * host does not call (a pane moved while hidden, or a host without the call).
-			 */
 			moveTo(to: AppWindow, call = true): void {
 				loc.at = to;
 				for (const watch of call ? watches : []) {
@@ -475,11 +430,9 @@ function harness() {
 				pageEl = makePage();
 				controller.invalidateProbe();
 			},
-			/** A call the host already had on its way, delivered to every listener it was ever given. */
 			lateCall(to: AppWindow, only: Watch[] = watches): void {
 				for (const watch of only) watch.listener(to.win);
 			},
-			/** A palm-sized touch landing on the page, dispatched at window `a` as the browser does for capture. */
 			palm(a: AppWindow, identifier: number): boolean {
 				let eaten = false;
 				const touch = { identifier, clientX: 300, clientY: 300, radiusX: 60, radiusY: 60 };
@@ -492,7 +445,6 @@ function harness() {
 		return pane;
 	}
 
-	/** What the ink file on disk holds now, read by a second store: saved, not only on screen. */
 	async function onDisk(id: string): Promise<string[]> {
 		await store.flush();
 		const reader = new PdfInkStore();
@@ -500,7 +452,6 @@ function harness() {
 		await reader.ensureLoaded(id);
 		return reader.strokes(id).map((s) => s.id);
 	}
-	/** The leaf closed: the next pass over open views unmounts its controller. */
 	function close(pane: { leaf: unknown }): void {
 		leaves.splice(leaves.indexOf(pane.leaf as Leaf), 1);
 		plugin.syncPdfControllers();
@@ -515,7 +466,6 @@ function harness() {
 type Harness = ReturnType<typeof harness>;
 type Pane = Awaited<ReturnType<Harness["open"]>>;
 
-/** A saved stroke on the pane's PDF, painted where the pane is now. */
 function withSaved(h: Harness, pane: Pane, at: AppWindow, ...strokes: InkStroke[]): void {
 	h.pdfStore.replaceAll(pane.id, strokes);
 	pane.controller.refresh();
@@ -523,7 +473,6 @@ function withSaved(h: Harness, pane: Pane, at: AppWindow, ...strokes: InkStroke[
 	expect(pane.shown(), "premise: the saved ink shows on page 1").toBe(strokes.length);
 }
 
-/** Every frame and timer a window is asked for from now on. */
 function watchAsks(a: AppWindow) {
 	return {
 		frames: vi.spyOn(a.win, "requestAnimationFrame"),
@@ -543,7 +492,6 @@ describe("a PDF pane moved with no call from the host: the repaint step takes it
 		pane.stroke(100, 100, false);
 		expect(pane.controller.idle, "premise: a stroke is being drawn").toBe(false);
 		pane.moveTo(P, false);
-		// What asks next: the viewer's reload seen by the root's observer, as the observer asks.
 		pane.controller.scheduleThrottled();
 		expect.soft(pane.controller.idle, "the repaint asked mid-stroke ended the stroke there and then").toBe(false);
 		expect.soft(h.pdfStore.strokes(pane.id), "the stroke was saved before the new window's frame").toHaveLength(1);
@@ -565,13 +513,11 @@ describe("a PDF pane moved with no call from the host: the repaint step takes it
 		withSaved(h, pane, M, saved("ink1", 300, 300));
 		const before = pane.canvasWidth();
 
-		// An ink change asks a repaint of the window the pane is in.
 		pane.controller.refresh();
 		expect(M.w.pendingFrames(), "premise: the repaint waits on the old window's frame").toBe(1);
 		pane.moveTo(P, false);
 		const mark = probe.reads.length;
 
-		// The old window still runs: the frame queued there comes.
 		frames(M);
 		expect.soft(pane.controller.win, "the old window's frame left the pane on the old window").toBe(P.win);
 		frames(P);
@@ -589,20 +535,16 @@ describe("a PDF pane moved with no call from the host: the repaint step takes it
 		const pane = await h.open(M);
 		withSaved(h, pane, M, saved("ink1", 300, 300));
 
-		// An ink change asks a repaint of the window the pane is in.
 		pane.controller.refresh();
 		expect(M.w.pendingFrames(), "premise: the repaint waits on the old window's frame").toBe(1);
 		pane.moveTo(P, false);
-		// The viewer's reload seen by the root's observer: no gesture open, so the pane follows there and then.
 		pane.controller.scheduleThrottled();
 		expect(pane.controller.win, "premise: the pane follows the new window").toBe(P.win);
 		expect(P.w.pendingFrames(), "premise: the follow asked the new window for its repaint").toBe(1);
 		const syncs = vi.spyOn(pane.controller, "sync");
 
-		// The old window still runs: the frame queued there before the move comes late.
 		frames(M);
 		expect.soft(syncs, "the old window's late frame painted").not.toHaveBeenCalled();
-		// An ink change between the two frames rides the repaint the new window already has queued.
 		pane.controller.refresh();
 		expect.soft(P.w.pendingFrames(), "a second repaint was queued on the new window").toBe(1);
 		frames(P);

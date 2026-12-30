@@ -1,16 +1,3 @@
-/**
- * An eraser cut, an undo or a replaced stroke below 100 percent. A held picture of the note's ink (the extent raster, its build,
- * the zoom stand-in) may stand for the note only while its list is as it was, or as it was with strokes added at the end. A list
- * that grew any other way (a stroke split in two, a trim after an add, a stroke put back mid-list by an undo, a stroke replaced in
- * place) had the old picture copied back over the changed boxes with only the list's last strokes drawn on top, so the cut or the
- * undone ink showed only when the rebuild landed. After such a change the first paint draws by path; a pen commit keeps the
- * picture as before, and so does a zoom commit over a list unchanged or added to at the end. A synced file adopted with a
- * stroke more, the new one first, is drawn by path too.
- *
- * Runs the real store edits (commit, commitGesture, takeLive, reinsertLive, applyRemove, applyAdd, adoptExternal) and the real
- * armExtentBuild, runExtentPiece, extentBuildHolds, usableExtent, takeStandIn, usableStandIn, drawIntoExtent,
- * noteExternallyReloaded and paintCommittedWork on a bare overlay whose canvases record every call with its arguments.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { InkOverlayPlugin, committedFloorFor, inlineInk } from "./InkOverlay";
@@ -25,19 +12,15 @@ type Call = { name: string; args: unknown[] };
 type Build = NonNullable<InkOverlayPlugin["extentBuild"]>;
 type Raster = NonNullable<InkOverlayPlugin["extentRaster"]>;
 
-// At zoom 0.5 on a 128 device px canvas 64 css px wide, backing 2: the view holds world 0 to 128 each way.
 const CAM: Cam = { x: 0, y: 0, zoom: 0.5 };
-// A zoom out: the raster no longer holds and is kept as the stand-in, copied at 0.8.
 const OUT: Cam = { x: 0, y: 0, zoom: 0.4 };
 const FLOOR = committedFloorFor(2, 1);
 
-/** A pen stroke from (x, y), `len` world units to the right over seven samples. */
 function stroke(id: string, x: number, y: number, len = 24): InkStroke {
 	const points = Array.from({ length: 7 }, (_, i) => ({ x: x + (i * len) / 6, y: y + (i % 2), pressure: 0.5, t: i }));
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** A canvas context that records every method called on it, with its arguments. */
 function recordingCtx(calls: Call[]): CanvasRenderingContext2D {
 	return new Proxy({} as Record<string, unknown>, {
 		get: (target, key) => (key in target ? target[key as string] : (...args: unknown[]) => { calls.push({ name: String(key), args }); return key === "measureText" ? { width: 0 } : undefined; }),
@@ -47,7 +30,6 @@ function recordingCtx(calls: Call[]): CanvasRenderingContext2D {
 
 type Fake = { width: number; height: number; calls: Call[]; getContext: () => CanvasRenderingContext2D; cloneNode: () => Fake };
 
-/** A canvas whose one context records; its clones (the build's layers, a stand-in's copy) record on their own. */
 function fakeCanvas(width: number, height: number): Fake {
 	const calls: Call[] = [];
 	const ctx = recordingCtx(calls);
@@ -56,7 +38,6 @@ function fakeCanvas(width: number, height: number): Fake {
 
 const PATH_OPS = new Set(["moveTo", "lineTo", "arc", "quadraticCurveTo", "bezierCurveTo"]);
 
-/** Whether a path call among `calls` lands on `s`'s box, in css px at `cam` with 1 px of slack: `s` was drawn there. */
 function drawnIn(calls: readonly Call[], s: InkStroke, cam: Cam): boolean {
 	const b = s.bbox, slack = 1;
 	const x0 = (b.x - cam.x) * cam.zoom - slack, x1 = (b.x + b.width - cam.x) * cam.zoom + slack;
@@ -66,7 +47,6 @@ function drawnIn(calls: readonly Call[], s: InkStroke, cam: Cam): boolean {
 
 const meets = (a: BBox, b: BBox) => a.x <= b.x + b.width && b.x <= a.x + a.width && a.y <= b.y + b.height && b.y <= a.y + a.height;
 
-/** Each piece of a build draws one stroke: the clock moves a whole piece's time at every read. */
 function onePerPiece(): void {
 	let clock = 0;
 	vi.spyOn(performance, "now").mockImplementation(() => (clock += EXTENT_PIECE_MS));
@@ -74,10 +54,6 @@ function onePerPiece(): void {
 
 let notes = 0;
 
-/**
- * A bare overlay at `cam` below 100 percent over a fresh note holding `ink` in the store, its free list the store's own list (no
- * attached group, nothing shown as a copy). Nothing is held until a cell builds it. `at` names a note the cell has loaded itself.
- */
 function rig(ink: readonly InkStroke[], cam: Cam = CAM, at?: string) {
 	const path = at ?? `erase-cut-held-picture-${++notes}.md`;
 	for (const s of ink) inlineInk.commit(path, s);
@@ -109,7 +85,6 @@ function rig(ink: readonly InkStroke[], cam: Cam = CAM, at?: string) {
 	o.highlightBlank = true;
 	o.committedBlank = false;
 	o.paintedStrokeCount = ink.length;
-	// A whole paint of this note, faked: its record names the note as well as the count.
 	o.paintedPath = path;
 	o.pinchHeld = () => false;
 	o.previewPaperSettling = false;
@@ -132,7 +107,6 @@ function rig(ink: readonly InkStroke[], cam: Cam = CAM, at?: string) {
 	o.standInRetryTimer = 0;
 	o.markCommittedPaint = () => {};
 	o.retryStandInLater = () => {};
-	// Pieces are run by the cell, never by a timer or a channel.
 	o.scheduleExtentPiece = () => asked.push("piece");
 	o.extentPieceAllowed = () => gate.pieces;
 	o.frame = { locked: false };
@@ -150,19 +124,16 @@ function rig(ink: readonly InkStroke[], cam: Cam = CAM, at?: string) {
 	o.shownMoves = 0;
 	o.paintedShownMoves = 0;
 	const plugin = o as unknown as InkOverlayPlugin;
-	/** Arm a build over the note as it is now and run its pieces until the raster is whole; the raster, or null. */
 	const build = (at: Cam = cam): Raster | null => {
 		plugin.armExtentBuild(at, list(), FLOOR);
 		for (let i = 0; i < 100 && o.extentBuild; i++) plugin.runExtentPiece();
 		return o.extentRaster as Raster | null;
 	};
-	/** A zoom to `to`: the paint's raster test fails on the zoom, and the raster is kept as the stand-in. */
 	const zoomTo = (to: Cam) => {
 		o.cssScale = to.zoom;
 		o.lastPaintCam = { ...to };
 		return plugin.usableExtent(to, list());
 	};
-	/** One committed paint at `at`: the pen layer's calls it made. */
 	const paint = (at: Cam, work: "all" | BBox[]): Call[] => {
 		const from = committed.calls.length;
 		plugin.paintCommittedWork(at, work, list());
@@ -290,7 +261,6 @@ describe("a list that grew other than at its end is never pictured by a held pic
 	});
 
 	it("a synced file adopted with one stroke more, the new one first: the queued frame's whole repaint draws it", async () => {
-		// The real store loads the note and adopts the other device's file as a sync does; the overlay is told as the reload is.
 		const s0 = stroke("s0", 10, 4), s1 = stroke("s1", 10, 20), s2 = stroke("s2", 10, 60), s3 = stroke("s3", 10, 100);
 		const path = `erase-cut-held-picture-${++notes}.md`, pageId = `erase-cut-held-picture-id-${notes}`;
 		const file = (strokes: InkStroke[]): PageData => ({ ...emptyPage(pageId), surface: "inline", strokes });
@@ -417,8 +387,6 @@ describe("strokes added at the end keep the held picture, for every way a pictur
 	});
 
 	it("a stand-in shrunk by an arm whose pair does not fit, then a pen commit: kept and copied", () => {
-		// Two strokes 4000 device px apart at 0.5: the raster is about 4006 px a side; at 0.55 the build is about 4407 a side, and
-		// with the held raster the pair is over the desktop cap, so the arm shrinks the stand-in.
 		const a = stroke("a", 0, 0, 8), z = stroke("z", 3990, 3990, 8), c = stroke("c", 20, 20, 8);
 		const NEAR: Cam = { x: 0, y: 0, zoom: 0.55 };
 		const h = rig([a, z]);
@@ -440,10 +408,6 @@ describe("strokes added at the end keep the held picture, for every way a pictur
 		expect(drawnIn(calls, c, NEAR), "c drawn on top").toBe(true);
 	});
 
-	/**
-	 * A zoom commit: the raster kept as the stand-in at the new zoom, then two whole repaints outside the queued frame (one per
-	 * backing write) and the queued frame's own. The first two draw nothing and defer; the queued frame copies the stand-in once.
-	 */
 	const zoomCommit = (h: ReturnType<typeof rig>) => {
 		h.o.standInDeferrals = 0;
 		const whole = h.o.wholePaints as number, copies = h.o.standInCopies as number;

@@ -1,9 +1,3 @@
-/**
- * The stylus-touch rule: exact on WebKit, inert everywhere else. The cost
- * of a wrong true is a dead finger gesture, so mixed and unknown inputs
- * must all come back false.
- */
-
 import { describe, expect, it } from "vitest";
 import { PALM_RADIUS_KEYBOARD_PX, palmSizedTouches, stylusOnlyTouches, touchesPredateStroke } from "./StylusTouch";
 
@@ -54,7 +48,6 @@ describe("palmSizedTouches (palm lands before the pen, iPad)", () => {
 	});
 
 	it("is inert where touches carry no radius at all", () => {
-		// Every non-WebKit engine, and the Surface.
 		expect(palmSizedTouches([{}])).toBe(false);
 		expect(palmSizedTouches([{ radiusX: 60 }])).toBe(false);
 		expect(palmSizedTouches([{ radiusX: Number.NaN, radiusY: Number.NaN }])).toBe(false);
@@ -73,9 +66,6 @@ describe("touchesPredateStroke (a scroll already running when the pen lands)", (
 	const before = new Set([1, 2]);
 
 	it("lets a touch that was already down finish its gesture", () => {
-		// Killing a scroll mid-fling because someone rested the pen to write
-		// is its own bug, and eating its touchend leaves the browser tracking
-		// a touch that never ended.
 		expect(touchesPredateStroke([{ identifier: 1 }], before)).toBe(true);
 	});
 

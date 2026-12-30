@@ -1,45 +1,3 @@
-/**
- * A second window for tests: the popout Obsidian opens with "Move to new
- * window", as its own object with its own document, listeners, clock, frames
- * and timers, and a close that fires what a closing browser window fires.
- *
- * The popout defects (audit items 56-61 and friends) all have one shape: code
- * reaches for the global `window`, `document`, `performance` or a module-level
- * list where it should have used the window the element lives in, or it keeps
- * hold of a window after that window is gone. A test can only see that if the
- * second window is a separate object whose every door is counted. This is
- * that object. No jsdom, same as every other fake here; the approach is the
- * second-document one from src/slides/SlidesPopout.test.ts on the CX7 branch,
- * pulled out so every popout cell uses one copy instead of each growing its own.
- *
- * Listeners follow the browser's rules: a listener is the pair (function,
- * capture), a second add of the same pair is ignored, remove must name the same
- * capture, `once` removes itself before it runs, and one removed during a
- * dispatch does not run later in that dispatch. Each matchMedia call returns a
- * NEW list with its own listeners, as a browser does, so a remove through a
- * fresh list for the same query removes nothing.
- *
- * What it counts, so a cell can assert on it:
- * - `listeners(type)`: live window listeners of that type, added minus removed.
- * - `documentListeners(type)`: the same for the document.
- * - `mediaListeners(query)`: live "change" listeners summed over every list
- *   matchMedia(query) ever returned.
- * - `calls`: every add/removeEventListener on the window, its document and its
- *   media lists, in order, including after close. A module that still holds
- *   the window shows up here the moment it touches it.
- * - `document.hidden` / `visibilityState`: this window's, set with `setHidden`.
- * - `dispatch` / `dispatchDocument`: fire an event at the window's or the
- *   document's own listeners.
- * - `performance.now()` and requestAnimationFrame timestamps: this window's
- *   clock, which starts wherever the cell puts it and never reads the global.
- * - timers: setTimeout/clearTimeout queued on this window only; `advance`
- *   runs the timers that come due. Frames run only when a cell calls `frame`.
- *
- * `close()` fires beforeunload, pagehide and unload on the window in that order
- * (the order a browser window fires them), then marks it closed. A frame or
- * timer that comes due after close does not run, as in a real closed window.
- */
-
 export type Listener = (ev: { type: string; [k: string]: unknown }) => void;
 type ListenerOptions = boolean | { capture?: boolean; once?: boolean };
 interface Entry {
@@ -50,18 +8,14 @@ interface Entry {
 
 export interface PopoutCall {
 	op: "add" | "remove";
-	/** "window", "document", or "media:<query>". */
 	target: string;
 	type: string;
 	afterClose: boolean;
 }
 
 export interface PopoutWindowOptions {
-	/** Where this window's performance clock starts, ms. Default 0. */
 	clockStart?: number;
-	/** The window's document starts hidden. Default false. */
 	hidden?: boolean;
-	/** getComputedStyle's answer for position. Default "static". */
 	position?: string;
 	devicePixelRatio?: number;
 }
@@ -73,14 +27,10 @@ export interface PopoutWindow {
 	listeners(type: string): number;
 	documentListeners(type: string): number;
 	mediaListeners(query: string): number;
-	/** Fire an event at the window's listeners, the way the browser would. */
 	dispatch(type: string, extra?: Record<string, unknown>): void;
-	/** Fire an event at the document's listeners only (a capture-phase tracer's view of it). */
 	dispatchDocument(type: string, extra?: Record<string, unknown>): void;
 	setHidden(hidden: boolean): void;
-	/** Advance this window's clock, running the timers that come due (not frames). */
 	advance(ms: number): void;
-	/** Run one frame at the current clock: every queued rAF callback, once. */
 	frame(): void;
 	pendingFrames(): number;
 	pendingTimers(): number;
@@ -95,7 +45,6 @@ export function makePopoutWindow(opts: PopoutWindowOptions = {}): PopoutWindow {
 	const calls: PopoutCall[] = [];
 	const winListeners = new Map<string, Entry[]>();
 	const docListeners = new Map<string, Entry[]>();
-	/** Every list matchMedia returned, each with its own "change" listeners. */
 	const mediaLists: Array<{ query: string; listeners: Map<string, Entry[]> }> = [];
 	let nextId = 1;
 	const frames = new Map<number, (t: number) => void>();
@@ -240,7 +189,6 @@ export function makePopoutWindow(opts: PopoutWindowOptions = {}): PopoutWindow {
 		dispatchDocument,
 		setHidden(h: boolean): void {
 			hidden = h;
-			// Fired at the document with bubbles, so the window hears it second.
 			fire(docListeners, "visibilitychange", { type: "visibilitychange" });
 			fire(winListeners, "visibilitychange", { type: "visibilitychange" });
 		},

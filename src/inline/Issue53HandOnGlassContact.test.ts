@@ -6,21 +6,6 @@ import { setMouseInk } from "./MouseInk";
 import { fakeEl, installFakeWindow } from "../../test/routerHarness";
 import { type MountedOverlay, type RigEl, mountOverlay } from "./mountRig.test.util";
 
-// GitHub issue 53, the two-pane half. A finger or palm landing in a pane whose own glass is empty fans
-// `onHandOnGlass` out to every live router (InlinePenRouterInput.ts:217), and a note's callback is `hidePenCursor`
-// (InkOverlayLifecycle.ts:300), which takes the hover class off the scroller (InkOverlayCursors.ts:305). With two
-// panes side by side, a palm resting in the next pane while the pen writes in this one did that mid-stroke: the same
-// whole-note restyle as the watchdog's, on a note with equations a hitch. The same pane is safe, because there its own
-// `handOnGlass()` is true while the pen is down (InlinePenRouter.ts:914-918) and nothing is fanned out.
-//
-// The callback's job is a parked MOUSE's ring (InkOverlayLifecycle.ts:288-299). A pen in contact has no ring up to
-// lose (pen-down concealed it, InkOverlayPenPath.ts:142), so leaving the class alone in contact costs nothing.
-//
-// Pane A is a real overlay mounted all the way through `mount()` (mountRig.test.util.ts), so its callbacks are the
-// production ones and a fix at the callback is what these cells see. Pane B is a bare real router on the harness
-// element, there only to be landed on. A's contact is its router's own flag, set by hand: the rig's element sends no
-// events, and the claim is all the overlay can ask of it.
-
 let restore: () => void;
 beforeAll(() => {
 	restore = installFakeWindow();
@@ -47,7 +32,6 @@ interface Router {
 	activeIsPen: boolean;
 }
 
-/** Every class add or remove and every style write on the element, from now on. */
 function recordWrites(el: RigEl): string[] {
 	const writes: string[] = [];
 	const set = el.classes;
@@ -113,7 +97,6 @@ describe("issue 53: a hand landing in another pane leaves this scroller alone wh
 			a.router.activeIsPen = true;
 			a.router.cb.onHandOnGlass?.();
 			expect(a.writes.slice(before), "the scroller was written during the pen contact").toEqual([]);
-			// The guard against a ghost: the watchdog that hides a pen gone from range after the contact is still armed.
 			expect(a.o.hoverWatchdog, "the watchdog that hides the pen after the contact was stood down in contact").not.toBe(null);
 		} finally {
 			a.router.activePenId = null;
@@ -140,9 +123,6 @@ describe("issue 53: a hand landing in another pane leaves this scroller alone wh
 		}
 	});
 
-	// The guard is THIS pane's contact, not any pane's. A mouse ring parked over the next pane is painted before the pen
-	// lands here (while it is down, `anyHandOnGlass` refuses new mouse rings), and a palm landing on that pane must
-	// still stand it down, as the 1.4.12 rule says; a guard on any pane's contact would leave it lit under the palm.
 	it("a palm in the next pane while the pen writes here still stands down a mouse ring parked over that pane", () => {
 		const b = paneA();
 		let a: ReturnType<typeof paneA> | null = null;
@@ -174,7 +154,6 @@ describe("issue 53: a hand landing in another pane leaves this scroller alone wh
 			expect(a.m.scrollDOM.classes.has(PEN_HOVER_CLASS), "precondition: the hover put the class on").toBe(true);
 			b.fire(touchDown(2, 120, 300));
 			expect(a.o.penCursorShown, "a finger in the next pane no longer stands this one down").toBe(false);
-			// A pen's ring goes alone (GitHub issue 53): the class stays, so the note is not restyled.
 			expect(a.m.scrollDOM.classes.has(PEN_HOVER_CLASS), "the finger took the class off with a pen's ring").toBe(true);
 		} finally {
 			b.router.dispose();

@@ -1,52 +1,3 @@
-/**
- * THE PDF SNIP PAINTS ITS INK FOR THE PAGE THE USER SAYS THEY WRITE ON.
- *
- * `Ink color when exporting` promises readable ink "in exports, prints, and
- * snips". The PDF snip (`PdfInkController.snipSelection`) used to paint its
- * committed ink with no destination declared, and `exportInkColor` returns the
- * stored colour for an undeclared destination whatever the setting says - so
- * on this one surface the promise was unreachable by construction.
- *
- * WHICH DESTINATION. The page under a PDF snip's ink is the viewer's own
- * rendered page, drawn into the crop - a dark slide as easily as paper - and
- * the controller reads no pixels. So the destination is the page colour the
- * user DECLARES with `Ink color on PDFs` (`inkPdfColorMode`,
- * default darken), the same answer the flatten takes from the same setting. It
- * is an assumption about the page, not a measurement of the crop: nothing here
- * claims local contrast over arbitrary photo pixels, and the "declared, not
- * detected" case below pins exactly that.
- *
- * HOW IT IS DRIVEN. Nothing in this file simulates a painter. The controller
- * is the one `HandwritingPlugin.syncPdfControllers` builds (the production
- * construction site, its arguments untouched), the settings object is the one
- * the real `loadSettings` builds from a data.json, and every change of setting
- * goes through the real settings tab's `setControlValue`. The viewer probe and
- * `viewerCanvasOf` are the real ones, reading a fake pdf.js DOM - a page div
- * holding the viewer's page canvas - so the snip crops a real "rendered page".
- * Only `mount` is stubbed: it binds a live DOM this node run does not have, and
- * the snip does not go through it. The same pattern as the snip cap test in
- * PdfInkController.test.ts (`createEl` swapped for a recording canvas) and as
- * SettingsUnknownKeys.test.ts (`Object.create(HandwritingPlugin.prototype)`).
- *
- * WHAT IS ASSERTED is the colour that reached the snip's canvas at each ink
- * fill, measured as WCAG contrast against the page colour the FIXTURE painted
- * (its own literals, not the module's PDF_PAGE_* constants), against
- * `EXPORT_MIN_CONTRAST`. The no-op branches ("keep", readability off) are
- * identity claims and are asserted as identity. Each readability case also
- * checks its own fixture starts below the bar, so it can fail the way the
- * defect fails.
- *
- * SCOPE HYGIENE. The destination is a module-wide flag and `drawCommitted` is
- * also the live overlay's painter, so the last two cases run the overlay's own
- * `paint` while the PNG is still encoding and after a snip whose paint threw,
- * and require the stored colour both times.
- *
- * REPLACES the characterisation that stood here at fed59a8c: two cases that
- * simulated the painters with local helpers (and would have stayed green after
- * the fix) and a source pin on the absence of `withInkDestination`. Replaced in
- * the commit that closed the gap, as that file said it would be.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin, { HandwritingSettingTab } from "../main";
 import { PdfInkController } from "./PdfInkController";
@@ -58,18 +9,13 @@ import {
 } from "../ink/InkTheme";
 import { InkStroke, computeBBox } from "../ink/Stroke";
 
-/** css px of the page div, and css px per PDF point (`--scale-factor`). */
 const PAGE_W = 600;
 const PAGE_H = 800;
 const SCALE = 2;
-/** The viewer's page canvas backing store: 4 backing px per point. */
 const K = 4;
 
-/** Paper, as a white scan renders it. */
 const WHITE_PAGE = "#ffffff";
-/** A dark slide. Deliberately not PDF_PAGE_DARK: the fixture's page is its own. */
 const DARK_PAGE = "#202020";
-/** The palette's white pen - the colour the export complaint was about. */
 const FAINT = "#f4f4f2";
 const BLACK = "#000000";
 
@@ -86,18 +32,12 @@ function strokeOf(id: string, color: string): InkStroke {
 	return { id, tool: "pen", color, width: 3, points, bbox: computeBBox(points, 3), createdAt: 0, page: 1 };
 }
 
-/** One call a canvas context received, with the style it was made under. */
 interface Call {
 	op: "fill" | "stroke" | "fillRect" | "drawImage" | "getImageData";
 	color: string;
 	args: unknown[];
 }
 
-/**
- * A 2D context that records the calls that put colour on the canvas and
- * absorbs the rest - the same Proxy the band suite uses, because the REAL
- * `drawStroke` runs against it and touches a long tail of canvas API.
- */
 function recordingCtx(calls: Call[], failFill: () => boolean = () => false): CanvasRenderingContext2D {
 	const state: Record<string, unknown> = { fillStyle: "#000000", strokeStyle: "#000000", globalAlpha: 1 };
 	const methods: Record<string, (...a: unknown[]) => unknown> = {
@@ -122,7 +62,6 @@ function recordingCtx(calls: Call[], failFill: () => boolean = () => false): Can
 	}) as unknown as CanvasRenderingContext2D;
 }
 
-/** The colours ink was painted with: every fill and stroke after the page went down. */
 function inkColours(calls: readonly Call[]): string[] {
 	const pageAt = calls.findIndex((c) => c.op === "drawImage");
 	return calls.slice(pageAt + 1).filter((c) => c.op === "fill" || c.op === "stroke").map((c) => c.color);
@@ -145,27 +84,16 @@ interface Rig {
 	settings: Record<string, unknown>;
 	strokes: InkStroke[];
 	viewerCanvas: object;
-	/** Snip canvases made so far, newest last. */
 	snips: SnipCanvas[];
-	/** Store writes made so far. */
 	writes: string[];
-	/** Hold the next PNG encode until `releaseEncode` is called. */
 	holdEncode(): void;
 	releaseEncode(): void;
 	encodePending(): boolean;
-	/** Make the next snip's ink paint throw. */
 	failNextPaint(): void;
-	/** Select every stroke on page 1, the way a lasso leaves it. */
 	selectAll(): void;
-	/** Run the live overlay's own paint on page 1; the ink colours it used. */
 	paintOverlay(): string[];
 }
 
-/**
- * The plugin, loaded from `raw` as data.json, with one pdf leaf open on a page
- * the viewer has rendered in `pageColour`, and the controller production built
- * for it.
- */
 async function rig(raw: Record<string, unknown>, pageColour: string, strokes: InkStroke[]): Promise<Rig> {
 	const g = globalThis as unknown as Record<string, unknown>;
 	g.document ??= { body: { classList: { add: () => {}, toggle: () => {}, contains: () => false } } };
@@ -175,8 +103,6 @@ async function rig(raw: Record<string, unknown>, pageColour: string, strokes: In
 		width: (PAGE_W / SCALE) * K,
 		height: (PAGE_H / SCALE) * K,
 		hidden: false,
-		// What the fixture rendered. Nothing reads it but the assertions: the
-		// controller has no business sampling it, and the fake has no context.
 		pageColour,
 		offsetLeft: 0,
 		offsetTop: 0,
@@ -224,7 +150,6 @@ async function rig(raw: Record<string, unknown>, pageColour: string, strokes: In
 	};
 	const win = {
 		devicePixelRatio: 2,
-		// The setting change asks each open PDF for a repaint frame; this rig paints nothing, so the frame never runs.
 		requestAnimationFrame: () => 0,
 		getComputedStyle: (el: unknown) => ({
 			position: "relative",
@@ -253,6 +178,8 @@ async function rig(raw: Record<string, unknown>, pageColour: string, strokes: In
 		attachHost: () => {},
 		strokesOnPage: (_id: string, n: number) => strokes.filter((s) => s.page === n),
 		strokes: () => strokes,
+		links: () => [],
+		inkReady: () => true,
 		replaceAll: () => void writes.push("replaceAll"),
 		replaceAllLive: () => void writes.push("replaceAllLive"),
 		save: () => void writes.push("save"),
@@ -267,7 +194,6 @@ async function rig(raw: Record<string, unknown>, pageColour: string, strokes: In
 	};
 	plugin.pdfInk = new Map();
 	plugin.pdfFiles = new Map();
-	// Already identified, so the page source answers without the hash.
 	plugin.pdfIds = new Map([[root, "doc-1"]]);
 	plugin.pdfCalibration = false;
 	plugin.resolvePdfId = (): Promise<void> => Promise.resolve();
@@ -313,9 +239,6 @@ async function rig(raw: Record<string, unknown>, pageColour: string, strokes: In
 		priv.paint(page, box, SCALE, true);
 		return overlayCalls.slice(from).filter((c) => c.op === "fill" || c.op === "stroke").map((c) => c.color);
 	};
-	// The overlay canvas is built BEFORE anything is selected: a first paint
-	// with a selection held also rebuilds the lasso outline on the wet layer,
-	// which is not what these cases are about.
 	expect(paintOverlay().length, "the live overlay painted no ink").toBeGreaterThan(0);
 
 	return {
@@ -347,7 +270,6 @@ async function rig(raw: Record<string, unknown>, pageColour: string, strokes: In
 	};
 }
 
-/** Snip, require success, and hand back the canvas it painted. */
 async function snip(r: Rig): Promise<SnipCanvas> {
 	const result = await r.controller.snipSelection();
 	expect(result.ok, result.ok ? "" : `snip refused: ${result.reason}`).toBe(true);
@@ -370,8 +292,7 @@ afterEach(() => {
 describe("the PDF snip paints its ink for the page the user declares", () => {
 	it("white page, default setting: faint pen ink lands readable over the viewer's own page crop", async () => {
 		const r = await rig({}, WHITE_PAGE, [strokeOf("faint", FAINT)]);
-		// The default is what loadSettings decides for a data.json without the key.
-		expect(r.settings.inkPdfColorMode).toBe("darken");
+		expect(r.settings.inkPdfColorMode).toBe("auto");
 		expect(contrastOn(FAINT, WHITE_PAGE), "fixture: the ink must start unreadable").toBeLessThan(
 			EXPORT_MIN_CONTRAST
 		);
@@ -379,8 +300,6 @@ describe("the PDF snip paints its ink for the page the user declares", () => {
 
 		const out = await snip(r);
 
-		// The page under the ink is the viewer's rendered canvas, cropped around
-		// the selection and stretched over the whole snip, before any ink.
 		const at = out.calls.findIndex((c) => c.op === "drawImage");
 		expect(at, "the snip never drew the viewer's page").toBeGreaterThanOrEqual(0);
 		const [src, sx, sy, sw, sh, dx, dy] = out.calls[at]!.args as [
@@ -413,54 +332,38 @@ describe("the PDF snip paints its ink for the page the user declares", () => {
 		expect(out.calls.some((c) => c.op === "getImageData"), "the snip read page pixels").toBe(false);
 	});
 
-	it("dark page, Lighten for dark pages: black pen ink lands readable", async () => {
-		const r = await rig({ inkPdfColorMode: "lighten" }, DARK_PAGE, [strokeOf("black", BLACK)]);
-		expect(contrastOn(BLACK, DARK_PAGE), "fixture: the ink must start unreadable").toBeLessThan(
-			EXPORT_MIN_CONTRAST
-		);
-		r.selectAll();
-
-		const ink = inkColours((await snip(r)).calls);
-		expect(ink.length).toBeGreaterThan(0);
-		for (const c of ink) {
-			expect(contrastOn(c, DARK_PAGE), `snip painted ${c} on a dark page`).toBeGreaterThanOrEqual(
-				EXPORT_MIN_CONTRAST
-			);
+	it("a saved darken or lighten is Automatic here too: the snip paints what it paints for no saved choice", async () => {
+		const plain = await rig({}, WHITE_PAGE, [strokeOf("faint", FAINT), strokeOf("black", BLACK)]);
+		plain.selectAll();
+		const expected = inkColours((await snip(plain)).calls);
+		expect(expected.length).toBeGreaterThan(0);
+		for (const old of ["darken", "lighten"]) {
+			const r = await rig({ inkPdfColorMode: old }, WHITE_PAGE, [strokeOf("faint", FAINT), strokeOf("black", BLACK)]);
+			expect(r.settings.inkPdfColorMode, old).toBe("auto");
+			r.selectAll();
+			expect(inkColours((await snip(r)).calls), old).toEqual(expected);
 		}
 	});
 
 	it("the setting is read at snip time: a change in the settings tab moves the very next snip", async () => {
-		// A dark slide snipped under the default: the declared page is white, so
-		// black ink is left alone and stays unreadable on the slide. The user
-		// switches the dropdown and snips again on the same controller.
-		const r = await rig({}, DARK_PAGE, [strokeOf("black", BLACK)]);
+		const r = await rig({}, WHITE_PAGE, [strokeOf("faint", FAINT)]);
 		r.selectAll();
 
 		const first = inkColours((await snip(r)).calls);
 		expect(first.length).toBeGreaterThan(0);
-		for (const c of first) expect(contrastOn(c, DARK_PAGE)).toBeLessThan(EXPORT_MIN_CONTRAST);
+		for (const c of first) expect(contrastOn(c, WHITE_PAGE)).toBeGreaterThanOrEqual(EXPORT_MIN_CONTRAST);
 
-		r.tab.setControlValue("inkPdfColorMode", "lighten");
-		expect(r.settings.inkPdfColorMode).toBe("lighten");
+		r.tab.setControlValue("inkPdfColorMode", "keep");
+		expect(r.settings.inkPdfColorMode).toBe("keep");
 		const second = inkColours((await snip(r)).calls);
 		expect(second.length).toBeGreaterThan(0);
-		for (const c of second) {
-			expect(contrastOn(c, DARK_PAGE), `after switching to lighten the snip painted ${c}`).toBeGreaterThanOrEqual(
-				EXPORT_MIN_CONTRAST
-			);
-		}
+		expect(new Set(second), "after switching to keep").toEqual(new Set([FAINT]));
 
-		r.tab.setControlValue("inkPdfColorMode", "darken");
-		const third = inkColours((await snip(r)).calls);
-		expect(third.length).toBeGreaterThan(0);
-		for (const c of third) expect(contrastOn(c, DARK_PAGE)).toBeLessThan(EXPORT_MIN_CONTRAST);
+		r.tab.setControlValue("inkPdfColorMode", "auto");
+		expect(inkColours((await snip(r)).calls), "after switching back").toEqual(first);
 	});
 
-	it("declared, not detected: a dark page snipped under darken keeps the white-page answer", async () => {
-		// The controller cannot see the page and must not try. Faint ink on a
-		// dark slide already reads; the declared white page says darken it,
-		// and it is darkened - toward the slide. That is the documented cost of
-		// an assumption, and the reason the dropdown has a lighten option.
+	it("declared, not detected: a dark page snipped under Automatic keeps the white-page answer", async () => {
 		const r = await rig({}, DARK_PAGE, [strokeOf("faint", FAINT)]);
 		r.selectAll();
 		const out = await snip(r);
@@ -487,7 +390,7 @@ describe("the PDF snip paints its ink for the page the user declares", () => {
 		r.tab.setControlValue("inkReadableInExports", "keep");
 		expect(r.settings.inkReadableInExports).toBe(false);
 		r.selectAll();
-		for (const mode of ["darken", "lighten"]) {
+		for (const mode of ["auto", "keep"]) {
 			r.tab.setControlValue("inkPdfColorMode", mode);
 			const ink = inkColours((await snip(r)).calls);
 			expect(ink.length).toBeGreaterThan(0);
@@ -500,9 +403,6 @@ describe("the PDF snip paints its ink for the page the user declares", () => {
 		const before = JSON.stringify(r.strokes);
 		r.selectAll();
 		const ink = inkColours((await snip(r)).calls);
-		// It really did adjust something, or "untouched" would be vacuous. The
-		// faint grey pen is painted the palette's black on a white page
-		// (FOLLOWUPS 378), the same colour as the black stroke beside it.
 		expect(ink.length).toBeGreaterThan(0);
 		expect(ink).not.toContain(FAINT);
 		expect(new Set(ink)).toEqual(new Set([BLACK]));
@@ -520,7 +420,6 @@ describe("the snip's destination ends with its paint", () => {
 
 		const pending = r.controller.snipSelection();
 		expect(r.encodePending(), "the snip did not reach its encode").toBe(true);
-		// The live overlay repaints in the gap, as a scroll or a pen stroke would.
 		const live = r.paintOverlay();
 		expect(live.length).toBeGreaterThan(0);
 		expect(new Set(live), "a live repaint during the encode took the snip's colours").toEqual(new Set([FAINT]));
@@ -528,7 +427,6 @@ describe("the snip's destination ends with its paint", () => {
 		r.releaseEncode();
 		const result = await pending;
 		expect(result.ok).toBe(true);
-		// ...and the snip itself was painted readable, so the scope was real.
 		const ink = inkColours(r.snips[r.snips.length - 1]!.calls);
 		expect(ink.length).toBeGreaterThan(0);
 		for (const c of ink) expect(contrastOn(c, WHITE_PAGE)).toBeGreaterThanOrEqual(EXPORT_MIN_CONTRAST);

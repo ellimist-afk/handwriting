@@ -4,16 +4,6 @@ import { appendInkToPdf, pageMatrix } from "./InkPdfAppend";
 import { PdfPageInfo, pdfPages, readPdf } from "../pdf/PdfSyntax";
 import { assemble } from "../../test/pdf-fixture";
 
-/**
- * Page values written as indirect references.
- *
- * PDF lets a page tree write /Kids, /CropBox and /Rotate as a reference to a separate object holding the array or number. The
- * reader takes the raw entry text. A reference it does not follow reads as: a /Kids that lists nothing walkable, a /CropBox
- * that is no box (so the media box shows), a /Rotate that reads as the object number. Each variant here is built next to its
- * direct-value twin, and the reader and the flatten path must give the same page, box, rotation and ink placement for both.
- * The three variants are separate describe blocks, so one passing cannot cover another.
- */
-
 const CONTENT = "BT /F1 12 Tf (hello) Tj ET";
 
 function stroke(): InkStroke {
@@ -23,7 +13,6 @@ function stroke(): InkStroke {
 
 const stream = `<< /Length ${CONTENT.length} >>\nstream\n${CONTENT}\nendstream`;
 
-/** A one-page document. `pageExtra` goes in the page dictionary, `treeKids` replaces the /Kids value, `more` adds objects 5 on. */
 function pdf(opts: { pageExtra?: string; treeKids?: string; mediaBox?: string; more?: string[] }): string {
 	return assemble([
 		"<< /Type /Catalog /Pages 2 0 R >>",
@@ -47,7 +36,6 @@ function bytes(src: string): Uint8Array {
 	return out;
 }
 
-/** The facts a viewer and the flatten path both rest on, for one page. */
 function facts(page: PdfPageInfo): { box: PdfPageInfo["box"]; rotate: number; matrix: ReturnType<typeof pageMatrix> } {
 	return { box: page.box, rotate: page.rotate, matrix: pageMatrix(page) };
 }

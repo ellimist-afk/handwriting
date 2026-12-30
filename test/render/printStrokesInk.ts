@@ -1,9 +1,5 @@
-/**
- * The heavy note's ink for PrintStrokes.test.ts, apart from the page so a node script can count its paths.
- */
 import type { InkStroke } from "../../src/ink/Stroke";
 
-/** Seeded so every run draws the same note (mulberry32). */
 function seeded(seed: number): () => number {
 	let a = seed >>> 0;
 	return () => {
@@ -26,17 +22,8 @@ function strokeOf(id: string, tool: "pen" | "highlighter", color: string, width:
 	} as InkStroke;
 }
 
-/**
- * `rows` rows of `perRow` pen strokes plus two highlighter strokes; note px, inside a 680 px column. The pen changes
- * colour at RUN_SHARES of the strokes, so the fold made runs of Untitled 1's sizes (26 pen runs, the largest five a
- * quarter, an eighth, a ninth, a tenth and a fourteenth of its path segments; the rest even). A stroke is a
- * smooth wave of 57 points, sized so the print layer of heavyInk(45, 129) emits about Untitled 1's path commands
- * (85,399 subpaths and 667,737 lines against its PDF's 76,177 and 668,806).
- */
-/** Where the ink starts, note px: under the page's title and paragraphs, so the print keeps each run in one strip. */
 const TOP = 300;
 
-/** Each pen run's share of the strokes, in the order drawn: Untitled 1's five largest, then 21 even runs. */
 const RUN_SHARES = [0.25, 0.116, 0.108, 0.098, 0.066, ...Array.from({ length: 21 }, () => 0.362 / 21)];
 const RUN_ENDS = RUN_SHARES.map((_, i) => RUN_SHARES.slice(0, i + 1).reduce((a, b) => a + b, 0)).map((e, i, all) => (i === all.length - 1 ? Infinity : e));
 
@@ -44,8 +31,6 @@ export function heavyInk(rows: number, perRow: number): InkStroke[] {
 	const rnd = seeded(20261023);
 	const out: InkStroke[] = [];
 	const cell = 680 / perRow;
-	// Rows close up so the whole note stays on one page under its text however many there are; a stroke spans three cells, so
-	// neighbours overlap as dense writing does.
 	const gap = Math.min(22, 520 / rows);
 	const span = Math.min(680, cell * 3);
 	for (let r = 0; r < rows; r++) {

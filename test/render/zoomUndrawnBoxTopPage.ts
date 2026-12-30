@@ -1,15 +1,9 @@
-/**
- * The issue 48 slide page plus one read of the stroke's line anchor against CodeMirror's drawn range and
- * the scroller's visible rect, and the steps the cell takes (scroll away, zoom, walk on, and the sensor's box write).
- * Used by ZoomUndrawnBoxTop.test.ts.
- */
 import { frames } from "./issue48EmbedZoomPage";
 import { inlineInk, overlayForPath } from "../../src/inline/InkOverlay";
 
 const path = "issue-48.md";
 const ov = () => overlayForPath(path) as any;
 
-/** The committed layer's ink, as a client rect. One stroke exists, so every opaque pixel is it. */
 function ink() {
 	const canvas = ov().committedCanvas as HTMLCanvasElement, rect = canvas.getBoundingClientRect();
 	if (!canvas.width || !canvas.height) return { count: 0, left: NaN, top: NaN, right: NaN, bottom: NaN };
@@ -21,7 +15,6 @@ function ink() {
 	return { count, left: rect.left + minX * sx, top: rect.top + minY * sy, right: rect.left + (maxX + 1) * sx, bottom: rect.top + (maxY + 1) * sy };
 }
 
-/** The stroke's line, whether CodeMirror draws it, its box top on record and its height-map top (world units), and its ink. */
 function state() {
 	const o = ov(), view = o.view, doc = view.state.doc, s = inlineInk.strokes(path)[0] as any;
 	const n: number | null = s?.lineAnchor?.line ?? null;
@@ -37,12 +30,6 @@ function state() {
 		slides: [...view.contentDOM.querySelectorAll(".issue48-slide")].map((e: any) => Number(e.dataset.slide)) };
 }
 
-/**
- * Wait for the stroke's line to be read from its box. New ink is anchored at its commit, and the read is asked only by an
- * editor update that changes the viewport, the heights or the geometry (updateLineAnchors). On this rig a scroll inside
- * CodeMirror's drawn margin changes none of them (measured: no read after 240 frames and a 700 px scroll there and back), so
- * after 30 frames with no read the overlay's own request is made (requestLineBoxes, the call that update makes).
- */
 async function settle(n: number) {
 	let k = 0, nudged = false;
 	for (; k < n; k++) {
@@ -53,7 +40,6 @@ async function settle(n: number) {
 	return { ...state(), waited: k, nudged };
 }
 
-/** Scroll by `step` css px at a time until the stroke's line leaves CodeMirror's drawn range, then `extra` steps more. */
 async function away(step: number, extra = 2) {
 	const view = ov().view;
 	for (let k = 0; k < 60; k++) {
@@ -68,14 +54,12 @@ async function away(step: number, extra = 2) {
 	return { steps: 60, stuck: true, after: state() };
 }
 
-/** The zoom bar's step: the call the button makes. Read at the settle and after 60 quiet frames. */
 async function zoom(f: number) {
 	const ok = ov().zoomNoteBy(f);
 	await frames(8); const settled = state(); await frames(60);
 	return { ok, settled, quiet: state() };
 }
 
-/** After the zoom: up to `count` scroll steps of `step` css px, the read at each. */
 async function walk(step: number, count: number) {
 	const view = ov().view, out: ReturnType<typeof state>[] = [];
 	for (let k = 0; k < count; k++) {
@@ -87,11 +71,6 @@ async function walk(step: number, count: number) {
 	return out;
 }
 
-/**
- * SENSOR: the failure made on purpose by the path the sweep names. With the stroke's line not drawn, a box top is written for it
- * through the overlay's own box write (LineAnchors.boxesRead, then lineAnchorsMoved, as lineBoxesRead does), chosen so the ink
- * lands at the scroller's middle. LineAnchors.top then answers the line from that box, as it would from a stale one.
- */
 async function plantBox() {
 	const o = ov(), view = o.view, doc = view.state.doc, before = state(), layout = o.lineLayout(), s = inlineInk.strokes(path)[0] as any;
 	const v = view.scrollDOM.getBoundingClientRect(), cx = v.left + v.width / 2, cy = v.top + v.height / 2;
@@ -109,7 +88,6 @@ async function plantBox() {
 	return { mid, target, moved, before, after: state() };
 }
 
-/** Why a line is or is not read from its box: each early exit of readLineBoxes, read the same way. */
 async function why() {
 	const o0 = ov(), before = { ...(o0.lineAnchors.boxCounts ?? {}) };
 	o0.requestLineBoxes(true);

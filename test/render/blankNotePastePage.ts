@@ -72,9 +72,6 @@ function sourceStrokes(size: SelectionSize): InkStroke[] {
 		}];
 	}
 	if (size === "spanning") return [{
-				// One stroke, so this differs from the control only in geometry:
-				// its selection bounds start outside the destination viewport and
-				// span more than two viewport heights and widths.
 				id: "spanning-editable-stroke",
 				tool: "pen",
 				color: "#111111",
@@ -89,9 +86,6 @@ function sourceStrokes(size: SelectionSize): InkStroke[] {
 	}];
 	if (size === "l-shaped") {
 		return [{
-			// The bbox overlaps the top-left viewport, but neither painted leg
-			// does: the vertical leg is beyond its right edge and the horizontal
-			// leg is beyond its bottom edge.
 			id: "l-shaped-editable-stroke",
 			tool: "pen",
 			color: "#111111",
@@ -105,9 +99,6 @@ function sourceStrokes(size: SelectionSize): InkStroke[] {
 			createdAt: 1,
 		}];
 	}
-	// The union top-left is in view but contains no ink: one short stroke is
-	// beyond the right edge and the other is beyond the bottom edge. Revealing
-	// only selectionBounds.x/y would still leave the pasted selection invisible.
 	return [
 		{
 			id: "sparse-right-stroke",
@@ -255,9 +246,7 @@ function selection(overlay: InkOverlayPlugin): {
 	}).selection;
 }
 
-/** Pixels the user can see: committed canvas cropped to the scroller viewport. */
 function visibleCommitted(note: MountedNote): PixelProbe {
-	// The overlay's own committed canvas, by identity: the ink layer's DOM order changes as layers are added.
 	const committed = note.overlay.committedCanvas;
 	if (!committed) throw new Error("committed canvas missing");
 	const ctx = committed.getContext("2d");
@@ -346,7 +335,6 @@ async function scenario(
 			visibleCommitted: visibleCommitted(destination),
 		};
 
-		// A real ink coordinate, not the bbox's possibly empty top-left corner.
 		scroller.scrollLeft = strokes[0]!.points[0]!.x - 100;
 		scroller.scrollTop = strokes[0]!.points[0]!.y - 120;
 		scroller.dispatchEvent(new Event("scroll"));

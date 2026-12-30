@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** Notices captured through the real `obsidian` binding, as CarrierRecoverNotice.test.ts does. */
 const notices = vi.hoisted(() => ({ messages: [] as string[] }));
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -22,27 +21,9 @@ import { PageStore } from "./PageStore";
 import { PageData, emptyPage, parsePage, serializePage } from "../model/PageData";
 import { bindRecoveryNotices } from "../main";
 
-/**
- * A background flush carrier is promoted over the live page when it holds
- * every stroke id the live page has. Moving a stroke changes its points and
- * keeps its id, so the id test cannot tell a carrier that holds a LATER edit
- * of the live page from a carrier built on OLDER bytes than a move that
- * synced in while the app was stopped.
- *
- * The first describe is the finding: a carrier left by a killed app, and a
- * stroke moved on another device and synced in, so the live page is the newer
- * one. The controls are the two cases a fix must keep: the page's own
- * in-flight save landed and the carrier holds a later move, and a carrier
- * built on exactly the live bytes.
- *
- * The real PageStore over the fake adapter, the real bindRecoveryNotices from
- * main.ts, and a fresh store over the frozen files for the restart.
- */
-
 const LIVE = ".handwriting/p1.json";
-const TMP = `${LIVE}.tmp`;
+const TMP = ".handwriting/p1+save-local.json.tmp";
 
-/** One stroke per id; `x` is where its first point sits, so a move changes the points and not the id. */
 function pageWith(...strokes: Array<[id: string, x: number]>): PageData {
 	const p = emptyPage("p1");
 	p.surface = "inline";
@@ -61,7 +42,6 @@ function pageWith(...strokes: Array<[id: string, x: number]>): PageData {
 	return p;
 }
 
-/** Each stroke as `id@x`, in page order. */
 function shape(text: string | undefined): string[] {
 	if (text === undefined) return [];
 	return parsePage(text, "p1").data.strokes.map((s) => `${s.id}@${s.points[0]!.x}`);
@@ -72,17 +52,22 @@ let held: Array<() => void>;
 
 function holdTmpWrites(): void {
 	const write = fake.write.bind(fake);
+	const into = held;
 	fake.write = (path: string, data: string) => {
 		if (path !== TMP) return write(path, data);
 		let release!: () => void;
 		const gate = new Promise<void>((r) => (release = r));
-		held.push(release);
+		into.push(release);
 		return gate.then(() => write(path, data));
 	};
 }
 
 async function settle(): Promise<void> {
 	for (let i = 0; i < 50; i++) await Promise.resolve();
+}
+
+async function untilHeld(n: number, message: string): Promise<void> {
+	await vi.waitFor(() => expect(held, message).toHaveLength(n), { timeout: 10_000, interval: 1 });
 }
 
 function freeze(from: FakeAdapter): FakeAdapter {
@@ -102,10 +87,6 @@ async function restart(frozen: FakeAdapter) {
 	return loaded;
 }
 
-/**
- * A store loads `live`, then backgrounding writes a carrier for `carrierPage`
- * while its own save is held. Returns the files as the app was killed.
- */
 async function carrierLeftByAKilledApp(live: PageData, carrierPage: PageData): Promise<FakeAdapter> {
 	fake.files.set(LIVE, serializePage(live));
 	fake.mtimes.set(LIVE, ++fake.clock);
@@ -132,9 +113,7 @@ afterEach(() => {
 
 describe("a flush carrier left by a killed app, and a stroke moved on another device", () => {
 	it("a carrier built on older bytes does not roll back a stroke that synced in moved: the live page stands, the carrier is kept aside and named", async () => {
-		// Device B drew L while offline and was killed after writing the carrier. The page it was built on had S at 0.
 		const frozen = await carrierLeftByAKilledApp(pageWith(["S", 0]), pageWith(["S", 0], ["L", 50]));
-		// Device A moved S to 100 and saved; the new page synced in while B's app was stopped.
 		frozen.files.set(LIVE, serializePage(pageWith(["S", 100])));
 		frozen.mtimes.set(LIVE, ++frozen.clock);
 		const loaded = await restart(frozen);
@@ -153,15 +132,13 @@ describe("a flush carrier left by a killed app, and a stroke moved on another de
 
 describe("controls: a carrier that is the successor of the live page is still promoted", () => {
 	it("the page's own in-flight save landed, and the carrier holds a later move of the same stroke: promoted, the move shows", async () => {
-		// Live page P holds S at 0. Save A (adds a1) is in flight; the user then moves S, so backgrounding
-		// writes carrier B (S at 100, a1, b1) built on P's bytes; A lands; the app is killed before B's own save.
 		fake.files.set(LIVE, serializePage(pageWith(["S", 0])));
 		fake.mtimes.set(LIVE, ++fake.clock);
 		const store = new PageStore({ vault: { adapter: fake } }, ".handwriting");
 		await store.load("p1");
 		holdTmpWrites();
 		const saveA = store.saveNow("p1", pageWith(["S", 0], ["a1", 20]));
-		await settle();
+		await untilHeld(1, "precondition: A's write is held");
 		store.schedule("p1", pageWith(["S", 100], ["a1", 20], ["b1", 60]));
 		store.flushDispatch();
 		await settle();
@@ -192,15 +169,6 @@ describe("controls: a carrier that is the successor of the live page is still pr
 	});
 });
 
-/**
- * The carrier names the saves in flight when it was written (`flushInFlight`).
- * What it cannot say keeps the containment rule: a carrier from an older build
- * has no list, and a save whose bytes were not known yet is a null entry. A
- * list that names no live bytes over a page that holds every stroke id is not
- * enough: those bytes came from elsewhere.
- */
-
-/** The first control's files: the page's own save A landed after carrier B was written; the app is then killed. */
 async function ownSaveLandedThenKilled(): Promise<FakeAdapter> {
 	fake.files.set(LIVE, serializePage(pageWith(["S", 0])));
 	fake.mtimes.set(LIVE, ++fake.clock);
@@ -208,7 +176,7 @@ async function ownSaveLandedThenKilled(): Promise<FakeAdapter> {
 	await store.load("p1");
 	holdTmpWrites();
 	const saveA = store.saveNow("p1", pageWith(["S", 0], ["a1", 20]));
-	await settle();
+	await untilHeld(1, "precondition: A's write is held");
 	store.schedule("p1", pageWith(["S", 100], ["a1", 20], ["b1", 60]));
 	store.flushDispatch();
 	await settle();
@@ -220,7 +188,6 @@ async function ownSaveLandedThenKilled(): Promise<FakeAdapter> {
 	return freeze(fake);
 }
 
-/** Rewrite the carrier's saves-in-flight list as `list` says; undefined takes the field away. */
 function setInFlight(frozen: FakeAdapter, list: Array<string | null> | undefined): void {
 	const raw = JSON.parse(frozen.files.get(`${LIVE}.flush`)!) as Record<string, unknown>;
 	const next: Record<string, unknown> = { flushBase: raw.flushBase };
@@ -265,11 +232,6 @@ describe("what a carrier says about the saves in flight when it was written", ()
 	});
 });
 
-/**
- * The writer side of the list: each save records the stamp of the bytes it
- * will write, and a save that has finished leaves the list. The cells above
- * rewrite the list by hand, so they cannot see either half.
- */
 describe("what the saves-in-flight list holds when a carrier is written", () => {
 	it("a save in flight is named by its stamp, so a carrier over bytes from elsewhere that keep every stroke id is kept aside", async () => {
 		fake.files.set(LIVE, serializePage(pageWith(["S", 0])));
@@ -278,7 +240,7 @@ describe("what the saves-in-flight list holds when a carrier is written", () => 
 		await store.load("p1");
 		holdTmpWrites();
 		void store.saveNow("p1", pageWith(["S", 0], ["a1", 20]));
-		await settle();
+		await untilHeld(1, "precondition: the save's write is held");
 		store.schedule("p1", pageWith(["S", 0], ["a1", 20], ["b1", 60]));
 		store.flushDispatch();
 		await settle();
@@ -286,7 +248,6 @@ describe("what the saves-in-flight list holds when a carrier is written", () => 
 		expect(carrier.flushInFlight, "the carrier does not name the one save in flight").toHaveLength(1);
 		expect((carrier.flushInFlight as unknown[])[0], "the save in flight has no stamp").toEqual(expect.any(String));
 
-		// Another device moved S, and those bytes synced in while the app was stopped.
 		const frozen = freeze(fake);
 		frozen.files.set(LIVE, serializePage(pageWith(["S", 100])));
 		frozen.mtimes.set(LIVE, ++frozen.clock);

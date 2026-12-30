@@ -1,4 +1,3 @@
-/** Another device's ink file replacing this device's, on an open deck or note, leaves this device's saved strokes on disk. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -16,7 +15,6 @@ import { applyForkDecision, describeFork, forkHostFor, listForks, resetForks, sc
 import { contentStamp, recoverExactPage } from "../persistence/PageStore";
 import { slidesDeckHolds, slidesNoteIdChanged } from "./SlidesPersistence";
 
-// Every notice the production Slides host gives (it calls blockNotice).
 const noticeLog = vi.hoisted(() => [] as string[]);
 vi.mock("../view/Notices", async (original) => ({
 	...(await original<typeof import("../view/Notices")>()),
@@ -36,7 +34,6 @@ function stroke(id: string, x0: number, y0: number, page: number): InkStroke {
 	return { id, tool: "pen", color: "#1e2a3b", width: 2.2, points, bbox: computeBBox(points, 4.4), createdAt: createdAt++, page };
 }
 
-// A note stroke: the same shape with no slide page.
 function noteStroke(id: string, x0: number, y0: number): InkStroke {
 	const { page: _page, ...s } = stroke(id, x0, y0, 0);
 	return s as InkStroke;
@@ -53,8 +50,6 @@ function onDisk(adapter: FakeAdapter, id: string): string[] | null {
 async function drainMicrotasks(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
-
-// ---- a minimal presentation DOM (trimmed from SlidesRejectedRead.test.ts) ----
 
 interface Rect { left: number; top: number; width: number; height: number }
 
@@ -204,7 +199,6 @@ function presentation(sections = 3) {
 			const last = pts[pts.length - 1]!;
 			reveal.dispatch(ev("pointerup", last[0], last[1], 0, 0));
 		},
-		/** The pen's eraser end (buttons 32) scrubbed down through (x, y0) to (x, y1), screen px; `mid` runs before the lift. */
 		erase(x: number, y0: number, y1: number, mid?: () => void) {
 			const pts = Array.from({ length: 12 }, (_, i) => [x, y0 + ((y1 - y0) * i) / 11] as const);
 			reveal.dispatch(ev("pointerdown", pts[0]![0], pts[0]![1], 0.5, 33));
@@ -231,8 +225,6 @@ function liveDeck(): SlidesDeck {
 	if (!found) throw new Error("no live deck mounted: startSlidesInk found no presentation");
 	return found;
 }
-
-// ---- one deck note and one plain note, the real plugin's Slides host, the plugin's inline host wiring ----
 
 type Plugin = {
 	startSlidesInk(): void;
@@ -295,7 +287,6 @@ function vault(ids: Record<string, string>) {
 			workspace: { getActiveFile: () => (activeFile ? file(activeFile) : null), iterateAllLeaves: () => {} },
 		},
 	});
-	// The inline host as PluginOnload.ts wires it, adoption pair included.
 	const inlineHost = {
 		readPageId: (p: string) => idOf(p) ?? null,
 		claimId: async (_p: string, proposed: string) => ({ pageId: proposed }),
@@ -310,7 +301,6 @@ function vault(ids: Record<string, string>) {
 	vi.spyOn(console, "info").mockImplementation(() => undefined);
 	return {
 		adapter, store, plugin, notices: noticeLog, inlineNotices,
-		/** A slides ink file for `id` holding `strokes`, as a device writes it. */
 		slidesBytes(id: string, strokes: InkStroke[]): string {
 			const sid = slidesSidecarId(id);
 			return serializePage({
@@ -319,14 +309,12 @@ function vault(ids: Record<string, string>) {
 				strokes,
 			});
 		},
-		/** A note ink file for `id` holding `strokes`, as a device writes it. */
 		inlineBytes(id: string, strokes: InkStroke[]): string {
 			const page = emptyPage(id);
 			page.surface = "inline";
 			page.strokes = strokes;
 			return serializePage(page);
 		},
-		/** Present `note` through the production host and return the live deck. */
 		async present(note: string) {
 			const show = presentation(3);
 			vi.stubGlobal("document", show.doc);
@@ -339,7 +327,6 @@ function vault(ids: Record<string, string>) {
 	};
 }
 
-/** Every ink file on disk that holds stroke `id`, its own strokes or a nested capture, by raw text. */
 function filesHolding(adapter: FakeAdapter, id: string): string[] {
 	return [...adapter.files.entries()].filter(([p, text]) => p.startsWith(".handwriting/") && text.includes(`"${id}"`)).map(([p]) => p).sort();
 }
@@ -377,7 +364,6 @@ describe("another device's ink file replaces this device's while the deck or not
 		v.adapter.externalWrite(live, v.slidesBytes(DECK_ID, [stroke("a", 100, 100, pageOfSlide(0))]));
 		const { deck, show } = await v.present(DECK);
 		expect(deckModel(deck).map((s) => s.id), "precondition: the deck loaded the shared stroke").toEqual(["a"]);
-		// This device draws one stroke and saves it.
 		show.draw(320, 260);
 		await settle();
 		const mine = deckModel(deck).map((s) => s.id).filter((id) => id !== "a");
@@ -385,9 +371,7 @@ describe("another device's ink file replaces this device's while the deck or not
 		const drawn = mine[0]!;
 		expect(onDisk(v.adapter, sid), "precondition: this device saved its stroke").toEqual(["a", drawn]);
 		expect(v.store.hasQueuedWrite(sid), "precondition: nothing queued").toBe(false);
-		// The sync lands the other device's file, written without this device's stroke (faked: the sync, the other device).
 		v.adapter.externalWrite(live, v.slidesBytes(DECK_ID, [stroke("a", 100, 100, pageOfSlide(0)), stroke("remote", 200, 150, pageOfSlide(0))]));
-		// The poll's Slides leg, in PluginOnloadReload.ts's order.
 		const candidate = slidesReloadCandidate();
 		expect(candidate, "precondition: the open deck is the poll's candidate").toBe(sid);
 		expect(await v.store.externallyChanged(sid), "precondition: the store sees the other device's file").toBe(true);
@@ -408,14 +392,11 @@ describe("another device's ink file replaces this device's while the deck or not
 		const live = sidecarPath(NOTE_ID);
 		v.adapter.externalWrite(live, v.inlineBytes(NOTE_ID, [noteStroke("a", 100, 100)]));
 		expect(await inlineInk.ensureLoaded(NOTE), "precondition: the note loaded").toBe(true);
-		// This device draws one stroke and saves it.
 		inlineInk.commit(NOTE, noteStroke("mine", 320, 260));
 		await settle();
 		expect(onDisk(v.adapter, NOTE_ID), "precondition: this device saved its stroke").toEqual(["a", "mine"]);
 		expect(v.store.hasQueuedWrite(NOTE_ID), "precondition: nothing queued").toBe(false);
-		// The sync lands the other device's file, written without this device's stroke (faked: the sync, the other device).
 		v.adapter.externalWrite(live, v.inlineBytes(NOTE_ID, [noteStroke("a", 100, 100), noteStroke("remote", 200, 150)]));
-		// The poll's inline leg, in PluginOnloadReload.ts's order; the pane check is faked as current.
 		expect(inlineInk.pageIdOf(NOTE), "precondition: the open note's id").toBe(NOTE_ID);
 		expect(await v.store.externallyChanged(NOTE_ID), "precondition: the store sees the other device's file").toBe(true);
 		expect(v.store.hasQueuedWrite(NOTE_ID), "precondition: nothing queued at the adopt").toBe(false);
@@ -430,11 +411,8 @@ describe("another device's ink file replaces this device's while the deck or not
 	});
 });
 
-// ---- the pair an open deck keeps: what each leg holds, when it is written, and what the tools do with it ----
-
 type Vault = ReturnType<typeof vault>;
 
-/** An open deck on the shared stroke "a", plus one stroke this device drew and saved. */
 async function deckWithSaved(v: Vault) {
 	const sid = slidesSidecarId(DECK_ID);
 	const live = sidecarPath(sid);
@@ -448,20 +426,17 @@ async function deckWithSaved(v: Vault) {
 	return { deck, show, sid, live, drawn };
 }
 
-/** The poll's Slides leg, in PluginOnloadReload.ts's order. */
 async function pollDeck(v: Vault, sid: string): Promise<boolean> {
 	if (slidesReloadCandidate() !== sid || !(await v.store.externallyChanged(sid))) return false;
 	if (slidesReloadCandidate() !== sid || v.store.hasQueuedWrite(sid)) return false;
 	return reloadSlidesExternal(sid);
 }
 
-/** The deck pair's legs on disk, by name. */
 function legs(adapter: FakeAdapter, sid: string): { outgoing: string[]; incoming: string[] } {
 	const all = [...adapter.files.keys()].filter((p) => p.startsWith(`.handwriting/${sid}.conflict-external-`)).sort();
 	return { outgoing: all.filter((p) => p.endsWith("-outgoing.json")), incoming: all.filter((p) => p.endsWith("-incoming.json")) };
 }
 
-/** The strokes a leg gives back, as a recovery tool reads it (the exact capture first). */
 function legStrokes(adapter: FakeAdapter, path: string, sid: string): string[] {
 	const parsed = parsePage(adapter.files.get(path)!, sid);
 	expect(parsed.damaged, `leg ${path} did not parse`).toBeFalsy();
@@ -473,7 +448,6 @@ const newerBytes = (text: string): string => JSON.stringify({ ...JSON.parse(text
 const DAMAGED_WORDS = "Handwriting: this presentation's ink file could not be read, so new ink is not being saved.";
 const NEWER_WORDS = "Handwriting: this presentation's ink was written by a newer Handwriting. It is shown here but new ink is not being saved.";
 
-/** Run `poll` with the adapter's next write held at a gate until `during` has run. */
 async function withLegWriteHeld(v: Vault, poll: () => Promise<boolean>, during: () => void | Promise<void>): Promise<boolean> {
 	const g = gate();
 	v.adapter.writeGate = g.promise;
@@ -701,7 +675,6 @@ describe("an open deck keeps the pair when another device's ink file replaces it
 		const remote = v.slidesBytes(DECK_ID, [stroke("a", 100, 100, pageOfSlide(0)), stroke("remote", 200, 150, pageOfSlide(0))]);
 		v.adapter.externalWrite(live, "{ half a file");
 		expect(slidesReloadCandidate() === sid && (await v.store.externallyChanged(sid)) && !v.store.hasQueuedWrite(sid), "precondition: the poll admits the reload").toBe(true);
-		// The sync finishes the file right after the pair step reads it (faked: the sync).
 		const read = v.adapter.read.bind(v.adapter);
 		let reads = 0;
 		vi.spyOn(v.adapter, "read").mockImplementation(async (p: string) => {
@@ -717,7 +690,6 @@ describe("an open deck keeps the pair when another device's ink file replaces it
 		expect(v.notices, "no words").toEqual([]);
 	});
 
-	/** The first pair step reads a half-written file; the sync finishes it before the deck's own read; `second` runs at the second pair step. */
 	function halfThenWhole(v: Vault, live: string, remote: string, second: { readThrows?: boolean; pairWriteFails?: boolean }) {
 		const read = v.adapter.read.bind(v.adapter);
 		const write = v.adapter.write.bind(v.adapter);
@@ -879,9 +851,7 @@ describe("an open deck keeps the pair when another device's ink file replaces it
 });
 
 describe("the word for the deck's own note, no lock ever on it: a held pair step owes nothing and writes nothing of this device's own", () => {
-	/** The ids the deck shows that are not in `known`: the one stroke just drawn. */
 	const newStroke = (deck: SlidesDeck, known: string[]): string | undefined => deckModel(deck).map((s) => s.id).find((id) => !known.includes(id));
-	/** Copies the store's write guard set aside, not the pair's legs. */
 	const conflictCopies = (v: Vault, sid: string): string[] =>
 		[...v.adapter.files.keys()].filter((p) => p.startsWith(`.handwriting/${sid}.conflict-`) && !p.startsWith(`.handwriting/${sid}.conflict-external-`)).sort();
 
@@ -902,10 +872,6 @@ describe("the word for the deck's own note, no lock ever on it: a held pair step
 		expect(v.notices, "no new screen text").toEqual([]);
 	});
 
-	/**
-	 * Another device's file lands and reads of it throw. One poll, then a stroke drawn (held, on no file), then a second
-	 * poll. A lift's read gives its words at that second poll; a plain reload's says nothing.
-	 */
 	async function thrownPollsUnderNewStroke(v: Vault, deck: SlidesDeck, show: { draw(x: number, y: number): void }, sid: string, live: string, known: string[]) {
 		v.adapter.externalWrite(live, v.slidesBytes(DECK_ID, [stroke("a", 100, 100, pageOfSlide(0)), stroke("remote", 200, 150, pageOfSlide(0))]));
 		const read = v.adapter.read.bind(v.adapter);
@@ -927,7 +893,6 @@ describe("the word for the deck's own note, no lock ever on it: a held pair step
 		return { next: next!, reads };
 	}
 
-	/** Reads go through again: the next poll lands, and the stroke held meanwhile is saved. */
 	async function healedPollSaves(v: Vault, sid: string, held: { next: string; reads: { throwing: boolean } }): Promise<void> {
 		held.reads.throwing = false;
 		expect(slidesReloadCandidate(), "precondition: the deck takes the healed poll").toBe(sid);
@@ -977,7 +942,6 @@ describe("the word for the deck's own note, no lock ever on it: a held pair step
 		const remote = v.slidesBytes(DECK_ID, [stroke("a", 100, 100, pageOfSlide(0)), stroke("remote", 200, 150, pageOfSlide(0))]);
 		v.adapter.externalWrite(live, "{ half a file");
 		vi.spyOn(console, "debug").mockImplementation(() => undefined);
-		// The pair step reads the half file and the sync then finishes it; the deck's read takes it whole; the second pair step's write fails.
 		const read = v.adapter.read.bind(v.adapter);
 		const write = v.adapter.write.bind(v.adapter);
 		let reads = 0;
@@ -1020,7 +984,6 @@ describe("the word for the deck's own note, no lock ever on it: a held pair step
 		expect(onDisk(v.adapter, sid), "precondition: this device's save landed").toContain(late);
 		expect(await v.store.externallyChanged(sid), "precondition: the baseline is this device's save").toBe(false);
 		const copies = conflictCopies(v, sid);
-		// The word's pair step reads the file while a stroke is drawn, and that read throws: the step holds, with no read.
 		const g = gate();
 		const read = v.adapter.read.bind(v.adapter);
 		let entered = false;
@@ -1046,7 +1009,6 @@ describe("the word for the deck's own note, no lock ever on it: a held pair step
 		expect(conflictCopies(v, sid).filter((p) => !copies.includes(p)), "this device's own save was set aside as another device's file").toEqual([]);
 	});
 
-	/** A deck that drew nothing, on the file's one stroke; then the id's Slides file is gone (faked: this session's move of another note's files took it). */
 	async function cleanDeckFileTaken(v: Vault) {
 		const sid = slidesSidecarId(DECK_ID);
 		v.adapter.externalWrite(sidecarPath(sid), v.slidesBytes(DECK_ID, [stroke("a", 100, 100, pageOfSlide(0))]));
@@ -1108,7 +1070,6 @@ describe("the word for the deck's own note, no lock ever on it: a held pair step
 	});
 });
 
-/** The conflicts tools' host, as RegisterCommands builds it, on this vault. */
 function forkTools(v: Vault) {
 	const plugin = v.plugin as unknown as { notePathFor(pageId: string): string | null };
 	return forkHostFor({

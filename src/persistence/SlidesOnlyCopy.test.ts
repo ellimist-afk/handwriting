@@ -1,13 +1,3 @@
-/**
- * A note copied while Obsidian runs gets its own ink id, and its saved ink
- * files are copied to the new id. A note can hold Slides ink and no inline
- * ink at all. The copy of such a note must still get a copy of its Slides
- * ink, or its Slides view opens blank; the original and its files are never
- * written.
- *
- * These cells reach the real duplicate repair through the metadata
- * "changed" handler, on the real page store over a fake adapter.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -19,6 +9,7 @@ import { FakeAdapter } from "./FakeAdapter";
 import { PageStore } from "./PageStore";
 import { slidesSidecarId } from "../slides/SlidesInkSurface";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
+import { RECYCLE_GRACE_MS } from "../ink/RecycleOnDelete";
 
 const shown = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (importOriginal) => {
@@ -129,11 +120,11 @@ function rig(files: { inline: boolean; slides: boolean }) {
 	return { plugin, texts, fake };
 }
 
-/** The original is known; the copy's metadata "changed" event reaches the real repair. */
 async function duplicateWhileRunning(r: ReturnType<typeof rig>): Promise<string> {
 	r.plugin.pageIds.register(A, SHARED);
 	const repair = vi.spyOn(r.plugin, "resolveDuplicate");
 	r.plugin.checkPageIdentity(B);
+	await vi.advanceTimersByTimeAsync(RECYCLE_GRACE_MS);
 	expect(repair, "the metadata handler did not reach the duplicate repair").toHaveBeenCalledTimes(1);
 	await repair.mock.results[0]!.value;
 	for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(2000);

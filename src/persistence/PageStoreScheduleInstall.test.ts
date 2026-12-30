@@ -1,25 +1,3 @@
-/**
- * The page store's save scheduling (the quiet-period and maximum-dirty timers, the pen watch,
- * the immediate and background flushes, the move of a file aside under a new id) lives in
- * PageStoreSchedule.ts and is installed on PageStore.prototype when PageStore.ts loads. Four
- * things a type check cannot see are held here, as the install tests of the other split files
- * hold them for theirs. A fifth block drives the pen watch and the save holds on a store with no
- * vault, because no other unit test reaches the pen listeners.
- *
- * LOAD ORDER. PageStore.ts imports the install function, and the new file imports values back,
- * so the two modules form a cycle. Every other test imports PageStore.ts first. This file
- * imports the new file first, so a cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the descriptor a
- * class method has. A name left out of the install still type-checks, because the interface
- * declares it, and would only fail when that path ran on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the new file
- * declares each once, so a half-finished move cannot pass with the old copy still shadowing the
- * new one.
- *
- * ONE DOOR. The new file names nothing of the store beyond the list below.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installPageStoreSchedule } from "./PageStoreSchedule";
 import { PageStore } from "./PageStore";
@@ -47,13 +25,11 @@ const MOVED = [
 	"keepAsideUnderNow",
 ] as const;
 
-/** Every name the new file takes from the store, and nothing else. */
 const FROM_STORE = ["MAX_DIRTY_MS", "PageStore", "PageWriter", "contentStamp", "folderOf"];
 
 const storeSrc = storeRaw.replace(/\r\n/g, "\n");
 const fileSrc = fileRaw.replace(/\r\n/g, "\n");
 
-/** A store with no vault, as the other install tests build theirs: the prototype and the fields a method reads. */
 function bareStore(fields: Record<string, unknown> = {}): PageStore {
 	const store = Object.create(PageStore.prototype) as PageStore;
 	for (const [key, value] of Object.entries(fields)) {
@@ -62,7 +38,6 @@ function bareStore(fields: Record<string, unknown> = {}): PageStore {
 	return store;
 }
 
-/** A window that records what the pen watch and the timers ask of it, and runs nothing by itself. */
 function fakeWindow() {
 	const added: { type: string; capture: boolean | undefined }[] = [];
 	const removed: { type: string; capture: boolean | undefined }[] = [];
@@ -92,7 +67,6 @@ function fakeWindow() {
 	};
 }
 
-/** A step that must never run: the cell fails if the code under test reaches it. */
 const neverCalled = () => {
 	throw new Error("this step must not run");
 };

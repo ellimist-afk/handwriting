@@ -1,26 +1,3 @@
-/**
- * THE SELECTED GROUP'S LABEL AND THE MARK ON ITS TEXT, ON A REAL MOUNT.
- *
- * What it looks like: a note with two groups of ink, one attached to a word on a short line, one attached to a long
- * paragraph that wraps over several rows. Selecting either group (as a tap on its pin selects it) labels it "Attached"
- * at its top-left, and the text it is attached to is highlighted: the one word, or the whole paragraph, every row of it.
- *
- * A real EditorView with the real overlay and the plugin's own styles.css over the Minimal theme, the note loaded from
- * its sidecar as a saved note is. The labels are those the overlay's tail draws (its drawGroupTag calls). The highlight is
- * read from the screen: the text inside the mark (class hw-attach-target), the rows its rects cover against the rows the
- * editor lays the target's text on, and, with the ink canvases hidden, the screen pixels in each row's rect before the
- * group is selected and after. A row whose background is painted changes most of its pixels.
- *
- * Cells:
- *   mark   each group selected in turn: the mark holds exactly its target's text; for the paragraph, the mark's rows are
- *          the paragraph's rows (three or more) and each row's rect is painted (half its pixels or more changed).
- *   label  each group selected in turn: the overlay draws one label, "Attached".
- *
- * HW_ATTACH_TAG_STILL=<dir> also writes the screen with each group selected, ink shown: still-word.png and
- * still-paragraph.png.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/AttachTagMark.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -38,7 +15,6 @@ const PAGE_ID = "attach-tag-mark-0001";
 const SHORT = "A short line with one word circled.";
 const LONG = "This paragraph is long enough to wrap over several rows of the pane, so the highlight on it must cover every row " +
 	"from its first word to its last, and the label over its ink must say no more than that the ink is attached to it.";
-// Four empty lines first: the short line sits below the tool strip and zoom box at the pane's top, which cover row one.
 const TEXT = "\n\n\n\n" + SHORT + "\n\n" + LONG + "\n\nA last line.";
 const W_FROM = TEXT.indexOf("word"), W_TO = W_FROM + "word".length;
 const P_FROM = TEXT.indexOf(LONG), P_TO = P_FROM + LONG.length;
@@ -61,7 +37,6 @@ inlineInk.attachHost({ readPageId: p => ids.get(p) ?? null, claimId: async (p, i
 	loadSidecar: async id => (sidecars.has(id) ? parsePage(sidecars.get(id), id) : null), scheduleSidecar: () => {}, scheduleSidecarNow: async () => {}, notify: () => {} });
 const frame = () => new Promise(r => requestAnimationFrame(() => r()));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
-// One pass of the editor's own measure cycle: resolves in its write phase, after the measures queued before it.
 const measured = view => new Promise(res => view.requestMeasure({ read: () => null, write: () => res() }));
 const quiet = async view => { await settle(8); await measured(view); await settle(8); };
 const path = "Attach tag mark.md";
@@ -90,13 +65,11 @@ async function openPane(text, width) {
 
 const readRef = (p, pos) => new Promise(res => p.view.requestMeasure({ read: () => p.overlay.followRefAt(pos), write: res }));
 const rnd = v => Math.round(v * 100) / 100;
-/** The distinct row tops (client px) the editor lays [from, to) on, from its own coordsAtPos. */
 function rowsOf(view, from, to) {
 	const tops = new Set();
 	for (let pos = from; pos < to; pos++) { const r = view.coordsAtPos(pos, 1); if (r) tops.add(Math.round(r.top)); }
 	return [...tops].sort((a, b) => a - b);
 }
-/** The mark on screen: its text, and each row rect its elements cover (client px), rows merged by top. */
 function markNow(view) {
 	const els = [...view.contentDOM.querySelectorAll(".hw-attach-target")];
 	const byTop = new Map();
@@ -131,18 +104,15 @@ window.atm = {
 		tail.drawGroupTag = (...a) => { labels.push(a[2]); return draw(...a); };
 		return { list: inlineInk.attachments(path).map(a => a.id), selected: mount.overlay.selection.isEmpty === false, mark: markNow(mount.view) };
 	},
-	/** The editor's rows for [from, to) and the pane's rect, client px. */
 	rows(from, to) {
 		const pr = mount.pane.getBoundingClientRect();
 		return { tops: rowsOf(mount.view, from, to), pane: { left: pr.left, top: pr.top, right: pr.right, bottom: pr.bottom } };
 	},
-	/** The ink canvases hidden or shown: the pixel cell reads the editor's own paint. */
 	canvases(hidden) {
 		const cs = [...mount.pane.querySelectorAll("canvas")];
 		for (const c of cs) c.style.visibility = hidden ? "hidden" : "";
 		return cs.length;
 	},
-	/** The group selected as a tap on its pin selects it; then the editor quiet. The labels drawn on the way, and the mark. */
 	async select(groupId) {
 		const a = inlineInk.attachments(path).find(x => x.id === groupId);
 		labels = [];
@@ -158,7 +128,6 @@ window.atm = {
 		await quiet(mount.view);
 		return { selected: mount.overlay.selection.isEmpty === false, mark: markNow(mount.view) };
 	},
-	/** Per rect (client px, inside the clip), the share of device pixels that differ between two PNG shots of the clip. */
 	async changed(before, after, clip, rects, dpr) {
 		const load = async b64 => { const img = new Image(); img.src = "data:image/png;base64," + b64; await img.decode();
 			const c = document.createElement("canvas"); c.width = img.width; c.height = img.height; const g = c.getContext("2d"); g.drawImage(img, 0, 0);
@@ -202,7 +171,6 @@ async function openPage() {
 }
 
 type Stroke = { id: string; tool: string; color: string; width: number; createdAt: number; pts: number[] };
-/** Six short strokes beside a target's first character: `tag` names them, `dx` and `dy` place them from its point. */
 function strokesAt(tag: string, ref: { x: number; y: number } | null | undefined, dx: number, dy: number): Stroke[] {
 	const at = ref ?? { x: 100, y: 100 }, out: Stroke[] = [];
 	for (let k = 0; k < 6; k++) {
@@ -227,7 +195,6 @@ const records = () => [recordOf("atm-word", "range", W_FROM, W_TO, prep.refs[0]!
 type Rect = { left: number; top: number; right: number; bottom: number };
 type Mark = { count: number; text: string; rows: Rect[]; bg: string | null };
 
-/** The note opened with both groups; each selected in turn: what it showed, the rows' pixels before and after, stills. */
 async function selectEach(page: Page) {
 	const opened = await call(page, "open", sidecarText(records()), PAGE_ID, TEXT) as { list: string[]; selected: boolean; mark: Mark };
 	const out: Record<string, unknown> = { opened };

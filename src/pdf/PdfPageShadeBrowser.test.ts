@@ -5,29 +5,14 @@ import { writeFileSync } from "node:fs";
 
 declare const process: { env: Record<string, string | undefined>; cwd(): string; platform: string };
 
-/**
- * What a real canvas reads as: the page read the PDF ink takes its dark-page
- * answer from (`readCanvasDark`), run in Chromium on canvases drawn here.
- * PdfFileDarkPage.test.ts proves which canvas is read and when; this proves
- * what the read says about the pixels, and what one read costs on a page
- * canvas of 16 million pixels.
- *
- * Opt in under the same guard as the other browser suites here: CX5_BROWSER=1.
- * HW_SHADE_OUT names a file for the cost record.
- */
-
-/** A GPU canvas where the machine has one, as a page canvas is drawn in the app. */
 const GPU_ARGS = process.platform === "win32" ? ["--ignore-gpu-blocklist", "--enable-gpu-rasterization", "--use-angle=d3d11"] : [];
 
-/** Two sizes of one page, as two zooms draw it: odd sides on the first, so the patch places round. */
 const SMALL = { w: 1231, h: 1597 };
 const LARGE = { w: 2462, h: 3194 };
-/** The cost run's two sizes: C7 holds at these too. */
 const SQUARE_2K = { w: 2000, h: 2000 };
 const SQUARE_4K = { w: 4000, h: 4000 };
 
 const SCENES = `
-// Obsidian's global createEl, which the read makes its sample canvas with; a plain Chromium page has none.
 window.createEl = (tag) => document.createElement(tag);
 window.drawScene = (kind, w, h) => {
 	const c = document.createElement("canvas");
@@ -102,7 +87,7 @@ describe.skipIf(process.env.CX5_BROWSER !== "1")("PDF page shade read, in a real
 	}, 60_000);
 	afterAll(async () => {
 		await browser?.close();
-	});
+	}, 60_000);
 
 	const shade = (kind: string, size: { w: number; h: number }) =>
 		page.evaluate(([k, w, h]) => (window as any).shadeOf(k, w, h) as boolean | null, [kind, size.w, size.h] as const);

@@ -1,16 +1,3 @@
-/**
- * The per-note Infinite Canvas override starts before the editor extension.
- *
- * `registerEditorExtension(inkOverlayExtension())` mounts an overlay in every
- * note already open when the plugin is enabled, and each overlay subscribes to
- * `onCanvasOverrideChanged` as it mounts. Before `canvasOverride.start` that
- * subscription is a no-op, so an overlay mounted at enable never heard a
- * per-note change until its note was reopened.
- *
- * The case loads the real `onload`. The stubbed `registerEditorExtension`
- * subscribes the way a mounting overlay does; a second listener subscribed
- * after the load is the control that shows the change is really delivered.
- */
 import { afterEach, describe, expect, it } from "vitest";
 import { TFile } from "obsidian";
 import { installFakeWindow } from "../test/routerHarness";
@@ -111,7 +98,9 @@ async function loadPlugin(onExtension: () => void) {
 		registerEvent: noop,
 		registerDomEvent: noop,
 		registerInterval: noop,
-		registerEditorExtension: onExtension,
+		registerEditorExtension: (ext: unknown) => {
+			if (Array.isArray(ext)) onExtension();
+		},
 		registerMarkdownPostProcessor: noop,
 		registerObsidianProtocolHandler: noop,
 		register: noop,
@@ -140,11 +129,8 @@ describe("the per-note canvas override starts before the editor extension", () =
 
 		await changeNote({ [NOTE_CANVAS_KEY]: true });
 
-		// The harness holds: the extension was registered once and the change
-		// reached a listener subscribed after the load.
 		expect(subscribedAtMount).toBe(1);
 		expect(control).toEqual([note.path]);
-		// The defect: the listener subscribed while the extension registered.
 		expect(mounted).toEqual([note.path]);
 	});
 });

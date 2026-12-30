@@ -1,12 +1,3 @@
-/**
- * An erase across free ink and an attached member, the
- * page id write's hold, then undo and redo. Bounds b (after the undo each stroke stands where its pieces stood), c (redo
- * puts the pieces back there; a second undo as b), d (a piece gone or changed, or one stroke's pieces carried apart, puts
- * nothing back), and the reload cell (a reload between the erase and the undo puts nothing back in part).
- *
- * Rig: the cell in Row27L5EraseHoldUndo.test.ts, copied, with the note's file held in `file` so a reload reads
- * what the erase left. Mirrored as there: the pen-up branch that builds the erase's step, moveNoteInk's two store lines.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Text } from "@codemirror/state";
 
@@ -16,7 +7,6 @@ vi.mock("obsidian", async (importOriginal) => {
 		...actual,
 		Notice: class {
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -48,7 +38,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	for (const o of made.splice(0)) {
-		try { (o.destroy as () => void)(); } catch { /* inert rig: teardown of unmounted parts */ }
+		try { (o.destroy as () => void)(); } catch { }
 	}
 	for (const p of paths) inlineInk.handleDelete(p);
 	paths.clear();
@@ -62,7 +52,6 @@ function stroke(id: string, x: number, y: number): InkStroke {
 	for (let i = 0; i <= 10; i++) points.push({ x: x + i * 4, y: y + (i % 2) * 6, pressure: 0.5, t: i * 8 });
 	return { id, tool: "pen", color: "#000000", width: 2, points, bbox: { x, y, width: 40, height: 6 }, createdAt: 0 };
 }
-/** Where the rig first put stroke `i`. */
 const origin = (i: number): InkStroke => stroke(`s${i}`, (i % 4) * 60, Math.floor(i / 4) * 40);
 
 function pane(path: () => string, text: string) {
@@ -95,7 +84,6 @@ function pane(path: () => string, text: string) {
 	return o;
 }
 
-/** Twelve strokes, s5 and s6 one attached group; the pane's follow measured. `file` is what a read of the note's file gets. */
 async function rig() {
 	const path = `row27-l5-e1-${++serial}.md`;
 	paths.add(path);
@@ -131,7 +119,6 @@ async function rig() {
 		path, o, file,
 		ids: () => inlineInk.strokes(path).map((s) => s.id),
 		members: () => inlineInk.attachments(path).flatMap((a) => (isOpaqueAttachment(a) ? [] : [...a.strokeIds])),
-		/** The note's file as a save would leave it now. */
 		saved: () => { file.strokes = structuredClone([...inlineInk.strokes(path)]); file.attachments = structuredClone([...inlineInk.attachments(path)]); },
 	};
 }
@@ -139,7 +126,6 @@ type Rig = Awaited<ReturnType<typeof rig>>;
 
 const sample = (x: number, y: number) => ({ x, y, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 });
 
-/** One erase gesture down the middle of each target and along each of `whole` where this pane shows it, and its step as pen-up builds and dispatchInk stamps it. */
 function erase(r: Rig, targets: readonly string[], whole: readonly string[] = []): Replace {
 	const o = r.o;
 	(o.erasePieces as Set<string>).clear();
@@ -168,7 +154,6 @@ function erase(r: Rig, targets: readonly string[], whole: readonly string[] = []
 	return (o.stampInkIdentity as (op: InkOp) => InkOp)({ type: "replace", path: r.path, removed, removedAt, inserted, insertedAt }) as Replace;
 }
 
-/** The page id write's hold, as moveNoteInk (InkOverlayReload.ts:366-372): every stroke but the members moved by dy, and carried. */
 function hold(r: Rig, dy: number): string[] {
 	const members = new Set(r.members());
 	const ids = inlineInk.strokes(r.path).filter((s) => !members.has(s.id)).map((s) => s.id);
@@ -184,7 +169,6 @@ const shifted = (s: InkStroke, dy: number): Array<[number, number]> => xy(s.poin
 const apply = (r: Rig, op: InkOp): void => (r.o.applyInkOp as (op: InkOp) => void)(op);
 const log = (label: string, data: unknown): void => console.log(`[R27-L5 e1 ${label}] ` + JSON.stringify(data));
 
-/** Erase s1 (free) and s5 (a member), the hold; the reads on the way. */
 async function cutAndHold(withHold = true) {
 	const r = await rig();
 	const step = erase(r, ["s1", "s5"]);
@@ -259,7 +243,6 @@ describe("row 27 L5 (e1): undo and redo of an erase put each stroke where its pi
 		expect.soft({ back, left, whole }, "whole or not at all").toMatchObject({ whole: true });
 	});
 
-	// s2 (free) taken whole by the ring, no piece left, in the gesture that cuts s1 (free) and s5 (a member).
 	it.each(["hold", "no hold"] as const)("a stroke taken whole beside the cuts, %s, then undo: whole or not at all, each where it belongs", async (arm) => {
 		const r = await rig();
 		const step = erase(r, ["s1", "s5"], ["s2"]);
@@ -293,7 +276,6 @@ describe("row 27 L5 (e1): undo and redo of an erase put each stroke where its pi
 		if (arm === "no hold") expect.soft(allBack, "control: with no hold the undo puts all three back").toBe(true);
 	});
 
-	/** Cut `cut`, take `whole` whole, the hold, undo; the premise checked; what came back, and where each belongs. */
 	async function wholeHold(label: string, cut: readonly string[], whole: readonly string[]) {
 		const r = await rig();
 		const memberAtStart = new Set(r.members());
@@ -328,7 +310,6 @@ describe("row 27 L5 (e1): undo and redo of an erase put each stroke where its pi
 	}
 	type WholeRow = [string, string[], string[]];
 
-	// Hold arm: a member taken whole beside a cut free stroke (C); control, a free stroke taken whole beside one (G).
 	const placedRows: WholeRow[] = [
 		["C", ["s1"], ["s6"]],
 		["G", ["s1"], ["s2"]],
@@ -339,8 +320,6 @@ describe("row 27 L5 (e1): undo and redo of an erase put each stroke where its pi
 		if (w.allBack) expect.soft(w.at, "each back where it belongs: free ink with the hold's dy, a member not").toEqual(w.want);
 	});
 
-	// Hold arm: a free stroke taken whole alone (A), or beside a cut member (B), comes back without the hold's dy. Whole or not
-	// at all holds; each where it belongs is the expected fail.
 	const limitRows: WholeRow[] = [
 		["A", [], ["s2"]],
 		["B", ["s5"], ["s2"]],

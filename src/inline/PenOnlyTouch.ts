@@ -1,15 +1,14 @@
-/** Pen only: while on, a touch on a note's scroller is eaten at window capture, from its down to its lift. Kept per device. */
 import { Notice } from "obsidian";
 import { tl } from "../i18n/tl";
 import { FLING_VELOCITY_WINDOW_MS, flingStep, releaseVelocity, type VelocitySample } from "../input/Fling";
 import { palmRadiusTrustworthy } from "../input/PalmShield";
+import { TAP_MAX_MOVE_PX, TAP_MAX_MS } from "../input/PointerRouter";
 import { timerHost } from "../util/RuntimeScheduler";
+import { contentOrigin } from "./ContentOrigin";
 import { PALM_RADIUS_KEYBOARD_PX } from "./StylusTouch";
 
-/** The device store key for the pen-only choice. */
 export const PEN_ONLY_KEY = "handwriting-device-pen-only";
 
-/** This device's local store, never data.json. */
 export interface PenOnlyStore {
 	load(key: string): unknown;
 	save(key: string, value: string): void;
@@ -19,7 +18,6 @@ let store: PenOnlyStore | null = null;
 let on = false;
 let changed: (() => void) | null = null;
 
-/** Registers the device store and reads the saved choice from it. */
 export function setPenOnlyStore(s: PenOnlyStore | null): void {
 	store = s;
 	let saved: unknown = null;
@@ -32,16 +30,14 @@ export function setPenOnlyStore(s: PenOnlyStore | null): void {
 	syncAll();
 }
 
-/** True while pen only is on for this device. */
 export function penOnlyEnabled(): boolean {
 	return on;
 }
 
-/** Sets pen only and saves it on this device; a refused save keeps it for this session. Mounted notes follow at once. */
 export function setPenOnly(next: boolean): void {
 	if (next && !on) {
-		stuckQuiet = false;
-		lastPenAt = now(); // turning pen only on counts as a pen near the note
+		stuckShown = false;
+		lastPenAt = now();
 	}
 	if (!next) resetStuck();
 	on = next;
@@ -49,47 +45,50 @@ export function setPenOnly(next: boolean): void {
 	try {
 		store?.save(PEN_ONLY_KEY, next ? "true" : "false");
 	} catch {
-		/* storage refused: kept for this session */
+		/* empty */
 	}
 	changed?.();
 }
 
-/** Sets the one listener setPenOnly runs last, after the save. */
 export function onPenOnlyChange(fn: (() => void) | null): void {
 	changed = fn;
 }
 
-/** Flips pen only and returns the new state. */
 export function togglePenOnly(): boolean {
 	setPenOnly(!on);
 	return on;
 }
 
-/** Puts the module back to its load state. */
 export function resetPenOnlyForTest(): void {
 	store = null;
 	on = false;
 	changed = null;
 	resetStuck();
 	lastPenAt = Number.NEGATIVE_INFINITY;
-	stuckQuiet = false;
-	stuckRestUntil = Number.NEGATIVE_INFINITY;
+	stuckShown = false;
 	syncAll();
 }
 
-/** The edge strip width in screen px. */
 export const PEN_ONLY_STRIP_PX = 48;
 
-/** The reading view glide's decay in ms, the canvas glide's curve. */
 const READING_GLIDE_TAU_MS = 200;
 
-/** Where a note's edge strips hang, and whether its canvas is on. */
 export interface PenOnlyStripHost {
 	host: () => HTMLElement;
 	canvasOn: () => boolean;
+	column?: () => { left: number; right: number } | null;
 }
 
-/** True when a pen tip at `clientX` scrolls the note instead of inking: pen only on, and outside the text column with canvas off or on a shown edge strip with canvas on. */
+export function textLinesBox(content: HTMLElement): { left: number; right: number } {
+	return (contentOrigin(content).line ?? content).getBoundingClientRect();
+}
+
+function besideColumn(column: () => { left: number; right: number } | null, clientX: number): boolean {
+	const box = column();
+	if (!box || !Number.isFinite(box.left) || !Number.isFinite(box.right) || box.right <= box.left) return false;
+	return clientX < box.left || clientX > box.right;
+}
+
 export function penOnlyMarginPan(
 	canvasOn: boolean,
 	pointerType: string,
@@ -99,47 +98,68 @@ export function penOnlyMarginPan(
 ): boolean {
 	if (on && canvasOn && pointerType === "pen") return onStrip(owner, clientX);
 	if (!on || canvasOn || pointerType !== "pen") return false;
-	const box = column();
-	if (!box || !Number.isFinite(box.left) || !Number.isFinite(box.right) || box.right <= box.left) return false;
-	return clientX < box.left || clientX > box.right;
+	return besideColumn(column, clientX);
 }
 
 const POINTER_TYPES = ["pointerdown", "pointermove", "pointerup", "pointercancel"];
 const TOUCH_TYPES = ["touchstart", "touchmove", "touchend", "touchcancel"];
+const HOLD_TYPES = ["contextmenu", "selectstart"];
+const passedLifts = new WeakSet<Event>();
+export const PEN_ONLY_HOLD_TAIL_MS = 350;
 
-/** One note's gate: its listeners, the window they are on, whether they are on it now, the contacts it holds and its edge strips. */
+function deviceMenu(ev: Event): boolean {
+	const type = (ev as { pointerType?: unknown }).pointerType;
+	return type === "mouse" || type === "pen";
+}
+
+export function penOnlyPassedLift(ev: Event): boolean {
+	return passedLifts.has(ev);
+}
+
+export function penOnlyPassing(owner: object): boolean {
+	const g = gates.get(owner);
+	return g !== undefined && (g.passPointers.size > 0 || g.passTouches.size > 0);
+}
+
 interface Gate {
 	owner: object;
 	win: Window;
 	onPointer: (ev: Event) => void;
 	onTouch: (ev: Event) => void;
+	onHold: (ev: Event) => void;
 	listening: boolean;
 	pointers: Set<number>;
 	touches: Set<number>;
+	passPointers: Set<number>;
+	passTouches: Set<number>;
+	liftsDue: Map<number, "passed" | "eaten">;
 	penOff: () => boolean;
 	strip: PenOnlyStripHost | null;
 	strips: HTMLElement[];
 	scroller: HTMLElement;
-	/** Ends the watch that keeps the right strip clear of the scroller's track. */
 	stopTrack: (() => void) | null;
 }
 
 const gates = new WeakMap<object, Gate>();
-/** The mounted gates, so a switch reaches each one. */
 const mountedGates = new Set<Gate>();
 
 function addListeners(g: Gate): void {
 	for (const type of POINTER_TYPES) g.win.addEventListener(type, g.onPointer, { capture: true, passive: false });
 	for (const type of TOUCH_TYPES) g.win.addEventListener(type, g.onTouch, { capture: true, passive: false });
+	for (const type of HOLD_TYPES) g.win.addEventListener(type, g.onHold, { capture: true, passive: false });
 	g.listening = true;
 }
 
 function removeListeners(g: Gate): void {
 	for (const type of POINTER_TYPES) g.win.removeEventListener(type, g.onPointer, { capture: true });
 	for (const type of TOUCH_TYPES) g.win.removeEventListener(type, g.onTouch, { capture: true });
+	for (const type of HOLD_TYPES) g.win.removeEventListener(type, g.onHold, { capture: true });
 	g.listening = false;
 	g.pointers.clear();
 	g.touches.clear();
+	g.passPointers.clear();
+	g.passTouches.clear();
+	g.liftsDue.clear();
 }
 
 function removeStrips(g: Gate): void {
@@ -148,7 +168,6 @@ function removeStrips(g: Gate): void {
 	for (const el of g.strips.splice(0)) el.remove();
 }
 
-/** Hangs the two edge strips on `host` and returns them. */
 function hangStrips(host: HTMLElement): HTMLElement[] {
 	const out: HTMLElement[] = [];
 	for (const side of ["is-left", "is-right"]) {
@@ -160,7 +179,6 @@ function hangStrips(host: HTMLElement): HTMLElement[] {
 	return out;
 }
 
-/** The screen x where `scroller`'s scrollbar track starts on its right side; null when it has none there, as on a phone or tablet. */
 function trackStart(win: Window, scroller: HTMLElement): number | null {
 	try {
 		const outer = scroller.offsetWidth;
@@ -181,7 +199,6 @@ function trackStart(win: Window, scroller: HTMLElement): number | null {
 	}
 }
 
-/** Sets the right strip clear of the scroller's track, or back to the host's edge with no track; returns how far in it sits. */
 function placeRight(win: Window, strips: HTMLElement[], host: HTMLElement, scroller: HTMLElement | null): number {
 	let inset = 0;
 	try {
@@ -199,7 +216,6 @@ function placeRight(win: Window, strips: HTMLElement[], host: HTMLElement, scrol
 	return inset;
 }
 
-/** Places the right strip now and again each time the scroller's box changes, as its track comes or goes; returns the call that ends it. */
 function followTrack(win: Window, strips: HTMLElement[], host: HTMLElement, scroller: HTMLElement | null): () => void {
 	placeRight(win, strips, host, scroller);
 	const Observer = (win as Window & { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
@@ -213,7 +229,6 @@ function followTrack(win: Window, strips: HTMLElement[], host: HTMLElement, scro
 	}
 }
 
-/** Shows the edge strips while pen only is on, the canvas is on and the pen is not off; a strip fault leaves none. */
 function syncStrips(g: Gate): void {
 	try {
 		if (on && g.strip && g.strip.canvasOn() && !g.penOff()) {
@@ -228,12 +243,11 @@ function syncStrips(g: Gate): void {
 			return;
 		}
 	} catch {
-		/* no strips, so no strip pan */
+		/* empty */
 	}
 	removeStrips(g);
 }
 
-/** True when `clientX` lands on a strip as painted: the left one at `host`'s left edge, the right one `inset` in from its right edge. */
 function withinStrip(host: HTMLElement, clientX: number, inset: number): boolean {
 	const box = host.getBoundingClientRect();
 	const left = clientX - box.left;
@@ -241,7 +255,6 @@ function withinStrip(host: HTMLElement, clientX: number, inset: number): boolean
 	return (Number.isFinite(left) && left >= 0 && left < PEN_ONLY_STRIP_PX) || (Number.isFinite(right) && right >= 0 && right < PEN_ONLY_STRIP_PX);
 }
 
-/** True when `clientX` lands on one of the owner's shown edge strips, with the track read afresh. */
 function onStrip(owner: object | undefined, clientX: number): boolean {
 	const g = owner ? gates.get(owner) : undefined;
 	const host = g && g.strips.length > 0 ? g.strips[0]?.parentElement : null;
@@ -249,7 +262,6 @@ function onStrip(owner: object | undefined, clientX: number): boolean {
 	return withinStrip(host, clientX, placeRight(g.win, g.strips, host, g.scroller));
 }
 
-/** Adds the window listeners while pen only is on and takes them off while it is off; the strips follow. */
 function sync(g: Gate): void {
 	if (on && !g.listening) addListeners(g);
 	else if (!on && g.listening) removeListeners(g);
@@ -261,40 +273,119 @@ function syncAll(): void {
 	for (const r of readingGates.values()) syncReading(r);
 }
 
-/** Mounts the gate for one note on the scroller's window; it takes no new contact while `penOff` returns true. `strip` hangs its edge strips. */
-export function mountPenOnlyGate(owner: object, scroller: HTMLElement, win: Window, penOff: () => boolean, strip?: PenOnlyStripHost): void {
+export interface PenOnlyTap {
+	held(): boolean;
+	act(target: EventTarget | null, x: number, y: number): boolean;
+}
+
+export function mountPenOnlyGate(
+	owner: object,
+	scroller: HTMLElement,
+	win: Window,
+	penOff: () => boolean,
+	strip?: PenOnlyStripHost,
+	penNear: () => boolean = () => false,
+	skip?: (target: EventTarget | null) => boolean,
+	tap?: PenOnlyTap
+): void {
 	unmountPenOnlyGate(owner);
 	const pointers = new Set<number>();
 	const touches = new Set<number>();
+	const passPointers = new Set<number>();
+	const passTouches = new Set<number>();
+	const liftsDue = new Map<number, "passed" | "eaten">();
+	let tailUntil = Number.NEGATIVE_INFINITY;
+	const liftTail = (): void => {
+		tailUntil = performance.now() + PEN_ONLY_HOLD_TAIL_MS;
+	};
+	const penDowns = new Map<number, { x: number; y: number }>();
 	const eat = (ev: Event): void => {
 		ev.preventDefault();
 		ev.stopPropagation();
 	};
 	const takes = (target: EventTarget | null): boolean =>
-		on && !penOff() && target !== null && scroller.contains(target as Node);
+		on && !penOff() && target !== null && scroller.contains(target as Node) && !skip?.(target);
 	const strips: HTMLElement[] = [];
 	const onNote = (target: EventTarget | null): boolean =>
 		target !== null && (scroller.contains(target as Node) || strips.some((el) => el.contains(target as Node)));
+	const palms = new Set<string>();
+	const passing = (): boolean => (passPointers.size > 0 || passTouches.size > 0) && palms.size === 0 && !penNear();
+	const noFinger = (): boolean => pointers.size === 0 && touches.size === 0 && passPointers.size === 0 && passTouches.size === 0;
+	const panZone = (clientX: number): boolean => {
+		if (!strip || !Number.isFinite(clientX)) return false;
+		try {
+			if (strip.canvasOn()) return onStrip(owner, clientX);
+			return strip.column !== undefined && besideColumn(strip.column, clientX);
+		} catch {
+			return false;
+		}
+	};
+	const penTouch = (t: Touch): boolean => {
+		if ((t as Touch & { touchType?: string }).touchType === "stylus") return true;
+		for (const [id, d] of penDowns) {
+			if (Math.abs(d.x - t.clientX) <= 1 && Math.abs(d.y - t.clientY) <= 1) {
+				penDowns.delete(id);
+				return true;
+			}
+		}
+		return false;
+	};
+	const tapFrom = (target: EventTarget | null, at: ClientPoint | undefined): TapStart | null =>
+		tap && at && !tap.held() ? { by: tap, target, x: at.clientX, y: at.clientY } : null;
+	const notAlone = (): void => {
+		if (tap && gesture?.tap?.by === tap) gesture.tap = null;
+	};
 	const onPointer = (ev: Event): void => {
 		const pe = ev as PointerEvent;
 		if (pe.pointerType === "pen") {
-			if (onNote(pe.target)) notePen();
+			if (onNote(pe.target)) {
+				notePen();
+				if (pe.type === "pointerdown" && penDowns.size < 8) penDowns.set(pe.pointerId, { x: pe.clientX, y: pe.clientY });
+			}
+			if (pe.type === "pointerup" || pe.type === "pointercancel") penDowns.delete(pe.pointerId);
 			return;
 		}
 		if (pe.pointerType !== "touch") return;
 		if (pe.type === "pointerdown") {
-			if (!takes(pe.target)) return;
+			liftsDue.clear();
+			if (!takes(pe.target)) return notAlone();
+			if (noFinger()) palms.clear();
+			const palm = palmSized(pointerRadius(pe));
+			if (palm) palms.add(`p${pe.pointerId}`);
+			if (!palm && (passing() || (noFinger() && panZone(pe.clientX)))) {
+				passPointers.add(pe.pointerId);
+				return;
+			}
 			pointers.add(pe.pointerId);
-			fingerDown(`p${pe.pointerId}`, pointerRadius(pe), pe.isPrimary);
+			fingerDown(`p${pe.pointerId}`, pointerRadius(pe), pe.isPrimary, tapFrom(pe.target, pe));
 			eat(pe);
 			return;
 		}
-		if (!pointers.has(pe.pointerId)) return;
+		if (passPointers.has(pe.pointerId)) {
+			if (pe.type === "pointerup" || pe.type === "pointercancel") {
+				passPointers.delete(pe.pointerId);
+				palms.delete(`p${pe.pointerId}`);
+				if (pe.type === "pointerup") {
+					passedLifts.add(pe);
+					liftTail();
+				}
+			} else if (palmSized(pointerRadius(pe))) palms.add(`p${pe.pointerId}`);
+			return;
+		}
+		if (!pointers.has(pe.pointerId)) {
+			if (pe.type !== "pointerup" && pe.type !== "pointercancel") return;
+			const due = liftsDue.get(pe.pointerId);
+			liftsDue.delete(pe.pointerId);
+			if (due === "passed" && pe.type === "pointerup") passedLifts.add(pe);
+			else if (due === "eaten") eat(pe);
+			return;
+		}
 		if (pe.type === "pointerup" || pe.type === "pointercancel") {
 			pointers.delete(pe.pointerId);
-			fingerUp(`p${pe.pointerId}`, pe.type === "pointercancel");
+			palms.delete(`p${pe.pointerId}`);
+			fingerUp(`p${pe.pointerId}`, pe.type === "pointercancel", pe);
 		} else {
-			fingerMove(`p${pe.pointerId}`, pointerRadius(pe));
+			fingerMove(`p${pe.pointerId}`, pointerRadius(pe), pe);
 		}
 		eat(pe);
 	};
@@ -303,49 +394,94 @@ export function mountPenOnlyGate(owner: object, scroller: HTMLElement, win: Wind
 		const changed = te.changedTouches;
 		if (!changed) return;
 		let ours = false;
+		let passedEnd = false;
 		if (te.type === "touchstart") {
-			if (!takes(te.target)) return;
+			liftsDue.clear();
+			if (!takes(te.target)) return notAlone();
 			const first = !te.touches || te.touches.length <= changed.length;
 			for (let i = 0; i < changed.length; i++) {
 				const t = changed[i];
 				const id = t?.identifier;
 				if (typeof id !== "number") continue;
+				if (noFinger()) palms.clear();
+				const palm = palmSized(touchRadius(t));
+				if (palm) palms.add(`t${id}`);
+				if (t && !penTouch(t) && !palm && (passing() || (noFinger() && panZone(t.clientX)))) {
+					passTouches.add(id);
+					continue;
+				}
 				touches.add(id);
-				fingerDown(`t${id}`, touchRadius(t), first);
+				fingerDown(`t${id}`, touchRadius(t), first, tapFrom(te.target, t));
+				ours = true;
 			}
-			ours = true;
 		} else {
 			for (let i = 0; i < changed.length; i++) {
 				const t = changed[i];
 				const id = t?.identifier;
-				if (typeof id !== "number" || !touches.has(id)) continue;
+				if (typeof id !== "number") continue;
+				if (passTouches.has(id)) {
+					if (te.type === "touchend") {
+						passedEnd = true;
+						liftTail();
+					} else if (te.type === "touchmove" && palmSized(touchRadius(t))) palms.add(`t${id}`);
+					continue;
+				}
+				if (!touches.has(id)) continue;
 				ours = true;
-				if (te.type === "touchmove") fingerMove(`t${id}`, touchRadius(t));
+				if (te.type === "touchmove") fingerMove(`t${id}`, touchRadius(t), t);
 			}
 			if (te.type === "touchend" || te.type === "touchcancel") {
 				for (let i = 0; i < changed.length; i++) {
 					const id = changed[i]?.identifier;
 					if (typeof id !== "number") continue;
 					touches.delete(id);
-					fingerUp(`t${id}`, te.type === "touchcancel");
+					passTouches.delete(id);
+					palms.delete(`t${id}`);
+					fingerUp(`t${id}`, te.type === "touchcancel", changed[i]);
 				}
-				// No finger left: drops every held contact.
 				if (!te.touches || te.touches.length === 0) {
+					for (const id of pointers) liftsDue.set(id, "eaten");
+					for (const id of passPointers) liftsDue.set(id, "passed");
 					touches.clear();
 					pointers.clear();
+					passTouches.clear();
+					passPointers.clear();
+					palms.clear();
+					penDowns.clear();
 					endGesture();
 				}
 			}
 		}
 		if (ours) eat(te);
+		else if (passedEnd) te.preventDefault();
 	};
-	const g: Gate = { owner, win, onPointer, onTouch, listening: false, pointers, touches, penOff, strip: strip ?? null, strips, scroller, stopTrack: null };
+	const onHold = (ev: Event): void => {
+		if (!onNote(ev.target)) return;
+		if (passPointers.size > 0 || passTouches.size > 0 || (performance.now() < tailUntil && !deviceMenu(ev))) eat(ev);
+	};
+	const g: Gate = {
+		owner,
+		win,
+		onPointer,
+		onTouch,
+		onHold,
+		listening: false,
+		pointers,
+		touches,
+		passPointers,
+		passTouches,
+		liftsDue,
+		penOff,
+		strip: strip ?? null,
+		strips,
+		scroller,
+		stopTrack: null,
+	};
 	gates.set(owner, g);
 	mountedGates.add(g);
 	sync(g);
 }
 
-/** Moves the gate to the window the note is in now. */
 export function followPenOnlyGate(owner: object, win: Window): void {
 	const g = gates.get(owner);
 	if (!g || g.win === win) return;
@@ -359,7 +495,6 @@ export function followPenOnlyGate(owner: object, win: Window): void {
 	sync(g);
 }
 
-/** Takes the gate off its window. */
 export function unmountPenOnlyGate(owner: object): void {
 	const g = gates.get(owner);
 	if (!g) return;
@@ -369,151 +504,154 @@ export function unmountPenOnlyGate(owner: object): void {
 	mountedGates.delete(g);
 }
 
-/** Re-reads one note's canvas and pen state for its edge strips. */
 export function refreshPenOnlyGate(owner: object): void {
 	const g = gates.get(owner);
 	if (g) syncStrips(g);
 }
 
-/** Takes every mounted gate off its window, reading view gates too, for the plugin's unload. */
 export function unmountAllPenOnlyGates(): void {
 	for (const g of [...mountedGates]) unmountPenOnlyGate(g.owner);
 	for (const win of [...readingGates.keys()]) unmountPenOnlyReading(win);
 	resetStuck();
 }
 
-// ---- the stuck notice -----------------------------------------------------------------------------------------------
-
-/** Finger tries that show the notice, and the span they and the pen-free time before them fall in. */
 const STUCK_TRIES = 3;
 const STUCK_SPAN_MS = 5000;
-/** A gesture this long or longer is a resting hand, not a try. */
 const TRY_MAX_MS = 1000;
-/** How long the notice stays, and how long it stays away after that. */
 const STUCK_SHOW_MS = 10000;
-const STUCK_REST_MS = 30000;
 
-/** One finger gesture the gates took, from its first down to its last lift. */
+type ClientPoint = Pick<Touch, "clientX" | "clientY">;
+
+interface TapStart {
+	by: PenOnlyTap;
+	target: EventTarget | null;
+	x: number;
+	y: number;
+}
+
 interface Gesture {
 	start: number;
 	contacts: Set<string>;
 	palm: boolean;
 	cancelled: boolean;
+	tap: TapStart | null;
 }
 
 let lastPenAt = Number.NEGATIVE_INFINITY;
 const tries: Array<{ start: number; end: number }> = [];
 let gesture: Gesture | null = null;
 let stuck: { notice: Notice; timer: number } | null = null;
-/** Closed by a tap: quiet until pen only is turned on again. */
-let stuckQuiet = false;
-/** Closed by its own timer: quiet until this time. */
-let stuckRestUntil = Number.NEGATIVE_INFINITY;
+let stuckShown = false;
 
 const now = (): number => performance.now();
 
-/** True for a contact of palm size, where the platform's contact sizes can be trusted. */
 function palmSized(radius: number): boolean {
 	if (typeof navigator !== "undefined" && !palmRadiusTrustworthy(navigator)) return false;
 	return Number.isFinite(radius) && radius >= PALM_RADIUS_KEYBOARD_PX;
 }
 
-/** A pointer's larger radius: its width and height are diameters. */
 const pointerRadius = (pe: PointerEvent): number => Math.max(pe.width || 0, pe.height || 0) / 2;
 const touchRadius = (t: Touch | undefined): number => Math.max(t?.radiusX || 0, t?.radiusY || 0);
 
-/** A finger contact a gate took; `first` when no other finger is on the glass, which drops a gesture left open. */
-function fingerDown(key: string, radius: number, first: boolean): void {
+function fingerDown(key: string, radius: number, first: boolean, tap: TapStart | null = null): void {
 	const at = now();
 	if (gesture && first && at - gesture.start >= TRY_MAX_MS) gesture = null;
-	if (!gesture) gesture = { start: at, contacts: new Set(), palm: false, cancelled: false };
+	if (!gesture) gesture = { start: at, contacts: new Set(), palm: false, cancelled: false, tap };
+	if (!first) gesture.tap = null;
 	gesture.contacts.add(key);
 	if (palmSized(radius)) gesture.palm = true;
 }
 
-function fingerMove(key: string, radius: number): void {
+function fingerMove(key: string, radius: number, at?: ClientPoint): void {
 	if (gesture?.contacts.has(key) && palmSized(radius)) gesture.palm = true;
+	keepStill(at);
 }
 
-function fingerUp(key: string, cancelled: boolean): void {
+function keepStill(at?: ClientPoint): void {
+	const t = gesture?.tap;
+	if (gesture && t && at && !(Math.hypot(at.clientX - t.x, at.clientY - t.y) <= TAP_MAX_MOVE_PX)) gesture.tap = null;
+}
+
+function fingerUp(key: string, cancelled: boolean, at?: ClientPoint): void {
+	keepStill(at);
 	const g = gesture;
 	if (!g?.contacts.delete(key)) return;
 	if (cancelled) g.cancelled = true;
 	if (g.contacts.size === 0) endGesture();
 }
 
-/** The gesture ends; a lift under a second with no palm and no cancel is a try. */
 function endGesture(): void {
 	const g = gesture;
 	gesture = null;
 	if (!g) return;
 	const end = now();
-	if (g.cancelled || g.palm || end - g.start >= TRY_MAX_MS) return;
+	if (g.cancelled || g.palm || end - g.start >= TRY_MAX_MS || tapped(g, end)) return;
 	countTry(g.start, end);
 }
 
-/** Counts a try; the third within the span, with no pen from the span before the first, shows the notice. */
+function tapped({ start, tap }: Gesture, end: number): boolean {
+	if (!tap || end - start > TAP_MAX_MS || lastPenAt >= start) return false;
+	try {
+		return !tap.by.held() && tap.by.act(tap.target, tap.x, tap.y);
+	} catch (err) {
+		console.error("[handwriting] a finger's tap with Pen only on failed", err);
+		return false;
+	}
+}
+
 function countTry(start: number, end: number): void {
 	tries.push({ start, end });
 	if (tries.length > STUCK_TRIES) tries.shift();
 	const first = tries[0];
-	if (!first || tries.length < STUCK_TRIES || stuck || stuckQuiet || end < stuckRestUntil) return;
+	if (!first || tries.length < STUCK_TRIES || stuckShown) return;
 	if (end - first.start > STUCK_SPAN_MS) return;
 	if (lastPenAt >= first.start - STUCK_SPAN_MS) return;
 	tries.length = 0;
 	showStuck();
 }
 
-/** A pen on or over a note: the tries so far are dropped and the notice closes. */
 function notePen(): void {
 	lastPenAt = now();
 	tries.length = 0;
-	if (stuck) closeStuck(null);
+	closeStuck();
 }
 
 function showStuck(): void {
 	try {
-		const notice = new Notice(tl("Handwriting: Pen only mode (touch off) is on. Touch does nothing in notes. Turn it off?"), 0);
-		const s = { notice, timer: timerHost().setTimeout(() => closeStuck("timeout"), STUCK_SHOW_MS) };
+		const notice = new Notice(tl("Pen only mode is on. Touch is blocked."), 0);
+		stuckShown = true;
+		const s = { notice, timer: timerHost().setTimeout(closeStuck, STUCK_SHOW_MS) };
 		stuck = s;
-		const button = notice.messageEl.createDiv().createEl("button", { text: tl("Turn off") });
+		const button = notice.messageEl.createDiv({ cls: "handwriting-pen-only-off" }).createEl("button", { text: tl("Turn off") });
 		button.addEventListener("click", () => setPenOnly(false));
 		notice.containerEl.addEventListener("click", () => {
-			if (stuck === s) closeStuck("tap");
+			if (stuck === s) closeStuck();
 		});
 	} catch {
-		/* no notice: touch is still eaten as before */
+		/* empty */
 	}
 }
 
-/** Closes the notice: a tap keeps it away until pen only is turned on again, its timer for the rest time. */
-function closeStuck(how: "tap" | "timeout" | null): void {
+function closeStuck(): void {
 	const s = stuck;
 	if (!s) return;
 	stuck = null;
 	timerHost().clearTimeout(s.timer);
-	if (how === "tap") stuckQuiet = true;
-	else if (how === "timeout") stuckRestUntil = now() + STUCK_REST_MS;
 	try {
 		s.notice.hide();
 	} catch {
-		/* already gone */
+		/* empty */
 	}
 }
 
-/** Drops the gesture, the tries and the notice. */
 function resetStuck(): void {
-	closeStuck(null);
+	closeStuck();
 	tries.length = 0;
 	gesture = null;
 }
 
-// ---- reading view ----------------------------------------------------------------------------------------------
-
-/** The class that positions a note's reading view for its edge strips (styles.css). */
 export const PEN_ONLY_READING_HOST = "handwriting-pen-only-reading";
 
-/** The note reading view a target sits in, in a workspace tab; null in a hover preview, a canvas card, a PDF or slides. */
 export function penOnlyReadingHost(target: EventTarget | null): HTMLElement | null {
 	let el = target as HTMLElement | null;
 	if (el && !el.classList) el = el.parentElement;
@@ -533,39 +671,34 @@ export function penOnlyReadingHost(target: EventTarget | null): HTMLElement | nu
 	return leaf ? host : null;
 }
 
-/** The reading view's scroller, its preview child. */
 function readingScroller(host: HTMLElement): HTMLElement | null {
 	for (const child of Array.from(host.children)) if (child.classList.contains("markdown-preview-view")) return child as HTMLElement;
 	return null;
 }
 
-/** One window's reading view gate: its listeners, the contacts it holds and the strips it hung. */
 interface ReadingGate {
 	win: Window;
 	penOff: () => boolean;
 	onPointer: (ev: Event) => void;
 	onTouch: (ev: Event) => void;
+	onHold: (ev: Event) => void;
 	listening: boolean;
-	/** Finger pointers and touches taken at their down. */
 	fingers: Set<number>;
 	fingerTouches: Set<number>;
-	/** Pens that landed on a strip: the scroller they drag, their last y and their recent moves. */
+	liftsDue: Set<number>;
+	passFingers: Set<number>;
+	passTouches: Set<number>;
 	pens: Map<number, { scroller: HTMLElement; y: number; samples: VelocitySample[] }>;
-	/** The glide running after a fast strip lift, if any. */
 	glide: Glide | null;
-	/** The pen's touch stream: on a strip (kept from the browser) or off it (left to it). */
 	stripPenTouches: Set<number>;
 	freePenTouches: Set<number>;
-	/** Pen downs in a reading view not yet matched to their touch, for engines that do not tag a pen's touches. */
 	penDowns: Map<number, { x: number; y: number }>;
 	strips: Map<HTMLElement, HTMLElement[]>;
-	/** Per host, the call that ends the watch keeping its right strip clear of the scroller's track. */
 	tracks: Map<HTMLElement, () => void>;
 }
 
 const readingGates = new Map<Window, ReadingGate>();
 
-/** A strip glide: the scroller, its speed in px/ms, the clock at the last step, where it stands and the frame it waits on. */
 interface Glide {
 	scroller: HTMLElement;
 	v: number;
@@ -575,7 +708,6 @@ interface Glide {
 	stopWheel: () => void;
 }
 
-/** Ends the window's glide where it stands. */
 function stopGlide(r: ReadingGate): void {
 	const g = r.glide;
 	if (!g) return;
@@ -584,11 +716,10 @@ function stopGlide(r: ReadingGate): void {
 	try {
 		if (g.frame) r.win.cancelAnimationFrame(g.frame);
 	} catch {
-		/* the frame finds the glide gone and does nothing */
+		/* empty */
 	}
 }
 
-/** Carries `scroller` on at `v` px/ms after a strip lift, slowing on the canvas glide's curve; it ends at the first scroll end it reaches, or when anything else moves the scroller. */
 function startGlide(r: ReadingGate, scroller: HTMLElement, v: number): void {
 	stopGlide(r);
 	const max = scroller.scrollHeight - scroller.clientHeight;
@@ -598,13 +729,11 @@ function startGlide(r: ReadingGate, scroller: HTMLElement, v: number): void {
 	const tick = (): void => {
 		if (r.glide !== g) return;
 		g.frame = 0;
-		// Something else moved the scroller: the glide gives way.
 		if (Math.abs(scroller.scrollTop - g.at) > 1) {
 			stopGlide(r);
 			return;
 		}
 		const end = scroller.scrollHeight - scroller.clientHeight;
-		// A hidden or emptied scroller has no room left: the glide ends without a write.
 		if (!(end > 0)) {
 			stopGlide(r);
 			return;
@@ -617,7 +746,6 @@ function startGlide(r: ReadingGate, scroller: HTMLElement, v: number): void {
 		const at = Math.min(Math.max(want, 0), end);
 		scroller.scrollTop = at;
 		g.at = at;
-		// The glide ends at the scroll end it reaches, or once its speed has run down.
 		if (s.done || at !== want) {
 			stopGlide(r);
 			return;
@@ -638,18 +766,24 @@ function listenReading(r: ReadingGate, add: boolean): void {
 		if (add) r.win.addEventListener(type, r.onTouch, { capture: true, passive: false });
 		else r.win.removeEventListener(type, r.onTouch, { capture: true });
 	}
+	for (const type of HOLD_TYPES) {
+		if (add) r.win.addEventListener(type, r.onHold, { capture: true, passive: false });
+		else r.win.removeEventListener(type, r.onHold, { capture: true });
+	}
 	r.listening = add;
 	if (add) return;
 	stopGlide(r);
 	r.fingers.clear();
 	r.fingerTouches.clear();
+	r.liftsDue.clear();
+	r.passFingers.clear();
+	r.passTouches.clear();
 	r.pens.clear();
 	r.stripPenTouches.clear();
 	r.freePenTouches.clear();
 	r.penDowns.clear();
 }
 
-/** Takes one window's strips off `host`; the host class stays while another window still has strips on it. */
 function dropReadingStrips(r: ReadingGate, host: HTMLElement): void {
 	if (r.glide && host.contains(r.glide.scroller)) stopGlide(r);
 	r.tracks.get(host)?.();
@@ -660,7 +794,6 @@ function dropReadingStrips(r: ReadingGate, host: HTMLElement): void {
 	host.classList.remove(PEN_ONLY_READING_HOST);
 }
 
-/** Hangs the edge strips on every note reading view in the window while pen only is on and the pen is not off; a fault leaves none. */
 function syncReadingStrips(r: ReadingGate): void {
 	let hosts: HTMLElement[] = [];
 	try {
@@ -691,7 +824,6 @@ function syncReading(r: ReadingGate): void {
 	syncReadingStrips(r);
 }
 
-/** Mounts the reading view gate on one window; a window keeps the gate it has. It takes no new contact while `penOff` returns true. */
 export function mountPenOnlyReading(win: Window, penOff: () => boolean): void {
 	if (readingGates.has(win)) return;
 	const eat = (ev: Event): void => {
@@ -699,7 +831,6 @@ export function mountPenOnlyReading(win: Window, penOff: () => boolean): void {
 		ev.stopPropagation();
 	};
 	const live = (): boolean => on && !penOff();
-	/** The scroller a pen at `clientX` drags when it lands on a shown strip of the reading view under `target`. */
 	const stripScroller = (target: EventTarget | null, clientX: number): HTMLElement | null => {
 		if (!live()) return null;
 		const host = penOnlyReadingHost(target);
@@ -708,6 +839,13 @@ export function mountPenOnlyReading(win: Window, penOff: () => boolean): void {
 		const scroller = readingScroller(host);
 		return withinStrip(host, clientX, placeRight(r.win, shown, host, scroller)) ? scroller : null;
 	};
+	const palms = new Set<string>();
+	const passing = (): boolean => (r.passFingers.size > 0 || r.passTouches.size > 0) && palms.size === 0;
+	let tailUntil = Number.NEGATIVE_INFINITY;
+	const liftTail = (): void => {
+		tailUntil = performance.now() + PEN_ONLY_HOLD_TAIL_MS;
+	};
+	const noFinger = (): boolean => r.fingers.size === 0 && r.fingerTouches.size === 0 && r.passFingers.size === 0 && r.passTouches.size === 0;
 	const isPenTouch = (t: Touch): boolean => {
 		if ((t as Touch & { touchType?: string }).touchType === "stylus") return true;
 		for (const [id, d] of r.penDowns) {
@@ -720,19 +858,38 @@ export function mountPenOnlyReading(win: Window, penOff: () => boolean): void {
 	};
 	const onPointer = (ev: Event): void => {
 		const pe = ev as PointerEvent;
-		// Any new contact stops a glide at once.
 		if (pe.type === "pointerdown") stopGlide(r);
 		if (pe.pointerType === "touch") {
 			if (pe.type === "pointerdown") {
+				r.liftsDue.clear();
 				if (!live() || !penOnlyReadingHost(pe.target)) return;
+				if (noFinger()) palms.clear();
+				const palm = palmSized(pointerRadius(pe));
+				if (palm) palms.add(`p${pe.pointerId}`);
+				if (!palm && (passing() || (noFinger() && stripScroller(pe.target, pe.clientX)))) {
+					r.passFingers.add(pe.pointerId);
+					return;
+				}
 				r.fingers.add(pe.pointerId);
 				fingerDown(`p${pe.pointerId}`, pointerRadius(pe), pe.isPrimary);
 				eat(pe);
 				return;
 			}
-			if (!r.fingers.has(pe.pointerId)) return;
+			if (r.passFingers.has(pe.pointerId)) {
+				if (pe.type === "pointerup" || pe.type === "pointercancel") {
+					r.passFingers.delete(pe.pointerId);
+					palms.delete(`p${pe.pointerId}`);
+					if (pe.type === "pointerup") liftTail();
+				} else if (palmSized(pointerRadius(pe))) palms.add(`p${pe.pointerId}`);
+				return;
+			}
+			if (!r.fingers.has(pe.pointerId)) {
+				if ((pe.type === "pointerup" || pe.type === "pointercancel") && r.liftsDue.delete(pe.pointerId)) eat(pe);
+				return;
+			}
 			if (pe.type === "pointerup" || pe.type === "pointercancel") {
 				r.fingers.delete(pe.pointerId);
+				palms.delete(`p${pe.pointerId}`);
 				fingerUp(`p${pe.pointerId}`, pe.type === "pointercancel");
 			} else {
 				fingerMove(`p${pe.pointerId}`, pointerRadius(pe));
@@ -762,7 +919,6 @@ export function mountPenOnlyReading(win: Window, penOff: () => boolean): void {
 			while (held.samples.length > 2 && now - (held.samples[0]?.t ?? now) > FLING_VELOCITY_WINDOW_MS) held.samples.shift();
 		} else {
 			r.pens.delete(pe.pointerId);
-			// A fast lift carries the scroll on at the pen's own speed; a slow one leaves it where it is.
 			const v = pe.type === "pointerup" ? releaseVelocity(held.samples, performance.now()) : null;
 			if (v) startGlide(r, held.scroller, -v.vy);
 		}
@@ -771,10 +927,14 @@ export function mountPenOnlyReading(win: Window, penOff: () => boolean): void {
 	const onTouch = (ev: Event): void => {
 		const te = ev as TouchEvent;
 		const changed = te.changedTouches;
-		if (te.type === "touchstart") stopGlide(r);
+		if (te.type === "touchstart") {
+			stopGlide(r);
+			r.liftsDue.clear();
+		}
 		if (!changed) return;
 		let ours = false;
 		let freePen = false;
+		let passedEnd = false;
 		const first = !te.touches || te.touches.length <= changed.length;
 		for (let i = 0; i < changed.length; i++) {
 			const t = changed[i];
@@ -791,10 +951,22 @@ export function mountPenOnlyReading(win: Window, penOff: () => boolean): void {
 						freePen = true;
 					}
 				} else if (live() && penOnlyReadingHost(target)) {
-					r.fingerTouches.add(id);
-					fingerDown(`t${id}`, touchRadius(t), first);
-					ours = true;
+					if (noFinger()) palms.clear();
+					const palm = palmSized(touchRadius(t));
+					if (palm) palms.add(`t${id}`);
+					if (!palm && (passing() || (noFinger() && stripScroller(target, t.clientX)))) {
+						r.passTouches.add(id);
+					} else {
+						r.fingerTouches.add(id);
+						fingerDown(`t${id}`, touchRadius(t), first);
+						ours = true;
+					}
 				}
+			} else if (r.passTouches.has(id)) {
+				if (te.type === "touchend") {
+					passedEnd = true;
+					liftTail();
+				} else if (te.type === "touchmove" && palmSized(touchRadius(t))) palms.add(`t${id}`);
 			} else if (r.fingerTouches.has(id) || r.stripPenTouches.has(id)) {
 				ours = true;
 				if (te.type === "touchmove" && r.fingerTouches.has(id)) fingerMove(`t${id}`, touchRadius(t));
@@ -807,31 +979,44 @@ export function mountPenOnlyReading(win: Window, penOff: () => boolean): void {
 				const id = changed[i]?.identifier;
 				if (typeof id !== "number") continue;
 				r.fingerTouches.delete(id);
+				r.passTouches.delete(id);
 				r.stripPenTouches.delete(id);
 				r.freePenTouches.delete(id);
-				fingerUp(`t${id}`, te.type === "touchcancel");
+				palms.delete(`t${id}`);
+				fingerUp(`t${id}`, te.type === "touchcancel", changed[i]);
 			}
-			// No contact left: drops every held touch and finger.
 			if (!te.touches || te.touches.length === 0) {
+				for (const id of r.fingers) r.liftsDue.add(id);
+				palms.clear();
 				r.fingerTouches.clear();
+				r.passTouches.clear();
 				r.stripPenTouches.clear();
 				r.freePenTouches.clear();
 				r.fingers.clear();
+				r.passFingers.clear();
 				r.penDowns.clear();
 				endGesture();
 			}
 		}
-		// A free pen in the event leaves the whole event to the browser.
 		if (ours && !freePen) eat(te);
+		else if (passedEnd) te.preventDefault();
+	};
+	const onHold = (ev: Event): void => {
+		if (!penOnlyReadingHost(ev.target)) return;
+		if (r.passFingers.size > 0 || r.passTouches.size > 0 || (performance.now() < tailUntil && !deviceMenu(ev))) eat(ev);
 	};
 	const r: ReadingGate = {
 		win,
 		penOff,
 		onPointer,
 		onTouch,
+		onHold,
 		listening: false,
 		fingers: new Set(),
 		fingerTouches: new Set(),
+		liftsDue: new Set(),
+		passFingers: new Set(),
+		passTouches: new Set(),
 		pens: new Map(),
 		stripPenTouches: new Set(),
 		freePenTouches: new Set(),
@@ -844,7 +1029,6 @@ export function mountPenOnlyReading(win: Window, penOff: () => boolean): void {
 	syncReading(r);
 }
 
-/** Takes the reading view gate and its strips off one window. */
 export function unmountPenOnlyReading(win: Window): void {
 	const r = readingGates.get(win);
 	if (!r) return;
@@ -854,21 +1038,17 @@ export function unmountPenOnlyReading(win: Window): void {
 	readingGates.delete(win);
 }
 
-/** Re-reads every window's note reading views and the pen state for their edge strips. */
 export function refreshPenOnlyReading(): void {
 	for (const r of readingGates.values()) syncReadingStrips(r);
 }
 
-/** The workspace hooks the reading view gate follows; each subscription is taken off at unload. */
 export interface PenOnlyReadingHooks {
 	onWindowOpen(cb: (win: Window) => void): void;
 	onWindowClose(cb: (win: Window) => void): void;
 	onLayoutChange(cb: () => void): void;
-	/** The windows that hold a leaf now. */
 	leafWindows(): Window[];
 }
 
-/** Gates the main window now, each pop-out as it opens, and re-reads every window's reading views after a layout change. */
 export function wirePenOnlyReading(main: Window, penOff: () => boolean, hooks: PenOnlyReadingHooks): void {
 	const follow = (): void => {
 		for (const w of hooks.leafWindows()) if (!w.closed) mountPenOnlyReading(w, penOff);

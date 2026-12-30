@@ -1,17 +1,3 @@
-/**
- * Page guides: the page they mark and the pitch they draw at (PageGuides.ts), and the box the overlay keeps for them
- * (InkOverlayPaperPinch.ts syncPageGuideBox).
- *
- * Page: the Export to PDF dialog's saved page area when its settings read, else Letter portrait at the default margin.
- * Pitch: where an export of the column cuts its pages, the page area's height over the export's zoom (pageGuideFrame).
- *
- * Box: Infinite Canvas on with a measured column and column edge only; behind the text after the grid box and before
- * the content; the printed page's outline: left the print's padding (and any reach) out from the column's left edge,
- * one page wide at the export's zoom, cut at the area's edge with the right line dropped; top the padding (and any
- * reach) above the note origin; as tall as the pages, cut at the area's foot, never adding scroll room; nothing written on a preview
- * frame; gone with the canvas, the column or the release. Quiet while a preview lives by its own class, set where the
- * preview paper begins and cleared where it ends, on paper none as on any paper.
- */
 import { describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -44,7 +30,6 @@ describe("the page the guides mark", () => {
 	it("the provider the export reads is the one the guides read", () => {
 		initEmbedInkPrintPaper(() => ({ pageSize: "Legal", landscape: false, margin: "2", downscalePercent: 100 }));
 		try {
-			// Margin "2" prints with margins 0: the page is the whole sheet tall, the width keeps its margins.
 			const page = { w: (8.5 - 0.32) * 96, h: 14 * 96 };
 			const f = Guides.pageGuideFrameNow(600, [], 1, 0);
 			expect(f !== null && close(f.pitch, page.h) && close(f.width, page.w), JSON.stringify(f)).toBe(true);
@@ -60,7 +45,6 @@ describe("the page the guides mark", () => {
 type Fields = Record<string, unknown>;
 interface FakeEl { cls: string; classes: Set<string>; left: number; classList: { add(c: string): void; remove(c: string): void; toggle(c: string, on?: boolean): void; contains(c: string): boolean }; parentElement: unknown; w: number; h: number; top: number; props: Map<string, string>; readonly nextElementSibling: unknown; setCssStyles(st: Record<string, string>): void; style: { transform: string; setProperty(n: string, v: string): void; removeProperty(n: string): void }; remove(): void }
 
-/** A `translate(xpx,ypx)` string's two numbers; zero for "". */
 function translateOf(t: string): { x: number; y: number } {
 	const m = /^translate\((-?[\d.e+-]+)px,(-?[\d.e+-]+)px\)$/.exec(t);
 	return m ? { x: Number(m[1]), y: Number(m[2]) } : { x: 0, y: 0 };
@@ -113,7 +97,6 @@ function makeRig(opts: { canvas: boolean; column: number; contentH: number; orig
 		isConnected: true, scrollLeft: 0, scrollTop: 0, clientWidth: 800, clientHeight: 600, clientTop: 0, clientLeft: 0,
 		get firstElementChild() { return children[0] ?? null; },
 		get firstChild() { return children[0] ?? null; },
-		// A transformed child counts toward scrollable overflow with its translate; past the origin is not scroll room.
 		get scrollWidth() { const b = live("handwriting-page-guides"); return Math.max(800, opts.contentW ?? 700, b ? (Number.isFinite(b.left) ? b.left : 0) + translateOf(b.style.transform).x + b.w : 0); },
 		get scrollHeight() { const b = live("handwriting-page-guides"); return Math.max(600, state.contentH, b ? b.top + translateOf(b.style.transform).y + b.h : 0); },
 		classList: { add: () => undefined, remove: () => undefined, contains: () => false },
@@ -127,10 +110,8 @@ function makeRig(opts: { canvas: boolean; column: number; contentH: number; orig
 		},
 		createDiv({ cls }: { cls: string }) { const el = makeEl(cls); children.push(el); el.parentElement = scroller; return el; },
 	};
-	// Grid paper stated on the scroller, as the stylesheet does, so the grid box's own sync keeps its box.
 	const win = { devicePixelRatio: 1, getComputedStyle: () => { state.reads++; return { position: "relative", getPropertyValue: (n: string) => (n === "--handwriting-paper-grid" ? "1" : "") }; } };
 	const o = Object.create(InkOverlayPlugin.prototype) as Fields;
-	// No ink, and the text runs to the content's foot: the pages cover the content.
 	o.view = {
 		dom: { isConnected: true, ownerDocument: { defaultView: win, body: {} } }, scrollDOM: scroller, state: { doc: { length: 0 } },
 		lineBlockAt: () => ({ from: 0, to: 0, top: 0, bottom: state.contentH - (opts.origin ?? 0), height: state.contentH - (opts.origin ?? 0) }),
@@ -151,7 +132,6 @@ function makeRig(opts: { canvas: boolean; column: number; contentH: number; orig
 	o.spacerLeft = Number.NaN;
 	o.spacerTop = Number.NaN;
 	o.scrollPositionPatched = false;
-	// The pan: writeViewportPan's own path, with the sizer, the paper and the ink layer it writes.
 	o.cssScale = 1;
 	o.viewportPan = { x: 0, y: 0 };
 	o.bounceOffset = null;
@@ -367,11 +347,8 @@ describe("the dash and the gap are screen px at every zoom", () => {
 
 describe("the guides follow a standing pan", () => {
 	type Rig = ReturnType<typeof makeRig>;
-	/** A rest pan (painted px) written the way every pan change writes it. */
 	const pan = (r: Rig, x: number, y: number, deferPaper = false) => { r.o.viewportPan = { x, y }; r.call("writeViewportPan", deferPaper); };
-	/** Where the box's left edge and top sit on the text's frame: its place plus its translate. */
 	const placed = (r: Rig) => { const b = r.box()!, t = translateOf(b.style.transform); return { left: b.left + t.x, top: b.top + t.y }; };
-	/** A wide area, so no cut: the box is one page wide whatever the pan. */
 	const wide = () => makeRig({ canvas: true, column: 700, contentH: 3000, origin: 40, left: 30, contentW: 2000 });
 
 	it("panned side x and page top: the box takes the sizer's translate, at two pans and two zooms", () => {
@@ -403,18 +380,15 @@ describe("the guides follow a standing pan", () => {
 		r.call("syncPageGuideBox");
 		pan(r, 50, 20);
 		r.call("markPageGuidesPreview", true);
-		// Live frames: a new scale and pan, the paper deferred; the box paints its preview look and takes the pan.
 		r.o.cssScale = 0.5;
 		pan(r, 90, 30, true);
 		expect(r.box()!.style.transform, "under the preview: on the sizer's translate").toBe(r.sizer.style.transform);
 		expect(placed(r).left, "the left side line the pad out from the column, at the live scale").toBeCloseTo(30 - PAD_L + 90 / 0.5, 6);
-		// The column re-centres and a block above rewraps: the paper's write moves the box by the same shifts as the paper.
 		r.o.paperColumnDrift = 12;
 		r.o.paperRewrapY = 7;
 		r.call("writePaperPan");
 		expect(placed(r).left, "the column's drift, painted px over the scale").toBeCloseTo(30 - PAD_L + (90 + 12) / 0.5, 6);
 		expect(placed(r).top, "the rewrap, layout px").toBeCloseTo(40 - PAD_T + 30 / 0.5 + 7, 6);
-		// The settle re-measures the origin and spends both shifts in the paper's write (capturePaperOrigin).
 		r.o.paperColumnDrift = 0;
 		r.o.paperRewrapY = 0;
 		r.call("writePaperPan");
@@ -437,7 +411,6 @@ describe("the guides follow a standing pan", () => {
 	});
 	it("no scroll room at a pan right, down, left or up, the cut using the translate's own pan", () => {
 		initEmbedInkPrintPaper(null);
-		// Area 800 wide, the outline 764 from x -2 (the pad out from 30): 38 px of gap, which a pan of 120 overruns.
 		for (const [px, py] of [[120, 0], [0, 80], [-60, 0], [0, -40], [120, 80]] as const) {
 			const r = makeRig({ canvas: true, column: 700, contentH: 3000, origin: 40, left: 30 });
 			r.o.viewportPan = { x: px, y: py };
@@ -456,7 +429,6 @@ describe("the guides follow a standing pan", () => {
 	});
 	it("a pan up and left, the canvas's common rest: the lines reach the area's bottom, and the right line comes back once it fits", () => {
 		initEmbedInkPrintPaper(null);
-		// A short note: the area is the scroller's 800 x 600. The outline from x 68 (the pad out from 100) reaches 832, cut at rest.
 		for (const k of [1, 0.5]) {
 			const r = makeRig({ canvas: true, column: 700, contentH: 400, origin: 40, left: 100 });
 			r.o.cssScale = k;
@@ -464,7 +436,6 @@ describe("the guides follow a standing pan", () => {
 			expect(r.box()!.classes.has(OPEN), `premise: cut at rest, k ${k}`).toBe(true);
 			r.call("removePageGuideBox");
 			const off = { w: r.scroller.scrollWidth, h: r.scroller.scrollHeight };
-			// -200, -300 layout px: the pan in painted px is that times the scale.
 			r.o.viewportPan = { x: -200 * k, y: -300 * k };
 			r.call("writeViewportPan");
 			const offPanned = { w: r.scroller.scrollWidth, h: r.scroller.scrollHeight };
@@ -483,13 +454,11 @@ describe("the guides follow a standing pan", () => {
 		initEmbedInkPrintPaper(null);
 		const r = makeRig({ canvas: true, column: 700, contentH: 3000, origin: 40, left: 100 });
 		r.call("syncPageGuideBox");
-		// 800 - 100 - 0.0004 = 699.9996 and 3000 - 40 - 0.0004 = 2959.9996: a round to the 0.001 lands 0.0004 past.
 		r.o.viewportPan = { x: 0.0004, y: 0.0004 };
 		r.call("writeViewportPan");
 		const b = r.box()!, t = translateOf(b.style.transform);
 		const label = JSON.stringify({ left: b.left, w: b.w, top: b.top, h: b.h, t });
 		expect(t.x, `premise: the translate carries the pan ${label}`).toBe(0.0004);
-		// A 1e-9 slack for float sums only: the floored edge sits 0.0006 inside, the rounded one 0.0004 past.
 		expect(b.left + t.x + b.w, `right edge at or inside the area ${label}`).toBeLessThanOrEqual(800 + 1e-9);
 		expect(b.top + t.y + b.h, `bottom at or inside the area ${label}`).toBeLessThanOrEqual(3000 + 1e-9);
 	});
@@ -510,8 +479,6 @@ describe("the guides follow a standing pan", () => {
 		expect(r.box()!.style.transform, "under the class: on the sizer's translate").toBe(r.sizer.style.transform);
 	});
 	it("a pull and its bounce: the box rides every frame under the preview's class, reads nothing, and the end writes nothing more", () => {
-		// Every pull and bounce puts the preview paper up first, which sets the guides' previewing class; the cut rig, so
-		// a pan past the 38 px gap changes the size too.
 		const r = makeRig({ canvas: true, column: 700, contentH: 3000, origin: 40, left: 30 });
 		r.call("syncPageGuideBox");
 		r.call("markPageGuidesPreview", true);
@@ -522,7 +489,6 @@ describe("the guides follow a standing pan", () => {
 			expect(r.box()!.style.transform, `bounce frame ${i}: on the sizer's translate`).toBe(r.sizer.style.transform);
 		}
 		expect(r.state.transformWrites - transforms, "one transform write per bounce frame").toBe(12);
-		// The last frame: the pan write, then the preview's end, which finds the box current.
 		r.o.bounceOffset = null;
 		pan(r, -50, -20);
 		const last = r.state.writes;
@@ -540,8 +506,6 @@ describe("the guides follow a standing pan", () => {
 			const seen: unknown[] = [];
 			for (const [x, y, d] of [[40, 10, true], [40, 10, false], [-20, 5, true], [0, 0, false]] as const) {
 				pan(r, x, y, d);
-				// The paper's deferred flag stands after a deferred write, whatever the guides do: the live pinch frame's
-				// paper waits on it. Pinned on its own, since both arms here run the same writeViewportPan.
 				expect(r.o.previewPaperBoxDirty, `the paper's flag after a ${d ? "deferred" : "plain"} pan write, stub ${stub}`).toBe(d);
 				r.o.previewPaperBoxDirty = false;
 				seen.push([r.sizer.style.transform, r.inkLayer.style.transform, r.o.previewPaperBoxDirty, r.o.paperPanWritten]);
@@ -580,7 +544,6 @@ describe("the guides follow a standing pan", () => {
 const PREVIEWING = "handwriting-page-guides-previewing";
 
 describe("the guides go quiet by their own class while a preview lives", () => {
-	/** Paper none: the scroller resolves no paper pitch, so the preview paper never goes up and the scroller's class never comes on. */
 	function noPaperPreviewRig() {
 		const r = makeRig({ canvas: true, column: 700, contentH: 3000, origin: 0 });
 		const host = { isConnected: true, style: {}, ownerDocument: { defaultView: r.win, body: {} } };
@@ -630,12 +593,10 @@ describe("the guides go quiet by their own class while a preview lives", () => {
 	});
 });
 
-/** The print container's own padding, css px, as read from an export's print window. */
 const PAD_L = 32, PAD_R = 32, PAD_T = 32;
 
 type InkBox = { x: number; y: number; w: number; h: number };
 
-/** The page the export prints for a canvas note (EmbedInkPrint wantsOnePage, holdScreenZoom): offsets from the column's left and the note origin. */
 function printedPage(paperSettings: unknown, column: number, ink: InkBox | null, textFoot: number) {
 	const P = paperWidthFor(paperSettings)!, H = paperHeightFor(paperSettings)!, pad = PAD_L + PAD_R;
 	const right = ink ? ink.x + ink.w : Number.NEGATIVE_INFINITY, inkFoot = ink ? ink.y + ink.h : 0;
@@ -644,14 +605,12 @@ function printedPage(paperSettings: unknown, column: number, ink: InkBox | null,
 	const reachL = onePage ? Math.max(0, -ink!.x) : 0, reachT = onePage ? Math.max(0, -ink!.y) : 0;
 	let zoom = Math.min(1, P / (pad + reachL + (reachL > 0 ? 16 : 0) + Math.max(column, right + 16)));
 	if (onePage) zoom = Math.min(zoom, H / (PAD_T + reachT + Math.max(textFoot, inkFoot + 16) + (reachT > 0 ? 16 : 0)));
-	// The PDF page: margin "2" prints with margins 0, the whole sheet tall; the fit above keeps the export's height.
 	const s = paperSettings as { margin?: unknown; downscalePercent?: number };
 	const pitch = (s.margin === "2" ? H + 2 * 0.16 * 96 / (s.downscalePercent! / 100) : H) / zoom;
 	const pages = onePage ? 1 : Math.max(1, Math.ceil((PAD_T + Math.max(textFoot, inkFoot)) / pitch));
 	return { onePage, zoom, pitch, width: P / zoom, pages, left: -PAD_L - reachL, top: -PAD_T - reachT };
 }
 
-/** The rig's note: its strokes as the surface shows them (noteStrokes) and its last line's bottom (lineBlockAt), layout px at font zoom 1. */
 function feedNote(o: Fields, ink: InkBox | null, textFoot: number, fontZoom = 1): void {
 	const strokes = ink ? [{
 		id: "g1", tool: "pen", width: 2, color: "#000", createdAt: 0,
@@ -671,7 +630,6 @@ const LETTER = { pageSize: "Letter", landscape: false, margin: "0", downscalePer
 const ORIGIN = 40, COLUMN_LEFT = 300;
 const px3 = (n: number) => Math.round(n * 1000) / 1000;
 
-/** The box for one note under one saved page; the content tall and wide enough that the page count and width decide. */
 function guideFor(settings: unknown, column: number, ink: InkBox | null, textFoot: number, contentH = 40000, fontZoom = 1) {
 	initEmbedInkPrintPaper(() => settings);
 	const r = makeRig({ canvas: true, column, contentH, origin: ORIGIN, left: COLUMN_LEFT, contentW: 6000 });

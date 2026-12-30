@@ -1,12 +1,3 @@
-/**
- * Another device turns pressure sensitivity off; data.json lands.
- * Before Obsidian calls onExternalSettingsChange, this device saves anything
- * (a colour pick, the eraser slider, the ownership ledger's 2 s flush). The
- * save reads the file first and takes the other device's value through
- * takeMergedSettings - which applies it but redraws nothing. The change
- * report that follows then sees no shaping change, so nothing ever redraws.
- * Same rig as SettingsSyncRepaint.test.ts, with one save in between.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("./inline/InkOverlay", async (importOriginal) => {
@@ -69,8 +60,6 @@ afterEach(() => {
 	vi.mocked(embedInkRepaintAll).mockClear();
 });
 
-// pressureSensitivity left this list with the 1.5.0 pressure lock: a synced flip sets new strokes only and redraws
-// nothing (SettingsSyncRepaint.test.ts holds that).
 for (const [key, from, to] of [
 	["inkSmoothing", true, false],
 	["inkAdaptsToTheme", false, true],
@@ -80,10 +69,8 @@ for (const [key, from, to] of [
 		await proto.loadSettings.call(h);
 		vi.mocked(repaintAllInkOverlays).mockClear();
 		vi.mocked(embedInkRepaintAll).mockClear();
-		// The other device's file lands.
 		const synced = { ...(h.disk as Record<string, unknown>), [key]: to };
 		h.disk = synced;
-		// This device saves something unrelated before the change report arrives.
 		(h.settings as Record<string, unknown>).eraserRadiusPx = 28;
 		await proto.persistSettings.call(h);
 		await proto.onExternalSettingsChange.call(h);

@@ -1,25 +1,3 @@
-/**
- * Cells for the rest of audit item 60 (finding id L-compat-2): Snip and the
- * diagnostics Copy button write through the main window's clipboard, which
- * Chromium refuses while a popout has focus.
- *
- * Claim: snipNote and snipPdf (export/Snips.ts) write the embed with the bare global
- * `navigator.clipboard`, and DiagnosticTextModal.copyToClipboard writes the
- * report the same way. Plugin code runs in the main window's realm, so both go
- * to the main window's Clipboard, which rejects "Document is not focused"
- * while the user is working in a popout.
- *
- * Production code driven: snipNote and snipPdf sliced verbatim out of export/Snips.ts
- * and run as src/DirectOutputCreation.test.ts runs them, with `navigator` (the
- * main window's) and `activeWindow` (Obsidian's focused window, here a popout)
- * handed in; and the real DiagnosticTextModal.prototype.copyToClipboard with a
- * button that lives in the popout. Each window's clipboard follows Chromium's
- * rule: it refuses unless its own document has focus. The popout has focus.
- *
- * Asserts the CORRECT behaviour: the popout's clipboard receives the text and
- * the user is told it is there. Controls: with no popout (activeWindow absent,
- * the main window focused) the main clipboard is used, as before.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformSync } from "esbuild";
 import snipsSource from "../export/Snips.ts?raw";
@@ -51,7 +29,6 @@ const SNIP_PDF = slice("\tasync function snipPdf(this: HandwritingPlugin, file: 
 expect(SNIP_NOTE).toContain("clipboard.writeText(md)");
 expect(SNIP_PDF).toContain("clipboard.writeText(md)");
 
-/** A window whose clipboard, like Chromium's, refuses a write unless its own document has focus. */
 function clipWindow(name: string, focused: () => string, board: { text: string }) {
 	return {
 		navigator: {

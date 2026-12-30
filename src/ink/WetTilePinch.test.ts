@@ -1,4 +1,3 @@
-/** No exact grid under a pinch transform: no wet tile, live strips draw into the full wet canvas; controls keep the tile. */
 import { describe, expect, it } from "vitest";
 import { WetInkRenderer } from "./WetInkRenderer";
 import type { CameraState } from "../camera/coordinates";
@@ -41,14 +40,12 @@ function rig(a: Arm) {
 
 const cam: CameraState = { x: 0, y: 0, zoom: 1 };
 
-/** A 25-event stroke of 72 x 48 css px from (100, 100), then the close a lift makes. */
 function stroke(wet: WetInkRenderer): void {
 	wet.beginStroke({ x: 100, y: 100, pressure: 0.6, t: 0 }, DEFAULT_PEN);
 	for (let i = 1; i < 25; i++) wet.appendPoint(cam, DEFAULT_PEN, { x: 100 + i * 3, y: 100 + i * 2, pressure: 0.6, t: i * 4 });
 	wet.finishStroke(cam, DEFAULT_PEN);
 }
 
-// His page: pinch 2.205 (and 2.20452) at ratio 2, the band of a 1440 and an 885 wide window.
 const PINCHED: Omit<Arm, "smooth">[] = [
 	{ name: "pinch 2.205, 1440 wide", dpr: 2, scale: 2.205, backing: 4.41, cssW: 798, cssH: 511, hostZoom: false },
 	{ name: "pinch 2.205, 885 wide", dpr: 2, scale: 2.205, backing: 4.41, cssW: 490, cssH: 511, hostZoom: false },

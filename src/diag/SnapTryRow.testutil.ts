@@ -1,6 +1,5 @@
 import { formatInlinePenTrace } from "../inline/InlinePenRouterTrace";
 
-/** The notes of the record's snap rows, oldest first. */
 export function snapRows(): string[] {
 	return formatInlinePenTrace()
 		.split("\n")

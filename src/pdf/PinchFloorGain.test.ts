@@ -1,5 +1,3 @@
-// A pinch clamped at the viewer's 10 percent floor must not teach the bridge a
-// gain: getScale reads --scale-factor, pdf.js currentScale times 96/72.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PinchBridge } from "./PinchBridge";
 
@@ -47,7 +45,6 @@ class FakePane {
 			scrollLeft: 0,
 			scrollTop: 0,
 			dispatchEvent: (e: { ctrlKey?: boolean; deltaY?: number }) => {
-				// Small wheels move nothing here, so every landing goes the one-wheel road.
 				if (e.ctrlKey && typeof e.deltaY === "number" && Math.abs(e.deltaY) > 5) {
 					const gain = e.deltaY < 0 ? self.trueKIn : self.trueKOut;
 					const want = self.cur * Math.exp(-e.deltaY * gain);

@@ -1,23 +1,3 @@
-/**
- * A PDF page the viewer turns while the pen is down.
- *
- * The stroke's frame is frozen at pen-down in the upright page's frame, and a
- * turned page refuses new ink. A turn that lands mid-stroke has to end the
- * stroke at the turn, the way a zoom does: what was drawn before it is
- * committed on its marks, and the samples after it are not mapped through a
- * frame the page no longer has. A half turn leaves the page box the same
- * size, and so does a quarter turn of a page within a pixel of square, so
- * the page's width alone cannot tell.
- *
- * And a pen that lands after the turn but before the next repaint has to be
- * refused like any other pen on a turned page.
- *
- * These cells drive the real controller through `mount()`: the viewer probe
- * and the strip are stubbed, and the mutation observer is captured so the
- * cell can fire it the way the viewer's own DOM writes would. No frame or
- * timer is ever flushed, so no repaint runs between the turn and what
- * follows it.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InkOp } from "../inline/InkHistory";
 import { PenSample } from "../input/PointerRouter";
@@ -87,16 +67,11 @@ interface Rig {
 	pen: { penDown(s: PenSample): void; penRaw(s: PenSample[]): void; penUp(): void };
 	ops: InkOp[];
 	notices: string[];
-	/** Turn the page as the viewer would: the turn source answers it and a quarter turn swaps the box. */
 	turn(deg: 0 | 90 | 180 | 270): void;
-	/** Resize the page box, as a zoom would. */
 	zoom(factor: number): void;
-	/** Fire the observer with the attribute writes the viewer makes on a turn or a zoom. */
 	viewerWrites(): void;
-	/** The size the page was measured at by the last repaint, as `paint` records it. */
 	measured(): void;
 	frame(): unknown;
-	/** The page div's width as the observer reads it. */
 	pageWidthNow(): number;
 	addedPoints(): Array<{ x: number; y: number }>;
 }
@@ -109,7 +84,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** One page at the top left of the scroller, one css px per point. */
 function rig(pageW: number, pageH: number): Rig {
 	resetTipModeForTest();
 	let notify: ((records: MutationRecord[]) => void) | null = null;
@@ -142,8 +116,6 @@ function rig(pageW: number, pageH: number): Rig {
 		getAttribute: () => null,
 		querySelector: () => null,
 		querySelectorAll: () => [],
-		// The wet pair `attachPair` builds at pen-down; a canvas whose context
-		// takes every call, as in PdfInkController.test.ts.
 		createEl: () => fakeCanvas(pageEl),
 		appendChild: () => {},
 		setCssStyles: () => {},
@@ -179,12 +151,10 @@ function rig(pageW: number, pageH: number): Rig {
 	const win = {
 		devicePixelRatio: 1,
 		navigator: { userAgent: "test", platform: "", maxTouchPoints: 0 },
-		// Captured and never run: no repaint happens inside a cell.
 		setTimeout: () => 0,
 		clearTimeout: () => {},
 		requestAnimationFrame: () => 0,
 		cancelAnimationFrame: () => {},
-		// The page div is already positioned, as the viewer leaves it.
 		getComputedStyle: () => ({ position: "relative" }),
 		getSelection: () => null,
 	};
@@ -252,7 +222,6 @@ describe("a PDF page turned while the pen is down", () => {
 		expect(adds(r.ops), "the ink drawn before the turn was not committed at the turn").toBe(1);
 		const before = r.addedPoints();
 		for (const p of before) expect(p.x, "a committed point lies past the last sample before the turn").toBeLessThanOrEqual(120);
-		// The pen is still on the glass: its next samples and its lift add nothing.
 		r.pen.penRaw([sample(300, 300), sample(320, 320)]);
 		r.pen.penUp();
 		expect(adds(r.ops), "samples after the turn made a second stroke").toBe(1);
@@ -301,12 +270,10 @@ describe("a PDF page turned while the pen is down", () => {
 describe("a pen that lands after the turn and before the next repaint", () => {
 	it("is refused, as on any turned page", () => {
 		const r = rig(600, 800);
-		// The page was painted upright before the turn.
 		r.measured();
 		expect(r.controller.isRotated(1)).toBe(false);
 		r.turn(180);
 		r.viewerWrites();
-		// No repaint has run: the pen lands now.
 		r.pen.penDown(sample(100, 100));
 		r.pen.penRaw([sample(110, 110), sample(120, 120)]);
 		r.pen.penUp();

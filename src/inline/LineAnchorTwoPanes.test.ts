@@ -1,8 +1,3 @@
-/**
- * Two panes on one note: one LineAnchors per pane (InkOverlay keeps one per surface), both reading the SAME stroke objects
- * (inlineInk.strokes is one store). Every pane hears each document change, as Obsidian's linked views of one file do. One
- * pane writes the change to the shared anchors, so each anchor moves once, keeps its words and is written on its line.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, lineKey, type LineLayout } from "./LineAnchor";
@@ -25,7 +20,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 
 const lines = (n: number) => Text.of(Array.from({ length: n }, (_, i) => `line ${i + 1} words`));
 
-/** Panes on one note; `typing` names the pane each line break is typed in (focus there), -1 for no pane with focus. */
 function run(panes: number, typing: number[]) {
 	const cur = { doc: lines(30), heights: Array.from({ length: 30 }, () => 40) };
 	let layout = layoutOf(cur.doc, cur.heights);
@@ -35,7 +29,6 @@ function run(panes: number, typing: number[]) {
 		a.setSignature(SIG);
 		return a;
 	});
-	// One store list, shared by every pane. A stroke on line 6 (top 200), anchored at commit by the pane it was drawn in.
 	const s = strokeAt("s", 10, 205);
 	const src = [s];
 	surfaces[0]!.anchorNew(PATH, s);
@@ -47,18 +40,15 @@ function run(panes: number, typing: number[]) {
 		cur.heights = h;
 		layout = layoutOf(cur.doc, h);
 		for (const a of surfaces) {
-			// As the overlay orders a measure loop's update: the lines drawn recorded and marked, then the window judged.
 			a.drawn(1, cur.doc.lines, true, true);
 			a.layoutChanged(PATH, src, "measure");
 		}
 	};
-	// Line 1 measured 6 shorter: the stroke shows 6 up, with its line.
 	measure(cur.heights.map((x, i) => (i === 0 ? 34 : x)));
 	const before = surfaces.map((a) => a.dyOf(s));
 	const written: Array<{ line: number; key: number } | undefined> = [];
 	for (const pane of typing) {
 		focus = pane;
-		// A line break at the end of line 1, heard by the typing pane first and then by every other; then the measure, as guessed.
 		const prev = cur.doc, changes = ChangeSet.of({ from: prev.line(1).to, insert: "\n" }, prev.length), next = changes.apply(prev);
 		cur.doc = next;
 		cur.heights = [34, 40, ...cur.heights.slice(1)];
@@ -69,7 +59,6 @@ function run(panes: number, typing: number[]) {
 			a.drawn(a.changedLines.from, a.changedLines.to, false);
 		}
 		measure(cur.heights);
-		// The page is written (every holder folds), then a re-measure makes each pane read the correction again.
 		const page = emptyPage("two-panes");
 		page.strokes = src;
 		const file = JSON.parse(serializePage(page)) as { strokes: Array<{ lineAnchor?: { line: number; key: number } }> };
@@ -127,14 +116,12 @@ describe("ink remembers its line with two panes on one note", () => {
 			p.tracks(PATH, src);
 			p.drawn(1, cur.doc.lines);
 		}
-		// Line 1 measured 6 shorter: the stroke shows 6 up, with its line, in both panes.
 		layout = layoutOf(cur.doc, cur.heights);
 		for (const p of [a, b]) {
 			p.layoutChanged(PATH, src);
 			p.drawn(1, cur.doc.lines);
 		}
 		expect([a.dyOf(s), b.dyOf(s)]).toEqual([-6, -6]);
-		// A line break at the end of line 1, typed in the first pane; the second hears it after.
 		const prev = cur.doc, changes = ChangeSet.of({ from: prev.line(1).to, insert: "\n" }, prev.length), next = changes.apply(prev);
 		cur.doc = next;
 		cur.heights = [34, 40, ...cur.heights.slice(1)];
@@ -143,7 +130,6 @@ describe("ink remembers its line with two panes on one note", () => {
 			p.docChanged(PATH, src, prev, changes, next);
 			p.drawn(p.changedLines.from, p.changedLines.to, false);
 		}
-		// Focus moves to the second pane with no document change, then a layout update there reads every correction again.
 		focus = 1;
 		b.layoutChanged(PATH, src);
 		expect(b.dyOf(s), "the ink stays on its words in the pane focus moved to").toBe(-6);

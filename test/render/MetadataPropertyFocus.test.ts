@@ -20,7 +20,6 @@ describe("a new property takes focus before the metadata observer runs", () => {
 					</div>
 				</div>
 			`);
-			// Put the host sheet last to require our selector to win by specificity.
 			await page.addStyleTag({ content: css + "\n" + hostCss });
 			const result = await page.evaluate((rowKey) => {
 				const container = document.querySelector<HTMLElement>(".metadata-container")!;
@@ -33,7 +32,6 @@ describe("a new property takes focus before the metadata observer runs", () => {
 				row.appendChild(input);
 				list.appendChild(row);
 				container.setAttribute("data-property-count", "2");
-				// The host focuses in this same task. Do not yield to an observer or frame.
 				input.focus();
 				return {
 					before,

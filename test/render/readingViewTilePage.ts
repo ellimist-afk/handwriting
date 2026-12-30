@@ -1,16 +1,3 @@
-/**
- * The page for ReadingViewTile.test.ts: a note's own Reading view with ink far bigger than the layer budget, the shape
- * of Alan's Infinite Canvas note (an ink box of 9,241 x 6,025 css px), and a one-page note beside it for the path that
- * must not change.
- *
- * - `mount(big)`: a reading view (view > sizer > pusher, one section), the view 1,400 x 900 css px and scrolled to
- *   y = 1,000, painted with a grid of short strokes over the whole box (`big`) or one page of them.
- * - `layer()`: the canvas's backing size, css content box, scroll range and the tile it holds.
- * - `scrollBy(dy, dx)`: scroll the view, let two frames run, and count the paints the scroll caused; with both tiles'
- *   pixels compared over their overlap, device px for device px.
- * - `shrink()`: the note's ink becomes one page and is saved, so the layer goes back to the whole box.
- * - `handlerCost(n)`: the scroll listener's own JS time over n small scrolls that stay inside the tile.
- */
 import * as Embed from "../../src/inline/EmbedInk";
 import type { InkStroke } from "../../src/ink/Stroke";
 import { installObsidianDom } from "./obsidianDom";
@@ -21,7 +8,6 @@ const BIG = { w: 9241, h: 6025 };
 const PAGE = { w: 700, h: 1000 };
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
-/** A grid of short diagonal strokes covering a w x h box, mixed lengths and colours so no two tiles look alike. */
 function grid(w: number, h: number): InkStroke[] {
 	const out: InkStroke[] = [];
 	let k = 0;
@@ -33,7 +19,6 @@ function grid(w: number, h: number): InkStroke[] {
 		out.push({ id: `g${k}`, tool: "pen", color: ["#ff00ff", "#0080ff", "#20a020"][k % 3]!, width: 2 + (k % 4), createdAt: 0, points, bbox } as InkStroke);
 		k++;
 	}
-	// The box's far corner, so the ink box is the whole size whatever the grid's step.
 	out.push({ id: "corner", tool: "pen", color: "#000000", width: 2, createdAt: 0,
 		points: [{ x: w - 12, y: h - 12, pressure: 0.5, t: 0 }, { x: w - 6, y: h - 6, pressure: 0.5, t: 9 }],
 		bbox: { x: w - 14, y: h - 14, width: 14, height: 14 } } as InkStroke);
@@ -42,13 +27,11 @@ function grid(w: number, h: number): InkStroke[] {
 
 let root: HTMLElement;
 let strokes: InkStroke[] = [];
-/** The tile the layer holds; null on a build without tiles, as on a one-page note. */
 type Tile = { x: number; y: number; bx: number; by: number; bw: number; bh: number };
 const tileOf = (): Tile | null => ((Embed as Record<string, unknown>).embedInkTileOf as ((r: HTMLElement) => Tile | null) | undefined)?.(root) ?? null;
 let paints = 0;
 let handler: { fn: EventListener; ms: number[] } | null = null;
 
-// Paints: one getContext per paint of the layer. The scroll listener the layer adds to the view: wrapped to time it.
 const getContext = HTMLCanvasElement.prototype.getContext;
 HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...a: Parameters<typeof getContext>) {
 	if (this.classList.contains("handwriting-embed-ink")) paints++;
@@ -75,7 +58,6 @@ async function mount(big: boolean, shape: "reading" | "export" = "reading") {
 	handler = null;
 	root = document.createElement("div");
 	root.className = "markdown-preview-view markdown-rendered";
-	// An export renders into a view of its own with no sizer, every block a child of the view.
 	(shape === "export" ? document.body.createDiv({ cls: "print" }) : document.body).appendChild(root);
 	const sizer = shape === "export" ? root : root.createDiv({ cls: "markdown-preview-sizer markdown-preview-section" });
 	if (shape === "reading") sizer.createDiv({ cls: "markdown-preview-pusher" });
@@ -123,10 +105,6 @@ function layer() {
 	};
 }
 
-/**
- * Does the content box hold the part of the view the ink box covers? Page px. The ink box runs from the tile's own
- * place back by the tile's offset, to the border box's far edges; with no tile it is the canvas itself.
- */
 function holds(c: HTMLCanvasElement, left: number, top: number, cssW: number, cssH: number, r: DOMRect): boolean {
 	const t = tileOf();
 	const v = { left: root.getBoundingClientRect().left + root.clientLeft, top: root.getBoundingClientRect().top + root.clientTop };
@@ -141,7 +119,6 @@ function pixels(c: HTMLCanvasElement) {
 	return { data: c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height };
 }
 
-/** Scroll the view (or, at 0, 0, repaint it where it is from a save), then compare the two tiles over their overlap. */
 async function scrollBy(dy: number, dx = 0) {
 	const c = canvasOf()!;
 	const a = tileOf();
@@ -158,10 +135,7 @@ async function scrollBy(dy: number, dx = 0) {
 	const pb = pixels(c);
 	let overlap = 0, differ = 0, inked = 0;
 	const where: number[][] = [];
-	// Differing px within 3 device px of either tile's edge, inside the overlap: a cluster there is a seam.
 	let seam = 0;
-	// Ink one tile drew and the other did not: one side blank, the other at least half covered. Raster noise moves
-	// coverage by a little; a stroke one tile left out moves it from nothing to most.
 	let missing = 0, seamMissing = 0;
 	let maxDelta = 0;
 	if (a && b) {
@@ -188,7 +162,6 @@ async function handlerCost(n: number) {
 	return { calls: ms.length, median: ms[Math.floor(ms.length / 2)] ?? 0, max: ms[ms.length - 1] ?? 0, ms };
 }
 
-/** The note's ink shrinks to one page and is saved: the layer leaves the tile path. */
 async function shrink() {
 	strokes = grid(PAGE.w, PAGE.h);
 	Embed.embedInkChanged("tile.md");

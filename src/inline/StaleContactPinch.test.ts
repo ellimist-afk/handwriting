@@ -1,38 +1,3 @@
-/**
- * ONE FINGER AFTER A LOST CONTACT MUST NOT ZOOM.
- *
- * THE SYMPTOM. On an iPad: long-press to select text, lift, then put one
- * finger down and move it. The note zooms. One physical contact, a pinch on
- * screen.
- *
- * THE MECHANISM. The router tracks contacts in `touchPos`, keyed by pointer
- * id, and retires them one at a time from the pointer stream (pointerup,
- * pointercancel). When the selection UI or the OS swallows a contact the
- * pointerup for it never arrives, so its entry stays. The browser still says
- * every finger is up - `touchend` with `touches.length === 0` - but nothing
- * reads that statement, and pointer ids are never reconciled with Touch
- * identifiers. The next single finger makes `touchPos.size` 2, which is the
- * pinch trigger (InlinePenRouter.ts, the second-contact branch), so a solitary
- * finger drives a two-finger gesture.
- *
- * THE FIX. In the native touchend/touchcancel branch, after the liveTouchIds
- * bookkeeping: when the browser reports no touches left and `touchPos` still
- * holds entries, retire them all. `te.touches` is the browser's own statement.
- * A document switch or a capture transfer with fingers still down reports
- * `touches.length > 0` and is untouched by this.
- *
- * THE RIG. The real router on the shared element fake (test/routerHarness.ts),
- * driving BOTH streams the way the device does: pointer events on the element
- * and native touch events on the window. Ported from the iPad selection diagnosis probe
- * (2026-09-18), whose eight stale variants each reported ratio 1.5 on the next single
- * finger.
- *
- * WHAT MUST MOVE AND WHAT MUST NOT. Moving: the eight stale variants (four
- * ways of losing the contact x pen off and on) go from a 1.5 pinch to no
- * pinch at all. Not moving: a clean single finger stays silent, a real
- * two-finger pinch still reports 1.5, and the two retirements that already
- * work - a delivered pointerup and a delivered pointercancel - stay silent.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { InlinePenRouter } from "./InlinePenRouter";
@@ -79,7 +44,6 @@ function rig(penOff: boolean) {
 	);
 	routers.push(router);
 
-	/** One pointer event on the element, the stream the router reads positions from. */
 	function pointer(type: string, id: number, x: number, primary = true): void {
 		const ev = penEvent(type, type === "pointerdown" ? 10 : 700, {
 			pointerId: id,
@@ -95,7 +59,6 @@ function rig(penOff: boolean) {
 		handler(ev);
 	}
 
-	/** One native touch event on the window. `live` is what the browser still has down. */
 	function nativeTouch(type: string, id: number, live: number[]): void {
 		const handler = winHandlers.get(type);
 		if (!handler) throw new Error(`missing window handler ${type}`);
@@ -116,7 +79,6 @@ function rig(penOff: boolean) {
 	return { el, router, pointer, nativeTouch, zoomed, ratios, trackedContacts };
 }
 
-/** The four ways the diagnosis saw a contact go without its pointerup. */
 const STALE_RETIREMENTS = [
 	"native-touchend-only",
 	"native-touchcancel-only",
@@ -124,7 +86,6 @@ const STALE_RETIREMENTS = [
 	"blur",
 ] as const;
 
-/** The two that already retire the contact properly. */
 const CLEAN_RETIREMENTS = ["pointerup", "pointercancel"] as const;
 
 function retire(h: ReturnType<typeof rig>, how: string): void {
@@ -138,7 +99,6 @@ function retire(h: ReturnType<typeof rig>, how: string): void {
 	h.nativeTouch(how === "native-touchcancel-only" ? "touchcancel" : "touchend", 501, []);
 }
 
-/** First contact down, retired the named way, then one new single finger that moves. */
 function oneFingerAfter(how: string, penOff: boolean): ReturnType<typeof rig> {
 	const h = rig(penOff);
 	h.pointer("pointerdown", 1, 100);

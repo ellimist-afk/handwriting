@@ -1,27 +1,3 @@
-/**
- * AFTER A ZOOM, A LINE NO LONGER DRAWN KEEPS ITS LAST READ BOX TOP, AND ITS INK MAY SHOW IN VIEW OFF ITS TEXT.
- *
- * The path as the sweep read it: a line no longer drawn keeps its last read box top (LineAnchors.boxTops), which answers the
- * line's top over the height map when the two differ by more than BOX_AGREE_PX (LineAnchors.top). Nothing drops it on a zoom.
- * The zoom's centre-line hold (InkOverlayZoomApi) moves the scroll by what the centre line moved, so the stale top could land
- * in view while its line is not drawn, and so is not read again.
- *
- * Rig: the issue 48 page (issue48EmbedZoomPage.ts) with Obsidian's wrappers: forty lines, a 700 x 525 slide on every other
- * line with no height estimate, so CodeMirror's height map takes one text line for every slide it has not drawn. One pen
- * stroke on the slide at the viewport's middle after a scroll to 2900; its line's box is read (asked through the overlay's own
- * requestLineBoxes when no editor update has asked it within 30 frames: see settle in the page). The scroll then moves on
- * (down, leaving the line above, or up, leaving it below) until the line leaves CodeMirror's drawn range, a zoom bar step
- * commits (x2 or x0.5) with the slides beyond the drawn range at estimates, and the scroll walks on the same way, then back
- * the other way past the line. The
- * failure, at the settle, after 60 quiet frames and at every walk step: the stroke's line is not drawn and its pixels are
- * inside the scroller's rect. CodeMirror draws a margin past the visible rect, so ink placed on its text never meets this.
- *
- * Sensor: the same failure made on purpose by the sweep's path. With the line not drawn, a box top is written for it
- * through the overlay's own box write (boxesRead, then lineAnchorsMoved), chosen to put the ink at the scroller's middle;
- * the readout must see the undrawn line's ink in view.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/ZoomUndrawnBoxTop.test.ts   (HW_ZOOM_BOX_OUT=<file> writes every read)
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { chromium, type Browser, type Page } from "playwright";
@@ -50,12 +26,10 @@ async function open(): Promise<Page> {
 type State = { n: number | null; anchorTop: number | null; drawn: [number, number]; lineDrawn: boolean; box: number | null; hm: number | null;
 	dy: number | null; scale: number; scrollTop: number; inView: boolean; ink: { count: number; top: number; bottom: number };
 	viewport: { top: number; bottom: number }; slides: number[] };
-/** The failure: the stroke's line is not drawn and its ink is in view. */
 const bad = (s: State) => !s.lineDrawn && s.inView;
 const brief = (s: State) => ({ n: s.n, drawn: s.drawn, box: s.box, hm: s.hm, dy: s.dy, scale: s.scale, scrollTop: s.scrollTop,
 	ink: [s.ink.count, s.ink.top, s.ink.bottom], view: [s.viewport.top, s.viewport.bottom], inView: s.inView, slides: s.slides });
 
-/** Write the stroke, see its line read from its box, then scroll `dir` until the line leaves the drawn range. */
 async function prepare(page: Page, dir: 1 | -1) {
 	const w = await page.evaluate(() => (window as any).issue48.write(2900));
 	const at = await page.evaluate(() => (window as any).zoomBox.settle(240)) as State & { waited: number; nudged: boolean };
@@ -81,7 +55,6 @@ describe("an undrawn line's ink stays out of view across a zoom", () => {
 				const z = await page.evaluate(k => (window as any).zoomBox.zoom(k), f) as { ok: boolean; settled: State; quiet: State };
 				expect(z.ok, "premise: the zoom was taken").toBe(true);
 				const ahead = await page.evaluate(d => (window as any).zoomBox.walk(d * 200, 30), dir) as State[];
-				// And back the other way, past where the line was: the approach toward the line and its stale ink.
 				const back = await page.evaluate(d => (window as any).zoomBox.walk(-d * 200, 60), dir) as State[];
 				const walk = [...ahead, ...back];
 				rows[key] = { at: p.at, away: p.away, zoom: z, walk, ahead: ahead.length };
@@ -95,8 +68,6 @@ describe("an undrawn line's ink stays out of view across a zoom", () => {
 		}, 180_000);
 	}
 
-	// The walk back down after the up walk: down past the line, zoom x2, down on, up past where the line was, then down again,
-	// leaving the line above once more after it was drawn and read again on the way up.
 	it("down x2, walk back down: the line left above, zoom x2, down, up past it, then down again", async () => {
 		const page = await open();
 		try {

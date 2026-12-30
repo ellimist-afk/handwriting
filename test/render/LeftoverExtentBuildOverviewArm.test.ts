@@ -1,33 +1,3 @@
-/**
- * AN EXTENT BUILD LEFT OVER FROM THE FIT VIEW, STILL SET AT A 400 PERCENT LANDING.
- *
- * The zoom-out overview is armed only by a whole repaint that finds no extent raster held and no extent build under way. Below
- * 100 percent the extent raster is built in pieces, and a pinch holds the pieces back. So a pinch that opens while the fit view's
- * build is part way lands with that build still set: at 400 percent no build may be armed (the build is for below 100 percent
- * only), and the landing's whole repaint arms no overview either, because the old build is still there.
- *
- * Held pieces still run their timer. The old build's next timer finds the zoom changed and drops the build (the hold check comes
- * before the piece gate). It then asks for a whole repaint only when a stand-in is held. With none held nothing asks again, no
- * overview is ever armed, and a zoom out from the landing has nothing to show for the ink outside the start view: the old cut
- * stays on screen.
- *
- * Two cells, the same landing in each, with the landing frames run and the old build gone. The first asserts an overview is armed
- * by then. The control then asks one whole repaint, as the dropped build would with a stand-in held, and asserts that arms the
- * overview. The pair shows the first cell reads the missing repaint, not a rig that never arms an overview.
- *
- * A guard cell: the same build, half drawn, with the pinch to 400 percent opened and still held. The old build is dropped there,
- * as its timer drops it when it no longer holds (forced here: extentBuildHolds answers false for that one piece). Right before
- * that piece, any stand-in held is let go through the plugin's own dropStandIn, so the drop reads the no stand-in branch. Under the
- * pinch no overview may be armed; after the pinch ends, the landing arms one. Whether a stand-in or an extent raster is held at the
- * pinch open, around the drop's piece and after the drop's frames is logged, not checked: a paint under the pinch may make one.
- *
- * A plain landing cell: no build left over and no overview held. The mount's build runs whole, then a pinch to 400 percent and a
- * lift, with no usable extent raster and no build at the landing. The landing's paint is the pinch settle's, run while the pinch
- * is still counted as held, so it is a landing only if the overview arm lets the settle's paint through. Pass: an overview is
- * armed after the lift.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/LeftoverExtentBuildOverviewArm.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -44,9 +14,7 @@ const PANE = { w: 1184, h: 824 };
 const DSF = 2;
 const PATH = "Untitled 1.md";
 const INK_W = 11000 + 40 + 120;
-/** The fit view: the whole width of the ink inside the pane. */
 const FIT_ZOOM = PANE.w / INK_W;
-/** The mount at the pinch floor (MIN_PINCH_SCALE): below it a commit that is not Fit is refused. */
 const MOUNT_ZOOM = 0.1;
 const LAND_ZOOM = 4;
 
@@ -71,8 +39,6 @@ function syntheticInk(count: number): string {
 }
 const FIXTURE = syntheticInk(COUNT);
 
-// The shared page rig, plus a read of the extent build, the overview and the stand-in, a run of pieces to half the build, and one
-// whole repaint. One bundle, one store instance.
 const ENTRY = `import "./panBakeRepaintPage.ts";
 import { overlayForPath, inlineInk } from "../../src/inline/InkOverlay";
 const PATH = ${JSON.stringify(PATH)};
@@ -84,12 +50,10 @@ const PATH = ${JSON.stringify(PATH)};
 			overviewBuild: b ? { next: b.next, count: b.count, zoom: b.at.zoom } : null,
 			overview: !!o.overview, standIn: !!o.standIn, pinchHeld: !!o.pinchHeld() };
 	},
-	/** Whether the extent raster held, if any, holds at the last painted camera: usableExtent's test, read on its own. */
 	extentUsable() {
 		const o: any = overlayForPath(PATH), e = o.extentRaster, cam = o.lastPaintCam;
 		return !!e && !!cam && !!o.extentHolds(e, cam, inlineInk.strokes(PATH));
 	},
-	/** Run pieces past the hold, one at a time as their timers would, until the build has drawn half its strokes. */
 	toHalf(limit: number) {
 		const P: any = (window as any).panBake, o: any = overlayForPath(PATH);
 		for (let i = 0; i < limit; i++) {
@@ -100,7 +64,6 @@ const PATH = ${JSON.stringify(PATH)};
 		const e = o.extentBuild;
 		return e ? { next: e.next, count: e.count } : null;
 	},
-	/** Open a pinch toward \`to\` and keep the fingers down: the begin and the moves of pinchLift, one move a frame, no end. */
 	pinchOpen(to: number, steps: number) {
 		const o: any = overlayForPath(PATH), router = o.router, from = o.pinchScaleNow;
 		const r = (document.body.querySelector(":scope > div") as HTMLElement).getBoundingClientRect();
@@ -117,16 +80,10 @@ const PATH = ${JSON.stringify(PATH)};
 			requestAnimationFrame(() => move(1));
 		});
 	},
-	/** Whether a stand-in and an extent raster are held. */
 	held() {
 		const o: any = overlayForPath(PATH);
 		return { standIn: !!o.standIn, extentRaster: !!o.extentRaster };
 	},
-	/**
-	 * Let go any stand-in held through the plugin's own dropStandIn, then run the old build's next piece with its hold check
-	 * answering false, as its timer runs it once the build no longer holds. One task, so no paint runs between the two. Returns
-	 * whether a stand-in is held right before the piece, and what is held right before and right after it.
-	 */
 	dropBuild() {
 		const o: any = overlayForPath(PATH), L = (window as any).leftover;
 		o.dropStandIn();
@@ -135,9 +92,7 @@ const PATH = ${JSON.stringify(PATH)};
 		try { o.runExtentPiece(); } finally { delete o.extentBuildHolds; }
 		return { standInAtDrop, before, after: L.held() };
 	},
-	/** \`n\` animation frames. */
 	frames(n: number) { return new Promise<boolean>(r => { const f = () => (--n > 0 ? requestAnimationFrame(f) : r(true)); requestAnimationFrame(f); }); },
-	/** One whole repaint, as repaintOverStandIn asks one. */
 	wholeRepaint() {
 		const o: any = overlayForPath(PATH);
 		o.damage.addAll(); o.scheduleRepaint("other");
@@ -162,7 +117,6 @@ const read = (page: Page) => page.evaluate(() => (window as any).leftover.read()
 type Held = { standIn: boolean; extentRaster: boolean };
 const held = (page: Page) => page.evaluate(() => (window as any).leftover.held()) as Promise<Held>;
 
-/** Mount the note at the pinch floor and let the mount's own build finish: an extent raster held, no build pending. */
 async function mountWhole(page: Page): Promise<void> {
 	console.log("[cell] mount");
 	await page.setContent(`<!doctype html><body class="theme-dark" style="margin:0; --font-text-size:19px; --background-modifier-border:#777777"></body>`);
@@ -172,12 +126,10 @@ async function mountWhole(page: Page): Promise<void> {
 	const mounted = await page.evaluate(([z, s, id, w, h, n]) => (window as any).panBake.mount(z, s, id, w, h, n), [MOUNT_ZOOM, FIXTURE, PAGE_ID, PANE.w, PANE.h, COUNT] as const) as any;
 	expect(mounted.strokes, "premise: every stroke loaded").toBe(COUNT);
 	expect(mounted.zoomCommitted, "premise: the mount's zoom committed").toBe(true);
-	// The mount's build is armed and then whole: an extent raster held and no build pending. On a miss the premise below reads why.
 	await page.waitForFunction(() => { const P = (window as any).panBake; return P.extent() !== null && P.build() === null; }, null, { timeout: 30_000 }).catch(() => {});
 	expect(((await page.evaluate(() => (window as any).panBake.awaitWhole())) as any).pending, "premise: the build the mount armed finished").toBe(false);
 }
 
-/** Mount the note, let the mount's own build finish, hold the pieces, commit the fit view and run its build to half. */
 async function halfDrawnFitBuild(page: Page): Promise<void> {
 	await mountWhole(page);
 	await page.evaluate(() => (window as any).panBake.holdPieces(true));
@@ -189,10 +141,6 @@ async function halfDrawnFitBuild(page: Page): Promise<void> {
 	expect(half && half.next * 2 >= half.count && half.next < half.count, `premise: the fit view's build is half drawn (${JSON.stringify(half)})`).toBe(true);
 }
 
-/**
- * The half drawn fit view build, then a pinch to 400 percent and a lift, the pieces still held. Runs the landing frames and returns
- * the state then.
- */
 async function landWithLeftoverBuild(page: Page): Promise<Read> {
 	await halfDrawnFitBuild(page);
 	console.log("[cell] pinch");
@@ -206,10 +154,6 @@ async function landWithLeftoverBuild(page: Page): Promise<Read> {
 	return land;
 }
 
-/**
- * Wait until the pinch is over and the old build is gone (its piece timer dropped it), then run 8 frames and read. On a miss the
- * caller's premises read the state.
- */
 async function frames(page: Page): Promise<Read> {
 	await page.waitForFunction(() => { const r = (window as any).leftover.read(); return !r.pinchHeld && r.extentBuild === null; }, null, { timeout: 10_000 }).catch(() => {});
 	await page.evaluate(() => new Promise<void>(r => { let n = 8; const f = () => (--n > 0 ? requestAnimationFrame(f) : r()); requestAnimationFrame(f); }));

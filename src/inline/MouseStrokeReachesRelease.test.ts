@@ -1,21 +1,3 @@
-/**
- * Cell for audit 98 (lane C1): a quick mouse dash on a note is saved ending short of where the button
- * was released.
- *
- * Root cause read: the mouse's samples go through MouseTrail, a four-sample moving average that lags the pointer by
- * a sample and a half and has no flush, and the note's penUp commits only the smoothed points it was fed. It never
- * appends the release position that the pointerup carries, unlike the PDF surface's addFinalPoint. A dash that ends
- * while moving therefore stops well short of the release point.
- *
- * The real InlinePenRouter (mouse ink armed, on the shared element fake) is driven with a mouse dash: a pointerdown,
- * twelve pointermoves and a pointerup. Its callbacks are wired the way the overlay wires them: the first sample and
- * every later sample go into a real StrokeBuilder as penDown and penRaw do, and onPenUp calls the real penUp with the
- * lift event, which commits the stroke into the real store. So MouseTrail's smoothing and whatever the router does
- * at the lift both run for real.
- * Asserted: the saved stroke's last point is at the release point, within a pixel. It goes green when the router
- * (or penUp) adds the raw release point. The rig supplies clientX/clientY on every event, an identity camera and a
- * container at 0,0.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
 import { SnapChip } from "./SnapChip";
@@ -34,7 +16,6 @@ function fakeCtx(): CanvasRenderingContext2D {
 	return new Proxy({}, { get: () => () => undefined, set: () => true }) as unknown as CanvasRenderingContext2D;
 }
 
-/** A bare overlay that can commit a mouse stroke through the real penUp. */
 function makeOverlay(ops: InkOp[]): Record<string, unknown> {
 	const view = Object.create(InkOverlayPlugin.prototype) as Record<string, unknown>;
 	const container = { setCssStyles: () => undefined, createDiv: () => ({}), getBoundingClientRect: () => ({ left: 0, top: 0 }) };
@@ -126,7 +107,6 @@ describe("audit 98: a mouse stroke is saved as far as the release point", () => 
 		const builder = new StrokeBuilder("pen", DEFAULT_PEN.color, DEFAULT_PEN.baseWidth, undefined, "mouse");
 		const proto = InkOverlayPlugin.prototype as unknown as { penUp(this: unknown, ev?: unknown): void };
 
-		// The real router, its callbacks wired as the overlay wires them.
 		const el = fakeEl();
 		const router = new InlinePenRouter(el as unknown as HTMLElement, el as unknown as HTMLElement, {
 			onPenDown: (sample) => {
@@ -144,7 +124,6 @@ describe("audit 98: a mouse stroke is saved as far as the release point", () => 
 			onPenUp: (ev) => proto.penUp.call(view, ev),
 			onStrokeAbandoned: () => {},
 		});
-		// The overlay reads its router at the lift, as mount wires it (InkOverlay.ts, `this.router`).
 		view.router = router;
 		const fire = (ev: PointerEvent): void => {
 			const h = el.handlers.get(ev.type);
@@ -157,7 +136,7 @@ describe("audit 98: a mouse stroke is saved as far as the release point", () => 
 		for (let i = 1; i <= 12; i++) fire(penEvent("pointermove", i * 8, { ...mouse, x: i * 10, buttons: 1 }));
 		view.rawLastMoveX = RELEASE_X;
 		view.rawLastMoveY = 50;
-		view.rawLastMoveT = performance.now(); // a release on the move: no hold, no chip
+		view.rawLastMoveT = performance.now();
 		fire(penEvent("pointerup", 13 * 8, { ...mouse, x: RELEASE_X, buttons: 0 }));
 		router.dispose();
 

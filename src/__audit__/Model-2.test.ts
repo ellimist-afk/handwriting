@@ -1,18 +1,3 @@
-/**
- * AUDIT PROBE Model-2 (1.4.21, 1a05f62c). Read-only probe; not shipped.
- *
- * Claim: "Keep this device's ink" (applyForkDecision keep-mine,
- * ForkResolution.ts:351) writes the fork-time outgoing capture over the live
- * sidecar through saveNow. Strokes drawn on this device after the fork are in
- * no file afterwards: not the live sidecar, not either artifact, no .conflict
- * copy.
- *
- * Drives the real PageStore + real InlineInkStore.adoptExternal (which records
- * the fork) + real describeFork/applyForkDecision, with host.saveNow wired to
- * store.saveNow exactly as main.ts:2497-2515 does. Asserts the CORRECT outcome
- * (the post-fork stroke still exists in some file on disk), so it reds only if
- * the claimed loss is real.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -84,13 +69,11 @@ function device(): { store: PageStore; ink: InlineInkStore } {
 	return { store, ink };
 }
 
-/** Stroke ids in a file, or null if it is not a readable page. */
 function idsIn(path: string): string[] | null {
 	const text = fake.files.get(path);
 	if (text === undefined) return null;
 	const parsed = parsePage(text, PAGE_ID);
 	const ids = parsed.data.strokes.map((s) => s.id);
-	// The outgoing artifact nests an exact capture; include those ids too.
 	const nested = (parsed.data.unknownTop as Record<string, unknown> | undefined)?.[
 		"handwriting:exactOutgoing"
 	] as { strokes?: { id: string }[] } | undefined;
@@ -98,7 +81,6 @@ function idsIn(path: string): string[] | null {
 	return ids;
 }
 
-/** Every file on disk that holds the given stroke id, raw-text search as a backstop. */
 function filesHolding(id: string): string[] {
 	return [...fake.files.entries()]
 		.filter(([p, text]) => (idsIn(p) ?? []).includes(id) || text.includes(`"${id}"`))
@@ -120,7 +102,6 @@ afterEach(() => {
 
 describe("Model-2: keep-mine after post-fork drawing", () => {
 	it("keeps strokes drawn on this device after the fork somewhere on disk", async () => {
-		// 1. Device A, loaded and settled, live = [a, local].
 		fake.files.set(LIVE, bytes(["a"]));
 		fake.mtimes.set(LIVE, ++fake.clock);
 		const a = device();
@@ -129,10 +110,8 @@ describe("Model-2: keep-mine after post-fork drawing", () => {
 		await drain();
 		expect(idsIn(LIVE)).toEqual(["a", "local"]);
 
-		// 2. The other device's revision lands: [a, remote] (it never saw "local").
 		fake.externalWrite(LIVE, bytes(["a", "remote"]));
 		const adopted = await a.ink.adoptExternal(PATH, () => true);
-		// Precondition: a real adoption that registered a fork.
 		expect(adopted.outcome).toBe("adopted");
 		const forks = listForks();
 		expect(forks).toHaveLength(1);
@@ -141,17 +120,13 @@ describe("Model-2: keep-mine after post-fork drawing", () => {
 		expect(idsIn(rec.outgoingPath)).toEqual(expect.arrayContaining(["a", "local"]));
 		expect(idsIn(rec.incomingPath)).toEqual(["a", "remote"]);
 
-		// 3. The user keeps drawing on this device after the fork.
 		a.ink.commit(PATH, stroke("postfork"));
 		await drain();
-		// Precondition: the post-fork stroke is saved to the live sidecar and
-		// is in neither artifact.
 		expect(idsIn(LIVE)).toEqual(["a", "remote", "postfork"]);
 		expect(idsIn(rec.outgoingPath)).not.toContain("postfork");
 		expect(idsIn(rec.incomingPath)).not.toContain("postfork");
 		expect(filesHolding("postfork")).toEqual([LIVE]);
 
-		// 4. "Fix ink de-sync": the host main.ts builds (forkHostFor), with its open-note restore.
 		const host: ForkHost = forkHostFor({
 			adapter: {
 				read: (p) => fake.read(p),
@@ -162,7 +137,6 @@ describe("Model-2: keep-mine after post-fork drawing", () => {
 			restoreOpen: async (pageId, data) => (await a.ink.restoreRevision(pageId, data)) !== null,
 		});
 		const account = await describeFork(host, rec);
-		// Precondition: the modal would list this fork and offer keep-mine.
 		expect(account.needsDecision).toBe(true);
 		expect(account.mineOnly).toBe(1);
 
@@ -170,17 +144,12 @@ describe("Model-2: keep-mine after post-fork drawing", () => {
 		const out = await applyForkDecision(host, rec, "keep-mine");
 		await drain();
 		expect(out).toMatchObject({ kind: "applied", wrote: true });
-		// keep-mine did put the fork-time revision back as the live page.
 		expect(idsIn(LIVE)).toEqual(["a", "local"]);
 
 		const newFiles = [...fake.files.keys()].filter((k) => !filesBefore.has(k));
-		// Diagnostic context for the assertion message.
 		const where = filesHolding("postfork");
 		const context = `files holding postfork after keep-mine: ${JSON.stringify(where)}; new files: ${JSON.stringify(newFiles)}; log tail: ${JSON.stringify(fake.log.slice(-6))}; in-memory ids: ${JSON.stringify(a.ink.strokes(PATH).map((s) => s.id))}`;
 
-		// CORRECT BEHAVIOUR: a stroke the user drew and saved after the fork is
-		// not destroyed by choosing "Keep this device's ink" - it survives in
-		// the live page or in some preserved copy on disk.
 		expect(where.length, context).toBeGreaterThan(0);
 	});
 });

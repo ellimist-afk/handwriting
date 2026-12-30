@@ -85,7 +85,7 @@ describe("SelectionModel", () => {
 		const strokes = [stroke("s-in", [[10, 10], [50, 50]])];
 		sel.selectByLasso(square, strokes, boxes, rectOf);
 		const b = sel.bounds(strokes, rectOf)!;
-		expect(b.x).toBeLessThanOrEqual(6); // stroke bbox is padded by width*2
+		expect(b.x).toBeLessThanOrEqual(6);
 		expect(b.x + b.width).toBeGreaterThanOrEqual(60);
 	});
 
@@ -94,8 +94,6 @@ describe("SelectionModel", () => {
 	});
 
 	it("prunes ids that no longer exist", () => {
-		// After an external edit deletes a container, or undo removes a stroke,
-		// the selection must not keep drawing an outline around nothing.
 		const sel = new SelectionModel();
 		const strokes = [stroke("s-in", [[10, 10], [50, 50]])];
 		sel.selectByLasso(square, strokes, boxes, rectOf);

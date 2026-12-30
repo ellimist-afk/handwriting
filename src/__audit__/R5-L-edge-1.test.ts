@@ -1,48 +1,14 @@
-/**
- * AUDIT PROBE R5-L-edge-1 (1.4.21 audit, read-only probe).
- *
- * Claim: `PdfInkController.snipSelection` takes the page image from
- * `viewerCanvasOf(pageEl)`, the LAST visible non-overlay canvas in the page
- * div. Under pdf.js 5.3.34 (Obsidian 1.13.7) a capped page canvas gets a
- * second canvas from PDFPageDetailView, inserted right AFTER the main canvas
- * (`s.firstElementChild.after(e)`), covering only the visible sub-rect of the
- * page: backing `width = c.width * pixelRatio`, placed at
- * `left = 100*c.minX/viewport.width %`, `top = 100*c.minY/viewport.height %`.
- * The snip then crops at `(vp.x0*k, vp.y0*k)` with `k = canvas.width / wPt`,
- * as if canvas pixel (0,0) were the page's top-left corner.
- *
- * The rig is PdfSnipDestination.test.ts's: the controller production builds
- * (`syncPdfControllers`), the real probe and the real `viewerCanvasOf`,
- * reading a fake pdf.js page div. Only `mount` is stubbed and `createEl` is a
- * recording canvas.
- *
- * ASSERTED (correct behaviour): the rect the snip copies out of whatever
- * canvas it picked, mapped back to page points through THAT canvas's placement
- * in the page div, is the snip's own page rect and covers the selected ink. A
- * control case with only the main canvas must pass the same assertion.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PdfInkController } from "../pdf/PdfInkController";
 import { viewerCanvasOf } from "../pdf/PdfViewerProbe";
 import { InkStroke, computeBBox } from "../ink/Stroke";
 
-/** css px per PDF point (`--scale-factor`): a zoomed page. */
 const SCALE = 4;
-/** 300 x 400 pt page -> 1200 x 1600 css px. */
 const PAGE_W = 1200;
 const PAGE_H = 1600;
 const DPR = 2;
 
-/**
- * Uncapped the page canvas would be 2400 x 3200 = 7.68 MP, over Obsidian's
- * mobile maxCanvasPixels 5,242,880, so pdf.js caps the main canvas (factor
- * sqrt(5242880/7680000) = 0.826) and builds a detail view. Visible area
- * 300..1100 x 400..1200 css px; PDFPageDetailView.update pads it by
- * (sqrt(cap/(800*800*4)) - 1)/2 = 0.2156 of each side, clamped to the page:
- * minX 127.5, minY 227.5, width 1072.5, height 1145 (css px).
- */
 const MAIN = { w: 1983, h: 2644, left: 0, top: 0, cssW: PAGE_W, cssH: PAGE_H };
 const DETAIL = {
 	w: 1072.5 * DPR,
@@ -134,8 +100,6 @@ async function rig(withDetail: boolean, stroke: InkStroke) {
 	};
 	const main = fakeCanvas(MAIN, page, false);
 	const detail = fakeCanvas(DETAIL, page, true);
-	// Document order inside .canvasWrapper: main canvas (prepended), then the
-	// detail canvas (`firstElementChild.after`).
 	const canvases = withDetail ? [main, detail] : [main];
 	const placements = new Map<unknown, Placement>([
 		[main, MAIN],
@@ -235,7 +199,6 @@ async function rig(withDetail: boolean, stroke: InkStroke) {
 	return { controller, page, main, detail, placements, snipCalls };
 }
 
-/** The drawImage source rect mapped back to page points through its canvas's placement. */
 function sourceRectInPagePt(args: unknown[], placements: Map<unknown, Placement>) {
 	const [src, sx, sy, sw, sh] = args as [object, number, number, number, number];
 	const p = placements.get(src);
@@ -272,7 +235,6 @@ afterEach(() => {
 });
 
 describe("R5-L-edge-1: PDF snip background on a zoomed page with a pdf.js detail canvas", () => {
-	// Ink at the middle of what is on screen: (150, 200) pt = (600, 800) css px.
 	const stroke = strokeAt(150, 200);
 	const bb = stroke.bbox;
 
@@ -286,8 +248,6 @@ describe("R5-L-edge-1: PDF snip background on a zoomed page with a pdf.js detail
 
 	it("with the detail canvas present - the crop still maps back onto the selected ink", async () => {
 		const { r, mapped } = await snipAndMap(true, stroke);
-		// Preconditions: the trigger DOM is in place and the ink lies inside
-		// both canvases' coverage, so either canvas holds the right pixels.
 		expect(viewerCanvasOf(r.page as unknown as HTMLElement)).toBe(r.detail);
 		const inDetail = (xPt: number, yPt: number) =>
 			xPt * SCALE >= DETAIL.left &&
@@ -296,7 +256,6 @@ describe("R5-L-edge-1: PDF snip background on a zoomed page with a pdf.js detail
 			yPt * SCALE <= DETAIL.top + DETAIL.cssH;
 		expect(inDetail(bb.x - 8, bb.y - 8) && inDetail(bb.x + bb.width + 8, bb.y + bb.height + 8)).toBe(true);
 
-		// Correct behaviour: the page region copied under the ink is the ink's.
 		const got = `${mapped.src === r.detail ? "detail" : "main"} canvas, page rect (${mapped.x0.toFixed(1)}, ${mapped.y0.toFixed(1)})-(${mapped.x1.toFixed(1)}, ${mapped.y1.toFixed(1)}) pt; ink bbox (${bb.x.toFixed(1)}, ${bb.y.toFixed(1)})-(${(bb.x + bb.width).toFixed(1)}, ${(bb.y + bb.height).toFixed(1)}) pt`;
 		expect(mapped.x0, got).toBeLessThanOrEqual(bb.x);
 		expect(mapped.y0, got).toBeLessThanOrEqual(bb.y);

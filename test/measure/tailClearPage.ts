@@ -1,34 +1,9 @@
-/**
- * The tail-clear pixel instrument: what does `TailRenderer.clear()` actually
- * erase, in each of the three states the dirty box can be in?
- *
- * Companion to `wetClearPage.ts`, and it exists because the wet layer's proof
- * says NOTHING about this class. The two are not symmetric:
- * `WetInkRenderer.clearStroke` falls back to a whole-canvas clear when it has
- * no box, where `TailRenderer.clear()` simply RETURNED - and `drawLasso`,
- * `drawSelectionBox` and `drawSpaceDivider` all paint and then null the box
- * without leaving one behind.
- *
- * Three states, each at both zooms and both device pixel ratios, each run
- * twice: once cleared by `clear()` and once by `clearAll()` as the CONTROL
- * ARM. The control is what makes a zero mean something - it has to erase the
- * canvas in every configuration, or the readback is blind rather than the
- * clear being clean.
- *
- * The count is exhaustive - every pixel, no stride - for the same reason
- * `wetClearPage.ts` says: the repo's own `countPaintedPixels` samples about
- * 1e5 reads and scales up, which steps straight over a thin leftover and
- * returns a confident zero.
- */
-
 import { CameraState } from "../../src/camera/coordinates";
 import { PenSample } from "../../src/input/PointerRouter";
 import { DEFAULT_PEN } from "../../src/ink/PenStyle";
 import { TailRenderer } from "../../src/ink/TailRenderer";
 
-/** head only | head + predicted tail | a box nulled by the selection UI. */
 export type TailState = "head" | "head-plus-prediction" | "dirty-null";
-/** Which method the case erases with. `clearAll` is the control arm. */
 export type Arm = "clear" | "clearAll";
 
 export interface TailCase {
@@ -36,22 +11,18 @@ export interface TailCase {
 	zoom: number;
 	dpr: number;
 	arm: Arm;
-	/** Pass the css size to `clear()`, i.e. exercise the fallback. */
 	withSize: boolean;
 }
 
 export interface TailResult {
 	name: string;
-	/** Non-transparent pixels painted, before the erase. */
 	drawn: number;
-	/** Non-transparent pixels left after the erase. */
 	leftover: number;
 }
 
 const CSS_W = 320;
 const CSS_H = 240;
 
-/** Every pixel of the backing store. No stride - that is the whole point. */
 function countAll(ctx: CanvasRenderingContext2D, deviceW: number, deviceH: number): number {
 	const data = ctx.getImageData(0, 0, deviceW, deviceH).data;
 	let n = 0;
@@ -85,7 +56,6 @@ function makeRig(dpr: number): Rig {
 	return { canvas, ctx, tail, deviceW, deviceH };
 }
 
-/** Screen-space predicted samples, which is what `draw` takes. */
 function predicted(cam: CameraState): PenSample[] {
 	const out: PenSample[] = [];
 	for (let i = 1; i <= 6; i++) {
@@ -107,9 +77,6 @@ function runCase(c: TailCase): TailResult {
 	const name = `${c.state}/z${c.zoom}/d${c.dpr}/${c.arm}${c.withSize ? "+size" : ""}`;
 
 	if (c.state === "dirty-null") {
-		// The selection UI: it PAINTS and then nulls the box. `drawLasso` is
-		// the one that says so in its own comment; the box and the divider do
-		// the same thing on the next two methods.
 		rig.tail.drawLasso(
 			cam,
 			[
@@ -141,7 +108,6 @@ function runCase(c: TailCase): TailResult {
 				DEFAULT_PEN.color,
 				DEFAULT_PEN.baseWidth * cam.zoom
 			);
-			// Referenced so the sample list cannot be silently empty.
 			if (!Number.isFinite(first.x)) throw new Error("bad predicted sample");
 		}
 	}

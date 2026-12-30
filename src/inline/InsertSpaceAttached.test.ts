@@ -1,11 +1,3 @@
-/**
- * Insert Space and ink attached to text (PREP section 6 item 7, A16): a group moves whole with its target's first line,
- * by the text change alone, or not at all. Its members are never moved in the store as well: the text change already
- * moves the group (followDocChanged), so a member in both would move twice. Free ink moves as before.
- *
- * Rig: InsertSpaceFailedEdit's body-line editor stand-in, the real spaceDown / spaceMove / spaceUp and store; its
- * dispatch runs the overlay's document-change hook as the editor update does.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type ChangeSet, type Text, type TransactionSpec } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -14,9 +6,9 @@ import type { InlineInkHost } from "./InlineInkStore";
 import { serializePage, type PageData } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
 import { LineAnchors } from "./LineAnchor";
-import { insertSpaceMembers, targetAt, type AttachmentRecord } from "./InkAttachments";
+import { insertSpaceMembers, normalizeText, resolveTarget, standsAt, targetAt, type AttachmentRecord } from "./InkAttachments";
 import { rowsOf, strokeIdsBelow } from "./InsertSpace";
-import { inkEffect, invertInkOp, type InkOp } from "./InkHistory";
+import { inkApplied, inkEffect, invertInkOp, type InkOp } from "./InkHistory";
 import { inkToSvg } from "../ink/SvgExport";
 import { inkToPdf } from "../ink/InkPdf";
 import { bytesOf } from "../pdf/PdfSyntax";
@@ -46,14 +38,13 @@ function stroke(id: string, y: number): InkStroke {
 	} as InkStroke;
 }
 
-const BODY = 24; // 16 px * 1.5
+const BODY = 24;
 const H1 = 1.2 * 1.618 * 16;
 const HEADING_PAD = 16;
 
 interface Row { n: number; from: number; to: number; top: number; pad: number; lh: number; height: number; textTop: number; kind: "h1" | "body"; el: FakeLine }
 interface FakeLine { nodeType: 1; kind: "h1" | "body"; top: number; closest(sel: string): FakeLine | null; getBoundingClientRect(): { top: number; left: number } }
 
-/** Browser stand-in: stacks one visual row per line with Obsidian's CSS. */
 function layout(state: EditorState): Row[] {
 	const doc = state.doc;
 	const rows: Row[] = [];
@@ -66,7 +57,7 @@ function layout(state: EditorState): Row[] {
 		const prev2 = n > 2 ? doc.line(n - 2).text : null;
 		let pad = 0;
 		if (isH1) pad = prev !== null && prev.trim() === "" && prev2 !== null && /^#{1,6} /.test(prev2) ? 0 : HEADING_PAD;
-		else if (!blank && prev !== null && /^#{1,6} /.test(prev)) pad = 0; // --p-spacing-empty: 0rem
+		else if (!blank && prev !== null && /^#{1,6} /.test(prev)) pad = 0;
 		const lh = isH1 ? H1 : BODY;
 		const kind = isH1 ? "h1" : "body";
 		const el: FakeLine = {
@@ -80,7 +71,7 @@ function layout(state: EditorState): Row[] {
 	return rows;
 }
 
-async function rig(text: string) {
+async function rig(text: string, full = false) {
 	const path = `space-attached-${++serial}.md`;
 	paths.add(path);
 	const pageId = `space-attached-id-${serial}`;
@@ -94,8 +85,8 @@ async function rig(text: string) {
 	});
 	await inlineInk.ensureLoaded(path);
 	let failDispatch = false;
+	let fromHistory = false;
 	const inkOps: InkOp[] = [];
-	/** Each text change dispatched, with the ink ops it carried and the text before it: an undo and a redo replay it. */
 	const steps: { ops: InkOp[]; changes: ChangeSet; startDoc: Text }[] = [];
 	let state = EditorState.create({ doc: text });
 	const rowAtY = (y: number) => {
@@ -126,8 +117,11 @@ async function rig(text: string) {
 			const ops = tr.effects.filter((e) => e.is(inkEffect)).map((e) => e.value as InkOp);
 			inkOps.push(...ops);
 			if (tr.docChanged) steps.push({ ops, changes: tr.changes, startDoc: tr.startState.doc });
-			// The overlay's editor update: a document change moves attached groups (updateLineAnchors).
-			if (tr.docChanged) overlay.followDocChanged(path, { changes: tr.changes } as unknown as ViewUpdate);
+			if (fromHistory && !tr.annotation(inkApplied)) {
+				if (ops.length > 1) overlay.endLiveGestureForHistory();
+				if (ops.length <= 1 || ops.every((op) => overlay.inkOpStands(op, tr.docChanged))) for (const op of ops) overlay.applyInkOp(op, tr.docChanged);
+			}
+			if (tr.docChanged) overlay.followDocChanged(path, (full ? { changes: tr.changes, startState: tr.startState, state: tr.state } : { changes: tr.changes }) as unknown as ViewUpdate);
 		},
 	};
 	const overlay = Object.create(InkOverlayPlugin.prototype) as any;
@@ -148,10 +142,13 @@ async function rig(text: string) {
 	return {
 		overlay, path, written, inkOps, steps,
 		failNextEdit: () => void (failDispatch = true),
+		history(spec: TransactionSpec) {
+			fromHistory = true;
+			try { view.dispatch(spec); } finally { fromHistory = false; }
+		},
 		get state() { return state; },
 		rows: () => layout(state),
 		inkY: (id: string) => inlineInk.strokes(path).find(s => s.id === id)!.points[0]!.y,
-		/** Pen-down at y, drag by `drag` in small steps, lift: the real tool path. */
 		gesture(y: number, drag: number) {
 			overlay.spaceDown({ x: 300, y, pressure: 0.5, t: 0 }, {} as PointerEvent);
 			const plan = overlay.spacePlan;
@@ -166,7 +163,6 @@ async function rig(text: string) {
 
 const TEXT = "Intro paragraph\nSecond line\nThird line\nFourth line\n";
 
-/** A group of `ids` attached to the paragraph `line`, shown where its points are. */
 function attach(r: Awaited<ReturnType<typeof rig>>, id: string, ids: string[], line: string): void {
 	const from = TEXT.indexOf(line);
 	const top = r.rows()[r.state.doc.lineAt(from).number - 1]!.top;
@@ -176,12 +172,12 @@ function attach(r: Awaited<ReturnType<typeof rig>>, id: string, ids: string[], l
 	r.overlay.lineAnchors.follow.attached(record, top);
 }
 
-/** Where a stroke is shown: its points plus its group's correction. */
+type Rig = Awaited<ReturnType<typeof rig>>;
+
 const shownY = (r: Awaited<ReturnType<typeof rig>>, id: string) => r.inkY(id) + (r.overlay.lineAnchors.follow.offsetOf(id)?.dy ?? 0);
 
 describe("insert space and attached ink", () => {
 	it("a group whose words are below the seam moves once, with its words, even where its ink is above the seam", async () => {
-		// Defect: the members move in the store and again with the text change: twice the space.
 		const r = await rig(TEXT);
 		const thirdTop = r.rows()[2]!.textTop;
 		inlineInk.applyAddLive(r.path, [stroke("free", 76), stroke("a1", thirdTop + 4), stroke("a2", 20)]);
@@ -195,7 +191,6 @@ describe("insert space and attached ink", () => {
 	});
 
 	it("a group whose words are above the seam stays whole, even where its ink is below", async () => {
-		// Defect: the rows rule moves the member below the seam and splits the group from its words.
 		const r = await rig(TEXT);
 		inlineInk.applyAddLive(r.path, [stroke("free", 76), stroke("h1", 80)]);
 		attach(r, "att-h", ["h1"], "Intro paragraph");
@@ -206,7 +201,6 @@ describe("insert space and attached ink", () => {
 	});
 
 	it("the drag's picture carries a moving group whole and leaves a held group, ink above or below the seam", async () => {
-		// Defect: the preview lists rows only, so the picture splits a group the lift then moves whole.
 		const r = await rig(TEXT);
 		const thirdTop = r.rows()[2]!.textTop;
 		inlineInk.applyAddLive(r.path, [stroke("a1", thirdTop + 4), stroke("a2", 20), stroke("h1", 80)]);
@@ -217,7 +211,6 @@ describe("insert space and attached ink", () => {
 	});
 
 	it("a hover whose seam crosses a group's words, no ink row changing side, lists the group again", async () => {
-		// Defect: the preview keeps the last lists while no row changes side, so the group keeps the side it had.
 		const r = await rig(TEXT);
 		inlineInk.applyAddLive(r.path, [stroke("g", 5)]);
 		attach(r, "att-g", ["g"], "Fourth line");
@@ -226,7 +219,6 @@ describe("insert space and attached ink", () => {
 		expect(at(100).moving).toEqual([]);
 	});
 
-	/** Pen-down at 46, drag three body lines in eight moves, lift: the picture's list at pen-down and at the last move. */
 	function dragThree(r: Awaited<ReturnType<typeof rig>>): { down: string[]; last: string[] } {
 		r.overlay.spaceDown({ x: 300, y: 46, pressure: 0.5, t: 0 }, {} as PointerEvent);
 		const down = [...r.overlay.spaceIds].sort();
@@ -236,15 +228,12 @@ describe("insert space and attached ink", () => {
 		return { down, last };
 	}
 
-	/** A group of `ids` on "Fourth line" whose words need reattachment: the text change never moves it. */
 	function held(r: Awaited<ReturnType<typeof rig>>, id: string, ids: string[]): void {
 		attach(r, id, ids, "Fourth line");
 		r.overlay.lineAnchors.follow.setList(inlineInk.attachments(r.path), new Map([[id, "needs-reattachment"]]));
 	}
 
 	it("a group whose words need reattachment, wholly below the seam, moves once as free ink, in the picture and at the lift", async () => {
-		// Defect: the group is sorted by its words' line and its members are left out of the store move, so the picture
-		// moves it and the lift does not (the snap), or neither moves it and it is left behind in the opened lines.
 		const r = await rig(TEXT);
 		inlineInk.applyAddLive(r.path, [stroke("free", 76), stroke("n1", 80), stroke("n2", 90)]);
 		held(r, "att-n", ["n1", "n2"]);
@@ -258,7 +247,6 @@ describe("insert space and attached ink", () => {
 	});
 
 	it("a group whose words need reattachment, its top above the seam, does not move, in the picture or at the lift", async () => {
-		// Defect: the rows rule splits the group; a member below the seam moves, the one above stays.
 		const r = await rig(TEXT);
 		inlineInk.applyAddLive(r.path, [stroke("free", 76), stroke("s1", 20), stroke("s2", 90)]);
 		held(r, "att-s", ["s1", "s2"]);
@@ -270,7 +258,6 @@ describe("insert space and attached ink", () => {
 	});
 
 	it("a group whose words were deleted, wholly below the seam, moves once as free ink, in the picture and at the lift", async () => {
-		// Defect: as above, for a target collapsed to nothing, which the text change never moves either.
 		const r = await rig(TEXT);
 		inlineInk.applyAddLive(r.path, [stroke("free", 76), stroke("c1", 90)]);
 		attach(r, "att-c", ["c1"], "Fourth line");
@@ -284,8 +271,6 @@ describe("insert space and attached ink", () => {
 	});
 
 	it("a group whose words need reattachment, moved by the lift, has its record's reference point and probe moved with it", async () => {
-		// Defect: the points move and the record stays, so a later reattachment reads a record that no longer agrees
-		// with its points and settles the group by the inserted height instead of zero.
 		const r = await rig(TEXT);
 		inlineInk.applyAddLive(r.path, [stroke("n1", 80)]);
 		held(r, "att-n", ["n1"]);
@@ -298,7 +283,6 @@ describe("insert space and attached ink", () => {
 	});
 
 	it("a group whose words need reattachment and whose shown top is below the seam, its stored top above, moves as free ink", async () => {
-		// Defect: the group is sorted by its stored points, not where it is shown, so it stays while ink shown above it moves.
 		const r = await rig(TEXT);
 		inlineInk.applyAddLive(r.path, [stroke("free", 76), stroke("k1", 30)]);
 		attach(r, "att-k", ["k1"], "Fourth line");
@@ -314,8 +298,6 @@ describe("insert space and attached ink", () => {
 	});
 
 	it("an undo and a redo of an Insert Space over a group whose words need reattachment, text and all, keep points, record and text together", async () => {
-		// Defect: history applies the step before the record is mapped through the text, so the record no longer equals
-		// the step's and the step is spent: the points go back and the record stays moved (and the mirror at a redo).
 		const r = await rig(TEXT);
 		inlineInk.applyAddLive(r.path, [stroke("n1", 80)]);
 		held(r, "att-n", ["n1"]);
@@ -326,7 +308,6 @@ describe("insert space and attached ink", () => {
 		const lifted = at();
 		expect(lifted.y, "premise: the lift moved the member").toBe(before.y + 3 * BODY);
 		const { ops, changes, startDoc } = r.steps.splice(0)[0]!;
-		// Undo: the ink ops first, with the text change of their step (InkOverlayReload), then the text maps the records.
 		for (const op of [...ops].reverse()) r.overlay.applyInkOp(invertInkOp(op), true);
 		r.overlay.view.dispatch({ changes: changes.invert(startDoc) });
 		expect(at(), "after one undo").toEqual(before);
@@ -335,8 +316,191 @@ describe("insert space and attached ink", () => {
 		expect(at(), "after one redo").toEqual(lifted);
 	});
 
+	async function spaceOverHeld(text: string, stored: string, drag: number, seamLine?: number, after = stored) {
+		const r = await rig(text, true);
+		r.overlay.lineAnchors.follow.paneText = () => r.state.doc;
+		const line = "Fourth line";
+		const from = stored.indexOf(line), row = r.rows()[r.state.doc.lineAt(text.indexOf(line)).number - 1]!;
+		inlineInk.applyAddLive(r.path, [stroke("w1", row.top + 4)]);
+		const record: AttachmentRecord = { v: 1, id: "att-w", strokeIds: ["w1"], target: targetAt(stored, from, from + line.length, "paragraph"), ref: { x: 0, y: row.top }, layout: { width: 600, font: 16 }, probe: { id: "w1", x: 300, y: 0 } };
+		inlineInk.setAttachments(r.path, [record], false);
+		r.overlay.lineAnchors.follow.setList(inlineInk.attachments(r.path));
+		r.overlay.lineAnchors.follow.attached(record, row.top);
+		r.overlay.lineAnchors.follow.setList(inlineInk.attachments(r.path), new Map([["att-w", "needs-reattachment"]]));
+		const t = record.target;
+		expect(standsAtOwn(t, text), "premise: the stored target does not stand in the text before").toBe(false);
+		expect(r.overlay.lineAnchors.follow.followsText("att-w"), "premise: held before the gesture").toBe(false);
+		const at = moment(r, "att-w", "w1");
+		const before = at();
+		const seamRow = seamLine === undefined ? row : r.rows()[seamLine]!;
+		const plan = r.gesture(seamRow.top + 4, drag);
+		expect(plan.from, "premise: the seam ends at a line's start").toBe(seamLine === undefined ? text.indexOf(line) : r.state.doc.line(seamLine + 1).from);
+		expect(r.state.doc.toString(), "premise: the text the gesture leaves").toBe(after);
+		expect(standsAtOwn(t, after), "premise: the stored target stands in the text after, or (control) does not").toBe(after === stored);
+		expect(r.inkY("w1"), "premise: the lift moved the member as free ink").toBe(before.y + drag);
+		return { stored: t, ...replay(r, at, before) };
+	}
+
+	function moment(r: Rig, id: string, member: string) {
+		const rec = () => inlineInk.attachments(r.path).find((a) => a.id === id) as AttachmentRecord;
+		return () => ({ y: r.inkY(member), shown: shownY(r, member), ref: rec().ref.y, probe: rec().probe.y, target: rec().target, text: r.state.doc.toString(), follows: r.overlay.lineAnchors.follow.followsText(id) as boolean });
+	}
+
+	function replay(r: Rig, at: () => ReturnType<ReturnType<typeof moment>>, before: ReturnType<ReturnType<typeof moment>>) {
+		const lifted = at();
+		measureNow(r);
+		const measured = at();
+		const wordsTop = textTopAt(r, measured.target.from);
+		const { ops, changes, startDoc } = r.steps.splice(0)[0]!;
+		const undoOps = ops.map(invertInkOp);
+		r.history({ changes: changes.invert(startDoc), effects: undoOps.map((op) => inkEffect.of(op)) });
+		const undoneAtUpdate = at();
+		measureNow(r);
+		const undone = at();
+		const undoneWordsTop = textTopAt(r, undone.target.from);
+		r.history({ changes, effects: undoOps.map((op) => inkEffect.of(invertInkOp(op))) });
+		const redoneAtUpdate = at();
+		measureNow(r);
+		const redone = at();
+		return { before, lifted, measured, wordsTop, undone, undoneWordsTop, redone };
+	}
+
+	function textTopAt(r: Rig, pos: number): number {
+		return r.rows()[r.state.doc.lineAt(Math.min(Math.max(pos, 0), r.state.doc.length)).number - 1]!.textTop;
+	}
+
+	function measureNow(r: Rig): void {
+		const rowOf = (pos: number) => r.rows()[r.state.doc.lineAt(pos).number - 1]!;
+		r.overlay.lineAnchors.follow.measure({ inView: () => true, refAt: (pos: number) => ({ x: 0, y: rowOf(pos).textTop }), blockTop: (pos: number) => rowOf(pos).top });
+	}
+
+	const sameTarget = (a: AttachmentRecord["target"], b: AttachmentRecord["target"]) =>
+		a.kind === b.kind && a.from === b.from && a.to === b.to && a.text === b.text && a.before === b.before && a.after === b.after;
+	const standsAtOwn = (t: AttachmentRecord["target"], doc: string) => t.to > t.from && t.to <= doc.length && sameTarget(targetAt(doc, t.from, t.to, t.kind), t);
+	const words = (t: AttachmentRecord["target"]) => ({ text: t.text, before: t.before, after: t.after });
+
+	function expectWords(label: string, stored: AttachmentRecord["target"], m: { target: AttachmentRecord["target"]; text: string; follows: boolean }): void {
+		expect(words(m.target), `${label}: the record keeps its stored words`).toEqual(words(stored));
+		if (m.follows) expect(standsAtOwn(m.target, m.text), `${label}: a group that follows stands on its words where its record says`).toBe(true);
+	}
+
+	function expectShown(s: { before: { y: number; shown: number; ref: number }; lifted: { shown: number }; measured: { shown: number }; wordsTop: number; undone: { shown: number; follows: boolean }; undoneWordsTop: number; redone: { shown: number } }, drag: number, rejoins: boolean): void {
+		expect(s.lifted.shown, "after the lift the ink is shown moved by the gesture alone").toBe(s.before.shown + drag);
+		if (rejoins) expect(s.measured.shown - s.wordsTop, "after the next measure the ink stands on its words as its record stored it").toBe(s.before.y - s.before.ref);
+		else expect(s.measured.shown, "the next measure moves nothing").toBe(s.lifted.shown);
+		if (rejoins) {
+			expect(s.undone.follows, "after one undo the group still follows its words").toBe(true);
+			expect(s.undone.shown - s.undoneWordsTop, "after one undo the ink stands on its words as its record stored it").toBe(s.before.y - s.before.ref);
+		} else expect(s.undone.shown, "after one undo the ink is shown where it was").toBe(s.before.shown);
+		expect(s.redone.shown, "after one redo the ink is shown as after the measure").toBe(s.measured.shown);
+	}
+
+	it("an Insert Space opening the blank lines a held group's words lost: the record keeps its words and offsets, at the lift, the undo and the redo", async () => {
+		const s = await spaceOverHeld("Intro paragraph\n\nFourth line\nFifth line\n", "Intro paragraph\n\n\n\nFourth line\nFifth line\n", 2 * BODY);
+		const opened = "Intro paragraph\n\n\n\nFourth line\nFifth line\n";
+		expect(s.lifted, "after the lift").toEqual({ y: 100, shown: 100, ref: 96, probe: 48, target: s.stored, text: opened, follows: true });
+		for (const [label, m] of [["after the lift", s.lifted], ["after the measure", s.measured], ["after one undo", s.undone], ["after one redo", s.redone]] as const) expectWords(label, s.stored, m);
+		expect({ y: s.undone.y, ref: s.undone.ref, probe: s.undone.probe, text: s.undone.text }, "after one undo").toEqual({ y: 52, ref: 48, probe: 0, text: "Intro paragraph\n\nFourth line\nFifth line\n" });
+		expect(s.redone, "after one redo").toEqual({ ...s.lifted, shown: s.redone.shown });
+		expectShown(s, 2 * BODY, true);
+	});
+
+	it("an Insert Space closing the blank lines a held group's words gained: the record keeps its words and offsets, at the lift, the undo and the redo", async () => {
+		const s = await spaceOverHeld("Intro paragraph\n\n\n\nFourth line\nFifth line\n", "Intro paragraph\n\nFourth line\nFifth line\n", -2 * BODY);
+		const closed = "Intro paragraph\n\nFourth line\nFifth line\n";
+		expect(s.lifted, "after the lift").toEqual({ y: 52, shown: 52, ref: 48, probe: -48, target: s.stored, text: closed, follows: true });
+		for (const [label, m] of [["after the lift", s.lifted], ["after the measure", s.measured], ["after one undo", s.undone], ["after one redo", s.redone]] as const) expectWords(label, s.stored, m);
+		expect({ y: s.undone.y, ref: s.undone.ref, probe: s.undone.probe, text: s.undone.text }, "after one undo").toEqual({ y: 100, ref: 96, probe: 0, text: "Intro paragraph\n\n\n\nFourth line\nFifth line\n" });
+		expect(s.redone, "after one redo").toEqual({ ...s.lifted, shown: s.redone.shown });
+		expectShown(s, -2 * BODY, true);
+	});
+
+	it("a held group whose words an Insert Space does not give back stays held with its stored words, at the lift, the undo and the redo", async () => {
+		const s = await spaceOverHeld("Intro paragraph\n\nFourth line\nFifth line\n", "Intro paragraph\n\n\n\nFourth line\nFifth line\n", BODY, undefined, "Intro paragraph\n\n\nFourth line\nFifth line\n");
+		for (const [label, m] of [["after the lift", s.lifted], ["after the measure", s.measured], ["after one undo", s.undone], ["after one redo", s.redone]] as const) {
+			expect(m.follows, `${label}: still held`).toBe(false);
+			expectWords(label, s.stored, m);
+		}
+		expectShown(s, BODY, false);
+	});
+
+	const CHORUS = "Oh the river runs down to the sea\nAnd the night is long\nOh the river runs down to the sea\n";
+	const song = (gap: string) => `Song\n${gap}Verse one is here\n${CHORUS}\nVerse two is here\n${CHORUS}`;
+
+	async function reachOverHeld(text: string, stored: string, seamLine: number, drag: number, storedLayout = false) {
+		const line = "And the night is long";
+		const from = stored.lastIndexOf(line);
+		const r = await rig(text, true);
+		const rows = r.rows(), n = r.state.doc.lineAt(text.lastIndexOf(line)).number - 1;
+		const lost = storedLayout ? stored.split("\n").length - text.split("\n").length : 0;
+		expect(rows[n + lost]!.top - rows[n]!.top, "premise: body rows only between the two places").toBe(lost * BODY);
+		const top = rows[n + lost]!.top;
+		inlineInk.applyAddLive(r.path, [stroke("s1", top + 4)]);
+		const record: AttachmentRecord = { v: 1, id: "att-s", strokeIds: ["s1"], target: targetAt(stored, from, from + line.length, "paragraph"), ref: { x: 0, y: top }, layout: { width: 600, font: 16 }, probe: { id: "s1", x: 300, y: 0 } };
+		inlineInk.setAttachments(r.path, [record], false);
+		r.overlay.resolveAttachedText(r.path);
+		expect(resolveTarget(record.target, text), "premise: two places hold the words with their context").toBeNull();
+		expect(r.overlay.lineAnchors.follow.followsText("att-s"), "premise: the open holds the group").toBe(false);
+		const at = moment(r, "att-s", "s1");
+		const before = at();
+		const plan = r.gesture(rows[seamLine]!.top + 4, drag);
+		expect(plan.from, "premise: the seam ends at the first verse line's start").toBe(text.indexOf("Verse one"));
+		expect(r.state.doc.toString(), "premise: the gesture gives back the stored text").toBe(stored);
+		expect(resolveTarget(record.target, stored), "premise: the stored target stands at its stored offsets").toBe(record.target);
+		return { stored: record.target, ...replay(r, at, before) };
+	}
+
+	it("reach: a song note's chorus twice, two blank lines gone while closed, Insert Space opens them again: the record keeps its words", async () => {
+		const s = await reachOverHeld(song(""), song("\n\n"), 1, 2 * BODY);
+		const t = s.lifted.target;
+		expect({ text: t.text, at: normalizeText(s.lifted.text.slice(t.from, t.to)) }, "after the lift the record's words are its own, where it says").toEqual({ text: "And the night is long", at: "And the night is long" });
+		for (const [label, m] of [["after the lift", s.lifted], ["after the measure", s.measured], ["after one undo", s.undone], ["after one redo", s.redone]] as const) expectWords(label, s.stored, m);
+		expect(sameTarget(s.lifted.target, s.stored), "after the lift the record is the stored one").toBe(true);
+		expect(s.redone, "after one redo").toEqual({ ...s.lifted, shown: s.redone.shown });
+		expectShown(s, 2 * BODY, true);
+	});
+
+	it("reach, closing: a song note's chorus twice, two blank lines gained while closed, Insert Space closes them again: the record keeps its words", async () => {
+		const s = await reachOverHeld(song("\n\n\n"), song("\n"), 4, -2 * BODY);
+		for (const [label, m] of [["after the lift", s.lifted], ["after the measure", s.measured], ["after one undo", s.undone], ["after one redo", s.redone]] as const) expectWords(label, s.stored, m);
+		expect(sameTarget(s.lifted.target, s.stored), "after the lift the record is the stored one").toBe(true);
+		expect(s.lifted.follows, "after the lift the group follows its words").toBe(true);
+		expect(s.redone, "after one redo").toEqual({ ...s.lifted, shown: s.redone.shown });
+		expectShown(s, -2 * BODY, true);
+	});
+
+	it("reach, stored layout: the held group's ink is where the stored text laid it out; Insert Space gives the lines back: no move but the gesture's", async () => {
+		const s = await reachOverHeld(song(""), song("\n\n"), 1, 2 * BODY, true);
+		for (const [label, m] of [["after the lift", s.lifted], ["after the measure", s.measured], ["after one undo", s.undone], ["after one redo", s.redone]] as const) expectWords(label, s.stored, m);
+		expect(sameTarget(s.lifted.target, s.stored), "after the lift the record is the stored one").toBe(true);
+		expectShown(s, 2 * BODY, true);
+	});
+
+	it("a held group read here before its hold, its ink where the stored text laid it out: Insert Space gives the lines back, it rejoins its words at the next measure", async () => {
+		const text = song(""), stored = song("\n\n"), line = "And the night is long", from = stored.lastIndexOf(line);
+		const r = await rig(text, true);
+		const rows = r.rows(), n = r.state.doc.lineAt(text.lastIndexOf(line)).number - 1, top = rows[n + 2]!.top;
+		expect(top - rows[n]!.top, "premise: body rows only between the two places").toBe(2 * BODY);
+		inlineInk.applyAddLive(r.path, [stroke("s1", top + 4)]);
+		const record: AttachmentRecord = { v: 1, id: "att-s", strokeIds: ["s1"], target: targetAt(stored, from, from + line.length, "paragraph"), ref: { x: 0, y: top }, layout: { width: 600, font: 16 }, probe: { id: "s1", x: 300, y: 0 } };
+		inlineInk.setAttachments(r.path, [record], false);
+		r.overlay.lineAnchors.follow.setList(inlineInk.attachments(r.path));
+		r.overlay.lineAnchors.follow.attached(record, top);
+		r.overlay.resolveAttachedText(r.path);
+		expect(r.overlay.lineAnchors.follow.followsText("att-s"), "premise: the open holds the group").toBe(false);
+		expect(r.overlay.lineAnchors.follow.offsetOf("s1"), "premise: an entry read here, no correction").toEqual({ dx: 0, dy: 0 });
+		const at = moment(r, "att-s", "s1");
+		const before = at();
+		const plan = r.gesture(rows[1]!.top + 4, 2 * BODY);
+		expect(plan.from, "premise: the seam ends at the first verse line's start").toBe(text.indexOf("Verse one"));
+		expect(r.state.doc.toString(), "premise: the gesture gives back the stored text").toBe(stored);
+		const s = { stored: record.target, ...replay(r, at, before) };
+		for (const [label, m] of [["after the lift", s.lifted], ["after the measure", s.measured], ["after one undo", s.undone], ["after one redo", s.redone]] as const) expectWords(label, s.stored, m);
+		expect(s.lifted.follows, "after the lift the group follows its words").toBe(true);
+		expectShown(s, 2 * BODY, true);
+	});
+
 	it("a group whose words need reattachment and whose target lies past the end of the note: typing and a redo throw nothing, its ink stays", async () => {
-		// Defect: mapping the record through the keystroke, or seeding the redo at its target's line, reads past the end.
 		const r = await rig(TEXT);
 		inlineInk.applyAddLive(r.path, [stroke("p1", 90)]);
 		held(r, "att-p", ["p1"]);
@@ -353,8 +517,31 @@ describe("insert space and attached ink", () => {
 		expect(shownY(r, "p1")).toBe(before);
 	});
 
+	it("standsAt gives the follow's own answer (standsHere) on the texts before and after each held-words cell's gesture", async () => {
+		const r = await rig(TEXT);
+		let pane = EditorState.create({ doc: "" }).doc;
+		r.overlay.lineAnchors.follow.paneText = () => pane;
+		const cases: [string, string, string][] = [
+			["Intro paragraph\n\n\n\nFourth line\nFifth line\n", "Intro paragraph\n\nFourth line\nFifth line\n", "Fourth line"],
+			["Intro paragraph\n\nFourth line\nFifth line\n", "Intro paragraph\n\n\n\nFourth line\nFifth line\n", "Fourth line"],
+			[song("\n\n"), song(""), "And the night is long"],
+			[song("\n"), song("\n\n\n"), "And the night is long"],
+		];
+		const answers: boolean[] = [];
+		for (const [stored, other, line] of cases) {
+			const from = stored.lastIndexOf(line);
+			const record: AttachmentRecord = { v: 1, id: "att-c3", strokeIds: ["c3"], target: targetAt(stored, from, from + line.length, "paragraph"), ref: { x: 0, y: 0 }, layout: { width: 600, font: 16 }, probe: { id: "c3", x: 300, y: 0 } };
+			for (const doc of [stored, other, stored.slice(0, from + 4)]) {
+				pane = EditorState.create({ doc }).doc;
+				const here = r.overlay.lineAnchors.follow.standsHere(record) as boolean;
+				expect(standsAt(record.target, pane), `standsAt = standsHere for "${line}" in ${JSON.stringify(doc.slice(0, 24))}`).toBe(here);
+				answers.push(here);
+			}
+		}
+		expect(answers, "premise: stands in its stored text only").toEqual([true, false, false, true, false, false, true, false, false, true, false, false]);
+	});
+
 	it("strokeIdsBelow with groups: held members leave, moving members join, in store order", () => {
-		// Defect: the rows rule alone decides, so a group straddling the seam splits.
 		const strokes = [stroke("up", 10), stroke("g1", 10), stroke("down", 90), stroke("g2", 90)];
 		const groups = { move: new Set(["g1"]), hold: new Set(["g2"]) };
 		expect(strokeIdsBelow(strokes, 50, rowsOf(strokes), groups)).toEqual(["g1", "down"]);
@@ -365,7 +552,6 @@ describe("insert space and attached ink", () => {
 
 describe("export of attached ink", () => {
 	it("a lasso move of attached ink, a page write, one undo: the move undoes, and the write moves no stored point", async () => {
-		// Defect: a write that settles stored points spends the move's undo, as its `from` no longer stands.
 		const r = await rig(TEXT);
 		inlineInk.applyAddLive(r.path, [stroke("g1", 76)]);
 		attach(r, "att-g", ["g1"], "Fourth line");
@@ -383,8 +569,6 @@ describe("export of attached ink", () => {
 	});
 
 	it("after typing above, the SVG and PDF exports show the group where it is shown, and free ink where it is shown (its line not moved: as stored)", async () => {
-		// Defect: export reads the store, and with no point settle at a write the stored points stay where the group was
-		// attached, so the exported drawing puts it a line above its words.
 		const r = await rig(TEXT);
 		inlineInk.applyAddLive(r.path, [stroke("free", 20), stroke("g1", 76)]);
 		attach(r, "att-g", ["g1"], "Fourth line");
@@ -402,10 +586,6 @@ describe("export of attached ink", () => {
 });
 
 describe("export of a group this pane has not read yet", () => {
-	/**
-	 * A reopened note: a group moved 40 down by typing above it, its record keeping that correction, and nothing read
-	 * since (it is out of view). A free stroke beside it.
-	 */
 	async function reopened() {
 		const r = await rig(TEXT);
 		inlineInk.applyAddLive(r.path, [stroke("free", 20), stroke("g1", 76)]);

@@ -1,26 +1,7 @@
-/**
- * Insert-space row grouping: the windowed floating-mark pass groups exactly
- * as the all-rows pass it replaced.
- *
- * The mark pass used to filter every row for every row (quadratic; 30-80 ms
- * on one to two thousand written lines, after each ink change). It now
- * checks only rows whose top lies within the tallest group's height below
- * the mark. `referenceRows` below is that all-rows pass, kept as the oracle,
- * so any drift in which host a mark joins, or in tie order, shows here.
- *
- * The oracle judges a host by its own first-pass group, never by the marks
- * it has taken, as the production pass does. Both passes once judged a host
- * grown, so each mark it took could qualify the next row above it, and on a
- * heavy page one row ran most of the page's height (InsertSpaceHeavyPage).
- *
- * A mark is also small against the editor's letters: under half the letter size handed in (a label of letter height over a
- * drawing is no mark of it). Each page is grouped with no letter size, where the ratio rule decides alone, and with one.
- */
 import { describe, expect, it } from "vitest";
 import { InsertSpaceRows, type InkRow } from "./InsertSpace";
 import type { InkStroke } from "../ink/Stroke";
 
-// ---- the all-rows pass, kept as the oracle -----------------------------------
 function extentOf(stroke: InkStroke): { top: number; bottom: number; left:number; right:number } {
 	const pts = stroke.points;
 	if (pts.length === 0) return { top: stroke.bbox.y, bottom: stroke.bbox.y + stroke.bbox.height, left:stroke.bbox.x, right:stroke.bbox.x+stroke.bbox.width };
@@ -45,17 +26,6 @@ function referenceRows(strokes: readonly InkStroke[], letterPx?: number): InkRow
 		while(parents[i]!==i){parents[i]=parents[parents[i]!]!;i=parents[i]!;}
 		return i;
 	};
-	// A mark (a full stop, a comma, a colon's dots, a dash) is too short for
-	// the rule below: a tapped dot has no height, so it joined nothing and
-	// Insert space left it behind its word. A stroke is a mark beside another
-	// when its height is at most a quarter of the other's, its vertical span
-	// lies inside the other's, and its width is at most 0.34 of the other's
-	// height; it may then join across a gap of up to the larger of three of
-	// its own heights and the other's height. A mark takes ONE such join, to
-	// the nearest candidate (the first in sort order on a tie), so a full stop
-	// between its word and a tall drawing never joins the two. A stroke that
-	// joins a neighbour the ordinary way is not a mark: a letter of a word
-	// passes the mark test beside a tall drawing, and would carry its word in.
 	const markTo=items.map(()=>-1),markGap=items.map(()=>Infinity),joined=items.map(()=>false);
 	const markJoin=(m:number,o:number,gap:number)=>{
 		const mk=items[m]!,ot=items[o]!,hm=mk.bottom-mk.top,ho=ot.bottom-ot.top;
@@ -82,12 +52,8 @@ function referenceRows(strokes: readonly InkStroke[], letterPx?: number): InkRow
 		if(row){row.ids.push(s.id);row.top=Math.min(row.top,s.top);row.bottom=Math.max(row.bottom,s.bottom);row.left=Math.min(row.left,s.left);row.right=Math.max(row.right,s.right);}
 		else grouped.set(key,{top:s.top,bottom:s.bottom,left:s.left,right:s.right,ids:[s.id]});
 	});
-	// `g` is each row's first-pass group: the only geometry a mark or a host is judged by.
 	const rows=[...grouped.values()].sort((a,b)=>a.top-b.top||a.left-b.left)
 		.map(r=>({...r,g:{top:r.top,bottom:r.bottom,left:r.left,right:r.right}}));
-	// A floating mark chooses the nearest eligible LOCAL host below it,
-	// regardless of interleaved groups in another column. The height-relative
-	// width/overhang allowance also handles a dot above a lone vertical stem.
 	for(const mark of [...rows].reverse()){
 		const m=mark.g;
 		const hosts=rows.filter(host=>{
@@ -108,8 +74,6 @@ function referenceRows(strokes: readonly InkStroke[], letterPx?: number): InkRow
 	return rows.sort((a,b)=>a.top-b.top||a.left-b.left).map(({top,bottom,ids})=>({top,bottom,ids}));
 }
 
-// ---- fixtures ------------------------------------------------------------------
-
 function mk(id: string, x0: number, y0: number, x1: number, y1: number): InkStroke {
 	const points = [{ x: x0, y: y0, pressure: 0.5, t: 0 }, { x: x1, y: y1, pressure: 0.5, t: 8 }];
 	return {
@@ -119,8 +83,6 @@ function mk(id: string, x0: number, y0: number, x1: number, y1: number): InkStro
 	};
 }
 
-/** Handwriting-like: lines of word strokes, dots and accents above some, a
- * second column, the odd tall stroke across lines, and exact duplicates. */
 function page(lines: number, seed: number): InkStroke[] {
 	let s = seed;
 	const rnd = () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648);
@@ -148,7 +110,6 @@ function page(lines: number, seed: number): InkStroke[] {
 			out.push({ ...dup, id: `dup${n++}` });
 		}
 	}
-	// Store order is not spatial order.
 	for (let i = out.length - 1; i > 0; i--) {
 		const j = Math.floor(rnd() * (i + 1));
 		[out[i], out[j]] = [out[j]!, out[i]!];
@@ -158,7 +119,6 @@ function page(lines: number, seed: number): InkStroke[] {
 
 describe("insert-space row grouping, windowed mark pass", () => {
 	it("groups 60 random pages exactly as the all-rows pass", () => {
-		// Every seed is compared, so a failure lists all the pages that differ, not the first.
 		const same = (a: unknown, b: unknown) => { try { expect(a).toEqual(b); return true; } catch { return false; } };
 		const differ: string[] = [];
 		for (const letterPx of [undefined, 20])
@@ -189,7 +149,6 @@ describe("insert-space row grouping, windowed mark pass", () => {
 			mk("m3", 124, 54, 126, 56),
 		];
 		expect(new InsertSpaceRows().get(strokes)).toEqual(referenceRows(strokes));
-		// At a letter size of 40 the top mark of the stack (20 tall) is too tall to be one; the two small ones still are.
 		const sized = new InsertSpaceRows();
 		sized.letterPx = 40;
 		expect(sized.get(strokes)).toEqual(referenceRows(strokes, 40));

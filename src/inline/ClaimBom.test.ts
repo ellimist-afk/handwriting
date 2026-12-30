@@ -8,6 +8,6 @@ describe("claimMarkdown on a UTF-8 BOM note with no frontmatter", () => {
 		const r = claimMarkdown(md, "pid-bom");
 		expect(r.changed).toBe(true);
 		expect(parseMarkdownPage(r.content).pageId).toBe("pid-bom");
-		expect(r.content).toBe("---\nhandwriting-page-id: pid-bom\n---\n# Lecture 3\n\nNotes.\n");
+		expect(r.content).toBe("\uFEFF---\nhandwriting-page-id: pid-bom\n---\n# Lecture 3\n\nNotes.\n");
 	});
 });

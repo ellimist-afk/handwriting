@@ -1,4 +1,3 @@
-/** The copy's search beside a note: its own copy past free names, the first free name without one, and how many names it looks at. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoSvgCopy, type AutoSvgCopyHost } from "./AutoSvgCopy";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
@@ -23,7 +22,6 @@ function rig(seed: Array<[string, string]>) {
 	const files = new Map(seed);
 	const ink = [stroke("a")];
 	const writes: Array<[string, string]> = [];
-	/** Every name the copier asked about, in order. */
 	const looked: string[] = [];
 	let tick = 1;
 	const mtimes = new Map<string, number>([...files.keys()].map((p) => [p, tick++]));
@@ -67,7 +65,6 @@ function rig(seed: Array<[string, string]>) {
 		},
 	};
 	const copier = new AutoSvgCopy(host);
-	/** One change to the note, then the note left: one copy write. */
 	const change = async (): Promise<void> => {
 		copier.markOwed(ID);
 		copier.activeChanged(NOTE);
@@ -128,7 +125,6 @@ describe("an own copy past more than one free name", () => {
 		expect(r.writes).toEqual([["modify", name(3)]]);
 		expect([...r.files.keys()]).toEqual([name(3)]);
 		expect(r.files.get(name(3))).toBe(expected(r.ink));
-		// One search at the opening, one at the write.
 		expect(r.looked).toEqual([...names(1, 3), ...names(1, 3)]);
 	});
 
@@ -155,7 +151,6 @@ describe("no own copy beside the note", () => {
 		expect(r.writes).toEqual([["create", name(2)]]);
 		for (const [path, text] of seed) expect(r.files.get(path)).toBe(text);
 		expect(r.files.get(name(2))).toBe(expected(r.ink));
-		// Up to the last taken name, then sixteen free names in a row.
 		expect(r.looked).toEqual(names(1, 20));
 	});
 });

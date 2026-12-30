@@ -1,4 +1,3 @@
-// On an iPad in Infinite Canvas, a band move made by a camera commit, or by its settle measure's write, is painted whole in that task.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Platform } from "obsidian";
 import { EditorState, Prec, type SelectionRange, type StateEffect } from "@codemirror/state";
@@ -11,9 +10,7 @@ import { mountOverlay, type MountedOverlay } from "./mountRig.test.util";
 
 type Fields = Record<string, unknown>;
 type Host = "ipad" | "desktop" | "iphone" | "android-tablet" | "ipad-canvas-off";
-/** first: the overlay's scroll handler is the first consumer. foreign: another handler is first. none: no settle hold. */
 type Hold = "first" | "foreign" | "none";
-/** Which listener a scroll event reaches first, or no editor measure on scroll at all. */
 type Model = "editor-first" | "overlay-first" | "no-measure-on-scroll";
 interface Queued { fn: () => void; src: "overlay" | "editor"; cancelled: boolean }
 interface Request { key?: unknown; read: (v: unknown) => unknown; write?: (m: unknown, v: unknown) => void }
@@ -42,7 +39,6 @@ function setHost(host: Host): void {
 	Platform.isTablet = host === "ipad" || host === "android-tablet" || host === "ipad-canvas-off";
 }
 
-/** CodeMirror's measure scheduling: one frame per request batch, one request per key, a scroll event measures at once. */
 function editorModel(view: Fields, queue: Queued[]) {
 	const requests: Request[] = [];
 	let scheduled: Queued | null = null;
@@ -97,7 +93,6 @@ function editorModel(view: Fields, queue: Queued[]) {
 	return api;
 }
 
-/** The repaint rig's overlay carried onto a mounted one, so mount's own scroll listener runs, with the commit's layout sinks stubbed. */
 async function prepare(spec: LiftSpec, label: string) {
 	const r = await openRepaintRig(30, HOOKS, { sized: true, dpr: 2 });
 	const o1 = r.overlay;
@@ -140,6 +135,7 @@ async function prepare(spec: LiftSpec, label: string) {
 	o.updatePaperSpacing = () => {};
 	o.refreshPenCursor = () => {};
 	o.traceSettlePaper = () => {};
+	o.measureOutOfPane = () => true;
 	o.reanchorPan = function (this: Fields) {
 		const h = this.panAnchorHold as Fields | null;
 		if (!h) return;
@@ -156,7 +152,6 @@ async function prepare(spec: LiftSpec, label: string) {
 	return { o, c, scroller, queue, editor, now };
 }
 
-/** A same-zoom settle to scroll 700, then 12 frames; with extentInWrite the range reaches 700 only in the measure's write. */
 async function lift(spec: LiftSpec) {
 	const label = `${++lifts}-${spec.host}-${spec.hold}-${spec.model}${spec.extentInWrite ? "-write" : ""}`;
 	const { o, c, scroller, queue, editor, now } = await prepare(spec, label);
@@ -252,7 +247,7 @@ describe("an iPad in Infinite Canvas paints a lift's band move in the lift's own
 		setDiagnosticsEnabled(false);
 		clearScrollProbe();
 		vi.restoreAllMocks();
-		for (const m of mounted.splice(0)) { try { m.destroy(); } catch { /* the carried state is not the mount's */ } }
+		for (const m of mounted.splice(0)) { try { m.destroy(); } catch { } }
 	});
 
 	for (const hold of ["first", "foreign", "none"] as const) {

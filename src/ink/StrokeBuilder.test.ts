@@ -50,7 +50,6 @@ describe("inline pen release filtering", () => {
 
 		const strokes = value.finishReleaseFiltered();
 
-		// The pen never left the glass: the light samples are ink drawn in contact.
 		expect(strokes).toHaveLength(1);
 		expect(strokes[0]!.points.map((point) => point.x)).toEqual([0, 10, 12, 24, 28, 31, 40]);
 	});
@@ -121,29 +120,7 @@ describe("inline pen release filtering", () => {
 	});
 });
 
-/**
- * LIGHT RUNS LONGER THAN A BOUNCE ARE WRITING (2026-09-15; the ink loss in
- * Alan's trace d1c16bdb).
- *
- * Pressure cannot tell release travel from a deliberate light glide: Alan's
- * in-contact glide went as low as 0.0039, below the fixture's release values.
- * Duration can. A light run is release travel only while it lasts at most
- * RELEASE_MAX_MS, timed from its FIRST light sample to its last. A still hold
- * at confident pressure before the run is not part of it. A longer run is
- * writing and stays whole, unsplit, whether it sits mid-stroke or at the end
- * (real captures show no light run at any stroke end: a real lift is a single
- * sample, below RELEASE_MIN_MS). The edge-inclusive time gate RELEASE_MIN_MS
- * is unchanged.
- *
- * Every run below passes the pressure, time and travel gates, so the keep or
- * the removal is the ceiling's doing and nothing else.
- */
 describe("inline pen release filtering: light runs longer than a bounce are writing", () => {
-	/**
-	 * A confident stroke, then 12 light samples whose first-to-last span is
-	 * `lightMs`, starting 4 ms after the release edge; then renewed contact,
-	 * unless `terminal`.
-	 */
 	function withLightRun(lightMs: number, terminal = false): { value: StrokeBuilder; added: number[] } {
 		const value = builder();
 		const added: number[] = [];
@@ -151,11 +128,10 @@ describe("inline pen release filtering: light runs longer than a bounce are writ
 			if (value.add(x, 0, p, t)) added.push(x);
 		};
 		add(0, 0.4, 1000);
-		add(4, 0.3, 1004); // the release edge
+		add(4, 0.3, 1004);
 		const first = 1008;
 		const steps = 12;
 		for (let k = 0; k < steps; k++) {
-			// Light, and moving 3 world px a sample: the travel gate is met many times over.
 			add(7 + 3 * k, k === steps - 1 ? 0.004 : 0.02 - 0.0012 * k, first + (lightMs * k) / (steps - 1));
 		}
 		if (!terminal) {
@@ -197,7 +173,7 @@ describe("inline pen release filtering: light runs longer than a bounce are writ
 	it("does not count a still hold before the run: a 15 ms light ending after 300 ms without movement is still a tail", () => {
 		const value = builder();
 		value.add(0, 0, 0.4, 1000);
-		value.add(8, 0, 0.5, 1100); // then the pen holds still: no sample is accepted until it moves
+		value.add(8, 0, 0.5, 1100);
 		value.add(12, 0, 0.01, 1400);
 		value.add(20, 0, 0.01, 1415);
 
@@ -207,13 +183,6 @@ describe("inline pen release filtering: light runs longer than a bounce are writ
 		expect(strokes[0]!.points.map((point) => point.x), "the stroke up to the hold").toEqual([0, 8]);
 	});
 
-	/**
-	 * A confident stroke, a light run, then a lift whose last samples rise into
-	 * the band between RELEASE_PRESSURE_MAX (0.025) and CONFIDENT_CONTACT_PRESSURE
-	 * (0.08). Light run: 3 samples at 0.01, 3 px apart. Band samples: `band`,
-	 * each 4 ms and 3 px further on. All inside the gates: 8 ms and 3 px
-	 * from the release edge, and a light span far under RELEASE_MAX_MS.
-	 */
 	function withBandEnding(band: number[]): { strokes: ReturnType<StrokeBuilder["finishReleaseFiltered"]>; added: number[] } {
 		const value = builder();
 		const added: number[] = [];
@@ -221,7 +190,7 @@ describe("inline pen release filtering: light runs longer than a bounce are writ
 			if (value.add(x, 0, p, t)) added.push(x);
 		};
 		add(0, 0.4, 1000);
-		add(4, 0.3, 1004); // the release edge
+		add(4, 0.3, 1004);
 		add(7, 0.01, 1008);
 		add(10, 0.01, 1012);
 		add(13, 0.01, 1016);
@@ -245,7 +214,6 @@ describe("inline pen release filtering: light runs longer than a bounce are writ
 	});
 });
 
-/** StrokeBuilder's RELEASE_MIN_MS: a ceiling at or below it would make every light run writing. */
 const RELEASE_MIN_MS_FOR_TEST = 8;
 
 describe("non-finishing release-filtered snapshots", () => {

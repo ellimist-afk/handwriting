@@ -1,24 +1,3 @@
-/**
- * Probe for audit item 117 (finding id Geometry-3): a document-anchor refusal
- * persists for the tab's life.
- *
- * Claim: refuseDocumentAnchor adds the EditorView to a WeakSet, and
- * mountDocumentAnchor returns null for any view in it. Obsidian reuses one
- * EditorView when a tab opens another note, so one refusal (a theme snippet
- * that shifts .cm-content on one note) keeps every later note in that tab on
- * the slower shipped path. The module's own comment says the opposite is
- * intended: "a fixed theme is allowed to take effect on the next note open".
- *
- * Production code driven: the real refuseDocumentAnchor, documentAnchorRefused
- * and mountDocumentAnchor. The view is the smallest stand-in they touch: a
- * state whose editorInfoField answer names the open note, and a contentDOM
- * whose parentElement read is counted, because that read is the first thing
- * a mount does once it is past the refusal check.
- *
- * Asserts the CORRECT behaviour: after the tab moves to another note, the
- * anchor is not refused and a mount is attempted. The control keeps the
- * refusal on the note that was refused.
- */
 import { describe, expect, it } from "vitest";
 import type { EditorView } from "@codemirror/view";
 import { documentAnchorRefused, mountDocumentAnchor, refuseDocumentAnchor } from "../inline/DocumentAnchor";

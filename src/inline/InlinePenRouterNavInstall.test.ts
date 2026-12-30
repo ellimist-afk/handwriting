@@ -1,25 +1,3 @@
-/**
- * The pen router's navigation (the pinch, the finger-ink preparation, the assist
- * pan and the fling with its overscroll pull) lives in InlinePenRouterNav.ts and
- * is installed on InlinePenRouter.prototype when InlinePenRouter.ts loads. Four
- * things a type check cannot see are held here, as the install tests of the other
- * split files hold them for theirs.
- *
- * LOAD ORDER. This file imports the navigation file first. It takes only a type
- * from InlinePenRouter.ts, so the two form no cycle at run time; the one-door cell
- * below fails if a value import comes back, which would make the load order matter.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the
- * descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when that
- * gesture ran on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * navigation file declares each once, so a half-finished move cannot pass with the
- * old copy still shadowing the new one.
- *
- * ONE DOOR. The navigation file names nothing of the router at run time.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installInlinePenRouterNav } from "./InlinePenRouterNav";
@@ -55,7 +33,6 @@ const MOVED = [
 const routerSrc = routerRaw.replace(/\r\n/g, "\n");
 const navSrc = navRaw.replace(/\r\n/g, "\n");
 
-/** A router with no host, as the other install tests build theirs: the prototype and the fields a method reads. */
 function bareRouter(fields: Record<string, unknown>): InlinePenRouter {
 	const router = Object.create(InlinePenRouter.prototype) as InlinePenRouter;
 	for (const [name, value] of Object.entries(fields)) {
@@ -64,7 +41,6 @@ function bareRouter(fields: Record<string, unknown>): InlinePenRouter {
 	return router;
 }
 
-/** The scroller sizes the two end tests read. */
 function scroller(sizes: { scrollWidth: number; clientWidth: number; scrollHeight: number; clientHeight: number; scrollLeft: number; scrollTop: number }) {
 	return sizes;
 }
@@ -151,23 +127,19 @@ describe("navigation methods on the pen router prototype", () => {
 		const at = (scrollTop: number, cb: object) =>
 			bareRouter({ cb, scrollEl: scroller({ ...tall, scrollTop }) });
 
-		// No allowance: false on both, at an end and not.
 		expect(at(0, {}).liftAgainstAnEnd()).toBe(false);
 		expect(at(0, {}).dragBeginsAgainstAnEnd()).toBe(false);
 		expect(at(0, none).liftAgainstAnEnd()).toBe(false);
 		expect(at(0, none).dragBeginsAgainstAnEnd()).toBe(false);
 
-		// An allowance, the scroller at its top and at its bottom end: true on both.
 		expect(at(0, allowance).liftAgainstAnEnd()).toBe(true);
 		expect(at(0, allowance).dragBeginsAgainstAnEnd()).toBe(true);
 		expect(at(1000, allowance).liftAgainstAnEnd()).toBe(true);
 		expect(at(1000, allowance).dragBeginsAgainstAnEnd()).toBe(true);
 
-		// Mid-page on a note that fits sideways: the lift is narrower and says no, the drag counts the axis with no range and says yes.
 		expect(at(500, allowance).liftAgainstAnEnd()).toBe(false);
 		expect(at(500, allowance).dragBeginsAgainstAnEnd()).toBe(true);
 
-		// Mid-page with range on both axes: no on both.
 		const wide = bareRouter({
 			cb: allowance,
 			scrollEl: scroller({ scrollWidth: 1200, clientWidth: 400, scrollHeight: 1600, clientHeight: 600, scrollLeft: 300, scrollTop: 500 }),
@@ -175,7 +147,6 @@ describe("navigation methods on the pen router prototype", () => {
 		expect(wide.liftAgainstAnEnd()).toBe(false);
 		expect(wide.dragBeginsAgainstAnEnd()).toBe(false);
 
-		// A note with no range on either axis: yes on both.
 		const fits = bareRouter({
 			cb: allowance,
 			scrollEl: scroller({ scrollWidth: 400, clientWidth: 400, scrollHeight: 600, clientHeight: 600, scrollLeft: 0, scrollTop: 0 }),

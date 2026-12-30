@@ -8,8 +8,6 @@ import { setPenToolsMode, type PenToolsMode } from "../../src/inline/PenToolsMod
 import { setMouseInk } from "../../src/inline/MouseInk";
 
 installObsidianDom();
-// Only the Obsidian modal shell is supplied; the production subclass builds
-// its actual text/buttons and owns their callbacks.
 Modal.prototype.open = function (this: Modal): void {
 	this.containerEl = document.body.createDiv({ cls: "presentation-test-modal" });
 	this.modalEl = this.containerEl.createDiv();
@@ -55,7 +53,6 @@ function openPresentation(nestedExit = false, unmatched = false) {
 	const second = slides.createEl("section", { text: "Beta" });
 	first.id = "slide-first";
 	second.id = "slide-second";
-	// Exercise both DOM ownership paths. Actual device host placement is unverified.
 	const exit = (nestedExit ? reveal : container).createDiv({ cls: "slides-close-btn", attr: { role: "button", "aria-label": "Exit slides" } });
 	exit.createSpan({ text: "Exit", attr: { id: "exit-icon" } });
 	const save = (id: string, page: PageData) => { writes.push(id); saved = structuredClone(page); };

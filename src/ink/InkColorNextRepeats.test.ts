@@ -1,11 +1,3 @@
-/**
- * "Ink color: next" steps through every palette slot in order, repeats included.
- *
- * A slot may be set to a colour another slot already has. The cycle used to find the current slot by colour and take
- * the first match, so with two copies it went round only the slots up to the second copy and then jumped back to the
- * slot after the first; slots after the second copy were never reached, and two copies side by side stopped it for
- * good. The commands feed the colour `next` gave back in, as here.
- */
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	HIGHLIGHTER_COLORS,
@@ -27,7 +19,6 @@ afterEach(() => {
 	setInkColorHex("highlighter", HIGHLIGHTER_COLORS[0]!.hex);
 });
 
-/** `count` presses of next from `from`, each fed the colour the last one gave, as the commands do. */
 function presses(tool: "pen" | "highlighter", from: string, count: number): string[] {
 	const seen: string[] = [];
 	let hex = from;
@@ -40,7 +31,7 @@ function presses(tool: "pen" | "highlighter", from: string, count: number): stri
 
 describe("Ink color: next with a colour in two slots", () => {
 	it("reaches every slot in order when a later slot repeats an earlier one", () => {
-		setInkPaletteSlot("pen", 5, PEN_COLORS[1]!.hex); // orange set to black, slot 1's colour
+		setInkPaletteSlot("pen", 5, PEN_COLORS[1]!.hex);
 		const palette = colorsFor("pen").map((c) => c.hex);
 		expect(palette[5], "premise: slot 5 repeats slot 1").toBe(palette[1]);
 		expect(presses("pen", palette[0]!, 8)).toEqual([...palette.slice(1), palette[0]]);
@@ -51,7 +42,6 @@ describe("Ink color: next with a colour in two slots", () => {
 		expect(presses("highlighter", "#111111", 5)).toEqual(["#222222", "#222222", "#333333", "#444444", "#111111"]);
 	});
 
-	// Guards, green before and after: the cycle follows the colour in hand, not a slot it stepped to before.
 	it("goes on from the colour chosen by hand after landing on a repeat", () => {
 		setInkPaletteSlot("pen", 5, PEN_COLORS[1]!.hex);
 		const palette = colorsFor("pen").map((c) => c.hex);
@@ -67,7 +57,6 @@ describe("Ink color: next with a colour in two slots", () => {
 		expect(nextInkColor("pen", PEN_COLORS[1]!.hex).hex).toBe(PEN_COLORS[2]!.hex);
 	});
 
-	// Not a guard: the pen's place on its second black is lost today, as in the first case.
 	it("keeps each tool's place apart", () => {
 		setInkPaletteSlot("pen", 5, PEN_COLORS[1]!.hex);
 		const palette = colorsFor("pen").map((c) => c.hex);

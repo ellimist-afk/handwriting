@@ -1,4 +1,3 @@
-/** A deck is not filed under a note on the slide count alone: the real controller over a real PageStore on FakeAdapter. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore, newPageWriter } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
@@ -33,7 +32,6 @@ const NOTES: Record<string, { source: string; id: string | null }> = {
 	"T.md": { source: "Title words only\n\n---\n\n![[two.png]]", id: "t-id" },
 };
 const PICTURES = ["", ""];
-/** Slide 2 shows the check mark its symbol code stands for, and no letters. */
 const CHECKED = ["", "✓"];
 const OTHER_NOTE = "Handwriting: ink on this presentation is not shown or saved. Another open note has the same number of picture-only slides. Close that note, then close and reopen the presentation.";
 const symbolCode = (slide: number, code: string): string =>
@@ -47,7 +45,6 @@ function storedStroke(id: string): InkStroke {
 		createdAt: 1000, widthMode: "uniform", pressureProfile: "exp7", pressureSensitivity: "on" };
 }
 
-/** A note's saved Slides ink: one stroke on slide 0, under that note's own section hashes. */
 function storedPage(path: string, strokeId: string): PageData {
 	const id = sidecarOf(path);
 	return { ...emptyPage(id), surface: "slides", coordSpace: "slide-logical", deck: { width: 960, height: 700 },
@@ -107,7 +104,6 @@ function makeRig(candidates: string[], files: Record<string, PageData>) {
 	};
 	const rig = {
 		fake, state, candidates,
-		/** Open the presentation showing `sections` (slide text as rendered), slide 0 on screen. */
 		async open(sections: string[]): Promise<Opened> {
 			const container = new FakeEl("div", doc);
 			const reveal = new FakeEl("div", doc);
@@ -132,7 +128,6 @@ function makeRig(candidates: string[], files: Record<string, PageData>) {
 			doc.flushFrames();
 			return { deck: deck!, reveal };
 		},
-		/** One whole pen stroke away from the stored stroke. */
 		draw(o: Opened): void {
 			pointer(o.reveal, "pointerdown", 200, 200, 1);
 			pointer(o.reveal, "pointermove", 250, 250, 1);
@@ -140,7 +135,6 @@ function makeRig(candidates: string[], files: Record<string, PageData>) {
 			pointer(o.reveal, "pointerup", 300, 300, 0);
 			doc.flushFrames();
 		},
-		/** The eraser end dragged across the stored stroke's screen box, then lifted. */
 		erase(o: Opened): void {
 			pointer(o.reveal, "pointerdown", 40, 45, 32);
 			pointer(o.reveal, "pointermove", 60, 60, 32);
@@ -154,7 +148,6 @@ function makeRig(candidates: string[], files: Record<string, PageData>) {
 		async settle(): Promise<void> {
 			for (let i = 0; i < 12; i++) await vi.advanceTimersByTimeAsync(0);
 		},
-		/** Every queued save written, then the deck's files as bytes. */
 		async flush(o: Opened): Promise<void> {
 			await rig.settle();
 			await vi.advanceTimersByTimeAsync(5_000);

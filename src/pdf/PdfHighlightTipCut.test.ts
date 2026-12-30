@@ -1,18 +1,3 @@
-/**
- * A live highlighter's tip on a PDF page is cut out of the strip's end disc only where the pair wears the wash itself,
- * and that is read from the wash dressWet last put on, never from the page's answer at cut time.
- *
- * Where highlights have a layer of their own, the live pair sits at full opacity inside the page's highlight group,
- * which carries the wash once; a cut there leaves a seam lighter than the trail. The page's dark answer can change
- * mid-stroke with nothing dressing the pair again (a theme flip read before its repaint lands), so an answer read at
- * cut time can disagree with what the pair actually wears.
- *
- * Driven through the controller's own dressWet, undressWet and drawHead on a pair whose canvases keep the opacity they
- * are given, and whose tail records what is asked of it. The pixels are test/render/PdfPlainWashHeadDot.test.ts.
- *
- * The plain-answer cells drive the page's answer by hand: the controller's own answer is layered on every PDF page, so a
- * plain page is not reached through it today. The last cell keeps the controller's own answer.
- */
 import { describe, expect, it } from "vitest";
 import { PdfInkController } from "./PdfInkController";
 import { HIGHLIGHTER_ALPHA, HIGHLIGHTER_PEN } from "../ink/PenStyle";
@@ -24,7 +9,6 @@ const canvas = () => {
 	return { style, setCssProps: (p: Partial<Style>) => void Object.assign(style, p) };
 };
 
-/** A pair at rest; the tail logs every call. The strip's end and the head are fixed: a strip is painted. */
 function pairOf() {
 	const calls: string[] = [];
 	const end = { x: 100, y: 50, hw: 6 };
@@ -60,7 +44,6 @@ type Rig = {
 
 const cam = { x: 0, y: 0, zoom: 1 } as unknown as CameraState;
 
-/** A controller with only what dressWet and drawHead read, its page's answer under the test's hand. */
 function rig(tool: "highlighter" | "pen", layered: boolean) {
 	const answer = { layered };
 	const c = Object.create(PdfInkController.prototype) as Rig;

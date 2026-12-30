@@ -1,9 +1,3 @@
-/**
- * Attached ink chrome through the overlay's own redraw and lasso contact: the outline is the group's union where this
- * pane shows it, the tag shows with nothing selected, a contact inside one of two selected groups narrows to it, the
- * mark follows the one selected group, and the strip is refreshed when Attach or Detach changes under a selection that
- * did not. A bare overlay, a fake view whose every layout read throws, a recording tail: no DOM, no layout.
- */
 import { describe, expect, it } from "vitest";
 import { Text, type TransactionSpec } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -20,7 +14,6 @@ const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const LINES = 40;
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
-/** Each group is read 6 right and 12 down of its record. */
 const READ = { x: 6, y: 92 };
 
 function strokeAt(id: string, x: number, y: number): InkStroke {
@@ -63,7 +56,6 @@ function rig(path: string, attachments: AttachmentData[], opts: { held?: string[
 		drawHead: () => void calls.push("head"),
 		drawSelectionBox: (_c: unknown, b: { x: number; y: number; width: number; height: number }) => void calls.push(`box ${b.x},${b.y},${b.width},${b.height}`),
 		drawGroupTag: (_c: unknown, b: { x: number; y: number }, label: string) => void calls.push(`tag ${label} @${b.x},${b.y}`),
-		// The selected group's pin (AttachPin.test.ts reads it); not recorded here.
 		drawAttachPin: () => {},
 	};
 	const dom = { isConnected: true, getBoundingClientRect: layoutRead };
@@ -73,7 +65,6 @@ function rig(path: string, attachments: AttachmentData[], opts: { held?: string[
 		lineBlockAt: layoutRead, lineBlockAtHeight: layoutRead, coordsAtPos: layoutRead, posAtCoords: layoutRead,
 	};
 	const camera = { snapshot: { x: 0, y: 0, zoom: 1 }, screenToWorld: (x: number, y: number) => ({ x, y }) };
-	// The committed layer and its damage: a recording context, every rect and every repaint asked for kept.
 	const committed: string[] = [], damage: { x: number; y: number; width: number; height: number }[] = [];
 	let repaints = 0;
 	const recordingCtx = () => new Proxy({} as Record<string, unknown>, {
@@ -117,7 +108,6 @@ function rig(path: string, attachments: AttachmentData[], opts: { held?: string[
 const flush = () => new Promise<void>((r) => queueMicrotask(r));
 const targetOf = (spec: TransactionSpec) => [spec.effects ?? []].flat().filter((e) => (e as { is(t: unknown): boolean }).is(setAttachTarget)).map((e) => (e as { value: unknown }).value);
 
-/** The members' union where this pane shows them: stored boxes moved by the group's correction (6, 12). */
 function shownUnion(ids: string[]): string {
 	const bs = inlineInkStrokes(ids).map((s) => s.bbox);
 	const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y));
@@ -125,7 +115,6 @@ function shownUnion(ids: string[]): string {
 	return `${x + READ.x},${y + READ.y - 80},${r - x},${bt - y}`;
 }
 let currentPath = "";
-/** Whether the touch handle square at `p` overlaps a group's shown union (the first stroke's box, moved by the correction). */
 const groupHit = (p: { x: number; y: number }, b: { x: number; y: number; width: number; height: number }) => {
 	const half = HANDLE_TOUCH_PX / 2, x = b.x + READ.x, y = b.y + READ.y - 80;
 	return p.x + half >= x && p.x - half <= x + b.width && p.y + half >= y && p.y - half <= y + b.height;
@@ -134,7 +123,6 @@ const inlineInkStrokes = (ids: string[]) => inlineInk.strokes(currentPath).filte
 
 describe("the redraw draws attached ink's chrome from boxes and the camera", () => {
 	it("one group selected: the selection box, then the group's outline at its shown union, labelled", () => {
-		// Defect: the outline drawn round the stored boxes, 6 left and 12 up of the ink on screen.
 		const r = rig((currentPath = "chrome-one.md"), [record("g1", ["s1", "s2"], "line 3 words")]);
 		r.selection.selectExactly(["s1", "s2"]);
 		const calls = r.redraw();
@@ -160,7 +148,6 @@ describe("the redraw draws attached ink's chrome from boxes and the camera", () 
 	});
 
 	it("the drawn Attach button: one whole group wears the attached fill, two groups the loose one", () => {
-		// Defect: the fill read off the chips' Detach, so two whole groups selected drew the attached fill while a tap attaches them as one.
 		const r = rig((currentPath = "button-fill.md"), [record("g1", ["s1", "s2"], "line 3 words"), record("g2", ["s3"], "line 11 words")]);
 		const buttons = () => r.redraw().filter((c) => c.startsWith("button "));
 		r.selection.selectExactly(["s1", "s2"]);
@@ -170,8 +157,6 @@ describe("the redraw draws attached ink's chrome from boxes and the camera", () 
 	});
 
 	it("a drag of the selection, grabbed inside it or at a corner, hides the Attach button and its hit until the lift; the lift draws it again", () => {
-		// Defect: the redraw asks the button without the drag, so it rides a moving selection and a tap on it lands mid-drag.
-		// This rig has no picture, so a corner grab is a plain drag here; LassoDragPicture.test.ts holds the resize and the turn.
 		const r = rig((currentPath = "button-moving.md"), []);
 		r.selection.selectExactly(["free"]);
 		const o = r.overlay as unknown as {
@@ -222,7 +207,6 @@ describe("a lasso contact inside one of two selected groups narrows the selectio
 	});
 
 	it("a contact on a transform handle that also lies in a group's union resizes; it does not narrow", () => {
-		// Defect: the narrow runs first, the box shrinks to one group, and the corner pull lands on nothing.
 		const r = rig((currentPath = "narrow-handle.md"), [record("g1", ["s1", "s2"], "line 3 words"), record("g2", ["s3"], "line 9 words")]);
 		r.selection.selectExactly(["s1", "s2", "s3"]);
 		const o = r.overlay as unknown as { selectionBounds(): { x: number; y: number; width: number; height: number }; lassoDown(s: { x: number; y: number }, input: string): void };
@@ -268,7 +252,6 @@ describe("the mark and the strip follow the selection", () => {
 	});
 
 	it("the strip refreshes once when Detach turns off under the same selection", async () => {
-		// Defect: the strip keeps a lit Detach after the group went, until the next selection change.
 		const r = rig((currentPath = "strip-refresh.md"), [record("g1", ["s1", "s2"], "line 3 words")]);
 		r.selection.selectExactly(["s1", "s2"]);
 		r.redraw();
@@ -284,13 +267,11 @@ describe("the mark and the strip follow the selection", () => {
 	});
 });
 
-/** A held group is not read: it shows at its stored points, so its tag sits at the stored union's top-left. */
 const storedTopLeft = (ids: string[]) => {
 	const bs = inlineInkStrokes(ids).map((s) => s.bbox);
 	return `${Math.min(...bs.map((b) => b.x))},${Math.min(...bs.map((b) => b.y))}`;
 };
 
-/** The held tag's pixels at zoom 1: a pill 6 left of the box and up to 24 above it, as wide as its label. */
 const tagArea = (box: string) => {
 	const [x, y] = box.split(",").map(Number) as [number, number];
 	return { x: x - 6, y: y - 24, width: ATTACH_STRINGS.needs.length * 7 + 8, height: 16 };
@@ -298,15 +279,12 @@ const tagArea = (box: string) => {
 const covers = (r: { x: number; y: number; width: number; height: number }, a: { x: number; y: number; width: number; height: number }) =>
 	r.x <= a.x && r.y <= a.y && r.x + r.width >= a.x + a.width && r.y + r.height >= a.y + a.height;
 const tagsIn = (ops: string[]) => ops.filter((op) => op.startsWith(`fillText ${ATTACH_STRINGS.needs},`));
-/** The rects a committed paint cleared, as world boxes (zoom 1, camera at 0). */
 const clearedIn = (ops: string[]) => ops.filter((op) => op.startsWith("clearRect ")).map((op) => {
 	const [x, y, width, height] = op.slice(10).split(",").map(Number) as [number, number, number, number];
 	return { x, y, width, height };
 });
 
 describe("the held tag never forces the full tail", () => {
-	// Defect (85e5174a): a note holding a group that needs reattachment restored the full-size tail on every redraw, the
-	// selection's cost with nothing selected, for the tag alone.
 	it("1. a held group, nothing selected: the tail stays compact and draws no tag", () => {
 		const r = rig((currentPath = "add5-compact.md"), [record("g1", ["s1", "s2"], "line 3 words")], { held: ["g1"] });
 		expect(r.redraw()).toEqual(["clear", "live"]);
@@ -336,8 +314,6 @@ describe("the held tag never forces the full tail", () => {
 		r.anchors.follow.setList(inlineInk.attachments(currentPath), new Map([["g1", "needs-reattachment" as const]]));
 		expect(r.redraw()).toEqual(["clear", "live"]);
 		expect(r.repaints() - before).toBeGreaterThan(0);
-		// Read before it turned held: it keeps its last correction, so its tag sits at the shown union. The repaint adds
-		// the tag's rect to its own work.
 		const area = tagArea(shownUnion(["s1", "s2"]));
 		const ops = r.paint([]);
 		expect(clearedIn(ops).some((d) => covers(d, area)), JSON.stringify(clearedIn(ops))).toBe(true);
@@ -360,8 +336,6 @@ describe("the held tag never forces the full tail", () => {
 });
 
 describe("nothing selected reads only the held groups' boxes", () => {
-	// Defect (5368a198): with nothing selected the redraw after an Insert Space release built every group's union, about
-	// 0.7 ms on the heavy note (row 9), for the one held group's tag.
 	it("6. nothing selected, one group held of two: the unheld group's member boxes are not read", () => {
 		const r = rig((currentPath = "add5-lazy.md"), [record("g1", ["s1", "s2"], "line 3 words"), record("g2", ["s3"], "line 9 words")], { held: ["g2"] });
 		let reads = 0;

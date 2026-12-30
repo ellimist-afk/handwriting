@@ -1,33 +1,23 @@
-/**
- * The link icon: what shows which ink is attached.
- *
- * What it looks like: every attached group that follows its text and is not selected shows a small grey link icon (two
- * rings, the theme's --text-muted) just outside its top-left corner, the same size at every zoom. A selected group shows
- * today's outline and label instead, and a group that needs reattachment its tag, never an icon. Reading view, print,
- * export and Slides draw no icon: their bytes do not change.
- *
- * The icon is chrome on the committed layer, drawn where the held tag is: the cells read a recording committed context
- * on a bare overlay (attachTapRig.test.util.ts), whose view throws on every layout read. In node the theme's colours are
- * the fallbacks themeColours gives, so the muted colour reads #999999.
- */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { inlineInk } from "./InkOverlayRegistry";
 import { inkToSvg } from "../ink/SvgExport";
 import { codeOnly } from "../CodeOnly";
-import { ATTACH_STRINGS } from "./AttachDecoration";
-import { tapRig } from "./attachTapRig.test.util";
+import { ATTACH_STRINGS, drawLinkIcon, linkIconRect } from "./AttachDecoration";
+import * as obsidian from "obsidian";
+import { TailRenderer } from "../ink/TailRenderer";
+import { readAttachment, targetAt } from "./InkAttachments";
+import { noteGroups, tapRig } from "./attachTapRig.test.util";
 
 const G1 = ["c1", "c2"], G2 = ["d1", "d2"];
 const MUTED = "#999999";
 
-/** The icons a committed paint drew: each one's translate (the box corner on screen), its colour and its two rings. */
 function iconsIn(ops: string[]): { at: string; colour: string; rings: string[] }[] {
 	const out: { at: string; colour: string; rings: string[] }[] = [];
 	let at = "", colour = "";
 	for (const op of ops) {
 		if (op.startsWith("translate ")) at = op.slice(10);
 		else if (op.startsWith("strokeStyle ")) colour = op.slice(12);
-		else if (op.startsWith("arc ") && op.split(",")[2] === "3.25") {
+		else if (op.startsWith("arc ") && op.split(",")[2] === "2.44") {
 			const last = out[out.length - 1];
 			if (last && last.at === at && last.rings.length === 1) last.rings.push(op.slice(4));
 			else out.push({ at, colour, rings: [op.slice(4)] });
@@ -85,7 +75,6 @@ describe("the icon's look: fixed css size, just outside the top-left corner", ()
 		const two = tapRig("icon-zoom2.md", { zoom: 2 });
 		two.redraw();
 		const b = iconsIn(two.paint("all"));
-		// At zoom 2 the 800 by 600 canvas shows world 400 by 300: g1 is in view, g2 below it.
 		expect(b.map((i) => i.rings), "g1's rings drawn the same at zoom 2 (css px after the corner's translate)").toEqual([a[0]!.rings]);
 		expect(b.map((i) => i.at), "the corner moves with the zoom").toEqual([corner(two.shownBox(G1), 2)]);
 		const ext = a[0]!.rings.map((ring) => ring.split(",").map(Number)).map(([x, y, rad]) => [x! + rad!, y! + rad!]);
@@ -97,7 +86,6 @@ describe("the icon's look: fixed css size, just outside the top-left corner", ()
 		r.redraw();
 		r.paint("all");
 		r.camera.snapshot = { x: 5, y: 40, zoom: 1.5 };
-		// The rig's view throws on every layout read: a read here fails the cell.
 		const icons = iconsIn(r.paint("all"));
 		expect(icons.map((i) => i.at), "both icons at the moved camera").toEqual([
 			corner(r.shownBox(G1), 1.5, { x: 5, y: 40 }),
@@ -120,14 +108,65 @@ describe("the icon's look: fixed css size, just outside the top-left corner", ()
 		const ops = r.paint([]);
 		expect(iconsIn(ops).map((i) => i.at), "the icon drawn at the moved group").toContain(corner(r.shownBox(G1)));
 		const cleared = ops.filter((op) => op.startsWith("clearRect ")).map((op) => op.slice(10).split(",").map(Number));
-		// The old icon's place on the canvas: it starts 1 left of the canvas edge, where nothing paints.
 		const left = Math.max(0, old.x - 15), oldIcon = { x: left, y: old.y - 15, width: old.x - 3 - left, height: 12 };
 		expect(cleared.some(([x, y, w, h]) => x! <= oldIcon.x && y! <= oldIcon.y && x! + w! >= oldIcon.x + oldIcon.width && y! + h! >= oldIcon.y + oldIcon.height),
 			`the old icon's place cleared: ${JSON.stringify(cleared)}`).toBe(true);
 	});
+
+	it("the icon is drawn 9 css px across, centred where the 12 px one was, and a finger still takes it as far out as before, at zoom 1 and zoom 2", () => {
+		const d = "M1 2L3 4";
+		const icon = vi.spyOn(obsidian, "getIcon").mockImplementation((name) => name === "link" ? {
+			querySelectorAll: () => [{ getAttribute: () => d }],
+		} as unknown as SVGSVGElement : null);
+		vi.stubGlobal("Path2D", class {
+			constructor(readonly path: string) {}
+			toString(): string { return this.path; }
+		});
+		try {
+			for (const zoom of [1, 2]) {
+				const box = { x: 200, y: 120, width: 80, height: 40 };
+				const drawn = (noteLink: boolean) => {
+					const ops: [string, number[]][] = [], props: Record<string, unknown> = {};
+					const ctx = new Proxy(props, {
+						get: (t, k) => k in t ? t[k as string] : (...a: unknown[]) => void ops.push([String(k), a.filter((v): v is number => typeof v === "number")]),
+						set: (t, k, v) => {
+							t[k as string] = v;
+							return true;
+						},
+					}) as unknown as CanvasRenderingContext2D;
+					drawLinkIcon(ctx, { x: 0, y: 0, zoom }, box, MUTED, 1, noteLink);
+					const first = ops.findIndex(([k]) => k === "translate");
+					expect(ops[first], `premise: the icon's frame starts at the box's corner on screen, zoom ${zoom}`).toEqual(["translate", [box.x * zoom, box.y * zoom]]);
+					return { ops: ops.slice(first + 1), line: props.lineWidth as number };
+				};
+				const link = drawn(true);
+				const [tx, ty] = link.ops.filter(([k]) => k === "translate").at(-1)![1];
+				const s = link.ops.filter(([k]) => k === "scale").at(-1)![1][0]!;
+				const side = s * 24;
+				expect([side, tx! + side / 2, ty! + side / 2, link.line * s], `note link [side, centre x, centre y, css line], zoom ${zoom}`).toEqual([9, -9, -9, 1]);
+				const rings = drawn(false);
+				const arcs = rings.ops.filter(([k]) => k === "arc").map(([, a]) => a.slice(0, 3));
+				expect([arcs, rings.line], `rings [[x, y, radius]...], line, zoom ${zoom}`).toEqual([[[-9 - 1.875, -9, 2.4375], [-9 + 1.875, -9, 2.4375]], 1.5]);
+				const r = linkIconRect(box, zoom, 1);
+				expect([r.x, r.y, r.width, r.height].map((v) => v * zoom), `grab square in css px, zoom ${zoom}`).toEqual([box.x * zoom - 15, box.y * zoom - 15, 12, 12]);
+			}
+		} finally {
+			icon.mockRestore();
+			vi.unstubAllGlobals();
+		}
+		for (const zoom of [1, 2]) {
+			for (const [out, taken] of [[22.5, true], [23.5, false]] as const) {
+				const r = tapRig(`icon-grab-${zoom}-${out}.md`, { zoom });
+				r.redraw();
+				r.paint("all");
+				const b = r.shownBox(G1);
+				r.tapAt(b.x - out / zoom, b.y - out / zoom);
+				expect(r.selected(), `a tap ${out} css px out from g1's corner at zoom ${zoom}`).toEqual(taken ? G1 : []);
+			}
+		}
+	});
 });
 
-/** Reading view, print, export and Slides: no file of theirs reaches the icon, and the export's bytes are the base's. */
 describe("reading view, print, export and Slides draw no icon", () => {
 	const ALL_TS = import.meta.glob("/src/**/*.ts", { query: "?raw", eager: true, import: "default" }) as Record<string, string>;
 	const OFF_EDITOR = (p: string) => !p.endsWith(".test.ts") && !p.includes(".test.") &&
@@ -137,7 +176,7 @@ describe("reading view, print, export and Slides draw no icon", () => {
 	it("no reading view, print, export or Slides file names the icon or the marks", () => {
 		const files = Object.keys(ALL_TS).filter(OFF_EDITOR);
 		expect(files.length, "premise: the off-editor files were found").toBeGreaterThan(10);
-		const hits = files.filter((p) => /\b(drawLinkIcon|linkIconRect|attachMarks|paintHeldTags|LINK_ICON_PX)\b/.test(codeOnly(ALL_TS[p]!)));
+		const hits = files.filter((p) => /\b(drawLinkIcon|linkIconRect|attachMarks|paintHeldTags|LINK_ICON_PX|LINK_ICON_DRAW_PX)\b/.test(codeOnly(ALL_TS[p]!)));
 		expect(hits, "files reaching the icon").toEqual([]);
 	});
 
@@ -150,12 +189,57 @@ describe("reading view, print, export and Slides draw no icon", () => {
 	});
 });
 
-/** The 32-bit FNV-1a hash of a string's UTF-16 code units, as hex. */
 function fnv1a(s: string): string {
 	let h = 0x811c9dc5;
 	for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
 	return h.toString(16).padStart(8, "0");
 }
 
-/** inkToSvg of the rig's note at the base commit (its length and fnv1a), read with this file there. */
 const BASE_SVG = "5506 ec5f48d4";
+
+it("only a whole note-link range shows Obsidian’s icon on the button and tag, including after reopen", () => {
+	const d = "M1 2L3 4";
+	const icon = vi.spyOn(obsidian, "getIcon").mockImplementation((name) => name === "link" ? {
+		querySelectorAll: () => [{ getAttribute: () => d }],
+	} as unknown as SVGSVGElement : null);
+	vi.stubGlobal("Path2D", class {
+		constructor(readonly path: string) {}
+		toString(): string { return this.path; }
+	});
+	try {
+		const cases = [
+			["word", "fox", false], ["wiki", "[[Fox]]", true], ["manual", "[[Fox]]", true],
+			["alias", "[[Fox|animal]]", true], ["markdown", "[fox](Red%20Fox.md)", true],
+			["paragraph", "[[Fox]]", false], ["embedded", "![[Fox]]", false],
+			["external", "[fox](https://example.org)", false], ["mixed", "see [[Fox]]", false],
+			["ambiguous", "[[Fox]][[Dog]]", false], ["file", "[[Fox.pdf]]", false],
+		] as const;
+		for (const [name, text, link] of cases) {
+			const a = { ...noteGroups()[0]!, target: targetAt(text, 0, text.length, name === "paragraph" ? "paragraph" : "range") };
+			const bytes = JSON.stringify(a);
+			const reopened = readAttachment(JSON.parse(bytes) as Record<string, unknown>, (id): id is string => typeof id === "string");
+			expect(JSON.stringify(reopened)).toBe(bytes);
+			for (const [i, group] of [a, reopened!].entries()) {
+				const path = `symbol-${name}-${i}.md`;
+				const r = tapRig(path, { attachments: [group] });
+				const ink = JSON.stringify(inlineInk.strokes(path));
+				const layer = r.overlay as unknown as { tail: object; committedCtx: CanvasRenderingContext2D };
+				Object.assign(layer.tail, { ctx: layer.committedCtx, markPaint: () => {}, drawAttachButton: TailRenderer.prototype.drawAttachButton });
+				r.selection.selectExactly(G1);
+				r.redraw();
+				const button = [...r.committed];
+				r.selection.clear();
+				r.redraw();
+				const tag = r.paint("all");
+				for (const [ops, radius] of [[button, "4"], [tag, "2.44"]] as const) {
+					const rings = ops.filter((op) => op.startsWith("arc ") && op.split(",")[2] === radius);
+					expect.soft([ops.includes("stroke " + d), rings.length], path + " radius " + radius).toEqual([link, link ? 0 : 2]);
+				}
+				expect(JSON.stringify(inlineInk.strokes(path))).toBe(ink);
+			}
+		}
+	} finally {
+		icon.mockRestore();
+		vi.unstubAllGlobals();
+	}
+});

@@ -1,4 +1,3 @@
-/** Issue22-only Windows seam. One real field identity for the owner and child. */
 export * from "../obsidian-stub";
 import { StateField } from "@codemirror/state";
 

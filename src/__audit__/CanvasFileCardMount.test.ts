@@ -1,11 +1,3 @@
-/**
- * Tracked cell CANVAS-CARD-MOUNT-01 (1.5.5): a Canvas file card's editor never owns the notes ink surface.
- *
- * Obsidian 1.15.1 makes a file card's embed editable with useIframe: the edit mode detaches the editor's
- * `.markdown-source-view`, adds `mod-inside-iframe` and moves it into the iframe body. The owner names the card's
- * note, but `closest(".markdown-embed")` cannot cross the frame. The card's DOM and owner are modelled (same tree as
- * R5-L-hosts-2's text card, owner with a file); the gate and the constructor's mount() are the real code.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { editorInfoField } from "obsidian";
@@ -19,7 +11,6 @@ const g = globalThis as unknown as Record<string, unknown>;
 g.ResizeObserver ??= NoopObserver;
 g.MutationObserver ??= NoopObserver;
 
-/** What the real mount() handed the router. */
 const captured = vi.hoisted(() => ({ scrollEl: null as unknown, built: 0 }));
 
 vi.mock("../inline/InlinePenRouter", async (importOriginal) => {
@@ -50,7 +41,6 @@ const LINE_PX = 20;
 
 const noop = (): void => undefined;
 
-/** The file card's embed: editable, useIframe, and its file is the card's note. */
 const fileCardOwner = { file: { path: CARD_NOTE }, editor: {}, editable: true, useIframe: true };
 
 function fileCardState(): { doc: EditorState["doc"]; field(f: unknown, req?: boolean): unknown } {
@@ -61,7 +51,6 @@ function fileCardState(): { doc: EditorState["doc"]; field(f: unknown, req?: boo
 	};
 }
 
-/** A small element tree with a REAL ancestor walk, so the gate decides for itself (copied from R5-L-hosts-2). */
 class Node {
 	readonly classes: Set<string>;
 	readonly children: Node[] = [];
@@ -158,10 +147,6 @@ function win(): Record<string, unknown> {
 	};
 }
 
-/**
- * The Canvas file card editor in edit mode: the iframe's body holds the editorEl (`markdown-source-view cm-s-obsidian
- * mod-cm6 mod-inside-iframe`), whose child is the CodeMirror view. attached=false: detached, before reparent.
- */
 function fileCardEditor(attached: boolean): { dom: Node; scroller: Node } {
 	const doc: Record<string, unknown> = { defaultView: win() };
 	const body = new Node(doc, "");
@@ -172,7 +157,6 @@ function fileCardEditor(attached: boolean): { dom: Node; scroller: Node } {
 	return { dom, scroller };
 }
 
-/** An ordinary note editor in a workspace leaf; `bodyCls` names the window's body (a pop-out's carries is-popout-window). */
 function noteEditor(bodyCls = "app-container-body"): { dom: Node; scroller: Node; win: unknown } {
 	const doc: Record<string, unknown> = { defaultView: win() };
 	const body = new Node(doc, bodyCls);
@@ -204,7 +188,6 @@ describe("CANVAS-CARD-MOUNT-01: a Canvas file card's editor does not own the not
 		releaseTipModes();
 		captured.scrollEl = null;
 		captured.built = 0;
-		// Obsidian's global DOM helper; the document anchor builds its wrapper with it during mount().
 		vi.stubGlobal("createDiv", (opts?: { cls?: string }) => new Node({ defaultView: win() }, opts?.cls ?? ""));
 	});
 	afterEach(() => {
@@ -218,7 +201,6 @@ describe("CANVAS-CARD-MOUNT-01: a Canvas file card's editor does not own the not
 			const { dom, scroller } = fileCardEditor(attached);
 			const view = viewOf(dom, scroller);
 
-			// Preconditions: the owner is defined and HAS a file; pen ink at its default (on).
 			expect(proto.filePath.call({ view }), "precondition: real filePath() names the card's note").toBe(CARD_NOTE);
 			expect(penInkEnabled(), "precondition: pen ink default on").toBe(true);
 

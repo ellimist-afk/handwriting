@@ -1,4 +1,3 @@
-/** Scans each file esbuild bundles from src/main.ts for a regex lookbehind and names every hit by file and line. */
 import { expect, it } from "vitest";
 import { buildSync } from "esbuild";
 import { readFileSync } from "node:fs";
@@ -19,7 +18,6 @@ it("no file the plugin's bundle is built from holds a regex lookbehind", () => {
 		logLevel: "silent",
 	});
 	const files = Object.keys(metafile.inputs);
-	// The scan reads the bundle's own files: the entry and the table-cell reader among them, no test file.
 	expect(files).toContain("src/main.ts");
 	expect(files).toContain("src/inline/InkAttachments.ts");
 	expect(files.filter((f) => /\.test\.|testutil|test\.util|testUtils\//.test(f))).toEqual([]);

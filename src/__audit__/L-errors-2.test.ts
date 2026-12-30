@@ -1,20 +1,3 @@
-/**
- * AUDIT PROBE L-errors-2 (read-only audit of tag 1a05f62c).
- *
- * Claim: while another device writes a note that is open here, every adopted
- * sync revision writes a fresh pair of `.conflict-external-*` recovery files,
- * and nothing ever removes them, so the ink folder grows without bound (and
- * the bytes grow quadratically, since each pair copies the whole, growing page).
- *
- * Drive: the REAL live-reload poll block sliced out of main.ts (via
- * installLiveReloadPoll), a REAL InlineInkStore and a REAL PageStore over an
- * in-memory adapter. The desktop is receive-only: it never draws. The tablet
- * appends one stroke per revision (a strict superset each time).
- *
- * Asserts the CORRECT behaviour: recovery-file count stays bounded (does not
- * grow with the number of revisions delivered). Goes red only if the pairs pile
- * up per revision.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -81,7 +64,6 @@ afterEach(() => {
 
 describe("L-errors-2: receive-only device adopting a stream of remote revisions", () => {
 	it("does not accumulate a new pair of recovery files for every delivered revision", async () => {
-		// The desktop opens the note: tablet has already drawn stroke r0.
 		fake.externalWrite(LIVE, serializePage(page(["r0"])));
 
 		const store = new PageStore({ vault: { adapter: fake } } as never, ".handwriting", () => 5_000_000);
@@ -106,7 +88,6 @@ describe("L-errors-2: receive-only device adopting a stream of remote revisions"
 		expect(ink.strokes(PATH).map((s) => s.id)).toEqual(["r0"]);
 		expect(store.hasQueuedWrite(PAGE_ID)).toBe(false);
 
-		// The REAL poll registration from main.ts.
 		let fire!: () => void;
 		let pending: Promise<void> = Promise.resolve();
 		const painted: string[] = [];
@@ -134,8 +115,6 @@ describe("L-errors-2: receive-only device adopting a stream of remote revisions"
 		);
 		const tick = async () => { fire(); await pending; await drain(); };
 
-		// The tablet delivers N revisions, one stroke more each time. The desktop
-		// draws nothing at all.
 		const N = 12;
 		const ids = ["r0"];
 		const history: { rev: number; files: number; bytes: number; live: number }[] = [];
@@ -143,7 +122,6 @@ describe("L-errors-2: receive-only device adopting a stream of remote revisions"
 			ids.push(`r${rev}`);
 			fake.externalWrite(LIVE, serializePage(page(ids)));
 			await tick();
-			// PRECONDITION: the revision really was adopted through the route.
 			expect(ink.strokes(PATH).map((s) => s.id), `rev ${rev} not adopted`).toEqual(ids);
 			expect(accepts, `rev ${rev} accept count`).toBe(rev);
 			const arts = artifacts();
@@ -154,9 +132,7 @@ describe("L-errors-2: receive-only device adopting a stream of remote revisions"
 				live: fake.files.get(LIVE)!.length,
 			});
 		}
-		// Receive-only: the desktop never wrote the live sidecar itself.
 		expect(fake.writes().filter((w) => w === `write ${LIVE}`)).toEqual([]);
-		// Nothing was ever removed.
 		expect(fake.log.filter((l) => l.startsWith("remove "))).toEqual([]);
 
 		const last = history[history.length - 1]!;
@@ -165,8 +141,6 @@ describe("L-errors-2: receive-only device adopting a stream of remote revisions"
 			.join(" | ");
 		console.log(`[L-errors-2] ${summary}`);
 
-		// CORRECT BEHAVIOUR: the recovery-file count does not scale with the
-		// number of remote revisions a receive-only device merely adopted.
 		expect(last.files, `recovery files after ${N} adopted revisions: ${summary}`).toBeLessThanOrEqual(2);
 	});
 });

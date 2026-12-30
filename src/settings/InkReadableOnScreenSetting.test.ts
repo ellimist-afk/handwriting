@@ -1,4 +1,3 @@
-// The readable-ink switch as a setting: loads off unless stored true, the old theme key never turns it on, the tab row flips it live.
 import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock("../inline/InkOverlay", async (importOriginal) => {

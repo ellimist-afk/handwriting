@@ -1,12 +1,3 @@
-/**
- * Deleting a note while its save is in flight.
- *
- * remove() drops the page's known mtime and stamp at once, but a save that has
- * already left the queue is still on its way to the external-revision guard.
- * When it gets there, nothing is known, so this session's own last file reads
- * as another device's: it is moved to a conflict copy and announced, for a note
- * the user just deleted. Nothing is lost; the copy and the notice are false.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -52,19 +43,16 @@ describe("deleting a note while its save is in flight", () => {
 		const conflicts: string[] = [];
 		store.onConflict = (_id, keptAs) => conflicts.push(keptAs);
 
-		// The page's own file lands first, so this session knows its bytes.
 		store.schedule("p1", pageWithInk("p1", "a"));
 		await vi.runAllTimersAsync();
 		expect([...fake.files.keys()].some((k) => k.includes("p1") && !k.endsWith(".tmp"))).toBe(true);
 
-		// One more stroke; its save leaves the queue and stalls in the write.
 		store.schedule("p1", pageWithInk("p1", "a", "b"));
 		const g = gate();
 		fake.writeGate = g.promise;
 		await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 1);
 		expect(fake.writeAttempts).toBeGreaterThan(1);
 
-		// The note is deleted while that save is in flight.
 		const removing = store.remove("p1");
 		fake.writeGate = null;
 		g.release();

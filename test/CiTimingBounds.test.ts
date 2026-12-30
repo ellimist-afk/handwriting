@@ -3,13 +3,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { CI_TIMING_FACTOR, CI_TIMING_RENDER_FILES, missingDarkBound, onCi, timingBound } from "./ciBounds";
 
-/**
- * The scroll-cost render cells assert millisecond bounds written for Alan's Windows machine (2 ms a repaint, 5 ms a band
- * move in ScrollCost, 3 ms a carried band move in ScrollCostInk). GitHub's Linux runner reads the same repaints at 3 to
- * 10 ms, so on a runner that sets CI the bound is widened by a fixed factor and everywhere else it is the number written
- * in the cell. These cells pin both halves: the local number is unchanged, the CI branch is the only difference, and the
- * two render files take their bounds from the helper instead of a literal.
- */
 describe("timingBound: the local bound is the written number, CI widens it and nothing else", () => {
 	it("with CI unset, empty, 0 or false, every bound is exactly the number written", () => {
 		for (const env of [{}, { CI: undefined }, { CI: "" }, { CI: "0" }, { CI: "false" }, { CI: "FALSE" }]) {
@@ -51,7 +44,6 @@ describe("the scroll-cost render cells take their millisecond bounds from the he
 	const scrollCost = read("./render/ScrollCost.test.ts");
 	const scrollCostInk = read("./render/ScrollCostInk.test.ts");
 
-	// The render files hold their page source in a template string; an import there is page code, not the test's.
 	const importedAtTop = (src: string) => { const i = src.indexOf('import { timingBound } from "../ciBounds";'); return i >= 0 && i < src.indexOf("const PAGE = `"); };
 
 	it("ScrollCost: 2 ms a repaint and 5 ms a band move both go through timingBound, no literal bound is left", () => {

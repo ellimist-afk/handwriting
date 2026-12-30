@@ -3,8 +3,6 @@ import { join } from "node:path";
 import { parseAst } from "rolldown/parseAst";
 import { describe, expect, it } from "vitest";
 
-// No raw words anywhere in src outside tl(): each wordy string is routed, or a row in raw-text-allowlist.txt says why not.
-
 type N = { type: string; start: number; end: number; parent: N | null; [k: string]: unknown };
 
 const PASS_THROUGH = new Set(["ParenthesizedExpression", "TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "LogicalExpression"]);
@@ -15,7 +13,7 @@ function sources(dir: string, out: string[] = []): string[] {
 	for (const e of readdirSync(dir, { withFileTypes: true })) {
 		const path = join(dir, e.name);
 		if (e.isDirectory()) sources(path, out);
-		else if (/\.ts$/.test(e.name) && !/\.(test|d|fixture|testutil)\.ts$/.test(e.name)) out.push(path.split("\\").join("/"));
+		else if (/\.ts$/.test(e.name) && !/\.(test|test\.util|d|fixture|testutil)\.ts$/.test(e.name)) out.push(path.split("\\").join("/"));
 	}
 	return out;
 }
@@ -35,7 +33,6 @@ const isPlus = (n: N | null) => !!n && n.type === "BinaryExpression" && n.operat
 const leaves = (n: N): N[] => (isPlus(n) ? [...leaves(n.left as N), n.right as N] : [n]);
 const nameOf = (c: N) => (c.type === "Identifier" ? (c.name as string) : c.type === "MemberExpression" && !c.computed ? ((c.property as N).name as string) : null);
 
-/** The text a string-like node shows, each expression written {}; null when it holds no string. */
 function textOf(n: N): string | null {
 	const parts = leaves(n);
 	if (!parts.some((p) => isStr(p) || isTpl(p))) return null;
@@ -49,13 +46,11 @@ function textOf(n: N): string | null {
 		.join("");
 }
 
-/** Two letter-words (a mark like ":" may follow the first), or one capitalised word (with an optional ": {}" after it); a list of hyphenated class names is not words. */
 export function wordy(text: string): boolean {
 	if (text.trim().split(/\s+/).every((t) => /^[a-z][a-z0-9]*(-[a-z0-9]+)+$/.test(t))) return false;
 	return /[A-Za-z]{2,}[:;,.!?]?[ ]+[A-Za-z]{2,}/.test(text) || /^[A-Z][a-z]{2,}(: \{\})?$/.test(text);
 }
 
-/** Spots that hold a value, never words: module paths, keys, comparisons, case labels, types, index keys, console lines. */
 function neverWords(n: N): boolean {
 	let x = n, p = n.parent;
 	while (p && (PASS_THROUGH.has(p.type) || (p.type === "ConditionalExpression" && x !== p.test))) [x, p] = [p, p.parent];
@@ -79,7 +74,6 @@ function inTl(n: N): boolean {
 	return false;
 }
 
-/** Wordy raw strings in one file's code outside a tl() key, as file + JSON text. */
 function rawWordsIn(file: string, code: string): string[] {
 	const out: string[] = [];
 	const root = parseAst(code, { lang: "ts" }, file) as unknown as N;
@@ -95,7 +89,6 @@ function rawWordsIn(file: string, code: string): string[] {
 	return out;
 }
 
-/** Wordy raw strings in src outside a tl() key, as file + JSON text. */
 function rawWords(): string[] {
 	const out: string[] = [];
 	for (const file of sources("src")) {

@@ -3,25 +3,15 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The repo carries no @types/node, so the one directory listing this cell needs is declared here, as narrowly as the others. */
 declare module "node:fs" {
 	export function readdirSync(path: string, options: { withFileTypes: true }): Array<{ name: string; isDirectory(): boolean }>;
 }
 
-/**
- * docs/ARCHITECTURE.md is the map a new reader uses to find their way around src/. A map that falls behind the code is
- * worse than none, so these cells hold it to the folders that exist: every folder under src/ has a section with a
- * paragraph in it that names a file really in that folder, and no section describes a folder that is gone.
- *
- * It lives under test/ and not src/ because the build digest walks src/**: a test file added there would change main.js.
- */
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const DOC = join(ROOT, "docs", "ARCHITECTURE.md");
 
-/** A folder with no source of its own to describe: the snapshot store of a test. */
 const SKIPPED = new Set(["__snapshots__"]);
 
-/** Every folder under src/, as "src" and "src/x/y", in a stable order. */
 export function sourceFolders(root: string = ROOT): string[] {
 	const out: string[] = [];
 	const walk = (rel: string): void => {
@@ -37,13 +27,10 @@ export function sourceFolders(root: string = ROOT): string[] {
 }
 
 export interface FolderSection {
-	/** The folder the heading names, without a trailing slash. */
 	folder: string;
-	/** The text under the heading, up to the next heading. */
 	body: string;
 }
 
-/** The sections whose heading is a folder path in backticks, such as ### `src/camera/`. */
 export function folderSections(doc: string): FolderSection[] {
 	const sections: FolderSection[] = [];
 	let current: FolderSection | null = null;
@@ -59,7 +46,6 @@ export function folderSections(doc: string): FolderSection[] {
 	return sections;
 }
 
-/** True when the body is a real paragraph and names, in backticks, a file that sits in the folder. */
 export function describesFolder(section: FolderSection, root: string = ROOT): boolean {
 	const body = section.body.trim();
 	if (body.length < 120) return false;

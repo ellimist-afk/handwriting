@@ -1,24 +1,3 @@
-/**
- * A THEME THAT SIZES ITS OWN LINES: ZOOMED IN, THE LINE, ITS PICTURES AND ITS INK GROW TOGETHER.
- *
- * Alan, Orion, 2026-10-24, Minimal, Readable line length on, Infinite Canvas on, a note with two pictures above the
- * ink: zoomed in, the word left its line and stayed off it at rest. The device trace (1.4.24 D1 trace, 2026-10-25)
- * measured the cause. The note zoom is a CSS `zoom` on a host counter-sized to 1/k, so a percentage inside it
- * resolves against the shrunken box and stays the same size on screen. Minimal makes `.cm-content` full width and
- * sizes each line `width: var(--line-width)` (40rem) with `max-width: var(--max-width)` (88%). Above the zoom where
- * 88% of the content is narrower than the zoomed line, the line stops growing, and every width-bound picture in it
- * stops growing too, while the line height and the ink keep scaling with the zoom. Ink below the pictures then lands
- * lower than its line by the pictures' height at 100% times (k minus that ratio): 411 px measured at k 1.661 on the
- * device, 590 px at 1.885.
- *
- * The claim, at rest after a pinch in to 200% about the word: the line box is its 100% width times k; each picture's
- * height is its 100% height times k; the ink sits on its line as it did at 100%, scaled by k.
- *
- * HW_RLL_THEME=Minimal runs the vendored Minimal 9.0.2 (the arm that matters, own-lines premise asserted); unset runs
- * Obsidian's own theme as the control, which pins `.cm-content` and has no percentage term to bind.
- * HW_OWNLINES_PLANT_NO_MIN_WIDTH takes the line's minimum-width rule out of the stylesheet (asserted to match once):
- * the claim must go red with it.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -49,12 +28,9 @@ inlineInk.attachHost({ readPageId: p => ids.get(p) ?? null, claimId: async (p, i
 const frame = () => new Promise(r => requestAnimationFrame(() => r()));
 const rendered = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
-// 800 px of pane: Minimal's .cm-content is the whole pane, so 88% of it is about 704 px against a 640 px line, and
-// that term binds from about k 1.1. Obsidian's own theme pins the content at its readable width instead.
 const PANE_W = 800, PANE_H = 900, HOST_LEFT = 200;
 let rig = null;
 
-/** A picture as Obsidian draws one in a line: the line holds an .internal-embed.image-embed holding the img. */
 class Pic extends WidgetType {
 	constructor(src) { super(); this.src = src; }
 	eq(o) { return o.src === this.src; }
@@ -114,7 +90,6 @@ window.ownLinesZoom = {
 		setPenInk(true); setScrollExpansionEnabled(true);
 		setInlineTool("pen"); setInkColorHex("pen", "#ff00ff"); setInkSizeMult("pen", 4);
 		const path = "own-lines-zoom.md";
-		// Two pictures wider than any line, so each is held to its line's width: 1280 x 400, 200 px tall in a 640 px line.
 		const srcs = [await picture(1280, 400, "#406080"), await picture(1280, 400, "#608040")];
 		const doc = ["line 0 alpha beta gamma", "![[pic-0.png]]", "line 2 alpha beta gamma", "![[pic-1.png]]",
 			...Array.from({ length: 8 }, (_, i) => "line " + (i + 4) + " alpha beta gamma delta")].join("\\n");
@@ -125,7 +100,6 @@ window.ownLinesZoom = {
 			editorInfoField.init(() => ({ app: { commands: { executeCommandById: () => false } }, file: { path }, editor: {} })), inkOverlayExtension(),
 			EditorView.theme({ "&": { width: PANE_W + "px", height: PANE_H + "px" }, ".cm-scroller": { overflowY: "auto", overflowX: "hidden" }, ".cm-content": { fontFamily: "monospace", fontSize: "16px", lineHeight: "24px" } })] }) });
 		const sizer = installSizer(view);
-		// The pictures are drawn, and the editor has measured them, before any ink is written.
 		for (let i = 0; i < 60 && [...view.contentDOM.querySelectorAll(".image-embed img")].some(i => !(i.complete && i.naturalWidth > 0)); i++) await frame();
 		view.requestMeasure(); await settle(12);
 		const overlay = overlayForPath(path);
@@ -137,7 +111,6 @@ window.ownLinesZoom = {
 		await settle(12);
 		return { strokes: inlineInk.strokes(path).length, natural: sample("natural"), word: { x: x + 40, y }, pane: pane.getBoundingClientRect().toJSON() };
 	},
-	/** The router's two-finger pinch about a client point, spread 300 -> 300 x to over steps frames, then the settle. */
 	async pinch(to, steps, cx, cy) {
 		const { overlay } = rig, router = overlay.router, from = overlay.pinchScaleNow;
 		const spread0 = 300, spread1 = 300 * to / from;
@@ -160,7 +133,6 @@ window.ownLinesZoom = {
 const THEME = process.env.HW_RLL_THEME || "default";
 const THEME_FILES: Record<string, string> = { Minimal: fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)) };
 const THEME_CSS = THEME === "default" ? "" : readFileSync(THEME_FILES[THEME] ?? THEME, "utf8");
-/** The line's minimum-width rule; the plant removes exactly this declaration and fails if it is not there once. */
 const MIN_WIDTH_RULE = " min-width: var(--handwriting-note-line-width) !important;\n";
 const PLANT = !!process.env.HW_OWNLINES_PLANT_NO_MIN_WIDTH;
 const css = (() => {
@@ -178,7 +150,7 @@ let script = "";
 
 beforeAll(async () => {
 	const b = await build({ stdin: { contents: PAGE, resolveDir: fileURLToPath(new URL(".", import.meta.url)), loader: "ts", sourcefile: "ownLinesZoomPage.ts" },
-		bundle: true, write: false, format: "iife", platform: "browser", alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) } });
+		bundle: true, write: false, format: "iife", platform: "browser", alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) } });
 	script = b.outputFiles[0]!.text;
 	// eslint-disable-next-line no-console
 	console.log("OWNLINES-RUN " + JSON.stringify({ theme: THEME, themeCssBytes: THEME_CSS.length, plant: PLANT ? "no-min-width" : null }));
@@ -197,8 +169,6 @@ it(`zoomed in to ${K * 100}% about the word, the line, both pictures and the ink
 	page.on("pageerror", e => errors.push(String(e.message).slice(0, 200)));
 	try {
 		await page.setContent('<!doctype html><body class="theme-dark" style="margin:0"></body>');
-		// Obsidian's own picture rule (app.css: an img with no width attribute is held to its box), which the rig's
-		// readable-width extract does not carry; Minimal adds its own on top.
 		await page.addStyleTag({ content: css + REAL_OBSIDIAN_CSS + "\n.markdown-source-view img:not([width]) { max-width: 100%; }\n" });
 		if (THEME_CSS) await page.addStyleTag({ content: THEME_CSS });
 		await page.addScriptTag({ content: script });
@@ -221,8 +191,6 @@ it(`zoomed in to ${K * 100}% about the word, the line, both pictures and the ink
 		if (THEME !== "default") {
 			expect(z.ownLines, "premise: the overlay measured a theme that sizes its own lines").toBe(true);
 			expect(z.ownLinesClass, "premise: the own-lines class is on the host").toBe(true);
-			// The theme's percentage term must bind inside this gesture, or the cell asserts nothing: 88% of the content on
-			// screen at 100% against the line at 100%.
 			const bindAt = r2(0.88 * n.contentW / n.lineW);
 			expect(bindAt, `premise: the line's max-width binds below ${K * 100}% (from k ${bindAt})`).toBeLessThan(1.5);
 		}
@@ -231,7 +199,6 @@ it(`zoomed in to ${K * 100}% about the word, the line, both pictures and the ink
 		expect(z.inkN, "the stroke is still on the committed canvas").toBeGreaterThan(0);
 		expect(inkMiss, "the stroke reads at rest").not.toBeNull();
 		expect(Math.abs(inkMiss!), `the ink sits on its line as at 100%, scaled (off ${inkMiss} px)`).toBeLessThanOrEqual(2);
-		// Back to 100% with the host still owned: the line is the width it had before any zoom took the note over.
 		await page.evaluate(([cx, cy]) => (window as any).ownLinesZoom.pinch(1, 30, cx, cy), [m.word.x, m.word.y] as const);
 		const back = await page.evaluate(() => (window as any).ownLinesZoom.later(400, "back")) as any;
 		record.push({ theme: THEME, plant: PLANT, back });

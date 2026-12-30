@@ -1,7 +1,3 @@
-/**
- * JOB6B findings on the phone/tablet strip (MobileTools). Each `it` not marked
- * CONTROL fails on master. Fake DOM copied from src/__audit__/MobileTools-2-2.test.ts.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MobileTools, type MobileToolsHost } from "./MobileTools";
 import { markPenHardwareSeen, releaseMouseInkQuietly, resetPenToolsForTest } from "./PenToolsMode";
@@ -142,7 +138,6 @@ const fakeHost = (over: Partial<MobileToolsHost> = {}): MobileToolsHost => ({
 	...over,
 });
 
-/** A fake box that moves with the painted translate, so a drag can be measured. */
 const liveRect = (el: FakeEl, r: { left: number; top: number; width: number; height: number }): void => {
 	el.getBoundingClientRect = () => {
 		const m = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(el.style.transform ?? "");
@@ -182,7 +177,7 @@ describe("F3 pill: a drag's click swallow that no click consumes eats the next E
 		r.pill.fire("pointerdown", { pointerId: 7, clientX: 972, clientY: 28 });
 		r.pill.fire("pointermove", { pointerId: 7, clientX: 872, clientY: 128 });
 		r.doc.fire("keydown", { key: "Escape" });
-		r.doc.fire("pointerup", { pointerId: 7 }); // lands 100px away: no click reaches the pill
+		r.doc.fire("pointerup", { pointerId: 7 });
 		expect(r.placed).toEqual([]);
 		r.pill.fire("click", { detail: 0 });
 		expect(r.el.classes.has("is-collapsed")).toBe(false);
@@ -216,13 +211,11 @@ describe("F4 quick-pen chip: hold-to-delete, then the finger lifts", () => {
 		const strip = new MobileTools(pane as unknown as HTMLElement, fakeHost({
 			presetsFor: () => presets,
 			forgetPreset: (_t, i) => void presets.splice(i, 1),
-			// The put-down's seam as the real host wires it.
 			disarmMouseInkQuietly: () => releaseMouseInkQuietly(),
 			...over,
 		}));
 		doc.flushFrames();
 		const pen = pane.findByTipLabel("Pen")!;
-		// The first finger tap on the lit nib puts it down; the second opens its pop lit.
 		for (let i = 0; i < 2; i++) {
 			pen.fire("pointerdown", { pointerType: "touch" });
 			pen.fire("pointerup", { pointerType: "touch" });
@@ -241,7 +234,7 @@ describe("F4 quick-pen chip: hold-to-delete, then the finger lifts", () => {
 		const r = openPenPop(presets, { applyPreset: (_t, i) => void applied.push(i) });
 		const before = byClass(r.pane, "handwriting-preset-chip");
 		before[0]!.fire("pointerdown", { pointerType: "touch" });
-		vi.advanceTimersByTime(600); // hold fires: black is forgotten, row rebuilt under the finger
+		vi.advanceTimersByTime(600);
 		r.doc.flushFrames();
 		const after = byClass(r.pane, "handwriting-preset-chip");
 		expect(after).toHaveLength(1);
@@ -278,7 +271,7 @@ describe("F5 split view: Eraser tapped in pane A", () => {
 			eraserOn: () => state.eraser,
 			exec: (id) => {
 				if (id === "handwriting:inline-tool-eraser") state.eraser = !state.eraser;
-				for (const s of strips) s.refresh(); // main.ts refreshAllStrips()
+				for (const s of strips) s.refresh();
 			},
 		});
 		strips.push(new MobileTools(paneA as unknown as HTMLElement, host()), new MobileTools(paneB as unknown as HTMLElement, host()));
@@ -309,7 +302,7 @@ describe("F5 control: the eraser switched by a hotkey or the palette", () => {
 		const host = () => fakeHost({ eraserOn: () => state.eraser });
 		strips.push(new MobileTools(paneA as unknown as HTMLElement, host()), new MobileTools(paneB as unknown as HTMLElement, host()));
 		doc.flushFrames();
-		state.eraser = true; // main.ts: the command runs with no strip button pressed
+		state.eraser = true;
 		for (const s of strips) s.refresh();
 		doc.flushFrames();
 		const eraserPop = (pane: FakeEl) => byClass(pane, "handwriting-slider-pop")
@@ -330,7 +323,6 @@ describe("F6 highlighter pop after 'Ink size: bold'", () => {
 			inkSizeMult: (tool) => (tool === "highlighter" ? stored : 1),
 		}));
 		const input = descendants(pane).find((el) => el.getAttribute("aria-label") === "Highlighter size")!;
-		// <input type=range> value sanitization, as every browser does it: clamp to [min,max], snap to step.
 		let raw = "";
 		Object.defineProperty(input, "value", { configurable: true, get: () => raw, set: (v: string) => {
 			const min = Number(input.getAttribute("min")), max = Number(input.getAttribute("max")), step = Number(input.getAttribute("step"));
@@ -352,10 +344,9 @@ describe("F7 settings 'Toolbar buttons' preview strip", () => {
 		const pane = new FakeEl("div", doc);
 		new MobileTools(pane as unknown as HTMLElement, fakeHost(), { preview: true });
 		const root = pane.querySelector(".handwriting-mobile-tools")!;
-		// FoldOrderControl.syncMoreOpen opens the row by clicking the chevron.
 		pane.querySelector(".handwriting-tools-more")!.fire("click", { pointerType: "touch" });
 		expect(root.classes.has("is-more-open")).toBe(true);
-		doc.fire("pointerdown", { target: new FakeEl("div", doc), pointerType: "touch" }); // e.g. the scroll to reach it
+		doc.fire("pointerdown", { target: new FakeEl("div", doc), pointerType: "touch" });
 		expect(root.classes.has("is-more-open")).toBe(true);
 	});
 });

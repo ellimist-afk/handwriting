@@ -1,14 +1,3 @@
-/**
- * data.json IS SHARED BY EVERY DEVICE THAT SYNCS THE VAULT, and a device must
- * neither put its stale copy over another device's change nor put defaults
- * over a file it could not read.
- *
- * Drives the real loadSettings, persistSettings, flushSettings, flushOnHide,
- * persistOwners and onExternalSettingsChange off HandwritingPlugin.prototype,
- * over a fake data.json whose reads and writes are counted. Obsidian's
- * loadData returns null for a missing file and undefined for one that could
- * not be read or parsed.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import HandwritingPlugin from "./main";
@@ -25,7 +14,6 @@ const proto = HandwritingPlugin.prototype as unknown as Proto;
 
 interface Harness {
 	settings: Record<string, unknown>;
-	/** data.json on this device's disk; undefined = unreadable. */
 	disk: Record<string, unknown> | undefined;
 	reads: number;
 	writes: Record<string, unknown>[];
@@ -91,7 +79,6 @@ describe("settings shared between devices", () => {
 		await vi.advanceTimersByTimeAsync(1000);
 		await loading;
 		expect(h.reads, "the read was retried").toBe(4);
-		// The session runs on defaults; a change and every kind of save write nothing.
 		h.settings.toolbarCorner = "bottom-left";
 		await proto.persistSettings.call(h);
 		h.pageIds.register("note.md", "page01");
@@ -101,13 +88,11 @@ describe("settings shared between devices", () => {
 		await settle(h);
 		expect(h.writes, "defaults were written over an unreadable settings file").toEqual([]);
 
-		// The file becomes readable (another device's save syncs in).
 		h.disk = { pressureSensitivity: false, inkFolder: "handwriting", toolbarCorner: "top-right" };
 		await proto.onExternalSettingsChange.call(h);
 		await settle(h);
 		expect(h.settings.pressureSensitivity, "the file's value was taken").toBe(false);
 		expect(h.settings.inkFolder).toBe("handwriting");
-		// The one change made this session is kept and now saved, over the file.
 		expect(h.settings.toolbarCorner).toBe("bottom-left");
 		expect(h.disk).toMatchObject({ pressureSensitivity: false, inkFolder: "handwriting", toolbarCorner: "bottom-left" });
 	});
@@ -115,13 +100,11 @@ describe("settings shared between devices", () => {
 	it("another device's change survives this device's save of a different key, even with no change signal", async () => {
 		const h = plugin({ pressureSensitivity: true, toolbarCorner: "top-right" });
 		await proto.loadSettings.call(h);
-		// The other device's save syncs in; Obsidian says nothing this time.
 		h.disk = { ...h.disk, pressureSensitivity: false };
 		h.settings.toolbarCorner = "top-left";
 		await proto.persistSettings.call(h);
 		await settle(h);
 		expect(h.disk).toMatchObject({ pressureSensitivity: false, toolbarCorner: "top-left" });
-		// And memory follows the file, so the next save does not revert it either.
 		expect(h.settings.pressureSensitivity).toBe(false);
 		h.settings.shapeSnap = false;
 		await proto.persistSettings.call(h);
@@ -136,7 +119,6 @@ describe("settings shared between devices", () => {
 		h.settings.toolbarCorner = "bottom-right";
 		(h as unknown as { settingsDirty: boolean }).settingsDirty = true;
 		proto.flushOnHide.call(h);
-		// Synchronously: the write is already out.
 		expect(h.writes, "the hide flush did not dispatch its write synchronously").toHaveLength(1);
 		expect(h.reads, "the hide flush read the file first").toBe(readsBefore);
 		expect(h.writes[0]).toMatchObject({ toolbarCorner: "bottom-right" });
@@ -145,18 +127,13 @@ describe("settings shared between devices", () => {
 	it("page owners from two devices both survive, and an owner this device removed stays removed", async () => {
 		const h = plugin({ pageOwners: { shared01: "shared.md", gone01: "gone.md" } });
 		await proto.loadSettings.call(h);
-		// The other device claims a page; its save syncs in.
 		h.disk = { ...h.disk, pageOwners: { shared01: "shared.md", gone01: "gone.md", theirs01: "theirs.md" } };
-		// This device claims one and drops one.
 		h.settings.pageOwners = { shared01: "shared.md", mine01: "mine.md" };
 		await proto.persistSettings.call(h);
 		await settle(h);
 		expect(h.disk!.pageOwners).toEqual({ shared01: "shared.md", theirs01: "theirs.md", mine01: "mine.md" });
 	});
 
-	// A setting that is itself a small map (the pen and highlighter colours,
-	// sizes, page owners, saved cameras) merges entry by entry: one device's
-	// pen colour and the other device's highlighter colour both survive.
 	for (const [label, mine, theirs] of [
 		["this device sets the highlighter, the other the pen", "highlighter", "pen"],
 		["this device sets the pen, the other the highlighter", "pen", "highlighter"],
@@ -177,14 +154,11 @@ describe("settings shared between devices", () => {
 	it("a key this device changed and saved follows the file again once the other device changes it", async () => {
 		const h = plugin({ toolbarCorner: "top-right" });
 		await proto.loadSettings.call(h);
-		// This device changes the key and saves it.
 		h.settings.toolbarCorner = "bottom-left";
 		await proto.persistSettings.call(h);
 		await settle(h);
 		expect(h.disk).toMatchObject({ toolbarCorner: "bottom-left" });
-		// The other device then changes the same key; its save syncs in.
 		h.disk = { ...h.disk, toolbarCorner: "top-left" };
-		// This device saves something else.
 		h.settings.shapeSnap = false;
 		await proto.persistSettings.call(h);
 		await settle(h);

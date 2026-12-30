@@ -1,23 +1,3 @@
-/**
- * The small live canvases when the backing has no whole 1/64 px grid.
- *
- * A device at 200% display scaling with a 91.3% page zoom (1.2^-0.5) reports
- * devicePixelRatio 1.8257418870925903. At an owned scale of 1 the backing is
- * that ratio exactly, so a backing px is a displayed device px, but 64 x grid
- * over the backing is never whole, so the joint grid loop finds no grid: the
- * wet tile stayed 1 x 1, the tail stayed a full-size layer, and every pen event
- * drew into the full-size canvases. The same happens at a free pinch zoom
- * (0.518, 0.8734 at ratio 2) under a zoomed host.
- *
- * When the loop finds nothing, grid 1 is taken if the box is not
- * transform-scaled (zoom host, or a scale of 1 or more) and the backing px are
- * the displayed device px. An exact grid still wins. A transform-scaled box,
- * and a backing the area cap has trimmed below the device's px, stay off.
- *
- * Renderer cells drive configureWetTile and configureInlineBacking directly;
- * overlay cells drive the real handleResize with a real WetInkRenderer and
- * TailRenderer. Only the pixels are fake.
- */
 import { afterEach, describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -31,9 +11,7 @@ import { clearScrollProbe, formatScrollProbe } from "./ScrollProbe";
 type Fields = Record<string, unknown>;
 const noop = (): undefined => undefined;
 
-/** The device ratio a 200% display at 91.3% page zoom reports. */
 const ODD_DPR = 1.8257418870925903;
-/** The scale the same device measured at 100%. */
 const ODD_MEASURED = 0.9999960866;
 const CSS_W = 1596, CSS_H = 1236;
 
@@ -65,7 +43,6 @@ function fakeCanvas(win: object, width: number, height: number): HTMLCanvasEleme
 type TailConfig = { grid: number | null; tileW: number; tileH: number; backing: number } | null;
 const tailConfigOf = (tail: TailRenderer) => (tail as unknown as { inlineBacking: TailConfig }).inlineBacking;
 
-/** Both live renderers configured for one band, as the overlay does on resize. */
 function renderers(opts: { dpr: number; backing: number; cssScale: number; hostZoom: boolean }) {
 	const win = fakeWin(opts.dpr, opts.hostZoom);
 	const tile = fakeCanvas(win, 1, 1), tailCanvas = fakeCanvas(win, 1, 1);
@@ -77,7 +54,6 @@ function renderers(opts: { dpr: number; backing: number; cssScale: number; hostZ
 	return { wet, tile, tail, tailConfig: tailConfigOf(tail) };
 }
 
-/** An overlay whose pane is CSS_W layout px wide and `visualW` visual px wide, at owned scale `pinch`. */
 function rig(opts: { dpr: number; visualW: number; pinch: number; hostZoom: boolean }) {
 	const win = fakeWin(opts.dpr, opts.hostZoom);
 	const visualH = CSS_H * opts.visualW / CSS_W;
@@ -143,7 +119,6 @@ function rig(opts: { dpr: number; visualW: number; pinch: number; hostZoom: bool
 	};
 }
 
-/** Tile side in backing px at grid 1: 256 css px rounded up to a whole backing px. */
 const side = (backing: number) => Math.ceil(256 * backing);
 
 describe("the live canvases fall back to whole backing px when no exact grid exists", () => {
@@ -197,7 +172,6 @@ describe("the live canvases fall back to whole backing px when no exact grid exi
 	});
 
 	it("control: a backing the area cap trimmed below the device's px stays off", () => {
-		// 1596 x 1236 css px at an owned 1.2 and ratio 2 is 11.4M device px; the cap trims the backing to sqrt(1e7 / area).
 		const trimmed = Math.sqrt(1e7 / (CSS_W * CSS_H));
 		const r = renderers({ dpr: 2, backing: trimmed, cssScale: 1.2, hostZoom: true });
 		expect(r.wet.tileGrid, "a trimmed backing took the fallback").toBeNull();

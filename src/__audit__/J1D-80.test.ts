@@ -1,4 +1,3 @@
-/** J1D-80: a PDF deleted, then Obsidian quit inside the 10 s grace: the template must not adopt the deleted copy's ink. Harness copied from src/pdf/PdfIdentityRouting.test.ts. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -61,9 +60,7 @@ function vault() {
 		"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n" + "x".repeat(5000) + "\n%%EOF\n"
 	);
 	const files = new Set<string>();
-	// A file whose bytes differ from the rest.
 	const bytes = new Map<string, Uint8Array>();
-	// The app's per-vault local store, which outlives a session.
 	const local = new Map<string, unknown>();
 	function sidecars() {
 		return [...adapter.files.keys()].filter((p) => p.startsWith(".handwriting/"));
@@ -175,16 +172,12 @@ it("a deletion restored at the next start whose file is back by then retires not
 	vi.useFakeTimers();
 	try {
 		await s1.deleteFile(COPY);
-		// What unload does with deletions still in their grace.
 		s1.pdfStore.cancelPendingDeletes();
 		expect(v.local.size, "the deletion was not kept for the next session").toBe(1);
-		// A sync puts the file back before the next start.
 		v.files.add(COPY);
 		const s2 = session(v);
 		expect(s2.pdfStore.pendingClaims().has(COPY), "the deletion was not restored").toBe(true);
 		await vi.advanceTimersByTimeAsync(10_001);
-		// Retiring reads sidecars and file heads after the grace; it is over
-		// when the deletion leaves the pending list.
 		vi.useRealTimers();
 		await vi.waitFor(() => expect(s2.pdfStore.pendingClaims().has(COPY)).toBe(false));
 		await s2.store.flush();
@@ -212,7 +205,6 @@ it("a deletion restored at the next start whose path holds a changed file by the
 	try {
 		await s1.deleteFile(COPY);
 		s1.pdfStore.cancelPendingDeletes();
-		// A sync puts a changed file at the path before the next start.
 		v.files.add(COPY);
 		v.bytes.set(COPY, new TextEncoder().encode("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n" + "z".repeat(7000) + "\n%%EOF\n"));
 		const s2 = session(v);

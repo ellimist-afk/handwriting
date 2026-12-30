@@ -1,17 +1,3 @@
-/**
- * Pin: Attach and the pin drop on a word inside a block widget other than a table (a callout, display math, a note
- * embed, a rendered code block, Properties) give today's result. Words inside those blocks are a later change; the table
- * fix must leave them exactly as they are.
- *
- * Today (1.5.0 to 1.5.2), as the attach sweep read it: a box centred inside such a block takes that block as its line;
- * every place in it is the widget's whole rect, flattened to its left edge at its first position and its right edge
- * everywhere else (a block widget with no coordsAt of its own, @codemirror/view 6.38.6 BlockWidgetView.coordsAt). So a
- * box over a word away from the widget's middle takes the whole block's source as a paragraph; a box over the widget's
- * middle takes its first token (">", "$$", the embed link, the code fence, "---") as a word. The pin drop there refuses.
- *
- * A bare overlay over a fake view, as AttachTable.test.ts builds it: every character CW world px wide, text rows LH high,
- * each block widget one block WH high over its source lines.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { BlockType } from "@codemirror/view";
@@ -26,14 +12,12 @@ import type { AttachmentRecord } from "./InkAttachments";
 const CW = 14, LH = 40, FH = 26, COLS = 60, WH = 120, W = 600;
 const SIG = { width: COLS * CW, fontPx: 26, charWidth: CW };
 
-/** A loop around [x0, x1] x [y0, y1]. */
 function loop(id: string, x0: number, x1: number, y0: number, y1: number): InkStroke {
 	const pts: [number, number][] = [[x0, (y0 + y1) / 2], [(x0 + x1) / 2, y0], [x1, (y0 + y1) / 2], [(x0 + x1) / 2, y1], [x0 + 2, (y0 + y1) / 2]];
 	const points = pts.map(([x, y], i) => ({ x, y, pressure: 0.5, t: i }));
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** `lines`, with lines `a` to `b` (1-based) drawn as one block widget WH high. */
 function rig(path: string, lines: string[], a: number, b: number) {
 	const rec = inlineInk.record(path);
 	rec.pageId = `page-${path}`;
@@ -138,7 +122,6 @@ function rig(path: string, lines: string[], a: number, b: number) {
 		expect(list, "Attach made one record").toHaveLength(1);
 		return list[0] as AttachmentRecord;
 	};
-	/** The block's middle row, world y. */
 	const mid = () => topOf(a) + WH / 2;
 	return { attach, overlay, mid, from: wFrom, to: wTo };
 }
@@ -149,7 +132,6 @@ const KINDS: { kind: string; lines: string[]; a: number; b: number; first: strin
 	{ kind: "note embed", lines: ["Text above here", "", "![[Other]]", "", "Text below here"], a: 3, b: 3, first: "![[Other]]" },
 	{ kind: "rendered code block", lines: ["Text above here", "", "```mermaid", "graph TD", "A --> B", "```", "", "Text below here"], a: 3, b: 6, first: "```mermaid" },
 	{ kind: "Properties", lines: ["---", "tags: one two", "---", "", "Text below here"], a: 1, b: 3, first: "---" },
-	// Table-shaped lines inside another block: still that block, never a table (a table is told by its widget, not by "|").
 	{ kind: "callout holding a table", lines: ["Text above here", "", "> [!note] Title", "> | a | b |", "> | --- | --- |", "> | one | two |", "", "Text below here"], a: 3, b: 6, first: ">" },
 	{ kind: "mermaid block with lines starting with a pipe", lines: ["Text above here", "", "```mermaid", "graph TD", "| A | B |", "|---|---|", "```", "", "Text below here"], a: 3, b: 7, first: "```mermaid" },
 ];

@@ -1,22 +1,3 @@
-/**
- * Crossing highlights in a flattened copy of a page that is not read as light: one coat, as the screen lays them.
- *
- * On screen a page's highlights are one layer: each stroke opaque on a canvas of its own, laid on the page once at the
- * highlighter's alpha. On a page the screen reads as light that one draw multiplies; on every other page it blends
- * normal, and under "Lighten for dark pages" every page blends normal. Either way two colours that cross are one coat:
- * the later stroke's colour, at the alpha once.
- *
- * The copy says the same in PDF terms. Every highlighted page writes one transparency group, each highlighter stroke
- * its own opaque fill inside it in the order drawn, drawn once under a state at the highlighter's alpha. The state
- * multiplies only on a page the file's own content reads as light, with the setting not on Lighten
- * (InkPdfDarkPage.test.ts, InkPdfHighlightGroup.test.ts); here, on every other page, it has no blend mode. The wash
- * the copy wrote before (one fill per colour run, each at the alpha, so two colours stack) is written only on a page
- * whose /XObject this writer cannot read, which cannot name a group (the last cells here).
- *
- * Every check follows names from the page's content stream through the resources a reader would use, and into the
- * group's own resources. No cell renders a page: one coat is argued from structure, fills, alpha and blend.
- */
-
 import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "./Stroke";
 import { appendInkToPdf } from "./InkPdfAppend";
@@ -36,7 +17,6 @@ function stroke(page: number, tool: "pen" | "highlighter", color: string, at: re
 	return { id: `c-${++ids}`, tool, color, width, points, bbox: computeBBox(points, width), createdAt: 0, page };
 }
 
-/** Across the page, and down through it: they cross at 200,200. */
 const across = (color: string): InkStroke => stroke(1, "highlighter", color, [[100, 200], [200, 200], [300, 200]]);
 const down = (color: string): InkStroke => stroke(1, "highlighter", color, [[200, 100], [200, 200], [200, 300]]);
 const up = (color: string): InkStroke => stroke(1, "highlighter", color, [[200, 300], [200, 200], [200, 100]]);
@@ -55,7 +35,6 @@ function flatten(src: string, strokes: readonly InkStroke[], mode: PdfPageAssump
 	return doc.value;
 }
 
-/** The data of an uncompressed stream object, as written. */
 function streamData(doc: PdfDoc, num: number): string {
 	const off = doc.offsets.get(num);
 	if (off === undefined) throw new Error(`object ${num} has no offset`);
@@ -66,7 +45,6 @@ function streamData(doc: PdfDoc, num: number): string {
 	return from.slice(start + "stream\n".length, end);
 }
 
-/** The page's own ink: the last stream in its content list. */
 function inkStream(doc: PdfDoc, pageNum: number): string {
 	const contents = dictEntries(objectBody(doc, pageNum)!).get("/Contents")!;
 	const refs = contents.match(/\d+ 0 R/g) ?? [];
@@ -84,7 +62,6 @@ function named(content: string, op: "gs" | "Do"): string[] {
 	return [...content.matchAll(new RegExp(`(/[^\\s/\\[\\]<>()]+)\\s+${op}(?=\\s|$)`, "g"))].map((m) => m[1]!);
 }
 
-/** The colour each `f` fills with, in stream order. */
 function fillColours(content: string): string[] {
 	const tokens = content.split(/\s+/).filter((t) => t !== "");
 	const out: string[] = [];
@@ -96,10 +73,6 @@ function fillColours(content: string): string[] {
 	return out;
 }
 
-/**
- * Every state the page's ink names and every form it draws, followed through the page's final /Resources; and every
- * state a form's own resources hold, where a second alpha or a blend could hide.
- */
 function reached(doc: PdfDoc, index: number, pageNum: number) {
 	const ink = inkStream(doc, pageNum);
 	const res = finalResources(doc, index);
@@ -123,11 +96,6 @@ function reached(doc: PdfDoc, index: number, pageNum: number) {
 
 const colourOf = (s: InkStroke, mode: PdfPageAssumption): string => pdfColor(s.tool, s.color, pdfPageDestination(mode));
 
-/**
- * One coat: the page's ink is the one draw (one state, one form, nothing else filled on the page), the state is the
- * highlighter's alpha with no blend mode and no mask, the form is a transparency group with no state of its own, and
- * inside it every highlighter stroke is its own fill, in the order drawn, in the colour that setting writes.
- */
 function expectOneCoat(doc: PdfDoc, strokes: readonly InkStroke[], mode: PdfPageAssumption, index = 1, pageNum = 3): void {
 	const r = reached(doc, index, pageNum);
 	expect(r.forms, "one group drawn on the page").toHaveLength(1);
@@ -151,7 +119,6 @@ const onePage = (content: string, pageExtra = "", after: readonly string[] = [])
 	document(1, () => `/Contents 4 0 R ${pageExtra}`, "", [content, ...after]);
 const DARK = "0.07 0.07 0.07 rg 0 0 612 792 re f";
 
-/** Every page kind whose crossing was two coats in the copy before. */
 const PAGES: [string, string, PdfPageAssumption[]][] = [
 	["a page the file draws dark", onePage(streamObject(DARK)), ["darken", "keep", "lighten"]],
 	["LZW content (shade unknown)", onePage(`<< /Length 8 /Filter /LZWDecode >>\nstream\n\x80\x0b\x60\x50\x22\x0c\x0c\x85\nendstream`), ["darken", "keep", "lighten"]],
@@ -175,8 +142,6 @@ const CASES = PAGES.flatMap(([name, src, modes]) => modes.map((mode) => [name, m
 
 describe("two colours crossing on a page not read as light are one coat", () => {
 	it.each(CASES)("%s, %s: yellow then blue, the crossing is blue at one coat", (_name, mode, src) => {
-		// Defect: the wash, one fill per colour run each under the alpha, so the crossing has two coats; or a group with
-		// a multiply, a second alpha inside it, a fill left outside it, or the fills out of order.
 		const strokes = [across(YELLOW), down(BLUE)];
 		expectOneCoat(flatten(src, strokes, mode), strokes, mode);
 	});
@@ -227,18 +192,12 @@ describe("colour as written", () => {
 	});
 });
 
-/** The state a name reaches through a page's final /ExtGState, and the object it is. */
 function stateOf(doc: PdfDoc, index: number, name: string): { num: number | null; dict: Map<string, string> } {
 	const gs = dictEntries(deref(doc, finalResources(doc, index).get("/ExtGState")) ?? "<< >>");
 	const value = gs.get(name);
 	return { num: asRef(value), dict: dictEntries(deref(doc, value) ?? "<< missing >>") };
 }
 
-/**
- * The wash, as the copy wrote it before the group: no group drawn on the page, every highlight a fill of the page's
- * own ink in the order drawn, under one state at the highlighter's alpha with no blend mode and no mask; and the
- * page's /XObject entry exactly as the file wrote it. Returns the state's object number.
- */
 function expectWash(doc: PdfDoc, before: PdfDoc, strokes: readonly InkStroke[], mode: PdfPageAssumption, index: number, pageNum: number): number | null {
 	const ink = inkStream(doc, pageNum);
 	expect(named(ink, "Do"), "no group drawn on the page").toEqual([]);
@@ -262,10 +221,6 @@ function readBack(src: string): PdfDoc {
 }
 
 describe("a page whose embedded graphics this writer cannot read keeps the wash", () => {
-	// The group is named in the page's /XObject, so a page whose /XObject this writer cannot read cannot take it. That
-	// page keeps the wash the copy wrote before, whatever its shade and setting: so there two crossing colours stack,
-	// and on a light page the page's words under a highlight are tinted, as they were. The /XObject entry is never
-	// read as absent, copied or replaced: a dictionary this writer missed may be one a reader finds, with the pictures.
 	const LIGHT = "1 g 0 0 612 792 re f";
 	const kinds: [string, (content: string) => string][] = [
 		["an /XObject that names a missing object", (c) => onePage(streamObject(c), "/Resources << /XObject 90 0 R >> ")],
@@ -279,7 +234,6 @@ describe("a page whose embedded graphics this writer cannot read keeps the wash"
 	);
 
 	it.each(cases)("%s, a page %s, %s: written, the wash on that page, its /XObject as it was", (kind, shade, mode, src) => {
-		// Defect: the copy refused, a group named into a dictionary the reader may not see, or the entry dropped.
 		const before = readBack(src);
 		const page = pdfPages(before);
 		if (!page.ok) throw new Error(page.reason);
@@ -295,8 +249,6 @@ describe("a page whose embedded graphics this writer cannot read keeps the wash"
 		}
 	});
 
-	// Two pages reaching one /ExtGState object: the wash's state is placed in it, as before; the group page takes a
-	// /Resources of its own. Objects 6 and 7 are the pages' content.
 	const pair = (wash: 1 | 2, groupContent: string): string =>
 		document(
 			2,
@@ -311,7 +263,6 @@ describe("a page whose embedded graphics this writer cannot read keeps the wash"
 	);
 
 	it.each(mixed)("one /ExtGState object shared with a group page, the wash on page %s, the group page %s: each reaches its own", (wash, shade, src) => {
-		// Defect: the wash page refused, the two pages reaching one state, or the group's state placed in the shared object.
 		const before = readBack(src);
 		const group = wash === 1 ? 2 : 1;
 		const strokes = [1, 2].flatMap((p) => [{ ...across(YELLOW), page: p }, { ...down(BLUE), page: p }]);
@@ -329,7 +280,6 @@ describe("a page whose embedded graphics this writer cannot read keeps the wash"
 			if (n === 3 || n === 4 || n === 5) continue;
 			expect(objectBody(doc, n), `object ${n} is unchanged`).toBe(objectBody(before, n));
 		}
-		// Every name each page reached before, it still reaches, to the same value.
 		for (const index of [1, 2]) {
 			const was = finalResources(before, index);
 			const now = finalResources(doc, index);
@@ -345,9 +295,6 @@ describe("a page whose embedded graphics this writer cannot read keeps the wash"
 	});
 });
 
-// ---------------------------------------------------------------- probe: the shared fill a stroke drawn backwards
-
-/** The sub-paths a viewer would trace, from the operators as written. Beziers sampled; the rest followed literally. */
 function subpaths(ops: string): { x: number; y: number }[][] {
 	const out: { x: number; y: number }[][] = [];
 	let cur: { x: number; y: number }[] = [];
@@ -387,7 +334,6 @@ function subpaths(ops: string): { x: number; y: number }[][] {
 	return out;
 }
 
-/** The nonzero winding number at a point: what decides whether it is filled. */
 function windingAt(ops: string, px: number, py: number): number {
 	let w = 0;
 	for (const path of subpaths(ops)) {
@@ -404,10 +350,6 @@ function windingAt(ops: string, px: number, py: number): number {
 }
 
 describe("probe: two same-colour highlights crossing, one drawn backwards, in one shared fill", () => {
-	// The note export lays a run of one colour as one path and one nonzero fill. If a stroke drawn the other way
-	// closed its outline the other way round, the two turns would cancel where they cross: a hole, no coat. By reading
-	// the outline's sides are the tangent turned a quarter, so a stroke drawn backwards closes the same way round.
-	// These say so for both directions. A red here is its own bug in the shared fill, which the note export uses too.
 	it.each<[string, (c: string) => InkStroke]>([
 		["drawn down", down],
 		["drawn up (backwards)", up],

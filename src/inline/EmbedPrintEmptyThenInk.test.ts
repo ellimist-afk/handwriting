@@ -2,15 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachEmbedInk, disarmPrintSwaps, embedInkChanged, initEmbedInkRefresh, teardownEmbedInk } from "./EmbedInk";
 import { InkStroke } from "../ink/Stroke";
 
-/**
- * A print is running, the note's last stroke goes, and strokes come back
- * before the print ends. The vector layer is the picture the export captures,
- * so it has to come back with them.
- *
- * The fake elements and document are the ones EmbedPrintRefresh.test.ts
- * builds, copied here so this file stands alone.
- */
-
 function stroke(id: string, x1: number, y1: number): InkStroke {
 	return {
 		id,
@@ -108,7 +99,6 @@ class FDoc {
 			this.mqFns.splice(0, this.mqFns.length, ...this.mqFns.filter((f) => f !== fn));
 		},
 	};
-	/** The print media query changes, as it does on a print path that never dispatches beforeprint. */
 	media(matches: boolean): void {
 		for (const fn of [...this.mqFns]) fn({ matches });
 	}
@@ -153,12 +143,10 @@ describe("a print in progress, ink that goes empty, and ink that comes back", ()
 		doc.fire("beforeprint");
 		expect(root.querySelector(":scope > svg.handwriting-embed-ink"), "premise: the print swap built a vector layer").not.toBeNull();
 
-		// The last stroke is erased while the print runs: the vector layer goes with it.
 		current = [];
 		embedInkChanged("a.md");
 		expect(root.querySelector(":scope > svg.handwriting-embed-ink"), "premise: no strokes, no vector layer").toBeNull();
 
-		// A stroke is drawn again before the print ends.
 		current = [stroke("s2", 200, 40)];
 		embedInkChanged("a.md");
 

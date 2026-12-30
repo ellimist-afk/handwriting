@@ -1,4 +1,3 @@
-// New ink at 800 percent, finest pen, black on white: a straight 80 device px pen stroke at pressure 0.06 over 300 ms, read on the last frame, after the lift and after a reload.
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -21,7 +20,6 @@ const REACH = 16;
 const START_PX = 21;
 const SNAP_DWELL_MS = 350;
 const WITHIN = 0.5;
-// The same stroke without the mark, read on the base build after the lift and after a reload, device px.
 const OLDER = { start: 7.75, middle: 3.25 };
 
 const PAGE = `
@@ -165,14 +163,12 @@ async function openPage(sidecar: string | null): Promise<{ page: Page; info: Inf
 	return { page, info, errors };
 }
 
-// Each move goes in at its sample's own time after the first move's start, on the page's wait.
 async function until(page: Page, t: number): Promise<void> {
 	const d = t - performance.now();
 	if (d > 0) await page.waitForTimeout(d);
 }
 const penOf = (q: Sample) => ({ pointerType: "pen" as const, force: q.p, tiltX: q.tx, tiltY: q.ty });
 
-// Press at the first sample, read with the pen still there, every move at its own time, read again, lift.
 async function drive(page: Page, cdp: CDPSession, s: Sample[], first: () => Promise<void>, last: () => Promise<void>): Promise<{ firstHoldMs: number; lastHoldMs: number }> {
 	const f = s[0]!, up = s[s.length - 1]!;
 	await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: f.x, y: f.y, button: "left", buttons: 1, clickCount: 1, ...penOf(f) });
@@ -203,7 +199,6 @@ function pix(g: Pic, i: number, j: number): number[] | null {
 	const k = (j * d.width + i) * d.channels;
 	return [d.px[k]!, d.px[k + 1]!, d.px[k + 2]!];
 }
-// The pixel's share of the way from paper to ink, 0..1, bilinear; outside reads 0.
 function cov(g: Pic, x: number, y: number): number {
 	const v = g.ink.map((c, i) => c - g.paper[i]!), vv = v.reduce((a, c) => a + c * c, 0) || 1;
 	const at = (i: number, j: number) => {
@@ -237,7 +232,6 @@ function resample(poly: P[], step: number, ext: number): Q[] {
 	});
 }
 
-// Across the line at q: the 0.5 crossings either side of the strongest point within 3 px of q, out to lim.
 function across(g: Pic, q: Q, lim: number) {
 	const nx = -q.ty, ny = q.tx, at = (t: number) => cov(g, q.x + nx * t, q.y + ny * t);
 	let best = -1, peak = 0;
@@ -248,7 +242,6 @@ function across(g: Pic, q: Q, lim: number) {
 	while (lo > -lim && at(lo - 0.25) >= 0.5) lo -= 0.25;
 	return { span: hi - lo + 0.25, peak, capped: hi >= lim || lo <= -lim };
 }
-// Point i is void when a point more than twice `clear` away along the path comes within `clear` of it.
 function voidMarks(q: Q[], clear: number): boolean[] {
 	return q.map((a) => q.some((b) => Math.abs(a.s - b.s) > 2 * clear && Math.hypot(a.x - b.x, a.y - b.y) < clear));
 }
@@ -257,7 +250,6 @@ const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b); return
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
 type Read = { startMax: number; midMedian: number; startN: number; midN: number; midUnpainted: number; capped: number; length: number };
-// Start = the widest crossing over the first START_PX of the line; middle = the median crossing over its middle third.
 function reads(g: Pic, line: P[], contactPx: number): Read {
 	const clear = REACH + contactPx / 2;
 	const q = resample(line, 0.5, contactPx / 2), vd = voidMarks(q, clear);
@@ -287,14 +279,12 @@ function readOn(g: Pic, line: P[], contactPx: number): Read {
 	return r;
 }
 
-// The probe: 41 samples along a level line 40 css px long (80 device px), pressure 0.06, over 300 ms, centred in the pane.
 function probe(): Sample[] {
 	const c = { x: PANE.left + PANE.w / 2, y: PANE.top + PANE.h / 2 }, n = 40, len = 80 / DPR;
 	return Array.from({ length: n + 1 }, (_, i) => ({ x: c.x - len / 2 + (len * i) / n, y: c.y, t: (300 * i) / n, p: 0.06, tx: 38, ty: -4 }));
 }
 
 type Drawn = { last: Read; lift: Read; stored: Stored; unmarked: string; contactPx: number; holds: { firstHoldMs: number; lastHoldMs: number }; errors: string[] };
-// Draw the probe on a fresh page; read the last frame before the lift and the page after it; keep what the host saved.
 async function drawProbe(tag: string): Promise<Drawn> {
 	const s = probe();
 	const { page, info, errors } = await openPage(null);
@@ -336,7 +326,6 @@ async function drawProbe(tag: string): Promise<Drawn> {
 	}
 }
 
-// Load a saved page on a fresh page at 800 percent and read its one stroke.
 async function reload(sidecar: string, tag: string, contactPx: number): Promise<{ read: Read; gen: number | null; errors: string[] }> {
 	const { page, errors } = await openPage(sidecar);
 	try {

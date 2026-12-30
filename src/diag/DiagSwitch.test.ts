@@ -71,9 +71,6 @@ describe("endRecordingForReport (showing a report ends the capture)", () => {
 });
 
 describe("every way the switch flips reports itself", () => {
-	// Two stop paths - the command, and showing a report - and only the
-	// command refreshed the status-bar badge, so filing a report left
-	// "recording pen" sitting in the status bar with nothing recording.
 	afterEach(() => {
 		setDiagnosticsChangedListener(null);
 		setDiagnosticsEnabled(false);
@@ -98,8 +95,8 @@ describe("every way the switch flips reports itself", () => {
 	it("does not fire for a no-op", () => {
 		let flips = 0;
 		setDiagnosticsChangedListener(() => flips++);
-		setDiagnosticsEnabled(false); // already off
-		endRecordingForReport(); // nothing recording
+		setDiagnosticsEnabled(false);
+		endRecordingForReport();
 		expect(flips).toBe(0);
 	});
 
@@ -129,7 +126,7 @@ describe("a delivered report ends only the recording it came from (audit 141)", 
 		setDiagnosticsEnabled(true);
 		const epoch = diagnosticsEpoch();
 		setDiagnosticsEnabled(false);
-		setDiagnosticsEnabled(true); // a new recording starts while the old window is still open
+		setDiagnosticsEnabled(true);
 		expect(endRecordingIfCurrent(epoch)).toBe(false);
 		expect(diagnosticsEnabled()).toBe(true);
 	});

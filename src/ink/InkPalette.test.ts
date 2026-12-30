@@ -14,10 +14,6 @@ import {
 	setInkPaletteSlot,
 } from "./InkColor";
 
-// Every pen and highlighter slot is the user's to change (1.5.0). The defaults
-// stay as constants; the live palette is pushed in from settings the way the
-// selected colour is, and every reader of a slot reads the live one.
-
 const penDefaults = PEN_COLORS.map((c) => c.hex);
 const highlighterDefaults = HIGHLIGHTER_COLORS.map((c) => c.hex);
 

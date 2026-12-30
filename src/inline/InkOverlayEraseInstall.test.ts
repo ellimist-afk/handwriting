@@ -1,20 +1,3 @@
-/**
- * The eraser methods live in InkOverlayErase.ts and are installed on
- * InkOverlayPlugin.prototype when InkOverlay.ts loads. Two things a type
- * check cannot see are held here, as the install tests of the other split
- * files hold them for theirs.
- *
- * LOAD ORDER. InkOverlay.ts imports the install function, and the eraser file
- * imports values back, so the two modules form a cycle. Every other test
- * imports InkOverlay.ts first. This file imports the eraser file first, so a
- * cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has, and none may be declared in the class
- * body as well. A name left out of the install still type-checks, because the
- * interface declares it; an erase stroke would then throw instead of reaching
- * the note.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installErase } from "./InkOverlayErase";

@@ -2,9 +2,6 @@ import { describe, expect, it } from "vitest";
 import { StrokeBuilder } from "./StrokeBuilder";
 import { emptyPage, parsePage, serializePage } from "../model/PageData";
 
-// New taps only: a pen
-// contact whose builder accepted one point was drawn on screen as the nib dot,
-// so it is saved as uniform ink, the shape a finger stroke already has.
 const fields = (s: { widthMode?: string; pressureProfile?: string; device?: string }) =>
 	({ widthMode: s.widthMode, pressureProfile: s.pressureProfile, device: s.device });
 

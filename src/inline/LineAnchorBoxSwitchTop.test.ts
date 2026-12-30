@@ -1,10 +1,3 @@
-/**
- * Ink drawn on a line with no box read, while another line has one, waits for its line's first box read. When that read
- * comes from a frame in another layout (the same tab switching to another note, while the pane still names this one), the
- * wait must not end with the gap that frame shows: the saved tops stay, and the ink sits where it was drawn back on the
- * note and after a reopen. Replays a device trace: lines 6 and 9 of a 537-line note, editor px equal to world units.
- * Through the overlay's real line box read and the real store, its persist replaced by a recorder.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -16,7 +9,6 @@ import { computeBBox, type InkStroke, type LineAnchor } from "../ink/Stroke";
 const SIG = { width: 892, fontPx: 19, charWidth: 10 };
 const doc = Text.of(Array.from({ length: 537 }, (_, i) => `line ${i + 1} words`));
 
-/** A layout with line 6's top at `l6` and line 9's at `l9`, other lines spaced evenly on either side of line 6. */
 function layoutOf(l6: number, l9: number): LineLayout {
 	const above = l6 / 5, below = (l9 - l6) / 3;
 	return {
@@ -27,13 +19,10 @@ function layoutOf(l6: number, l9: number): LineLayout {
 	};
 }
 
-/** The note in Source, where the ink was drawn: box and map agree on both lines. */
 const SOURCE = layoutOf(168.967, 313.264);
 const SOURCE_BOXES = new Map([[6, 168.967], [9, 313.264]]);
-/** The frame read just after the switch: another layout, line 9's box 47.987 below its map. */
 const SWITCHED = layoutOf(95.972, 215.937);
 const SWITCHED_BOXES = new Map([[6, 95.972], [9, 263.924]]);
-/** Live Preview at rest, the same map as the switch frame: line 9's box has settled 69.584 below its map. */
 const AT_REST_BOXES = new Map([[6, 95.972], [9, 285.521]]);
 
 function strokeAt(id: string, x: number, y: number): InkStroke {
@@ -66,13 +55,11 @@ function rig(path: string) {
 		lineAnchorsMoved: () => {},
 		view: { requestMeasure: (req: { write: (m: unknown) => void }) => req.write(next) },
 	});
-	/** One line box read through the overlay's measure request, then a paint of every stroke. */
 	const readBoxes = (tops: Map<number, number>) => {
 		next = { path, tops: new Map(tops), reads: tops.size + 2, wait: false };
 		overlay.requestLineBoxes();
 		for (const s of rec.strokes) anchors.dyOf(s);
 	};
-	/** A pen commit at height `y`: the anchor is taken, the stroke goes in the store, the page is written. */
 	const draw = (id: string, y: number) => {
 		const s = strokeAt(id, 10, y);
 		anchors.anchorNew(path, s);
@@ -86,7 +73,6 @@ function rig(path: string) {
 	readBoxes(new Map([[6, 168.967]]));
 	expect(s6.lineAnchor?.line, "premise: the older ink anchors on line 6").toBe(6);
 	expect(anchors.dyOf(s6), "premise: line 6's box agrees with its map").toBe(0);
-	// Strokes 5-9 drawn on line 9, whose box was never read; nothing reads the page before the switch.
 	const waiting = [5, 6, 7, 8, 9].map((k) => draw(`w${k}`, 320 + k));
 	for (const s of waiting) expect(s.lineAnchor?.line, `premise: ${s.id} anchors on line 9`).toBe(9);
 	const atCommit = waiting.map((s) => s.lineAnchor!.top);
@@ -94,7 +80,6 @@ function rig(path: string) {
 	return { path, state, anchors, rec, writes, readBoxes, waiting, atCommit };
 }
 
-/** The switch: a layout update, then the frame in the other layout read twice, 0.3 ms apart, then the pane's next read. */
 function switchFrame(r: ReturnType<typeof rig>): void {
 	r.state.layout = SWITCHED;
 	r.anchors.layoutChanged(r.path, r.rec.strokes, "transaction");
@@ -103,7 +88,6 @@ function switchFrame(r: ReturnType<typeof rig>): void {
 	r.readBoxes(new Map());
 }
 
-/** A fresh surface over `src` in Source, its boxes read: the note shown again. */
 function shownIn(path: string, src: InkStroke[]) {
 	const a = new LineAnchors(() => SOURCE);
 	a.setSignature(SIG);
@@ -115,8 +99,6 @@ function shownIn(path: string, src: InkStroke[]) {
 
 describe("ink waiting on its line's first box read keeps its place when the tab switches notes", () => {
 	it("the switch frame's gap moves no saved top; the ink sits where drawn back on the note and after a reopen", () => {
-		// Defect: two reads of line 9 in the switch frame agree, the waiting anchors take that frame's box less map (47.987),
-		// and the page is written with tops 313.264 -> 361.25; back in Source the ink shows 48 px above where it was drawn.
 		const path = "switch-top-move.md";
 		const r = rig(path);
 		const before = r.writes.length;
@@ -139,7 +121,6 @@ describe("ink waiting on its line's first box read keeps its place when the tab 
 	});
 
 	it("the same surface back in Source after the switch frame: the ink is with the pen and its tops stay", () => {
-		// Defect: as above, then the surface itself reads line 9 in Source again; the moved tops show the ink 48 px high.
 		const path = "switch-top-return.md";
 		const r = rig(path);
 		switchFrame(r);
@@ -154,8 +135,6 @@ describe("ink waiting on its line's first box read keeps its place when the tab 
 	});
 
 	it("line 9 read before the switch with its box on its map: the switch frame still moves and writes nothing", () => {
-		// Defect: a first read that agrees with the map moves no correction, so nothing ends the wait; the switch frame's two
-		// agreeing reads then move the tops as above.
 		const path = "switch-top-read-first.md";
 		const r = rig(path);
 		r.readBoxes(SOURCE_BOXES);
@@ -171,8 +150,6 @@ describe("ink waiting on its line's first box read keeps its place when the tab 
 	});
 
 	it("the other layout read twice in separate tasks, a layout update between: the saved tops stay and the ink sits where drawn back on the note", () => {
-		// Defect: the second read agrees with the first and settles line 9; the waiting anchors take the box less map of a
-		// layout that is not the one they were drawn in, and the page is written with the moved tops.
 		const path = "switch-top-two-tasks.md";
 		const r = rig(path);
 		const before = r.writes.length;
@@ -214,8 +191,6 @@ describe("ink waiting on its line's first box read keeps its place when the tab 
 
 describe("ink waiting on its line's first box read stops waiting at the frame after the pen commit", () => {
 	it("the commit's frame reads line 9 on its map: the wait ends; in Live Preview at rest the ink sits on line 9's box, no top moved, nothing written", () => {
-		// Defect: a first read that agrees with the map ends no wait; in Live Preview the ink is held under line 9's map,
-		// 69.584 above its box.
 		const path = "switch-top-frame-read.md";
 		const r = rig(path);
 		const before = r.writes.length;
@@ -233,7 +208,6 @@ describe("ink waiting on its line's first box read stops waiting at the frame af
 	});
 
 	it("the commit's frame reads line 6 alone, the next read reads line 9 on its map: the wait ends there; in Live Preview at rest the ink sits on line 9's box", () => {
-		// Defect: a read that does not reach the waiting ink's line drops its wait's end; the later read on the map ends nothing.
 		const path = "switch-top-frame-later.md";
 		const r = rig(path);
 		r.readBoxes(new Map([[6, 168.967]]));

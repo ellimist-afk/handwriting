@@ -1,10 +1,3 @@
-/**
- * A note deleted without being opened, whose ink folder holds no live file X.json, only what an earlier session left:
- * a save cut off before its rename (X.json.tmp) and a background flush's carrier (X.json.flush). Opening the note
- * would promote the .tmp and judge the carrier against it. Deleting it and then restoring it must open the same ink.
- *
- * In-memory adapter with a folder listing, fake timers, the real PageStore.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore, contentStamp } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
@@ -31,12 +24,10 @@ function pageOf(...labels: string[]): PageData {
 	return p;
 }
 
-/** A carrier as a background flush writes one: the page, the bytes it was built on, and the saves then in flight. */
 function carrier(page: PageData, base: string | null, inFlight: Array<string | null> = []): string {
 	return JSON.stringify({ flushBase: base, flushInFlight: inFlight, page: JSON.parse(serializePage(page)) });
 }
 
-/** The vault, with the folder listing a restore needs. */
 class VaultAdapter extends FakeAdapter {
 	async list(path: string): Promise<{ files: string[]; folders: string[] }> {
 		const prefix = path.endsWith("/") ? path : `${path}/`;
@@ -57,12 +48,10 @@ async function settle(store: PageStore): Promise<void> {
 
 const ids = (page: PageData | undefined): string[] => page?.strokes.map((s) => s.id) ?? [];
 
-/** What the note opens: read by a store that never saw it (a restart, or another device). */
 async function opens(fake: FakeAdapter): Promise<string[]> {
 	return ids((await freshStore(fake).load("X"))?.data);
 }
 
-/** A copy of the vault as it is, for what opening the note without the delete would show. */
 function copyOf(from: VaultAdapter): VaultAdapter {
 	const to = new VaultAdapter();
 	for (const [p, t] of from.files) to.files.set(p, t);
@@ -70,7 +59,6 @@ function copyOf(from: VaultAdapter): VaultAdapter {
 	return to;
 }
 
-/** The stroke ids of every trash file of X whose name ends in `-<tag>.json`, or of every plain one with no tag. */
 function inTrash(tag?: string): string[][] {
 	return [...fake.files]
 		.filter(([p]) => p.startsWith(TRASH) && (tag ? p.endsWith(`-${tag}.json`) : /\/X-\d+(-\d+)?\.json$/.test(p)))
@@ -80,7 +68,6 @@ function inTrash(tag?: string): string[][] {
 		});
 }
 
-/** Deleted on a store that never opened it, then everything waiting runs. */
 async function deleteUnopened(): Promise<void> {
 	const store = freshStore(fake);
 	await store.remove("X");

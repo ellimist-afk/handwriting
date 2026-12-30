@@ -1,24 +1,11 @@
-/**
- * A note and its copy carry the same page id, and only the copy is duplicate-locked. Both are open. The copy changes ink
- * while locked; the original is deleted, and the delete's clear reads the shared file again before it lifts the lock and
- * saves the copy's own changes. The copy is renamed while that read is waiting.
- *
- * After the read the lock is lifted and the record is live under the copy's new path, so the copy's own changes must be
- * saved there: a save is queued with the ink drawn while locked, and the file holds it after a flush. Nothing is drawn
- * after the rename, because a stroke drawn during the read saves everything by its own path and would hide a lost save.
- * A record the read no longer finds (renamed, then deleted) writes nothing; a new note at the old path is left alone; a
- * copy locked again during the read writes nothing.
- *
- * Real InlineInkStore (the plugin's), real PageStore over FakeAdapter, the real delete handler on a plugin built without
- * its constructor. The delete runs as Obsidian runs it: the plugin's handler first, then the inline store's. The rename
- * runs as the plugin's vault rename handler runs it for a Markdown note: the inline store's handleRename.
- */
+import { copySaveHold } from "../persistence/PageIdentity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "./InkOverlay";
 import { onInkChanged } from "./InkEvents";
 import { targetAt, type AttachmentData, type AttachmentRecord } from "./InkAttachments";
+import { refuseCopyInput } from "./InlineInkStorePersist";
 import type { InlineInkHost } from "./InlineInkStore";
 import { PageIdIndex } from "../model/PageIdIndex";
 import { emptyPage, parsePage, serializePage } from "../model/PageData";
@@ -61,10 +48,6 @@ function group(id: string, strokeIds: string[], shown?: { dx: number; dy: number
 	};
 }
 
-/**
- * Two notes on one id, the shared file holding p0 (and group g0 on it with `groups`). Saves are counted per page id as
- * the store is asked for them. `hold` keeps every file read waiting until `release`.
- */
 function rig(opts: { groups?: boolean } = {}) {
 	const fake = new FakeAdapter();
 	const store = new PageStore({ vault: { adapter: fake } } as never);
@@ -78,8 +61,6 @@ function rig(opts: { groups?: boolean } = {}) {
 	const files = new Map<string, TFile>();
 	const file = (path: string): TFile => Object.assign(new TFile(), { path, extension: "md", basename: path.slice(0, -3) });
 	for (const path of [N, C]) files.set(path, file(path));
-	// Obsidian's delete event fires while the metadata cache still holds the deleted note's frontmatter; the vault
-	// listing no longer has the file.
 	const listed = new Set([N, C]);
 	const cache = (path: string) => (files.has(path) ? { frontmatter: { "handwriting-page-id": X }, sections: [{ type: "yaml" }] } : null);
 	const notices: string[] = [];
@@ -140,14 +121,12 @@ function rig(opts: { groups?: boolean } = {}) {
 		gate = null;
 		open();
 	};
-	/** The original is deleted: the plugin's delete handler, then the inline store's, as Obsidian calls them. */
 	const deleteOriginal = async (): Promise<void> => {
 		listed.delete(N);
 		const handled = plugin.onFileDeleted(files.get(N));
 		inlineInk.handleDelete(N);
 		await handled;
 	};
-	/** A Markdown note renamed: the vault lists it under the new path, and the inline store moves its record. */
 	const rename = (from: string, to: string): void => {
 		const f = files.get(from)!;
 		files.delete(from);
@@ -158,7 +137,6 @@ function rig(opts: { groups?: boolean } = {}) {
 		listed.add(to);
 		inlineInk.handleRename(from, to);
 	};
-	/** A Markdown note deleted that is not the original: the vault drops it, and the inline store drops its record. */
 	const deleteNote = (path: string): void => {
 		files.delete(path);
 		listed.delete(path);
@@ -172,7 +150,32 @@ function rig(opts: { groups?: boolean } = {}) {
 	return { plugin, store, fake, notices, saves, reads, onDisk, groupsOnDisk, hold, release, deleteOriginal, rename, deleteNote, drain };
 }
 
-/** The copy locked alone, as a failed repair leaves it; both notes open on the shared page. */
+async function openBeforeLock(r: ReturnType<typeof rig>) {
+	await inlineInk.ensureLoaded(C);
+	await inlineInk.ensureLoaded(N);
+	expect(ids(inlineInk.strokes(C))).toEqual(["p0"]);
+	expect(ids(inlineInk.strokes(N))).toEqual(["p0"]);
+	expect(inlineInk.isDuplicateLocked(C)).toBe(false);
+	expect(inlineInk.isDuplicateLocked(N)).toBe(false);
+	expect(r.plugin.pageIdWatchReady).toBe(false);
+	inlineInk.host!.copySaveHold = (path, id, waiting) => path() === C ? copySaveHold(r.plugin, path, id, waiting) : null;
+}
+
+function refuseAfterAcceptance(r: ReturnType<typeof rig>, groups = false) {
+	delete inlineInk.host!.copySaveHold;
+	const rec = inlineInk.byPath.get(C)!;
+	const before = () => structuredClone({ strokes: rec.strokes, groups: rec.attachments,
+		edits: rec.mutationGeneration, saves: r.saves, bytes: r.fake.files.get(FILE), queued: r.store.latestUnlanded(X) });
+	const expected = before(), history = rec.historyIdentity;
+	inlineInk.markDuplicateLocked(C, N);
+	expect(inlineInk.isDuplicateLocked(C)).toBe(true);
+	expect(r.notices.some((n) => n.includes(`"${N}" carry the same handwriting-page-id`))).toBe(true);
+	inlineInk.commit(C, stroke("refused", 95));
+	if (groups) inlineInk.setAttachments(C, [group("rejected", ["p0"])], true);
+	expect(before()).toEqual(expected);
+	expect(rec.historyIdentity).toBe(history);
+}
+
 async function lockedCopyOpen(r: ReturnType<typeof rig>): Promise<void> {
 	inlineInk.markDuplicateLocked(C, N);
 	await inlineInk.ensureLoaded(C);
@@ -183,14 +186,14 @@ async function lockedCopyOpen(r: ReturnType<typeof rig>): Promise<void> {
 	expect(ids(inlineInk.strokes(N)), "precondition: the original loaded the shared page").toEqual(["p0"]);
 }
 
-/**
- * The copy drew c1 while locked and the original drew s1, which reached the file; then file reads are held and the
- * original is deleted, so the clear's read of the shared file is waiting. Returns the save count at that point.
- */
 async function clearWaitingOnRead(r: ReturnType<typeof rig>, draw = true): Promise<number> {
-	await lockedCopyOpen(r);
+	if (draw) await openBeforeLock(r);
+	else await lockedCopyOpen(r);
 	const before = r.saves.length;
-	if (draw) inlineInk.commit(C, stroke("c1", 70));
+	if (draw) {
+		inlineInk.commit(C, stroke("c1", 70));
+		refuseAfterAcceptance(r);
+	}
 	inlineInk.commit(N, stroke("s1", 40));
 	await r.drain();
 	expect(r.onDisk(), "precondition: the original's stroke reached the file, the copy's did not").toEqual(["p0", "s1"]);
@@ -233,12 +236,13 @@ describe("a copy renamed while its lock clear reads the file still saves the ink
 
 	it("a group the copy moved while locked is saved when the copy is renamed during the read", async () => {
 		const r = rig({ groups: true });
-		await lockedCopyOpen(r);
+		await openBeforeLock(r);
 		inlineInk.commit(N, stroke("s1", 40));
 		await r.drain();
 		expect(r.onDisk(), "precondition: the original's stroke reached the file").toEqual(["p0", "s1"]);
 		const before = r.saves.length;
 		inlineInk.setAttachments(C, inlineInk.attachments(C).map((g) => (g.id === "g0" ? group("g0", ["p0"], { dx: 0, dy: 20 }) : g)), true);
+		refuseAfterAcceptance(r, true);
 		await r.drain();
 		expect(r.saves.length - before, "precondition: the lock refused the copy's save").toBe(0);
 		r.hold();
@@ -301,7 +305,6 @@ describe("a copy renamed while its lock clear reads the file still saves the ink
 		const r = rig();
 		const saves = await clearWaitingOnRead(r);
 		r.rename(C, R);
-		// A new, empty note takes the old path: the store holds a fresh record for it.
 		(inlineInk as unknown as { record(path: string): unknown }).record(C);
 		expect(inlineInk.strokes(C), "precondition: the note at the old path holds no ink").toEqual([]);
 
@@ -373,6 +376,40 @@ describe("a copy renamed while its lock clear reads the file still saves the ink
 		expect(r.saves.length - saves, "a copy with nothing of its own was written").toBe(0);
 		expect(r.onDisk(), "the file's page changed").toEqual(["p0", "s1"]);
 		expect(ids(inlineInk.strokes(R)), "the renamed copy does not show the file's page").toEqual(["p0", "s1"]);
+	});
+
+	it.each([false, true])("admits the renamed copy during a clear only until relock (%s)", async relock => {
+		const r = rig();
+		const saves = await clearWaitingOnRead(r);
+		r.rename(C, R);
+		expect(inlineInk.isDuplicateLocked(R)).toBe(false);
+		expect(refuseCopyInput(inlineInk, R)).toBe(false);
+		const before = r.fake.files.get(FILE);
+		inlineInk.commit(R, stroke("c2", 100));
+		expect(ids(inlineInk.strokes(R))).toContain("c2");
+		expect(inlineInk.duplicateLockedOn(X)).toBe(true);
+		expect(inlineInk.snapshot(inlineInk.byPath.get(R)!)).toBeNull();
+		expect(r.store.hasAnyQueuedWrite()).toBe(false);
+		expect(r.saves).toHaveLength(saves);
+		expect(r.fake.files.get(FILE)).toBe(before);
+		if (relock) {
+			inlineInk.markDuplicateLocked(R, "Original 2.md");
+			expect(refuseCopyInput(inlineInk, R)).toBe(true);
+			const current = structuredClone(inlineInk.strokes(R));
+			inlineInk.commit(R, stroke("rejected", 130));
+			expect(inlineInk.strokes(R)).toEqual(current);
+		}
+		r.release();
+		await r.drain();
+		if (relock) {
+			expect(r.fake.files.get(FILE)).toBe(before);
+			expect(r.saves).toHaveLength(saves);
+			inlineInk.clearDuplicateLock(R);
+			await r.drain();
+		}
+		const cold = await new PageStore({ vault: { adapter: r.fake } } as never).load(X);
+		expect(ids(cold!.data.strokes)).toEqual(["p0", "s1", "c1", "c2"]);
+		expect(inlineInk.strokes(C)).toEqual([]);
 	});
 
 	it("a stroke drawn on the renamed copy during the read saves its ink drawn while locked too", async () => {

@@ -109,8 +109,6 @@ describe("classifyScroll", () => {
 
 describe("backstopMayEnd — the window backstop must not race the normal handler", () => {
 	it("stands down when the scroller is on the composed path", () => {
-		// This same dispatch WILL reach the scroller's capture listener, which
-		// terminates the stroke properly (with preventDefault + trace).
 		expect(backstopMayEnd({ pointerType: "pen", scrollerInPath: true })).toBe(false);
 	});
 

@@ -1,15 +1,3 @@
-/**
- * A bare overlay for the finger tap and the link icon on attached ink: the real InkOverlayPlugin prototype (the tap, the
- * selection redraw, the committed repaint), the real selection model, line anchors and follow, a fake view whose every
- * layout read throws, a recording tail and a recording committed layer. No DOM, no layout.
- *
- * The note: lines 40 world units tall from 0. Group g1 is a ring round line 3's words (stroke c1) and a tick under them
- * (c2); group g2 a ring round line 10's words (d1) and a tick (d2); "free" is a free line on line 20. Each group is read
- * 6 right and 12 down of its record, so it shows at its stored points plus (6, 12); free ink shows where it is stored.
- *
- * Not a test file: the name does not end in `.test.ts`, so vitest does not collect it, and the `.test.` in it keeps the
- * plugin checker off it. Nothing that ships imports this module.
- */
 import { Text, type TransactionSpec } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
 import { inlineInk } from "./InkOverlayRegistry";
@@ -23,9 +11,7 @@ const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const LINES = 40;
 export const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
-/** Each group is read 6 right and 12 down of its record. */
 const READ = { x: 6, y: 92 };
-/** Where every group shows, over its stored points. */
 export const SHOWN = { dx: 6, dy: 12 };
 
 type Pt = { x: number; y: number };
@@ -35,7 +21,6 @@ export function strokeOf(id: string, pts: readonly Pt[], width = 1): InkStroke {
 	return { id, tool: "pen", color: "#111", width, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** A closed ring round the box (x, y, w, h): its four sides, a point every 10 units. */
 export function ring(id: string, x: number, y: number, w: number, h: number): InkStroke {
 	const pts: Pt[] = [];
 	for (let i = 0; i <= w; i += 10) pts.push({ x: x + i, y });
@@ -45,7 +30,6 @@ export function ring(id: string, x: number, y: number, w: number, h: number): In
 	return strokeOf(id, pts);
 }
 
-/** A straight line from (x, y), `w` long, a point every 10 units. */
 export function line(id: string, x: number, y: number, w: number): InkStroke {
 	const pts: Pt[] = [];
 	for (let i = 0; i <= w; i += 10) pts.push({ x: x + i, y });
@@ -57,7 +41,6 @@ export function record(id: string, strokeIds: string[], word: string): Attachmen
 	return { v: 1, id, strokeIds, target: targetAt(DOC, from, from + word.length, "range"), ref: { x: 0, y: 80 }, layout: { width: 892, font: 26 }, probe: { id: strokeIds[0]!, x: 10, y: 89 } };
 }
 
-/** The two groups and the free line, stored. g1's ring spans x 10..170, y 70..106; g2's x 10..170, y 340..376. */
 export function noteStrokes(): InkStroke[] {
 	return [ring("c1", 10, 70, 160, 36), line("c2", 40, 100, 60), ring("d1", 10, 340, 160, 36), line("d2", 40, 370, 60), line("free", 10, 780, 160)];
 }
@@ -161,13 +144,11 @@ export function tapRig(path: string, opts: RigOpts = {}) {
 		(overlay as unknown as { paintCommittedWork(c: object, w: unknown, s: readonly InkStroke[]): boolean }).paintCommittedWork(camera.snapshot, work, inlineInk.strokes(path));
 		return [...committed];
 	};
-	/** A finger tap's lift at world (x, y), as the router reports it, with the lift event when given; the overlay's answer. */
 	const tapAt = (x: number, y: number, ev?: object): unknown => {
 		const p = camera.worldToScreen(x, y);
 		return (overlay as unknown as { tapReleasesSelection(s: object, ev?: object): unknown }).tapReleasesSelection({ x: p.x, y: p.y, pressure: 0, timestamp: 0, tiltX: 0, tiltY: 0 }, ev);
 	};
 	const selected = () => [...selection.strokeIds].sort();
-	/** A group's shown box: its members' stored union moved by the group's correction (SHOWN for a group that follows). */
 	const shownBox = (ids: string[]): BBox => {
 		const bs = inlineInk.strokes(path).filter((s) => ids.includes(s.id)).map((s) => s.bbox);
 		const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y));

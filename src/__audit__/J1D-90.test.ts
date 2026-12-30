@@ -145,7 +145,7 @@ async function loadPlugin(NOTE: string, ID: string) {
 }
 
 function renderEmbed(NOTE: string, pp: (el: unknown, ctx: unknown) => void) {
-	const el = { isConnected: false, parentElement: null, classList: classSink, closest: () => null };
+	const el = { isConnected: false, parentElement: null, children: [], classList: classSink, closest: () => null };
 	const ctx = {
 		sourcePath: NOTE,
 		containerEl: null,
@@ -234,7 +234,6 @@ describe("J1D-90: a cached note shown again serves the newer synced sidecar", ()
 		} finally {
 			editorHolds = null;
 		}
-		// Control: with no editor pane on the note the embed refreshes as before.
 		painted.length = 0;
 		for (const pp of postProcessors) renderEmbed(NOTE, pp);
 		await vi.waitFor(() => expect(painted.length).toBeGreaterThan(0));

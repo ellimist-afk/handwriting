@@ -1,7 +1,5 @@
-/** Line boxes of a PDF text pick and the highlighter strokes that cover them; no viewer and no plugin state. */
 import { computeBBox, newStrokeId, type InkPoint, type InkStroke } from "../ink/Stroke";
 
-/** A box in one frame: client px, scroller content px or page units. */
 export interface TextRect {
 	left: number;
 	top: number;
@@ -9,12 +7,10 @@ export interface TextRect {
 	bottom: number;
 }
 
-/** A line box on one page, in page units. */
 export interface PageLine extends TextRect {
 	page: number;
 }
 
-/** A page as the pick sees it: its top-left in the rects' frame, and px per page unit. */
 export interface PickPage {
 	page: number;
 	left: number;
@@ -24,7 +20,6 @@ export interface PickPage {
 	scale: number;
 }
 
-/** The fields of a pdf.js text item the line box reads. */
 export interface PdfTextItem {
 	str?: string;
 	transform: readonly number[];
@@ -33,7 +28,6 @@ export interface PdfTextItem {
 	fontName?: string;
 }
 
-/** The fields of a pdf.js font style the line box reads. */
 export interface PdfTextStyle {
 	ascent?: number;
 	descent?: number;
@@ -48,10 +42,8 @@ function median(values: number[]): number {
 	return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
 }
 
-/** NodeFilter.SHOW_TEXT. */
 const SHOW_TEXT = 4;
 
-/** The client rects of the text a range covers, in text-layer text nodes inside `root` only. */
 export function pickTextRects(range: Range, root: Element): TextRect[] {
 	const doc = root.ownerDocument;
 	const top = range.commonAncestorContainer;
@@ -72,7 +64,6 @@ export function pickTextRects(range: Range, root: Element): TextRect[] {
 	return out;
 }
 
-/** One box per visual line, in the order the lines first appear; each line gets the median height. */
 export function mergeLines(rects: readonly TextRect[]): TextRect[] {
 	const groups: TextRect[][] = [];
 	for (const r of rects) {
@@ -99,7 +90,6 @@ export function mergeLines(rects: readonly TextRect[]): TextRect[] {
 	});
 }
 
-/** Each rect on the page under its centre, in page units, merged into lines per page. */
 export function pageLines(rects: readonly TextRect[], pages: readonly PickPage[]): PageLine[] {
 	const byPage = new Map<number, TextRect[]>();
 	for (const r of rects) {
@@ -121,7 +111,6 @@ export function pageLines(rects: readonly TextRect[], pages: readonly PickPage[]
 	return out;
 }
 
-/** An upright text item's font box (ascent to descent) in the frame `toView` maps into, `scale` view units per PDF unit. */
 export function fontItemBox(
 	item: PdfTextItem,
 	style: PdfTextStyle | undefined,
@@ -145,7 +134,6 @@ export function fontItemBox(
 	};
 }
 
-/** The line's top and bottom from the font boxes across its middle; the line as it is when none is. */
 export function fitLineToFont(line: TextRect, fontBoxes: readonly TextRect[]): TextRect {
 	const c = centreY(line);
 	const hits = fontBoxes.filter((b) => b.top <= c && b.bottom >= c && b.right > line.left && b.left < line.right);
@@ -153,7 +141,6 @@ export function fitLineToFont(line: TextRect, fontBoxes: readonly TextRect[]): T
 	return { left: line.left, top: median(hits.map((b) => b.top)), right: line.right, bottom: median(hits.map((b) => b.bottom)) };
 }
 
-/** One uniform highlighter stroke per line, as wide as the line is tall, its round ends inside the line. */
 export function highlightStrokes(lines: readonly PageLine[], color: string, now: number): InkStroke[] {
 	const out: InkStroke[] = [];
 	for (const line of lines) {

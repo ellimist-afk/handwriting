@@ -1,10 +1,7 @@
-/** A pdf pinch lands at the size its last preview frame showed, on a stub viewer that steps wheels as the measured one does. */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PdfViewerStub, SCALE_FACTOR, tickStep, type StubTimers } from "../testUtils/PdfViewerStub";
 import { PinchBridge } from "./PinchBridge";
 
-// Node has neither WheelEvent nor HTMLElement; the bridge builds wheels and the stub's elements need a prototype.
 const g = globalThis as unknown as Record<string, unknown>;
 g["WheelEvent"] ??= class {
 	constructor(type: string, init: Record<string, unknown>) {
@@ -19,7 +16,6 @@ const timers: StubTimers = {
 
 const off = (landed: number, target: number): number => landed / target - 1;
 const STEP = 0.01;
-/** Half a viewer step: the most a landing on the nearest step can be off. */
 const HALF = STEP / 2 + 1e-9;
 
 describe("the stub viewer steps wheels as the measured viewer did", () => {
@@ -241,7 +237,6 @@ describe("a pdf pinch lands where its preview showed", () => {
 	it("a viewer that oversteps every small wheel both ways stops the landing at 64 wheels, with no tick wheel", () => {
 		const step = v.wheel.bind(v);
 		v.wheel = (deltaY: number) => {
-			// After 200 wheels the viewer lands, so a landing with no cap still ends.
 			if (v.wheels.length >= 200) v.scale = 4.5;
 			else if (Math.abs(Math.exp(-deltaY / 100) - 1) < 0.05) v.scale = deltaY < 0 ? 4.5 * 1.05 : 4.5 * 0.95;
 			else return step(deltaY);
@@ -260,7 +255,6 @@ describe("a pdf pinch lands where its preview showed", () => {
 	])("a viewer that oversteps every small wheel unevenly, in to %s and out to %s, ends a landing on 30 percent in the lift's task on the nearer read %s, under 64 wheels, with no tick wheel", (up, down, nearer) => {
 		const step = v.wheel.bind(v);
 		v.wheel = (deltaY: number) => {
-			// After 200 wheels the viewer lands, so a landing with no cap still ends.
 			if (v.wheels.length >= 200) v.scale = 0.3;
 			else if (Math.abs(Math.exp(-deltaY / 100) - 1) < 0.05) v.scale = deltaY < 0 ? up : down;
 			else return step(deltaY);
@@ -302,7 +296,6 @@ describe("a pdf pinch lands where its preview showed", () => {
 	])("a viewer that oversteps $row ends a landing on 30 percent on $lands, the nearest read it comes back to, in the lift's task, under 64 wheels, with no tick wheel", ({ start, pinch, up, down, first, lands }) => {
 		const step = v.wheel.bind(v);
 		v.wheel = (deltaY: number) => {
-			// After 200 wheels the viewer lands, so a landing with no cap still ends.
 			if (v.wheels.length >= 200) v.scale = 0.3;
 			else if (Math.abs(Math.exp(-deltaY / 100) - 1) < 0.05) v.scale = first !== null && v.wheels.length === 0 ? first : deltaY < 0 ? up : down;
 			else return step(deltaY);
@@ -320,16 +313,13 @@ describe("a pdf pinch lands where its preview showed", () => {
 	});
 
 	type Overstep = { start: number; pinch: number; up: number; down: number; out: number; into: number | null; times: number; after: number; every: number };
-	/** Makes the viewer overstep both ways under small wheels and give a read between the two on some of them; returns the count of those reads so far. */
 	const overstep = ({ start, pinch, up, down, out, into, times, after, every }: Overstep): (() => number) => {
 		const step = v.wheel.bind(v);
 		let wait = after;
 		let asked = 0;
 		let outs = 0;
 		let ins = 0;
-		// The read between comes on every `every`th wheel that could give it.
 		v.wheel = (deltaY: number) => {
-			// After 200 wheels the viewer lands, so a landing with no cap still ends.
 			if (v.wheels.length >= 200) v.scale = Math.round(start * pinch * 100) / 100;
 			else if (Math.abs(Math.exp(-deltaY / 100) - 1) >= 0.05) return step(deltaY);
 			else if (deltaY > 0 && v.scale === up && outs < times && wait-- <= 0 && asked++ % every === 0) {
@@ -360,7 +350,6 @@ describe("a pdf pinch lands where its preview showed", () => {
 		v.pinch(viewer.pinch);
 		const inTask = v.wheels.length;
 		vi.advanceTimersByTime(1000);
-		// A read between the two came, so the row is the one its name says.
 		expect(given()).toBeGreaterThan(0);
 		expect(v.wheels).toHaveLength(inTask);
 		expect(inTask).toBeLessThan(64);
@@ -379,7 +368,6 @@ describe("a pdf pinch lands where its preview showed", () => {
 		v.pinch(viewer.pinch);
 		const inTask = v.wheels.length;
 		vi.advanceTimersByTime(1000);
-		// A read between the two came, so the row is the one its name says.
 		expect(given()).toBeGreaterThan(0);
 		expect(v.wheels).toHaveLength(inTask);
 		expect(inTask).toBeLessThan(64);

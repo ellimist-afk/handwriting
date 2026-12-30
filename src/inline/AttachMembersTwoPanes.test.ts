@@ -1,12 +1,3 @@
-/**
- * One note in two editing panes, a group whose members hold line anchors, an Enter above the group typed in the pane that
- * writes. The writer moves the group and its retakeMembers deletes the members' anchors while the strokes stay in the store
- * (LineAnchor.ts retakeMembers). Each pane keeps a cached list of the anchored strokes. After the delete, the other pane's
- * next layout update with no document change must not throw, and its list must hold no stroke without an anchor. The
- * mirror: the pane that deleted is not the writer of the next change, and the writer takes that change on the eager path
- * over its own list. Two bare surfaces over one store list and one layout, called as updateLineAnchors and
- * followDocChanged call them; no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -28,7 +19,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 
 const lines = (n: number) => Text.of(Array.from({ length: n }, (_, i) => `line ${i + 1} words`));
 
-/** What the follow's measure reads of an editor whose every line is LH tall and drawn. */
 const view = (doc: Text) => ({
 	inView: () => true,
 	refAt: (pos: number) => ({ x: 0, y: (doc.lineAt(pos).number - 1) * LH }),
@@ -38,14 +28,6 @@ const view = (doc: Text) => ({
 const listOf = (x: LineAnchors): InkStroke[] => ((x as unknown as { anchored: { list: InkStroke[] } | null }).anchored?.list ?? []);
 const noAnchor = (x: LineAnchors) => listOf(x).filter((s) => !s.lineAnchor).map((s) => s.id);
 
-/**
- * Two panes on one note, A and B; `first` has focus, opens the note first and commits the strokes there: a group on line
- * 10's paragraph with one member drawn over line 8 and two over line 10, and one free stroke on line 15. Each stroke goes
- * on the store list as it is committed, so the list grows and that pane's cached list is built again at its next read, as
- * in the product. Each pane's heights are drawn after it first names the note (naming the note forgets the heights), so a
- * typed Enter on drawn lines goes on the writer's log. The other pane opens the note with the anchors saved. Both panes
- * have read every anchor.
- */
 function twoPanes(path: string, first: "a" | "b") {
 	const before = lines(20);
 	const st = { layout: layoutOf(before), focus: first as string };
@@ -86,11 +68,6 @@ function twoPanes(path: string, first: "a" | "b") {
 	return { before, st, a, b, w, r, src, premise };
 }
 
-/**
- * An Enter at the end of line `enterAt` typed in the writer `w`: updateLineAnchors' docChanged, then followDocChanged: the
- * group moved, the list shared, followMoved's retakeMembers with the snapshot. Answers what the writer's log and change
- * path show after its docChanged, and what retakeMembers deleted.
- */
 function enter(path: string, p: ReturnType<typeof twoPanes>, enterAt: number) {
 	const { before, st, w, src } = p;
 	const changes = ChangeSet.of({ from: before.line(enterAt).to, insert: "\n" }, before.length);
@@ -108,9 +85,6 @@ function enter(path: string, p: ReturnType<typeof twoPanes>, enterAt: number) {
 	return { changes, after, seen: { logged, edit, cleared, lost, groupDyAfter: w.follow.groupOffset(ID)?.dy ?? null, windowOpen: w.windowOpen } };
 }
 
-/**
- * A writes the Enter; B hears the same change, then has a layout update with no document change.
- */
 function run(path: string, enterAt: number) {
 	const p = twoPanes(path, "a");
 	const e = enter(path, p, enterAt);
@@ -121,12 +95,6 @@ function run(path: string, enterAt: number) {
 	return { premise: p.premise, ...e.seen, thrown, noAnchor: noAnchor(p.b) };
 }
 
-/**
- * The mirror. B has focus and writes the Enter: B's retakeMembers deletes the member anchors it cannot re-take, and A hears
- * the change as the pane that does not write. Then the focus moves to A, which writes one character on the line the Enter
- * made: a change whose line has no height on record, so A takes it on the eager path (retakeNow) over its own cached list.
- * Then B hears that change.
- */
 function mirror(path: string, enterAt: number) {
 	const p = twoPanes(path, "b");
 	const { a, b, st, src, before } = p;
@@ -148,12 +116,6 @@ function mirror(path: string, enterAt: number) {
 
 const heldOf = (x: LineAnchors) => x as unknown as { heldSrc: readonly InkStroke[] | null; peers: LineAnchors[] | null };
 
-/**
- * Two store lists. Both panes build on the first; then the store list is a new array holding the same strokes, and B reads
- * on it, so B is listed under the new array and A, the writer, stays under the older one. A takes an Enter above the group
- * on the older array; its retakeMembers is handed the new array and deletes member anchors there. Then B's next layout
- * update on the new array.
- */
 function olderArray(path: string, enterAt: number) {
 	const p = twoPanes(path, "a");
 	const { before, st, a, b, src } = p;

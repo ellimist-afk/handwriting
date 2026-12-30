@@ -1,8 +1,3 @@
-/** Continuous aim, a separately visible eligible seam, and exact whole-group
- * preview replace the old reticle=divider contract (HE recommendation).
- * Reuses the mounted viewport fixture; routes real PointerEvents through the
- * production editor/store/router rather than calling spaceDown directly.
- */
 import {beforeAll,afterAll,it,expect} from "vitest";
 import {build} from "esbuild";
 import {fileURLToPath} from "node:url";
@@ -45,7 +40,6 @@ it.each([.1,.5,1])("moves the right lower word independently at zoom %s",async z
   expect(r.hoverFeedback.rendered.filter((s:any)=>!s.moving).map((s:any)=>s.id)).toEqual(["left-crossing"]);
   expect(r.hoverFeedback.rendered.every((s:any)=>s.alpha)).toBe(true);
   expect(r.hover).toBeCloseTo(r.contact.y,1);expect(r.live.reticle).toBeCloseTo(r.contact.y+30*r.scale,1);
-  // Mid-drag the store holds the pen-down ink and the drag's offset follows the pen; the lift writes the move once.
   for(const move of r.moves){
    expect(move.ids).toEqual(["right-lower"]);expect(move.total).toBeCloseTo(move.dy,6);
    expect(move.strokes).toEqual(r.before.strokes);
@@ -89,8 +83,6 @@ it.each([[1,1,0,false],[.1,1,0,false],[4,1,40,false],[1,1.5,24,false],[1,1,0,tru
   expect(r.down.guides).toEqual([r.down.cut]);
   expect(r.ended.rendered).toEqual([]);expect(r.ended.guides).toEqual([]);
   expect(r.after.scroll).toEqual(r.before.scroll);
-  // Text whose first rendered line is above the displayed cut must not jump
-  // below it at release. This catches the wrapped-paragraph disagreement.
   for(const line of r.before.text.filter((l:any)=>l.bottom<divider-.1)){
    const after=r.after.text.find((l:any)=>l.text.length>0&&line.text.startsWith(l.text));
    expect.soft(after?.top).toBeCloseTo(line.top,1);
@@ -101,8 +93,6 @@ it.each([[1,1,0,false],[.1,1,0,false],[4,1,40,false],[1,1.5,24,false],[1,1,0,tru
   expect(r.after.doc.slice(split,split+added)).toMatch(/^\n+$/);
   expect(r.after.doc.slice(0,split)+r.after.doc.slice(split+added)).toBe(r.before.doc);
   if(wrapped){expect(split).toBeGreaterThan(0);expect(split).toBeLessThan(r.before.doc.indexOf("\n"));}
-  // A break inside a paragraph replaces its automatic wrap. It must not
-  // make the text travel one line less than the ink.
   expect(r.after.rects[split+added].top-r.before.rects[split].top).toBeCloseTo(48*r.scale,1);
   for(let i=0;i<r.before.strokes.length;i++){
    const before=r.before.strokes[i],after=r.after.strokes[i];
@@ -141,18 +131,14 @@ it.each([{textOnly:true},{markup:true},{end:"pointercancel"}])("preserves text, 
  }finally{await page.close();}
 });
 
-/** The pane on screen and the ink's origin, read from the page as the probe reads its origin (one editor on the page). */
 const paneNow=()=>{
  const sc=document.querySelector(".cm-scroller") as HTMLElement,content=sc.querySelector(".cm-content") as HTMLElement;
- // k: screen px per layout px, from the scroller's own box (the camera scales the editor, by transform or zoom).
  const rr=sc.getBoundingClientRect(),k=rr.width/sc.offsetWidth,cr=content.getBoundingClientRect(),cs=getComputedStyle(content);
  return {editors:document.querySelectorAll(".cm-scroller").length,left:rr.left+sc.clientLeft*k,top:rr.top+sc.clientTop*k,right:rr.left+(sc.clientLeft+sc.clientWidth)*k,bottom:rr.top+(sc.clientTop+sc.clientHeight)*k,
   x0:cr.left+Number.parseFloat(cs.paddingLeft)*k,y0:cr.top+Number.parseFloat(cs.paddingTop)*k};
 };
 it.each([[1,""],[.1,""],[4,""],[1,"short typed line"]] as const)("keeps an ink-only split precise at zoom %s with text %j",async(zoom,shortText)=>{
  const page=await mounted();try{
-  // At zoom 4 the pane holds 120 layout px, so row-1 starts at 170 (not 210) and the page scrolls to 84: the contact and both
-  // rows are on the pane at the hover, and the hover list is read for ink the reader sees.
   const r=await page.evaluate(([zoom,shortText])=>(window as any).insertSpaceProbe(zoom,1,zoom===4?84:0,false,{shortText,dy:13,...(zoom===4?{rowY:[90,170]}:{})}),[zoom,shortText]);
   if(zoom===4){
    const p=await page.evaluate(paneNow),on=(x0:number,y0:number,x1:number,y1:number)=>x0>=p.left&&x1<=p.right&&y0>=p.top&&y1<=p.bottom;
@@ -179,8 +165,6 @@ it.each([[1,""],[.1,""],[4,""],[1,"short typed line"]] as const)("keeps an ink-o
  }finally{await page.close();}
 });
 
-// Distant strokes deliberately cease to share the tall stroke's membership.
-// Its own midpoint is120; every stroke remains whole through drag/reversal.
 it.each([119,120,121])("keeps a tall stroke whole while distant ink stays independent at contact %s",async contactY=>{
  const page=await mounted();try{
   const r=await page.evaluate(contactY=>(window as any).insertSpaceProbe(1,1,0,false,{shortText:"",tall:true,contactY,sweep:[118,119,120,121,122],moves:[70,-30,5],dy:13}),contactY);
@@ -193,7 +177,6 @@ it.each([119,120,121])("keeps a tall stroke whole while distant ink stays indepe
    expect(sample.rendered.every((s:any)=>s.alpha)).toBe(true);
   }
   expect(r.down.rendered.filter((s:any)=>s.moving).map((s:any)=>s.id)).toEqual(expected);
-  // Mid-drag the store holds the pen-down ink and the drag's offset follows the pen; the lift writes the move once.
   for(const move of r.moves){
    expect(move.ids).toEqual(expected);expect(move.total).toBeCloseTo(move.dy,6);
    expect(move.strokes).toEqual(r.before.strokes);
@@ -244,8 +227,6 @@ it.each(["setext-dash","setext-equals","fence","frontmatter"])("keeps the surrou
  }finally{await page.close();}
 });
 
-// The release repaints only the ink its snap correction moved, never the whole note, and the canvas it leaves equals a whole
-// repaint of the same state. 37 snaps to 48 (correction 11); 3 and -48 roll back (corrections -3 and 48).
 it.each([{tall:true,sweep:[103],moves:[80,-5,37],dy:37,wrapped:false},{dy:3,wrapped:true},{dy:-48,wrapped:true}] as const)("the release paints only its snap correction, as a whole repaint would: %j",async o=>{
  const page=await mounted();try{
   const r=await page.evaluate(([w,opts])=>(window as any).insertSpaceProbe(1,1,0,w,{...opts,releasePixels:true}),[o.wrapped,{...o}] as const);

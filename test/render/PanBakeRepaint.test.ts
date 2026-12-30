@@ -1,27 +1,3 @@
-/**
- * WHAT THE PAN BAKE REDRAWS ON A NOTE WITH A LOT OF INK, ZOOMED OUT.
- *
- * A heavy note (28,358 strokes, scale 0.344) shows full repaints of 130 to 270 ms while panning. Every slow frame reads
- * bake=yes work=all. InkOverlay.repaint() bakes a settled pan into the raster camera (rasterPanNeedsBake) and, in the same
- * step, adds whole-layer damage (this.damage.addAll()), so every stroke in the band is drawn again. A band move carries its
- * pixels and costs 2.5 to 16 ms.
- *
- * Each cell is on a resting pan and asserts WHAT the repaint drew (the work the committed layer was given, "all" or strips,
- * and how many paths landed on the committed canvas), or where the ink stands on screen, not how long anything took:
- *   1. bake with the camera still: the resting pan moves by a fraction of a backing pixel, inside the camera bar. The bake
- *      moves no ink and must paint nothing. Red until the bake stops adding whole-layer damage.
- *   2. zero snap, a guard that is green today: the ink stands on the same device pixels before and after each bake, for the
- *      camera-still nudge and for a 40 px settled pan. The screen is read with repaints held, then again once the bake ran; no
- *      pixel may change by more than 24 of 255 (the layer held at a fraction of a pixel is resampled, which moves no ink).
- * Premise cells that must stay green keep the rig honest: the ink is all there, the zoom is committed low, the bake happens,
- * and a whole-layer repaint draws many paths.
- *
- * Fixture: 4000 synthetic strokes over about 11,000 x 13,000 css px (a seeded generator, so every run draws the same ink),
- * zoomed to 0.34. HW_PANBAKE_MCB=<path> swaps in the MCB EXAM 3 ink copy (28,358 strokes) for the same cells.
- * HW_PANBAKE_OUT=<file> writes the rows as JSON.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/PanBakeRepaint.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -41,8 +17,6 @@ const ZOOM = 0.34;
 const PANE = { w: 1184, h: 824 };
 const DSF = 2;
 const OUT = process.env.HW_PANBAKE_OUT ?? "";
-// HW_PANBAKE_FAR_MCB=<path>: the MCB EXAM 3 ink copy for the 17 percent bounce landing, whose raster (18.1 million device px) fits the
-// desktop cap where the synthetic page's (20.6 million) does not. Without it that one cell is skipped and says so.
 const FAR_MCB_PATH = process.env.HW_PANBAKE_FAR_MCB ?? MCB_PATH;
 const FAR_MCB_TEXT = FAR_MCB_PATH && existsSync(FAR_MCB_PATH) ? readFileSync(FAR_MCB_PATH, "utf8") : "";
 
@@ -85,7 +59,6 @@ type Row = { phase: string; t: number; backing: number; bake: boolean; bounce: b
 	camAfter: { x: number; y: number; zoom: number } | null; rasterAfter: { x: number; y: number } | null };
 const dump: Record<string, unknown> = {};
 
-/** Mount the note at ZOOM with Infinite Canvas on, then run `body` with a touch driver and the recorder on. */
 async function withRig(name: string, zoom: number, body: (api: { page: Page; mounted: any; touch: (type: string, x: number, y: number) => Promise<unknown>; rows: () => Promise<Row[]>; full: Row[] }) => Promise<void>,
 	fx: { text: string; id: string; want: number } = { text: FIXTURE, id: PAGE_ID, want: WANT }) {
 	const context = await browser.newContext({ viewport: null, hasTouch: true });
@@ -120,7 +93,6 @@ async function withRig(name: string, zoom: number, body: (api: { page: Page; mou
 			dump[name] = { mounted, full, rows: stopped, copyLog, state: await page.evaluate(() => (window as any).panBake.state()) };
 		}
 		expect(errors).toEqual([]);
-		// Every copy's raster stands in the frame the branch's rule gives (scale, origin, size), computed in the test.
 		expect(sum(stopped, r => r.vFrameBad), "premise: every copy's raster stands in the frame the branch's rule gives").toBe(0);
 	} finally { await context.close(); }
 }
@@ -141,7 +113,6 @@ it("a bake that leaves the camera still paints nothing", async () => {
 		const nudge = await page.evaluate(() => (window as any).panBake.nudge(0.02)) as any;
 		const all = (await rows()).slice(n0);
 		const bakes = baked(all);
-		// Either a bake was owed and ran, or the nudge was below the whole-pixel step and none was owed. In both cases nothing was drawn.
 		expect(all.every(r => r.fills === 0), `a nudge below the camera bar draws no paths on any repaint (${bakes.length} bakes ran)`).toBe(true);
 		for (const b of bakes) {
 			const bar = 0.1 / (b.backing * b.camBefore!.zoom);
@@ -153,16 +124,8 @@ it("a bake that leaves the camera still paints nothing", async () => {
 	});
 }, 120_000);
 
-/** Screen of the pane. */
 const paneClip = (m: any) => ({ x: m.scrollRect.left, y: m.scrollRect.top, width: m.scrollRect.width, height: m.scrollRect.height });
 
-/**
- * How far apart two screenshots are, read in the page: the largest channel difference on any pixel and the count of pixels that
- * differ by more than 24 of 255. Pixel equality is the wrong bar for a zero-snap guard: a layer held at a fraction of a device pixel
- * is resampled by the compositor, which moves no ink and still changes a few edge values (measured: at most 13 of 255 for the
- * nudge, 7 for the 40 px settle). A shift of the ink by one device pixel moves a stroke edge by far more than 24.
- */
-/** A screenshot as playwright returns it; only its base64 form is read, so the test needs no Node type. */
 type Shot = { toString(encoding: "base64"): string };
 async function screenDiff(page: Page, a: Shot, b: Shot): Promise<{ max: number; over: number; pixels: number }> {
 	return await page.evaluate(async ([x, y]) => {
@@ -189,10 +152,8 @@ const zeroSnapCell = (name: string, move: string) => async () => {
 		const clip = paneClip(mounted);
 		const reference = await page.screenshot({ clip });
 		const n0 = (await rows()).length;
-		// The pan moves with repaints held: the ink layer's transform shows it, nothing has been baked.
 		const held = await page.evaluate(([m]) => (window as any).panBake.holdAndMove(m), [move] as const) as any;
 		const beforeBake = await page.screenshot({ clip });
-		// A settle always owes a bake. A nudge below the whole-pixel step owes none where the layer is only carried by whole pixels.
 		if (move === "settle") expect(held.bakePending, "premise: the pan is off the raster, a bake is pending").toBe(true);
 		expect((await rows()).slice(n0).filter(r => r.painted && r.bake).length, "premise: nothing was baked while held").toBe(0);
 		await page.evaluate(() => (window as any).panBake.release());
@@ -214,7 +175,6 @@ const penLine = (m: any, shift = 0) => {
 	const cx = m.scrollRect.left + m.scrollRect.width / 2 + shift, cy = m.scrollRect.top + m.scrollRect.height / 2;
 	return linePoints({ x: cx - 200, y: cy }, { x: cx + 200, y: cy + 60 }, 20);
 };
-/** Pixels allowed past the 24 of 255 bar between two draws of one stroke: its ends take their shape from sampling and differ by a few dozen. */
 const PEN_EDGE_PIXELS = 300;
 it("a pen down on the frame after a bounce ends draws where the pointer is", async () => {
 	let reference: Shot | null = null as unknown as Shot | null;
@@ -247,13 +207,6 @@ it("a pen down on the frame after a bounce ends draws where the pointer is", asy
 	});
 }, 180_000);
 
-/**
- * The page pulled past its left or top edge at 10 percent and let go: the edge bounces of Alan's touch pan on the MCB EXAM 3 note
- * (Orion scroll probe, 2026-10-03: "overscroll bounce from 96.00,0.00 px", each followed by a whole-layer repaint of 130 to 270 ms
- * with 28,358 strokes). The pull and the bounce move the page by the ink layer's translate; when the raster follows, the pixels it
- * already holds can be carried by whole device pixels and only the uncovered strips drawn, so no repaint of the pull or the bounce
- * has to re-raster the whole committed layer. No pen.
- */
 const edgePullCell = (name: string, axis: "x" | "y" | "xy", zoom = 0.10) => async () => {
 	await withRig(name, zoom, async ({ page, mounted, rows }) => {
 		expect(mounted.cssScale, "premise: zoomed to the cell's level").toBeCloseTo(zoom, 3);
@@ -272,15 +225,9 @@ const edgePullCell = (name: string, axis: "x" | "y" | "xy", zoom = 0.10) => asyn
 };
 it("a page pulled past its left edge at 10 percent and let go redraws the whole ink layer on no frame", edgePullCell("edge-pull-left-10", "x"), 120_000);
 it("a page pulled past its top edge at 10 percent and let go redraws the whole ink layer on no frame", edgePullCell("edge-pull-top-10", "y"), 120_000);
-// The corner bounces of Alan's probe (from 96,96 on a note at 10 percent; from 152.57,222.63 and 96,93 on MCB EXAM 3 at 17 percent),
-// at his scales: 0.1118 is 10 percent on a note whose 100 percent is 1.1176, 0.1708 is 17 percent on MCB EXAM 3.
 it("a page pulled past its top left corner at 10 percent and let go redraws the whole ink layer on no frame", edgePullCell("corner-pull-10", "xy", 0.1118), 120_000);
 it("a page pulled past its top left corner at 17 percent and let go redraws the whole ink layer on no frame", edgePullCell("corner-pull-17", "xy", 0.1708), 120_000);
 
-/**
- * Where ink stands, as the centre of its pixel mass on two screens, in screenshot (device) px: what moved from the first to the
- * second, and how many pixels differ by more than 24 of 255. Ink is anything off the background, read at the pane's corner.
- */
 async function inkShift(page: Page, a: Shot, b: Shot): Promise<{ dx: number; dy: number; mass: number; over: number }> {
 	return await page.evaluate(async ([x, y]) => {
 		const load = async (s: string) => {
@@ -310,12 +257,6 @@ async function inkShift(page: Page, a: Shot, b: Shot): Promise<{ dx: number; dy:
 	}, [a.toString("base64"), b.toString("base64")] as const);
 }
 
-/**
- * Below 100 percent a bake carries the painted pixels by whole device pixels. A page held past its edge by part of a pixel carries
- * that part in the ink layer's translate while it is held; the bounce takes it back to the edge, where the snapped moves cancel.
- * At rest nothing is left in the translate, and the screen is the one a whole-layer redraw at the exact pan gives: the cell reads
- * the shift of the ink between those two screens in device px and the pixels that differ by more than 24 of 255.
- */
 const placeCell = (zoom: number) => async () => {
 	await withRig(`place-${zoom}`, zoom, async ({ page, mounted, rows }) => {
 		expect(mounted.cssScale, "premise: zoomed to the cell's level").toBeCloseTo(zoom, 3);
@@ -356,16 +297,6 @@ it("a page at rest moved by part of a pixel at 10 percent bakes to the exact pan
 	});
 }, 120_000);
 
-/**
- * A carried strip that holds ink. In the cells above, the strips a carry uncovers lie
- * past the top and left edges or off the pane, so they hold no ink, and a carry that drew no strips would leave blank ink after a
- * bounce that no cell sees. At 34 percent the note runs past the right and bottom of the layer, so the strips the bounce uncovers
- * hold ink. After every repaint that carried, the uncovered strips must equal, byte for byte, the whole layer drawn under their clip at the camera
- * they were drawn at, a camera within the repaint plan's still bar of the one the carry recorded; the carried pixels are not compared. The clip's own effect is
- * read against the unclipped whole layer. On the synthetic note it may change no pixel by more than 24 of 255. On a real note (HW_PANBAKE_MCB) it is printed
- * per carry and not asserted: the renderer fills a clipped path differently wherever the clip edge sits, by up to 36 of 255 at a few pixels on a real note,
- * and a strip drawn without a clip costs more than twice the strip work on a carry frame. Premise: the strips hold at least STRIP_INK_MIN inked pixels in all.
- */
 const STRIP_INK_MIN = 200;
 it("a corner pull at 34 percent: every strip a carry uncovers, ink in it, equals a whole-layer redraw at the same camera", async () => {
 	await withRig("carried-strips-34", 0.34, async ({ page, mounted }) => {
@@ -380,7 +311,6 @@ it("a corner pull at 34 percent: every strip a carry uncovers, ink in it, equals
 		expect(r.carries.some((c: any) => c.phase !== "hold"), "premise: the bounce carried").toBe(true);
 		const inked = r.carries.reduce((n: number, c: any) => n + c.inked, 0);
 		expect(inked, `premise: the uncovered strips hold at least ${STRIP_INK_MIN} inked pixels`).toBeGreaterThanOrEqual(STRIP_INK_MIN);
-		// The clip's effect against the unclipped whole layer is asserted on the synthetic note only; a real note prints it.
 		const clipPart = !MCB_TEXT;
 		if (!clipPart) console.log(`STRIPS CLIP ${JSON.stringify(r.carries.map((c: any) => ({ phase: c.phase, differ: c.clipDiffer, over24: c.clipOver24, maxPremultiplied: c.clipMaxPm })))}`);
 		expect(r.carries.map((c: any) => `${c.phase} ${c.sx},${c.sy}: ${c.differ} px, camera ${c.camWithin ? "within" : "off"}` + (clipPart ? `, clip over 24: ${c.clipOver24}` : "")),
@@ -389,13 +319,6 @@ it("a corner pull at 34 percent: every strip a carry uncovers, ink in it, equals
 	});
 }, 120_000);
 
-/**
- * A touch pan down the page at `zoom`, no pen: the band moves as the scroll eats its margin, and each move owes the strips it
- * uncovered. Returns the rows of the repaints that drew strips. With `still`, the finger rests twice the fling's velocity window
- * (FLING_VELOCITY_WINDOW_MS, 80) before it lifts, so no fling starts and the pan ends where the finger put it; `lift` is the scroll
- * top read on the arrived sample, just before the lift. Without it the release sometimes fell inside the window and sometimes not,
- * and the same pan ended at 6000 or about 6680 in either copy mode.
- */
 async function touchPanDown(page: Page, mounted: any, touch: (type: string, x: number, y: number) => Promise<unknown>, rows: () => Promise<Row[]>, still = false) {
 	const n0 = (await rows()).length;
 	const r = mounted.scrollRect;
@@ -413,7 +336,6 @@ async function touchPanDown(page: Page, mounted: any, touch: (type: string, x: n
 }
 const meanPts = (rs: Row[]) => rs.length ? rs.reduce((a, r) => a + r.pts, 0) / rs.length : 0;
 const sum = (rs: Row[], f: (r: Row) => number | undefined) => rs.reduce((a, r) => a + (f(r) ?? 0), 0);
-/** What a run of repaints did with the extent raster: path points, copies, builds, and the copy check's differing and inked pixels. */
 const tally = (rs: Row[]) => ({ rows: rs.length, pts: sum(rs, r => r.pts), copies: sum(rs, r => r.copies), standCopies: sum(rs, r => r.standCopies), built: rs.filter(r => r.built).length,
 	vDiffer: sum(rs, r => r.vDiffer), vInked: sum(rs, r => r.vInked), vOver24: sum(rs, r => r.vOver24), vEdge: sum(rs, r => r.vEdge),
 	vMax: rs.reduce((m, r) => Math.max(m, r.vMax ?? 0), 0),
@@ -421,9 +343,6 @@ const tally = (rs: Row[]) => ({ rows: rs.length, pts: sum(rs, r => r.pts), copie
 	direct: { differ: sum(rs, r => r.dDiffer), over24: sum(rs, r => r.dOver24), max: rs.reduce((m, r) => Math.max(m, r.dMax ?? 0), 0),
 		pmOver24: sum(rs, r => r.dPmOver24), pmMax: rs.reduce((m, r) => Math.max(m, r.dPmMax ?? 0), 0) } });
 
-// Alan's touch pan at 10 percent on a heavy note (MCB EXAM 3: each band move drew 160,000 to 198,000 path points in the rig): a band
-// move below 100 percent fills its strips by copy from a raster of the note's whole ink drawn when the zoom settled, so a strip at
-// 10 percent costs no more path work than the same pan at 100 percent.
 it("a touch pan at 10 percent draws no more path points per band move than the same pan at 100 percent", async () => {
 	const per: Record<string, { mean: number; strips: number; top: number }> = {};
 	for (const zoom of [1, 0.10]) {
@@ -439,11 +358,6 @@ it("a touch pan at 10 percent draws no more path points per band move than the s
 	expect(per["0.1"]!.mean, `path points per band move at 10 percent (${per["0.1"]!.mean}) against 100 percent (${per["1"]!.mean})`).toBeLessThanOrEqual(per["1"]!.mean);
 }, 240_000);
 
-// One pan, two halves. Every strip a band move fills by copy is exactly the store's
-// current ink drawn by path on a canvas of the raster's own size at its camera and read back at the copy's offset (rasterFrameDiff in the rig, checked on the
-// spot, so pixels the band carried from earlier frames do not enter that count). And the whole layer after the pan is no further
-// from a direct paint with copies on than with copies off: on this base the band carry leaves some pixels drawn at an earlier
-// camera either way (600 and 833 measured), so whole-layer byte equality is not the bar; adding to it is.
 it("at 10 percent every strip a band move fills by copy is the pixels a path draw gives, and copies add no pixel off a direct paint", async () => {
 	const layer: Record<string, { differ: number; inked: number; top: number; copies: number }> = {};
 	for (const mode of ["on", "off"]) {
@@ -466,8 +380,6 @@ it("at 10 percent every strip a band move fills by copy is the pixels a path dra
 	expect(layer.on!.differ, `pixels off a direct paint with copies on against off (${JSON.stringify(layer)})`).toBeLessThanOrEqual(layer.off!.differ);
 }, 240_000);
 
-// A pen stroke at 10 percent is drawn into the raster when it commits (same paint as the committed layer, at the raster's zoom), so
-// a whole repaint copies the stroke with the rest - no build, no path - and the next pan still fills by copy.
 it("at 10 percent a pan after writing still fills by copy, and the copy holds the new stroke", async () => {
 	await withRig("extent-after-pen-10", 0.10, async ({ page, mounted, touch, rows }) => {
 		const s0 = (await page.evaluate(() => (window as any).panBake.state()) as any).strokes;
@@ -490,8 +402,6 @@ it("at 10 percent a pan after writing still fills by copy, and the copy holds th
 	});
 }, 180_000);
 
-// An erase leaves the raster stale: the next pan draws by path, and once a whole repaint that is no pan, stroke or bounce frame
-// has built it again, pans fill by copy again. A few strokes in view go, so the erase repaint stays partial and builds nothing.
 it("at 10 percent a pan after an erase draws by path until the raster is built again, then fills by copy", async () => {
 	await withRig("extent-after-erase-10", 0.10, async ({ page, mounted, touch, rows }) => {
 		const n0 = (await rows()).length;
@@ -518,9 +428,6 @@ it("at 10 percent a pan after an erase draws by path until the raster is built a
 	});
 }, 180_000);
 
-// An erase across the whole note (one stroke in ten): its frames repaint the damaged rects (coalesced to one past twelve) and build
-// nothing; its lift asks the next repaint to arm a build, as the lasso and space lifts do, and the raster built after it holds the
-// store as it is (count and generation). The strips a pan uncovers hold erased ink, so a stale raster copied there would show it.
 it("at 10 percent an erase across the whole note arms a raster build at its lift, and a pan after it copies the ink as it is now", async () => {
 	await withRig("extent-after-wide-erase-10", 0.10, async ({ page, mounted, touch, rows }) => {
 		const n0 = (await rows()).length;
@@ -541,9 +448,6 @@ it("at 10 percent an erase across the whole note arms a raster build at its lift
 	});
 }, 180_000);
 
-// A setting that changes how every stroke paints without changing any stroke (smoothing, pressure; a synced settings change
-// repaints every overlay) leaves the raster stale: the repaint that follows builds it again under the new setting, and a pan
-// after it fills strips that are the pixels a path draw gives now, not the old shape.
 it("at 10 percent a smoothing change rebuilds the raster, and a pan after it copies the new shape", async () => {
 	await withRig("extent-shaping-10", 0.10, async ({ page, mounted, touch, rows }) => {
 		const n0 = (await rows()).length;
@@ -560,9 +464,6 @@ it("at 10 percent a smoothing change rebuilds the raster, and a pan after it cop
 	});
 }, 180_000);
 
-// The raster is built where the whole layer is redrawn anyway, never on a frame a pan, a stroke or a bounce asked for: those are the
-// frames whose lag it exists to remove. With the raster stale after an erase, the pen stroke, the pan and the bounce that follow
-// must leave it unbuilt, including any whole-layer repaint such a frame asks for.
 it("at 10 percent the extent raster is built on no pan, stroke or bounce frame", async () => {
 	await withRig("extent-no-build-10", 0.10, async ({ page, mounted, touch, rows }) => {
 		const er = await page.evaluate(() => (window as any).panBake.eraseVisible(3)) as { erased: number };
@@ -584,9 +485,6 @@ it("at 10 percent the extent raster is built on no pan, stroke or bounce frame",
 	});
 }, 180_000);
 
-// The zoom settle law, as the zoom settle lane of 2026-10-21 changed it: the frame that settles a zoom below 100 percent draws no
-// stroke by path and builds nothing; it shows the stand-in (the old raster scaled into place). The raster is built after it in
-// pieces on later tasks, none on a frame, and once whole it is byte for byte the one-pass reference.
 const settleCell = (fx?: { text: string; id: string; want: number }) => async () => {
 	await withRig(`pieces-settle${fx ? "-mcb" : ""}`, 0.10, async ({ page, rows }) => {
 		await page.evaluate(() => (window as any).panBake.pieces());
@@ -615,9 +513,6 @@ it("a zoom's settle frame shows the stand-in, draws no path and builds nothing; 
 it.skipIf(!FAR_MCB_TEXT)("on MCB EXAM 3 a zoom's settle frame shows the stand-in, draws no path and builds nothing; the raster is built after it in pieces, byte for byte the one-pass reference",
 	settleCell({ text: FAR_MCB_TEXT, id: "cf77b392-e4c0-47b3-b87a-b9583f5884cb", want: FAR_MCB_TEXT ? (JSON.parse(FAR_MCB_TEXT) as { strokes: unknown[] }).strokes.length : 0 }), 300_000);
 
-// Row 511: one cell per member of the piece gate. A build is armed and held, the member is set, the hold is let go: no piece may
-// draw while the member holds. Then the member is let go and the build finishes, equal to the one-pass reference.
-// A bounce is no member: its pieces run one per frame while it plays (cell below).
 for (const member of ["contact", "stroke", "pinch", "queued", "scroll"]) {
 	it(`no piece of the build runs while the gate member "${member}" holds, and the build finishes after`, async () => {
 		await withRig(`pieces-gate-${member}`, 0.10, async ({ page }) => {
@@ -642,8 +537,6 @@ for (const member of ["contact", "stroke", "pinch", "queued", "scroll"]) {
 	}, 120_000);
 }
 
-// A bounce playing does not hold the build back: each piece waits for the next frame and runs between two of the bounce's frames,
-// never inside a repaint, and the build finishes while the bounce still plays, equal to the one-pass reference.
 it("the build's pieces run while a bounce plays, none inside a repaint, and the build finishes equal to the one-pass reference", async () => {
 	await withRig("pieces-gate-bounce", 0.10, async ({ page }) => {
 		await page.evaluate(() => (window as any).panBake.holdPieces(true));
@@ -664,9 +557,6 @@ it("the build's pieces run while a bounce plays, none inside a repaint, and the 
 	});
 }, 120_000);
 
-// Row 501 law 5: no piece between pen down and lift, with a real pen. The build is armed and held, the pen goes down, the hold is
-// let go, and the pen moves for a while before it lifts: no piece draws until the lift. The stroke is added at the end of the store
-// inside the raster's world, so the build takes it (row 511 change 1) and finishes with it, equal to the one-pass reference.
 it("no piece of the build runs between pen down and lift, and a stroke committed mid-build is in the finished raster", async () => {
 	await withRig("pieces-pen", 0.10, async ({ page, mounted }) => {
 		await page.evaluate(() => (window as any).panBake.holdPieces(true));
@@ -694,8 +584,6 @@ it("no piece of the build runs between pen down and lift, and a stroke committed
 	});
 }, 180_000);
 
-// Row 501 law 3 and row 511 change 2: a change of zoom, an erase, or a smoothing change while a build is part way drops it, and its
-// canvases are released at once (0 x 0); no raster is handed over from the dropped build.
 for (const change of ["zoom", "erase", "shaping"]) {
 	it(`a ${change} change while the build is part way drops it and releases its canvases`, async () => {
 		await withRig(`pieces-drop-${change}`, 0.10, async ({ page }) => {
@@ -718,9 +606,6 @@ for (const change of ["zoom", "erase", "shaping"]) {
 	}, 120_000);
 }
 
-// Alan's freezes at 17 percent on MCB EXAM 3 (543 to 951 ms): a zoom change left the page past its edges, it bounced back from
-// (152.57, 222.63) px, and the landing redrew the whole layer by path (from=camera+damage, carry=no). The landing now fills from the
-// raster - whole by copy, or by the bounce carry's strips by copy - with no path drawn, and every copy the pixels a path draw gives.
 const landingCell = (zoom: number, fx?: { text: string; id: string; want: number }) => async () => {
 	await withRig(`bounce-landing-${zoom}`, zoom, async ({ page, rows }) => {
 		const n0 = (await rows()).length;
@@ -739,11 +624,6 @@ it.skipIf(!FAR_MCB_TEXT)("a bounce landing at 17 percent on MCB EXAM 3 fills fro
 	landingCell(0.17, { text: FAR_MCB_TEXT, id: "cf77b392-e4c0-47b3-b87a-b9583f5884cb", want: FAR_MCB_TEXT ? (JSON.parse(FAR_MCB_TEXT) as { strokes: unknown[] }).strokes.length : 0 }), 240_000);
 if (!FAR_MCB_TEXT) console.log("SKIP the 17 percent bounce landing: set HW_PANBAKE_FAR_MCB to the MCB EXAM 3 ink copy");
 
-// The bar a copy is held to. The renderer does not draw the same ink byte for byte at an origin moved by whole device
-// px (measured: one pixel moves 50 px, 3 of them past the zero-snap bar). So a copy is held, exactly, to the store's current ink drawn
-// by the committed layer's own painter in the raster's frame and read back at the copy's offset (rasterFrameDiff in the rig), and
-// its distance from a direct paint at the layer's camera is recorded beside it, not barred. This cell holds the premise: the same
-// ink drawn twice at the same origin is byte for byte the same; the shifted numbers go in its message.
 const SHIFTS = [1, 7, 600, 2400];
 type Cmp = { differ: number; over24: number; maxDelta: number; inked: number };
 type Shift = { n: number; same: Cmp; cam: Cmp; translate: Cmp };

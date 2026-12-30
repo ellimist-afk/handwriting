@@ -1,8 +1,3 @@
-/**
- * The free list kept across a store change that keeps the list: the store bumps a list revision wherever it changes its
- * list in place (an add, a remove, a replace) and never on a move, so the kept path reads no stroke of the list while the
- * revision stands, and a replace in place is still seen. Each cell names the defect that must turn it red.
- */
 import { beforeEach, describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -61,9 +56,8 @@ beforeEach(async () => {
 	await store.ensureLoaded(PATH);
 });
 
-/** Line anchors over the store's list, with s1 and s2 in a read group, and the free list answered once. */
-function anchorsOver() {
-	const layout = (): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => (n - 1) * 40, pxPerWorld: 1 });
+function anchorsOver(taller = () => 0) {
+	const layout = (): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => (n - 1) * 40 + (n > 2 ? taller() : 0), pxPerWorld: 1 });
 	const anchors = new LineAnchors(layout);
 	anchors.setSignature(SIG);
 	anchors.drawn(1, LINES);
@@ -76,7 +70,6 @@ function anchorsOver() {
 
 describe("the store's list revision", () => {
 	it("rises on a commit, an insertion and a take, and stands on a move", () => {
-		// Defect: a list change in place leaves the revision standing, so a kept free list answers strokes the list no longer holds.
 		const at = () => inkListRevision();
 		let r = at();
 		store.commit(PATH, strokeAt("new", 100, 300));
@@ -95,7 +88,6 @@ describe("the store's list revision", () => {
 
 describe("the free list kept across a move", () => {
 	it("a move in place keeps the free list and reads no stroke of the list", () => {
-		// Defect: the kept path walks the whole list by identity on every store move (28358 strokes on the heavy note).
 		const anchors = anchorsOver(), fc = anchors.freeCounts;
 		const first = anchors.freeFor(PATH, store.strokes(PATH));
 		store.moveStrokes(PATH, ["s1", "s2"], 0, 40);
@@ -107,7 +99,6 @@ describe("the free list kept across a move", () => {
 	});
 
 	it("a commit that replaces a free stroke in place is seen: the new object is answered free", () => {
-		// Defect: the kept path trusts a standing answer after the store replaced a stroke at its index.
 		const anchors = anchorsOver();
 		anchors.freeFor(PATH, store.strokes(PATH));
 		const replacement = strokeAt("free", 12, 207);
@@ -115,5 +106,43 @@ describe("the free list kept across a move", () => {
 		const out = anchors.freeFor(PATH, store.strokes(PATH));
 		expect(out.free.includes(replacement), "the replacement is free").toBe(true);
 		expect(out.free.filter((s) => s.id === "free").length, "the old object is gone").toBe(1);
+	});
+
+	const listed = (anchors: LineAnchors): number => anchors.freeFor(PATH, store.strokes(PATH)).free.find((s) => s.id === "free")!.bbox.y;
+	const anchored = (anchors: LineAnchors): InkStroke => {
+		const src = store.strokes(PATH), free = src.find((s) => s.id === "free")!;
+		anchors.drawn(1, LINES);
+		anchors.drawn(1, LINES, true, true);
+		anchors.anchorMeasured(PATH, src);
+		expect([free.lineAnchor?.line, free.lineAnchor?.width], "premise: its line in the wide pane").toEqual([6, SIG.width]);
+		return free;
+	};
+	it("a lasso's lift in a narrow zoomed pane: the list of the wide pane has the ink by the line it was let go at", () => {
+		const wide = anchorsOver(), narrow = anchorsOver(() => 80), src = store.strokes(PATH), free = anchored(wide);
+		narrow.setSignature({ ...SIG, width: 400 });
+		const at = free.bbox.y;
+		expect([listed(narrow), listed(wide)], "premise: at its page place in both").toEqual([at, at]);
+		store.moveStrokes(PATH, ["free"], 0, 120);
+		narrow.retake(PATH, [free], undefined, src, new Map(), (s) => s.bbox.y - 120, true);
+		bumpInkRevision();
+		expect([listed(narrow), listed(wide)]).toEqual([at + 120, at + 40]);
+	});
+
+	it("Undo gives a line back once the pane is wide: the list has the ink where that line stands", () => {
+		let lower = 0;
+		const pane = anchorsOver(() => lower), src = store.strokes(PATH), free = anchored(pane), step = new Map(), at = free.bbox.y;
+		lower = 80;
+		pane.setSignature({ ...SIG, width: 400 });
+		pane.layoutChanged(PATH, src);
+		store.moveStrokes(PATH, ["free"], 0, -200);
+		pane.retake(PATH, [free], undefined, src, step, (s) => s.bbox.y + 200, true);
+		lower = 60;
+		pane.setSignature(SIG);
+		pane.layoutChanged(PATH, src);
+		expect(listed(pane), "premise: over line 1, the same in both").toBe(at - 200);
+		store.moveStrokes(PATH, ["free"], 0, 200);
+		pane.retake(PATH, [free], undefined, src, step);
+		bumpInkRevision();
+		expect(listed(pane)).toBe(at + 60);
 	});
 });

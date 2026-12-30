@@ -47,7 +47,6 @@ it("Ctrl+Z pressed during a lasso drag leaves the undone stroke redoable after p
 	Object.assign(overlay, { filePath: () => path, selection: new SelectionModel(),
 		scheduleRepaint() {}, repaintPath() {}, redrawSelectionUI() {}, frontierCache: { invalidate() {} },
 		dragFrom: null, dragTotal: null, dragIds: [], dragHistoryIdentity: null, lassoActive: false,
-		// What the teardown an undo mid-gesture runs (resetGestureState and the router's let-go) reads.
 		mode: "ink", router: null, frame: { cancel() {} }, lassoPts: [], erased: [], erasePieces: new Set(), eraseFrom: [],
 		eraseWhole: false, eraseHistoryIdentity: null, spaceLineY: null, spaceIds: [], spaceBounds: null, spacePlan: null,
 		spaceTotalDy: 0, spaceHistoryIdentity: null, panLast: null, mouseStroke: false, builder: null, snapChip: null,
@@ -64,13 +63,10 @@ it("Ctrl+Z pressed during a lasso drag leaves the undone stroke redoable after p
 	const run = (c: StateCommand) => c({ state, dispatch });
 	const ids = () => inlineInk.strokes(path).map((s) => s.id);
 
-	// Draw S, then lasso it.
 	const s = stroke("S");
 	inlineInk.commit(path, s);
 	overlay.dispatchInk({ type: "add", path, strokes: [s] });
 	overlay.selection.selectExactly(["S"]);
-	// lassoDown inside the selection, then lassoMove: the same fields and the
-	// same live translation the gesture code sets.
 	overlay.mode = "lasso";
 	overlay.dragFrom = { x: 0, y: 0 };
 	overlay.dragTotal = { dx: 0, dy: 0 };
@@ -79,16 +75,13 @@ it("Ctrl+Z pressed during a lasso drag leaves the undone stroke redoable after p
 	inlineInk.moveStrokes(path, ["S"], 30, 0);
 	overlay.dragTotal.dx += 30;
 
-	// Ctrl+Z with the pen (or mouse button) still down: S's stroke is undone.
 	expect(run(undo)).toBe(true);
 	expect(ids()).toEqual([]);
 
-	// Pen-up.
 	overlay.lassoUp();
 
-	// The user's next move is Redo, to get the stroke back.
 	expect(redoDepth(state)).toBe(1);
 	expect(run(redo)).toBe(true);
 	expect(ids()).toEqual(["S"]);
-	expect(inlineInk.strokes(path)[0]!.points[0]!.x).toBe(0); // where it was drawn
+	expect(inlineInk.strokes(path)[0]!.points[0]!.x).toBe(0);
 });

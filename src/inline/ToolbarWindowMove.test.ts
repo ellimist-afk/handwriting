@@ -1,25 +1,3 @@
-/**
- * The pen toolbar after its note is dragged out to another window, and back.
- *
- * The strip listens on its document for seven things: the outside tap (pointerdown), Escape (keydown), the size
- * slider's release (pointerup, pointercancel), the end of a toolbar drag (pointerup, pointercancel) and the trace's
- * click. A note moved to its own window keeps its editor and so its strip, but the strip's elements then belong to the
- * new window's document. Until this fix the seven stayed on the first one: a toolbar dragged by its grip never landed
- * and its place was not saved, a size pop or the folded row stayed open on a tap or Escape, a slider touched once
- * stopped following, and a note closed after the move left all seven on the first window for the session.
- *
- * THE MOVE, AS THE HOST MAKES IT. Every element of the strip reports the new document, then the host's call for a
- * node that changed window runs. Obsidian 1.15.0 builds that call (`onWindowMigrated`) on its node-inserted animation
- * and calls back with the new window only when the window differs; `hostWatch` below does that and nothing more.
- * Whether Obsidian keeps the editor through the move is not known here. If it builds a new one instead, the old strip
- * is destroyed where it was and a new one is built in the new window, which the build pin covers.
- *
- * Each precondition is asserted on its own before the claim, so a throw or a missing element cannot pass a cell.
- *
- * Plant (not committed): the strip does not follow the host's call (its callback does nothing). The cells that drive
- * the strip in the new window go red; the teardown cells stay green, because teardown takes the seven off the
- * document they are on whatever the host did.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MobileTools, type MobileToolsHost } from "./MobileTools";
 import { getInlineTool } from "./InkOverlay";
@@ -65,7 +43,6 @@ const host = (placed: string[]): MobileToolsHost => ({
 
 const DOCUMENT_TYPES = ["click", "keydown", "pointercancel", "pointerdown", "pointerup"];
 
-/** One registration of the host's window-move call: the node, the window it was last seen in, the callback. */
 interface Watch {
 	node: FakeEl;
 	win: unknown;
@@ -74,7 +51,6 @@ interface Watch {
 }
 let watches: Watch[] = [];
 
-/** The host's `onWindowMigrated`, on the fake element: remembers the window, hands back the call that ends the watch. */
 function hostWatch(this: FakeEl, listener: (win: Window) => unknown): () => void {
 	const watch: Watch = { node: this, win: this.ownerDocument.defaultView, listener, live: true };
 	watches.push(watch);
@@ -83,7 +59,6 @@ function hostWatch(this: FakeEl, listener: (win: Window) => unknown): () => void
 	};
 }
 
-/** The host's side of a move: each live watch whose node now reports another window is called back with it. */
 function hostCallsMoved(): void {
 	for (const watch of watches) {
 		if (!watch.live) continue;
@@ -94,7 +69,6 @@ function hostCallsMoved(): void {
 	}
 }
 
-/** What a move to another window does to the strip's elements: every one of them now reports that document. */
 function reportDocument(root: FakeEl, doc: FakeDoc): void {
 	(root as unknown as { ownerDocument: FakeDoc }).ownerDocument = doc;
 	for (const kid of root.children) reportDocument(kid, doc);
@@ -113,20 +87,17 @@ function build(): Rig {
 	const pane = new FakeEl("div", docA);
 	const placed: string[] = [];
 	const strip = new MobileTools(pane as unknown as HTMLElement, host(placed));
-	// Expanded, said rather than assumed: the folded state is a session preference shared by every strip in the run.
 	strip.setCollapsed(false);
 	const grip = pane.querySelector(".handwriting-tools-grip");
 	if (!grip) throw new Error("the strip's grip was not built");
 	return { docA, pane, strip, grip, placed };
 }
 
-/** The note's tab dragged to the window whose document is `doc`. */
 function moveTo(rig: Rig, doc: FakeDoc): void {
 	reportDocument(rig.pane, doc);
 	hostCallsMoved();
 }
 
-/** One drag of the grip, 20 px, let go on `doc`; returns whether the drag was live past its threshold before the lift. */
 function dragGripAndLift(rig: Rig, doc: FakeDoc, pointerId: number): boolean {
 	rig.grip.fire("pointerdown", { pointerId, clientX: 100, clientY: 100 });
 	rig.grip.fire("pointermove", { pointerId, clientX: 120, clientY: 100 });
@@ -135,7 +106,6 @@ function dragGripAndLift(rig: Rig, doc: FakeDoc, pointerId: number): boolean {
 	return live;
 }
 
-/** Escape pressed on `doc` with focus at `target`; reports whether anything took the key from the cursor. */
 function escape(doc: FakeDoc, target: FakeEl): { prevented: boolean; stopped: boolean } {
 	const seen = { prevented: false, stopped: false };
 	doc.fire("keydown", {
@@ -159,7 +129,6 @@ beforeEach(() => {
 	resetPenInkForTest();
 	clearToolPicked();
 	markPenHardwareSeen();
-	// A drop that lands flies its last few px on `window.setTimeout`, and this suite runs on node.
 	vi.useFakeTimers();
 	vi.stubGlobal("window", globalThis);
 	watches = [];

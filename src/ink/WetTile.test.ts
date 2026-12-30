@@ -1,21 +1,3 @@
-/**
- * Arm E, the wet tile: pen strips draw into one small tile canvas per
- * overlay, sized once outside strokes. The full wet canvas is written only
- * when the tile moves (its pixels are copied into the full canvas at the
- * same device pixels, then the tile is wiped and its origin moves), at a
- * carry, and at a clear. A strip bigger than the tile, or no grid, draws
- * into the full canvas and is counted. The lift clears both.
- *
- * Contract these cells hold the writer to (all optional here, so the file
- * runs red, not broken, before the arm lands):
- * - configureWetTile(tile, cssWidth, cssHeight, backing, cssScale, hostZoom)
- * - tileOrigin: { x, y } in device px of the full canvas, or null
- * - setWetTile(on): boolean, false (refused) while a stroke is live
- *
- * The drawing runs for real; only the pixels are fake. Every drawing call on
- * either context is recorded, so "a full wet write" is any call that can
- * change the full canvas's pixels.
- */
 import { describe, expect, it } from "vitest";
 import { WetInkRenderer } from "./WetInkRenderer";
 import type { CameraState } from "../camera/coordinates";
@@ -64,7 +46,6 @@ function rig() {
 	return { wet, full, tile };
 }
 
-/** A stroke of `n` events starting at (x0, y0), stepping (dx, dy) css px per event. */
 function stroke(wet: WetInkRenderer, n: number, x0: number, y0: number, dx: number, dy: number): void {
 	wet.beginStroke({ x: x0, y: y0, pressure: 0.6, t: 0 }, DEFAULT_PEN);
 	for (let i = 1; i < n; i++) wet.appendPoint(cam, DEFAULT_PEN, { x: x0 + i * dx, y: y0 + i * dy, pressure: 0.6, t: i * 4 });
@@ -95,7 +76,6 @@ describe("arm E: the wet tile", () => {
 		const { wet, full, tile } = rig();
 		full.calls.length = 0;
 		tile.calls.length = 0;
-		// 72 x 48 css px of travel, far inside a tile of any useful size.
 		stroke(wet, 25, 100, 100, 3, 2);
 		expect(full.draws(), "strips inside the tile wrote the full wet canvas").toEqual([]);
 		expect(tile.draws().length, "the strips did not reach the tile").toBeGreaterThan(0);
@@ -108,7 +88,6 @@ describe("arm E: the wet tile", () => {
 		expect(first, "no tile origin after the first strip").not.toBeNull();
 		full.calls.length = 0;
 		tile.calls.length = 0;
-		// 900 css px to the right: many tile widths at backing 2.
 		for (let i = 2; i < 150; i++) wet.appendPoint(cam, DEFAULT_PEN, { x: 60 + i * 6, y: 60 + i, pressure: 0.6, t: i * 4 });
 		const copies = full.draws();
 		expect(copies.length, "crossing the tile edge never copied the tile into the full canvas").toBeGreaterThan(0);

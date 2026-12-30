@@ -1,16 +1,3 @@
-/**
- * A pinch's lift lands the page on the last frame the user saw, not on a finger reading that arrived after it.
- *
- * Alan's Orion run on dd68f6d4: four of seven settles eased 2.85 to 8.38 px, and every one of them committed a scale 0.1 to 0.2
- * percent away from the last painted scale; the two settles whose scales matched landed at 0. A move sample that arrives after
- * the last preview frame is never drawn, yet the lift used to commit it. At scroll offsets in the thousands, a 0.2 percent scale
- * step moves the page several px, and the settle then eased it back.
- *
- * Each cell paints the pinch frame by frame, then delivers one more move sample (scale times 1.002, centroid 1 px over) and the
- * lift in the same task, so no frame paints that sample. The correction handed to the settle's bounce must stay within 0.5 px on
- * both axes and the landed scale must equal the last painted scale. The twin cell lets a frame paint the extra sample before the
- * lift: there the last painted frame IS that sample, and the landing must again stay within 0.5 px.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -67,7 +54,6 @@ const W: any = { log: [] as any[] };
 		for (let i = 1; i <= steps; i++) { ratio = 1 + (to / from - 1) * i / steps; o.pinch("move", ratio, focal); await frame(); }
 		await frame();
 		const paintedBefore = o.pinchScaleNow, preview = !!o.pinchPreview;
-		// One more finger reading: 0.2 percent further and 1 px over.
 		const late = { x: focal.x + 1, y: focal.y + 1 };
 		o.pinch("move", ratio * 1.002, late);
 		if (paintLast) { await frame(); await frame(); }

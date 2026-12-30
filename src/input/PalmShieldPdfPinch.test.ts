@@ -1,4 +1,3 @@
-/** Two fingertips on a PDF start a pinch through the real shield and bridge, at the radii a Windows tablet reports. */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { installFakeWindow } from "../../test/routerHarness";
 
@@ -49,7 +48,6 @@ interface Rig {
 	bridge: { bridged: number };
 }
 
-// The same PDF scroller rig as src/pdf/CX5PalmPinch.test.ts: the controller binds the real shield and bridge to it.
 function buildRig(nav = WIN_NAV): Rig {
 	let viewerScale = 1;
 	const wheels: Array<{ deltaY: number; ctrlKey: boolean }> = [];
@@ -228,7 +226,6 @@ const touch = (id: number, x: number, y: number, [rx, ry]: Radii): Touch => ({
 	radiusY: ry,
 });
 
-// One device record's four two-finger tries, radii as reported (radiusX, radiusY) for finger 1 and finger 2.
 const WIDE_TRIES: Array<[Radii, Radii]> = [
 	[[22, 21.75], [21.25, 21.25]],
 	[[31.5, 32], [21.25, 31.75]],
@@ -236,7 +233,6 @@ const WIDE_TRIES: Array<[Radii, Radii]> = [
 	[[21.25, 21], [11, 21.5]],
 ];
 
-/** Finger 1 lands, finger 2 lands, both spread 100 -> 200 px, finger 2 lifts. */
 function pinch(rig: Rig, r1: Radii, r2: Radii) {
 	const a0 = touch(2, 350, 300, r1);
 	const b0 = touch(3, 450, 300, r2);
@@ -264,7 +260,6 @@ const lineApi = ShieldModule as unknown as { setPalmLineStore?: (s: LineStore | 
 const useLineStore = (s: LineStore | null): void => lineApi.setPalmLineStore?.(s);
 const LINE_KEY = "handwriting-device-palm-line";
 
-/** A device's own store: one backing map survives a restart; every save is logged. */
 function deviceStore(backing = new Map<string, unknown>()) {
 	const saves: Array<[string, string]> = [];
 	const store: LineStore = {
@@ -277,7 +272,6 @@ function deviceStore(backing = new Map<string, unknown>()) {
 	return { backing, saves, store };
 }
 
-/** A device that has already learned the wide line, kept in its own store. */
 const learnedStore = () => deviceStore(new Map<string, unknown>([[LINE_KEY, "40"]]));
 
 describe("PDF pinch with fingertip radii a Windows tablet reports", () => {
@@ -295,7 +289,6 @@ describe("PDF pinch with fingertip radii a Windows tablet reports", () => {
 	};
 	beforeEach(() => {
 		vi.useFakeTimers();
-		// The device has learned its line, through the store the plugin registers at load; learning is its own cell below.
 		useLineStore(learnedStore().store);
 	});
 	afterEach(() => {
@@ -335,8 +328,6 @@ describe("PDF pinch with fingertip radii a Windows tablet reports", () => {
 	});
 });
 
-// ---- the palm line per device ----------------------------------------------
-
 const swallowedNow = (rig: Rig, id: number): boolean =>
 	(rig.shield as unknown as { hasSwallowedContact(id: number): boolean }).hasSwallowedContact(id);
 
@@ -348,7 +339,6 @@ function gateOf(rig: Rig) {
 	}).router.gate;
 }
 
-/** One contact lands and lifts; whether the shield or the window refused it to the viewer. */
 function tap(rig: Rig, id: number, r: Radii, x = 400, y = 300): { refused: boolean } {
 	const t = touch(id, x, y, r);
 	const down = rig.fire("touchstart", [t], [t]);
@@ -356,7 +346,6 @@ function tap(rig: Rig, id: number, r: Radii, x = 400, y = 300): { refused: boole
 	return { refused: down.defaultPrevented || down.stoppedAtWindow };
 }
 
-/** One two-finger pinch, as the deltas it caused on this rig. */
 function pinchDelta(rig: Rig, r1: Radii, r2: Radii, ids: [number, number] = [2, 3]) {
 	const before = { bridged: rig.bridge.bridged, wheels: rig.wheels.filter((w) => w.ctrlKey).length, scale: rig.scale() };
 	const a0 = touch(ids[0], 350, 300, r1);
@@ -379,7 +368,6 @@ function pinchDelta(rig: Rig, r1: Radii, r2: Radii, ids: [number, number] = [2, 
 	};
 }
 
-/** A hand rest: two contacts land in one event and lift; whether the event was refused to the viewer. */
 function rest(rig: Rig, ids: [number, number], r1: Radii, r2: Radii): { refused: boolean } {
 	const a = touch(ids[0], 380, 420, r1);
 	const b = touch(ids[1], 430, 470, r2);
@@ -388,7 +376,6 @@ function rest(rig: Rig, ids: [number, number], r1: Radii, r2: Radii): { refused:
 	return { refused: down.defaultPrevented || down.stoppedAtWindow };
 }
 
-/** The bug report's palm line row, read through the controller's own report. */
 function reportLine(rig: Rig): string {
 	const c = rig.controller as unknown as { root: unknown; describe(): string };
 	const bare = { querySelectorAll: () => [] };
@@ -396,10 +383,8 @@ function reportLine(rig: Rig): string {
 	return c.describe().split("\n").find((l) => l.startsWith("  palm line:")) ?? "(no palm line row)";
 }
 
-/** His fingertip radii from the four tries, one contact at a time. */
 const hisSize = (i: number): Radii => WIDE_TRIES[i % 4]![i % 2]!;
 
-/** Light landings under 16 px at his device's lowest radius step. */
 const LIGHT: Radii[] = [
 	[11.25, 11.25],
 	[11, 11.25],
@@ -472,7 +457,6 @@ describe("the PDF palm line per device", () => {
 	it("contacts at 41.75 px or more are swallowed on the wide line, partner too", () => {
 		useLineStore(learnedStore().store);
 		const rig = fresh();
-		// Same event: the hand hit and a fingertip-sized partner.
 		const hand = touch(2, 500, 578, [32, 41.75]);
 		const partner = touch(3, 560, 505, [21.25, 21.25]);
 		const down = rig.fire("touchstart", [hand, partner], [hand, partner]);
@@ -484,7 +468,6 @@ describe("the PDF palm line per device", () => {
 		expect(rig.bridge.bridged).toBe(0);
 		expect(rig.styles["transform"] ?? "").toBe("");
 		expect(rig.wheels.filter((w) => w.ctrlKey)).toEqual([]);
-		// Partner landing later: still no pinch.
 		useLineStore(learnedStore().store);
 		const rig2 = fresh();
 		const h = touch(4, 500, 578, [42.25, 32]);
@@ -496,7 +479,6 @@ describe("the PDF palm line per device", () => {
 		vi.advanceTimersByTime(300);
 		expect(rig2.bridge.bridged).toBe(0);
 		expect(rig2.wheels.filter((w) => w.ctrlKey)).toEqual([]);
-		// His other hand hits, one at a time.
 		([[32, 84.25], [63.25, 32], [53.25, 32.5], [63.25, 42.25]] as Radii[]).forEach((r, i) => {
 			expect(tap(rig2, 20 + i, r).refused, `hand hit ${r.join("x")}`).toBe(true);
 		});
@@ -616,7 +598,6 @@ describe("the PDF palm line per device", () => {
 		gate.penStrokeEnded(-1e9);
 		expect(tap(rig, 99, [21.25, 21.25]).refused, "pen gone: the next 21 px landing still meets 16").toBe(true);
 		expect(dev.saves).toEqual([]);
-		// A device that learned: with the pen near, a 24 px contact still meets 16.
 		useLineStore(learnedStore().store);
 		const learned = fresh();
 		const g2 = gateOf(learned);
@@ -692,7 +673,6 @@ describe("the PDF palm line per device", () => {
 		expect(dev.saves, "the mark goes to this device's own store").toEqual([[LINE_KEY, "16"]]);
 		tap(rig, 3, [4, 4]);
 		expect(dev.saves, "saved once").toEqual([[LINE_KEY, "16"]]);
-		// After a restart the mark holds: four contacts at his sizes in a row no longer move the line.
 		useLineStore(deviceStore(dev.backing).store);
 		const after = fresh();
 		for (let i = 0; i < 4; i++) expect(tap(after, 10 + i, hisSize(i)).refused, `contact ${i + 1} after the restart`).toBe(true);
@@ -707,7 +687,6 @@ describe("the PDF palm line per device", () => {
 		tap(rig, 1, [5, 5]);
 		tap(rig, 2, [7, 7]);
 		const sizes: Radii[] = [[16, 16], [22, 21.75], [24, 24], [31.5, 32], [36, 28], [39.75, 39.75]];
-		// Six hand rests, two contacts each.
 		for (let i = 0; i < 6; i++) {
 			const r1 = sizes[i % sizes.length]!;
 			const r2 = sizes[(i + 3) % sizes.length]!;
@@ -793,12 +772,9 @@ describe("the PDF palm line per device", () => {
 	});
 });
 
-// ---- a pinch already under way ---------------------------------------------
-
 const hoverNow = (rig: Rig): void =>
 	(gateOf(rig) as unknown as { penHoverSeen(now: number): void }).penHoverSeen(performance.now());
 
-/** A live pinch on his device: two fingertips land 100 px apart, spread to 200 px, then each later move as given. */
 function livePinch(
 	rig: Rig,
 	later: Array<{ before?: () => void; a: [number, Radii]; b: [number, Radii] }>,
@@ -887,7 +863,6 @@ describe("a PDF pinch under way keeps following the fingers", () => {
 
 	it("control: a palm landing at 42.75 px on the wide line is swallowed, and its partner starts no pinch", () => {
 		const rig = fresh();
-		// Landing beside a fingertip in one event, so the window passes it and the shield judges it.
 		const palm = touch(4, 500, 578, [42.75, 32]);
 		const p = touch(5, 560, 505, [21.25, 21.25]);
 		const down = rig.fire("touchstart", [palm, p], [palm, p]);
@@ -915,7 +890,6 @@ describe("a PDF pinch under way keeps following the fingers", () => {
 	});
 });
 
-/** The bug report row that starts with this label, read through the controller's own report. */
 function reportRow(rig: Rig, label: string): string {
 	const c = rig.controller as unknown as { root: unknown; describe(): string };
 	const bare = { querySelectorAll: () => [] };
@@ -925,7 +899,6 @@ function reportRow(rig: Rig, label: string): string {
 const endsRow = (rig: Rig): string => reportRow(rig, "pinch ends by cause");
 const lastEndRow = (rig: Rig): string => reportRow(rig, "last pinch end that was not a lift");
 
-/** Two fingertips land 100 px apart and spread to 200 px; the touches as they now stand. */
 function openPinch(rig: Rig, [r1, r2] = WIDE_TRIES[1] as [Radii, Radii]): [Touch, Touch] {
 	const a0 = touch(2, 350, 300, r1);
 	const b0 = touch(3, 450, 300, r2);
@@ -1047,12 +1020,10 @@ describe("the bug report counts how PDF pinches ended", () => {
 
 	it("each cause is counted, and the last end that was not a lift keeps its contacts' radii", () => {
 		const rig = fresh();
-		// 1: a lift.
 		let [a, b] = openPinch(rig);
 		rig.fire("touchend", [b], [a]);
 		rig.fire("touchend", [a], []);
 		vi.advanceTimersByTime(300);
-		// 2: a third contact lands.
 		[a, b] = openPinch(rig);
 		const c = touch(4, 400, 420, [21.25, 21.25]);
 		rig.fire("touchstart", [c], [a, b, c]);
@@ -1060,14 +1031,12 @@ describe("the bug report counts how PDF pinches ended", () => {
 			"  last pinch end that was not a lift: another contact down; contacts: finger rX=31.5 rY=32.0, finger rX=21.3 rY=31.8, other rX=21.3 rY=21.3"
 		);
 		rig.fire("touchend", [a, b, c], []);
-		// 3: the touch is cancelled.
 		[a, b] = openPinch(rig);
 		rig.fire("touchcancel", [a, b], []);
 		vi.advanceTimersByTime(300);
 		expect(lastEndRow(rig)).toBe(
 			"  last pinch end that was not a lift: touch cancelled; contacts: finger rX=31.5 rY=32.0, finger rX=21.3 rY=31.8"
 		);
-		// 4: a finger goes missing with no lift seen.
 		[a, b] = openPinch(rig);
 		const a2 = touch(2, 290, 300, [31.5, 32]);
 		rig.fire("touchmove", [a2], [a2]);
@@ -1075,7 +1044,6 @@ describe("the bug report counts how PDF pinches ended", () => {
 			"  last pinch end that was not a lift: a finger gone, no lift seen; contacts: finger rX=31.5 rY=32.0, finger not in the event, last rX=21.3 rY=31.8"
 		);
 		rig.fire("touchend", [a2], []);
-		// 5: the pen lands.
 		[a, b] = openPinch(rig);
 		(rig.bridge as unknown as { cancel(): void }).cancel();
 		expect(lastEndRow(rig)).toBe(

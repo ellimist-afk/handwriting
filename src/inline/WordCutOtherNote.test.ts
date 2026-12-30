@@ -1,4 +1,3 @@
-// A word with attached ink cut in one note and pasted in another: word, stroke copies and groups arrive and leave together.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
@@ -34,11 +33,9 @@ const NOTE_A = "word-cut-note-a.md";
 const PAGE_A = "word-cut-note-a-id";
 const NOTE_B = "word-cut-note-b.md";
 const PAGE_B = "word-cut-note-b-id";
-/** The notes' paths after a rename. */
 const NOTE_A2 = "word-cut-note-a-renamed.md";
 const NOTE_B2 = "word-cut-note-b-renamed.md";
 const FONT_REF = 16;
-/** The font size note B's ink was first drawn at; FONT_REF but in the cell that pastes into a note latched at another. */
 let bFontRef = FONT_REF;
 const LINE_PX = 24;
 const CHAR_PX = 8;
@@ -50,11 +47,9 @@ const B_TEXT = ["# Note B", "Note B starts here and goes on.", "Closing line of 
 const A_FROM = A_TEXT.indexOf(WORD);
 const A_TO = A_FROM + WORD.length;
 const A_CUT = A_TEXT.slice(0, A_FROM) + A_TEXT.slice(A_TO);
-/** Where the caret sits in note B for the paste, and B's text after it. */
 const B_AT = B_TEXT.indexOf("here");
 const B_PASTED = B_TEXT.slice(0, B_AT) + WORD + B_TEXT.slice(B_AT);
 
-/** A character's top-left in the fake layout, note px. */
 function place(doc: string, pos: number): { x: number; y: number } {
 	const start = doc.lastIndexOf("\n", pos - 1) + 1;
 	return { x: (pos - start) * CHAR_PX, y: (doc.slice(0, start).split("\n").length - 1) * LINE_PX };
@@ -70,7 +65,6 @@ function stroke(id: string, x: number, y: number): InkStroke {
 	};
 }
 
-/** Note A's group: one stroke under "inside", its ref read where the word is. */
 function aGroup(): AttachmentRecord {
 	return {
 		v: 1, id: "g-word", strokeIds: ["mark"], target: targetAt(A_TEXT, A_FROM, A_TO, "range"), ref: { ...WORD_AT },
@@ -78,7 +72,6 @@ function aGroup(): AttachmentRecord {
 	};
 }
 
-/** Each note's sidecar as the file holds it. */
 function filePage(path: string): PageData {
 	const page = emptyPage(path === NOTE_A ? PAGE_A : PAGE_B);
 	page.surface = "inline";
@@ -92,7 +85,6 @@ function filePage(path: string): PageData {
 	return page;
 }
 
-/** A small element tree with a real ancestor walk and class list, so the ownership gate decides for itself. */
 class Node {
 	readonly classes: Set<string>;
 	readonly children: Node[] = [];
@@ -142,7 +134,6 @@ class Node {
 
 const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
-/** The clipboard a cut fills and a paste reads. */
 class Clip {
 	private readonly m = new Map<string, string>();
 	getData(t: string): string { return this.m.get(t) ?? ""; }
@@ -150,7 +141,6 @@ class Clip {
 	clearData(): void { this.m.clear(); }
 }
 
-/** The word edit handlers (cut, paste) as attachTargetExtension installs them on every editor. */
 function wordEditHandler(name: "cut" | "paste"): (event: unknown, view: unknown) => boolean {
 	const ext = attachTargetExtension() as unknown as { inner?: { domEventHandlers?: Record<string, unknown> } }[];
 	return ext[2]?.inner?.domEventHandlers?.[name] as (event: unknown, view: unknown) => boolean;
@@ -158,7 +148,6 @@ function wordEditHandler(name: "cut" | "paste"): (event: unknown, view: unknown)
 
 type Saves = Record<string, PageData[]>;
 
-/** Both notes in the store; every save is kept per note. */
 async function loadNotes(): Promise<Saves> {
 	const written: Saves = { [NOTE_A]: [], [NOTE_B]: [] };
 	const pathOf: Record<string, string> = { [PAGE_A]: NOTE_A, [PAGE_B]: NOTE_B };
@@ -176,10 +165,8 @@ async function loadNotes(): Promise<Saves> {
 	return written;
 }
 
-/** The note's sidecar bytes as last saved, or as the file holds them before any save. */
 const savedBytes = (w: Saves, path: string): string => serializePage(w[path]!.at(-1) ?? filePage(path));
 
-/** Lets the store's save work that waits on a promise finish. */
 async function flush(): Promise<void> {
 	await Promise.resolve();
 	await Promise.resolve();
@@ -188,7 +175,6 @@ async function flush(): Promise<void> {
 
 type Overlay = InkOverlayPlugin & Record<string, unknown>;
 
-/** An overlay on an editor of `path` holding `doc`, caret at `caret`; `popup`: a section pop-up, never mounted. */
 function editor(path: string, doc: string, caret: number, popup: boolean) {
 	const win = {
 		setTimeout: () => 0,
@@ -265,7 +251,6 @@ function editor(path: string, doc: string, caret: number, popup: boolean) {
 			} as never);
 			return;
 		}
-		// The ink half of updateInner, step for step.
 		if (tr.annotation(inkApplied)) return;
 		const ops = tr.effects.filter((e) => e.is(inkEffect)).map((e) => e.value as InkOp);
 		if (ops.length > 1) {
@@ -280,13 +265,11 @@ function editor(path: string, doc: string, caret: number, popup: boolean) {
 
 type Editor = ReturnType<typeof editor>;
 
-/** A mouse press into the editor, as the overlay's pointerdown and mousedown handlers see it. */
 function press(e: Editor, clicks: number): void {
 	e.ov.handleEditorPointerDown({ pointerType: "mouse" } as never);
 	e.ov.handleEditorMouseDown({ detail: clicks } as never);
 }
 
-/** A click at `caret`, then a paste of `clip` through the word edit handler, or the editor's own text paste. */
 function pasteAt(e: Editor, caret: number, clip: Clip): boolean {
 	e.dispatch({ selection: EditorSelection.cursor(caret) });
 	press(e, 1);
@@ -298,14 +281,12 @@ function pasteAt(e: Editor, caret: number, clip: Clip): boolean {
 	return took;
 }
 
-/** One undo in the editor. */
 const undoIn = (e: Editor): boolean => undo({ state: e.state(), dispatch: e.dispatch } as never);
 
 const groups = (path: string) => inlineInk.attachments(path).filter((a): a is AttachmentRecord => !isOpaqueAttachment(a));
 const strokeIds = (path: string) => inlineInk.strokes(path).map((s) => s.id);
 const strokeOf = (path: string, id: string) => inlineInk.strokes(path).find((s) => s.id === id);
 
-/** Where the group's first stroke shows against the character at `pos`, read by the follow's measure; null while pending. */
 function shownOnWord(e: Editor, id: string, pos: number): { x: number; y: number } | null {
 	const f = e.ov.lineAnchors.follow, refAt = (p: number) => e.ov.followRefAt(p);
 	f.setList(inlineInk.attachments(e.path));
@@ -315,7 +296,6 @@ function shownOnWord(e: Editor, id: string, pos: number): { x: number; y: number
 	return off && s && word ? { x: s.bbox.x + off.dx - word.x, y: s.bbox.y + off.dy - word.y } : null;
 }
 
-/** Note A's pane double-clicks the word and cuts it. */
 async function cutInA() {
 	const a = editor(NOTE_A, A_TEXT, A_FROM, false);
 	const before = shownOnWord(a, "g-word", A_FROM);
@@ -387,7 +367,6 @@ describe("a word with attached ink cut in one note and pasted in another", () =>
 		const got = groups(NOTE_B);
 		expect([took, b.state().doc.toString() === B_PASTED, added.length, got.length, undoDepth(b.state())], "premise: the paste took the word, one stroke copy and one group, in one step").toEqual([true, true, 1, 1, 1]);
 		const copy = added[0]!, rec = got[0]!, mark = stroke("mark", WORD_AT.x + 4, WORD_AT.y + 18), cutGroup = aGroup();
-		// Both notes shown at the same editor font size, 16 px: one note px is 16 / the size the note's ink is held at.
 		const screenA = 16 / FONT_REF, screenB = 16 / bFontRef;
 		const fromWord = (p: { x: number; y: number }, ref: { x: number; y: number }, s: number) => ({ x: (p.x - ref.x) * s, y: (p.y - ref.y) * s });
 		const before = { width: mark.width * screenA, long: mark.bbox.width * screenA, at: fromWord(mark.points[0]!, cutGroup.ref, screenA) };
@@ -415,7 +394,6 @@ describe("a word with attached ink cut in one note and pasted in another", () =>
 		await flush();
 		const got = groups(NOTE_B);
 		expect([took, b.state().doc.toString() === B_PASTED, got.length, inlineInk.fontRefPx(NOTE_B)], "premise: the paste took the word and one group into note B, whose ink is held at 24 px").toEqual([true, true, 1, 24]);
-		// Both notes shown at the same editor font size, 16 px: one note px is 16 / the size the note's ink is held at.
 		const toEditor = (p: { x: number; y: number } | null, s: number) => (p ? { x: p.x * s, y: p.y * s } : null);
 		const was = toEditor(before, 16 / FONT_REF), shown = toEditor(shownOnWord(b, got[0]!.id, B_AT), 16 / bFontRef);
 		console.log("[word-cut-note other size follow] " + JSON.stringify({ before, was, shown, ref: got[0]!.ref }));
@@ -436,6 +414,23 @@ describe("a word with attached ink cut in one note and pasted in another", () =>
 		await flush();
 		expect([a.state().doc.toString() === A_TEXT, strokeIds(NOTE_A).sort(), groups(NOTE_A).map((r) => r.id)], "the cut's undo put the word, its stroke and its group back in note A").toEqual([true, ["free-a", "mark"], ["g-word"]]);
 		expect(savedBytes(written, NOTE_A), "note A's saved ink after the cut's undo is byte the same as before the cut").toBe(aFile);
+	});
+
+	it("kept: after the cut is undone in note A, a paste in note B still brings the word and a copy of its ink; each note holds one copy", async () => {
+		await loadNotes();
+		const { a, clip } = await cutInA();
+		expect(undoIn(a), "premise: the cut's undo in note A took a step").toBe(true);
+		await flush();
+		expect([a.state().doc.toString() === A_TEXT, strokeIds(NOTE_A).sort(), groups(NOTE_A).map((r) => r.id)], "premise: the undo put the word, its stroke and its group back in note A").toEqual([true, ["free-a", "mark"], ["g-word"]]);
+		const b = editor(NOTE_B, B_TEXT, B_AT, false);
+		const took = pasteAt(b, B_AT, clip);
+		await flush();
+		const added = inlineInk.strokes(NOTE_B).filter((s) => s.id !== "free-b");
+		const got = groups(NOTE_B);
+		expect([took, b.state().doc.toString() === B_PASTED, added.length, got.length], "the paste in note B brought the word, one stroke copy and one group").toEqual([true, true, 1, 1]);
+		expect(got.map((r) => [B_PASTED.slice(r.target.from, r.target.to), r.strokeIds]), "the group sits on the pasted word, holding the copy").toEqual([[WORD, [added[0]!.id]]]);
+		expect([added[0]!.id !== "mark", plain(added[0]!.points)], "the stroke in note B is a copy of note A's, under a new id").toEqual([true, plain(strokeOf(NOTE_A, "mark")!.points)]);
+		expect([a.state().doc.toString() === A_TEXT, strokeIds(NOTE_A).sort(), groups(NOTE_A).map((r) => r.id)], "note A still holds its word, its one stroke and its one group: one copy on each note").toEqual([true, ["free-a", "mark"], ["g-word"]]);
 	});
 
 	it("kept: the same-note paste brings the word, a copy of its stroke and its group back on the pasted word", async () => {

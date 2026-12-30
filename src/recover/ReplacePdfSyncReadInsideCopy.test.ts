@@ -1,4 +1,3 @@
-// Replace onto a closed, empty PDF whose file gets another device's stroke inside Replace's copy, read by a pane opened and closed there.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "../persistence/PageStore";
@@ -27,7 +26,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The plugin over a real page store and PDF store, with panes opened and closed the way the plugin does it. */
 function session() {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);
@@ -73,7 +71,6 @@ function session() {
 		await pdfStore.settle();
 		return root;
 	}
-	/** Close a pane the way syncPdfControllers does: drop its maps, then release its id. */
 	function close(root: HTMLElement): void {
 		leaves.splice(leaves.findIndex((l) => l.view.containerEl === root), 1);
 		const was = plugin.pdfIds.get(root);
@@ -85,7 +82,6 @@ function session() {
 	return { disk, store, pdfStore, plugin, open, close };
 }
 
-/** Every file on the disk whose page holds a stroke with this id. */
 function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 	const out: string[] = [];
 	for (const [path, text] of d.files) {
@@ -93,14 +89,12 @@ function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 			const raw = JSON.parse(text) as { strokes?: { id?: unknown }[] };
 			if (raw?.strokes?.some((s) => s.id === strokeId)) out.push(path);
 		} catch {
-			// Not a page file.
 		}
 	}
 	return out.sort();
 }
 
 
-/** Replace on the PDF's own trash copy, with `during` run once the copy is taken. */
 async function replaceWith(s: ReturnType<typeof session>, during: (id: string, live: string) => Promise<void>) {
 	const id = await pdfIdOf(BYTES);
 	const live = `${F}/${id}.json`;
@@ -133,7 +127,6 @@ describe("Replace onto a closed PDF whose file gets another device's stroke insi
 			return out;
 		});
 		const r = await replaceWith(s, async (id, live) => {
-			// Once the copy is taken: another device's stroke lands in the file, then a pane opens it and closes, saving nothing.
 			s.disk.externalWrite(live, pageText(id, ["sync"], { surface: "pdf", coordSpace: PDF_COORD_SPACE, pdfPaths: [PDF] }));
 			const root = await s.open();
 			s.close(root);

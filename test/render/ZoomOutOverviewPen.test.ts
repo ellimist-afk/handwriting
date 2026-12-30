@@ -1,23 +1,3 @@
-/**
- * A pen stroke written after a 4.5x landing goes into the zoom-out overview picture, so the next zoom out still shows the ink outside
- * the start view.
- *
- * Seen on Alan's take 13 path and held by ZoomOutOverviewArm.arm.test.ts at 71fa5c24: with the overview set after the landing, three
- * pen strokes left it one stroke short of the store, overviewHolds refused it, and the zoom out held nothing on all five frames.
- *
- * Store cell: land at 4.5x, wait for the overview, write 3 pen strokes inside the start view through the real pen path (store()).
- * The picture's count equals the store's, its pen canvas changed inside the new strokes' device rect, and the pick the zoom out puts
- * up (heldRasterSource called from putUpHeldRaster) is the picture, clipped off the start view. Each pick is tagged with its caller:
- * the composite probe before it (preparePinchComposite) asks too and gets null on every overview start, pen or not.
- * P1: the same landing and wait, 3 strokes, the zoom out 0.5 s after the last lift. P1b: the same with no wait for the overview
- * before writing, but on this fixture the overview is set before the first pen down, so P1b shows the same path as P1; the unit
- * cell holds a commit while the build runs. Both: the picture holds the store at the pinch start, and the held
- * source is the overview on all five preview frames (one wheel run of two 22.66 px events each, the quiet end held off).
- *
- * The landing is a committed camera zoom to 4.5 about the pane's top-left with a whole repaint, as the arm's. Desktop platform
- * answers (panBakeRepaintPage.ts sets them). Ink: the committed fixture alan-ink-75d1627a.json whole, or HW_ZO_INK with HW_ZO_PAGE
- * for an evidence run. Ratio HW_ZO_DSF, default 1.37 (the film rig's). Writes the report to HW_ZO_OUT when set.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -61,7 +41,6 @@ function state() {
 }
 (window as any).ovp = {
 	state,
-	/** Commit the camera at zoom z about the pane's top-left and repaint whole; then wait until the overview is set or limit ms. */
 	async land(z: number, limit: number) {
 		const o = ov();
 		const t0 = performance.now();
@@ -75,7 +54,6 @@ function state() {
 		await settle(2);
 		return { committed, setMs: setMs < 0 ? -1 : Math.round(setMs), after: state() };
 	},
-	/** n short pen strokes inside the start view, one at a time, each lifted; the state as the first goes down, ms of the last lift. */
 	async write(n: number) {
 		const o = ov(), view = o.view, r = view.scrollDOM.getBoundingClientRect();
 		const before = inlineInk.strokes(PATH).length;
@@ -97,7 +75,6 @@ function state() {
 		}
 		return { before, after: inlineInk.strokes(PATH).length, first, lift: Math.round(lift), state: state() };
 	},
-	/** A copy of the picture's pen canvas as it is now, to compare against after a write. */
 	keep() {
 		const v = ov().overview;
 		if (!v) return false;
@@ -107,7 +84,6 @@ function state() {
 		Z.kept = { pen: v.pen, copy: c };
 		return true;
 	},
-	/** The strokes from index 'from' on: inside the picture's world rect, and px of its pen canvas changed in their device rect. */
 	added(from: number) {
 		const v = ov().overview, all = inlineInk.strokes(PATH), add = all.slice(from);
 		if (!v || !Z.kept || add.length === 0) return { picture: !!v, same: false, inside: false, rect: null, px: 0, changed: 0 };
@@ -129,8 +105,6 @@ function state() {
 		return { picture: true, same: Z.kept.pen === v.pen, inside, rect, px: rect.w * rect.h, changed };
 	},
 	async sleepUntil(t: number) { while (performance.now() < t) await frame(); return Math.round(performance.now()); },
-	/** Hold the quiet end off; log each pick the preview asks heldRasterSource for (whether it is the picture, and its clip), tagged
-	 *  "putUp" when putUpHeldRaster asked and "other" for any other caller. */
 	begin() {
 		const o = ov();
 		o.armWheelZoomQuiet = () => {};
@@ -147,7 +121,6 @@ function state() {
 		});
 		return state();
 	},
-	/** One wheel run of n events about the pane's top-left, then the next frame: the state there. */
 	async wheel(n: number, dy: number) {
 		const o = ov(), r = o.view.scrollDOM.getBoundingClientRect();
 		const ev = { ctrlKey: true, metaKey: false, deltaY: dy, deltaMode: 0, clientX: r.left + 40, clientY: r.top + 40, preventDefault() {}, stopPropagation() {} };
@@ -195,7 +168,6 @@ async function withPage(name: string, body: (page: Page) => Promise<void>): Prom
 	} finally { await context.close(); }
 }
 
-/** The zoom out: five wheel runs, the state on each one's first frame, the picks the preview asked for. */
 async function zoomOut(page: Page) {
 	const begin = await page.evaluate(() => (window as any).ovp.begin()) as any;
 	const frames: any[] = [];

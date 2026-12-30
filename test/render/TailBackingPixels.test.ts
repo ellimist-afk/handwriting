@@ -153,7 +153,6 @@ afterAll(async () => { await browser?.close(); });
 const little: Head = { from: { x: 50, y: 50 }, to: { x: 66, y: 61 }, hw: 4 };
 const longPrediction: Prediction = { fromX: 66, fromY: 61, points: [{ x: 135, y: 82 }, { x: 220, y: 90 }], width: 8 };
 const pane: Config = { width: 800, height: 500, backing: 1.5 };
-// Away from the band corner, so the compact tile sits at a non-zero origin.
 const away: Head = { from: { x: 400, y: 250 }, to: { x: 416, y: 261 }, hw: 4 };
 const awayPrediction: Prediction = { fromX: 416, fromY: 261, points: [{ x: 485, y: 282 }, { x: 570, y: 290 }], width: 8 };
 
@@ -358,16 +357,26 @@ describe("live tail bitmap pixels against the full-surface arm", () => {
 			const lifted = await invoke<any>("liftInline");
 			expect(lifted.active).toBe(false);
 			expect(lifted.tailInk, "pen-up left tail pixels behind").toBe(0);
-			// One size for the whole stroke: the backing is sized before it, moved
-			// during it and hidden, not shrunk, after it.
 			const counted = await invoke<any>("strokeCounted");
+			const again = await browser.newPage({ viewport: { width: 1900, height: 900 }, deviceScaleFactor: 1.5 });
+			let againBoxes: unknown;
+			try {
+				await again.setContent("<!doctype html><html><body></body></html>");
+				await again.addScriptTag({ content: bundleText });
+				const call = <T>(name: string) => again.evaluate(name_ => (window as any).tailBackingPage[name_](), name) as Promise<T>;
+				for (const name of ["mountInline", "inkInline", "liftInline"]) await call(name);
+				againBoxes = (await call<any>("strokeCounted")).boxes;
+			} finally { await again.close(); }
+			const firstMoveBox = counted.boxes.findIndex((b: any) =>
+				b.origin.x !== counted.boxes[0].origin.x || b.origin.y !== counted.boxes[0].origin.y) + 1;
 			const boxOut = process.env.HW_TAIL_BOX_OUT;
 			if (boxOut) writeFileSync(boxOut, JSON.stringify({ mounted: mounted.layers.tail, live: live.layers.tail,
-				lifted: lifted.layers.tail, strokeBoxes: counted.boxes, strokeWrites: counted.writes,
+				lifted: lifted.layers.tail, strokeBoxes: counted.boxes, strokeWrites: counted.writes, firstMoveBox, againBoxes,
 				afterStroke: counted.lifted.layers.tail, visibilityAfter: counted.lifted.visibility }, null, 1));
 			expect(counted.writes, "a pen event or its release wrote the tail backing size").toEqual([]);
 			expect(new Set(counted.boxes.map((b: any) => `${b.width}x${b.height}`)).size, "the tail backing changed size mid-stroke").toBe(1);
 			expect(new Set(counted.boxes.map((b: any) => `${b.origin.x},${b.origin.y}`)).size, "the tile never followed the head").toBeGreaterThan(1);
+			expect(againBoxes, "the same stroke on a second fresh page gave another box list").toEqual(counted.boxes);
 			expect(counted.live.tailInk, "the moved tile drew no head").toBeGreaterThan(0);
 			expect(counted.lifted.tailInk, "release left tail pixels behind").toBe(0);
 			expect(counted.lifted.visibility, "the tail wrote its own visibility; the pinch owns it").toBe("");

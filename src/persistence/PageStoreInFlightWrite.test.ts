@@ -1,21 +1,3 @@
-/**
- * IN-FLIGHT WRITE COVERAGE.
- *
- * `writePending` consumes the batch - `pending.delete`, `pendingWriter.delete`,
- * `clearTimers` - SYNCHRONOUSLY, then awaits the chained `writeNow`. Both
- * observers (`busy`, `hasQueuedWrite`) read only those three maps, so for the
- * whole duration of the write they answered "nothing queued" while the ink
- * existed only in memory. `externallyChanged` asks `hasQueuedWrite` first, so
- * the live-reload poll was free to adopt another device's copy and discard the
- * local stroke; the stalled write then landed carrying its pre-reload snapshot,
- * over the other device's ink, with no conflict copy (see
- * LiveReloadInFlightWrite.test.ts for that end of it).
- *
- * The state tracked here is a per-page COUNT, not a boolean and not the `tails`
- * map: a clone's DESTINATION tail is retained after it has already settled, so
- * reusing tails would report busy forever for that page, and a boolean an
- * earlier attempt clears would uncover a second one still in flight.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -49,7 +31,6 @@ function pageWithInk(id: string, ...strokeIds: string[]): PageData {
 let fake: FakeAdapter;
 let store: PageStore;
 
-/** Is the page's real (non-tmp) sidecar on disk yet? */
 function onDisk(pageId: string): boolean {
 	return livePaths(pageId).length > 0;
 }
@@ -60,7 +41,6 @@ function livePaths(pageId: string): string[] {
 	);
 }
 
-/** Turn the microtask crank until `done`, bounded so a hang is a failure. */
 async function until(done: () => boolean, label: string): Promise<void> {
 	for (let i = 0; i < 100 && !done(); i++) await vi.advanceTimersByTimeAsync(0);
 	if (!done()) throw new Error(`never reached: ${label}`);
@@ -96,13 +76,10 @@ describe("THE WINDOW: a write that has left the queue but not reached disk", () 
 		const g = gate();
 		fake.writeGate = g.promise;
 
-		// The debounce fires: writePending deletes the pending entry and clears
-		// both timers BEFORE awaiting the write.
 		await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 1);
 		expect(fake.writeAttempts).toBeGreaterThan(0);
 		expect(onDisk("p1")).toBe(false);
 
-		// The ink exists only in memory, so the page is NOT quiet.
 		expect(store.hasQueuedWrite("p1")).toBe(true);
 		expect(store.busy).toBe(true);
 
@@ -116,24 +93,19 @@ describe("THE WINDOW: a write that has left the queue but not reached disk", () 
 	});
 
 	it("externallyChanged refuses for the whole of that window", async () => {
-		// A sidecar this session knows: written, so knownMtime/knownHash are set.
 		store.schedule("p1", pageWithInk("p1"));
 		await vi.runAllTimersAsync();
 		const live = livePaths("p1")[0]!;
 		expect(await store.externallyChanged("p1")).toBe(false);
 
-		// A new batch, stalled inside the adapter.
 		store.schedule("p1", pageWithInk("p1", "s1", "s2"));
 		const g = gate();
 		fake.writeGate = g.promise;
 		await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 1);
 		expect(fake.writeAttempts).toBeGreaterThan(1);
 
-		// Another device replaces the file underneath us.
 		fake.externalWrite(live, serializePage(pageWithInk("p1", "s1", "s3")));
 
-		// The poll must not be told to reload: our own unlanded write still
-		// carries ink the copy on disk has never seen.
 		expect(await store.externallyChanged("p1")).toBe(false);
 
 		fake.writeGate = null;
@@ -149,16 +121,10 @@ describe("the outstanding-write state itself", () => {
 
 		await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 1);
 
-		// The failure re-queued the batch and armed the retry, so the page is
-		// still not quiet - writeNow's catch does that before the attempt
-		// settles, so there is no idle instant in between.
 		expect(store.hasQueuedWrite("p1")).toBe(true);
 		expect(store.busy).toBe(true);
 		expect(onDisk("p1")).toBe(false);
 
-		// And the in-flight state itself was released by the failed attempt:
-		// dropping the re-queued batch leaves the store idle. If it were only
-		// released on success, this page would be blocked forever.
 		store.discardPending("p1");
 		expect(store.hasQueuedWrite("p1")).toBe(false);
 		expect(store.busy).toBe(false);
@@ -177,7 +143,6 @@ describe("the outstanding-write state itself", () => {
 		expect(onDisk("p1")).toBe(true);
 		expect(store.hasQueuedWrite("p1")).toBe(false);
 		expect(store.busy).toBe(false);
-		// One failure, one retry: the attempt was not counted twice.
 		expect(fake.writeAttempts).toBe(2);
 	});
 
@@ -188,20 +153,14 @@ describe("the outstanding-write state itself", () => {
 		await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 1);
 		await until(() => fake.writeAttempts >= 1, "the first write reaches the adapter");
 
-		// A second batch consumed while the first is still in flight. saveNow
-		// takes it out of `pending` synchronously and chains it behind the
-		// first, so from here two attempts are owed.
 		const second = gate();
 		const saved = store.saveNow("p1", pageWithInk("p1", "s1", "s2"));
 		expect(store.hasQueuedWrite("p1")).toBe(true);
 
-		// Let ONLY the first through.
 		fake.writeGate = second.promise;
 		first.release();
 		await until(() => fake.writeAttempts >= 2, "the second write reaches the adapter");
 
-		// The first has landed; the second has not. A boolean cleared by the
-		// first would read idle here while s2 is still only in memory.
 		expect(onDisk("p1")).toBe(true);
 		expect(fake.files.get(livePaths("p1")[0]!)).not.toContain('"s2"');
 		expect(store.hasQueuedWrite("p1")).toBe(true);
@@ -228,12 +187,10 @@ describe("the outstanding-write state itself", () => {
 		await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 1);
 		await until(() => fake.writeAttempts >= 2, "p1's write reaches the adapter");
 
-		// Another device edits p2 while p1's write is stalled.
 		fake.externalWrite(otherLive, serializePage(pageWithInk("p2", "s1", "s9")));
 
 		expect(store.hasQueuedWrite("p1")).toBe(true);
 		expect(store.hasQueuedWrite("p2")).toBe(false);
-		// p2's live reload keeps working: the guard is per page, not global.
 		expect(await store.externallyChanged("p2")).toBe(true);
 
 		fake.writeGate = null;
@@ -243,11 +200,6 @@ describe("the outstanding-write state itself", () => {
 	});
 
 	it("A SETTLED CLONE leaves the store idle (tails would not)", async () => {
-		// The counterexample that rules out reusing `tails`: clone records its
-		// chained promise under the DESTINATION id and never removes it, so a
-		// tails-based observer reports the store busy and page p2 queued long
-		// after the clone finished - suppressing global idle and p2's reload
-		// for the rest of the session.
 		store.schedule("p1", pageWithInk("p1"));
 		await vi.runAllTimersAsync();
 		expect(store.busy).toBe(false);

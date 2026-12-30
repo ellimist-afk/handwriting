@@ -29,11 +29,6 @@ interface LogEntry {
 	t: number;
 }
 
-/**
- * A tester-placed divider in the log. A remote session runs a scripted list of
- * gestures with no chance to check in between them, so the rows have to say
- * which gesture they belong to or the export is one undifferentiated stream.
- */
 interface MarkEntry {
 	seq: number;
 	type: "mark";
@@ -41,7 +36,6 @@ interface MarkEntry {
 	t: number;
 }
 
-/** A probe note, such as a tracer row: in the JSON too, not only on screen. */
 interface NoteEntry {
 	seq: number;
 	type: "note";
@@ -51,38 +45,11 @@ interface NoteEntry {
 
 type LogRecord = LogEntry | MarkEntry | NoteEntry;
 
-/**
- * A scripted remote session is roughly ten gestures of five to fifteen seconds
- * each. At 120 Hz with coalescing that clears 5000 events several times over,
- * and the old cap dropped the earliest gestures silently. The tester would
- * finish the script, send the report, and the first half of it would be gone.
- * Sized for the whole session instead, and trimmed in batches: the old
- * per-event `shift()` is O(n) on an array this size.
- */
 const MEMORY_CAP = 50000;
 const TRIM_SLACK = 2000;
 const DOM_CAP = 300;
-/**
- * The stats block used to be rebuilt on every event, and the visible log grew a
- * row per event with a `scrollIntoView` after it. Both are layout work on the
- * input path of the thing being measured: the probe was slowing down the event
- * rate the view is there to measure. Stats are throttled, and the move stream
- * touches the DOM at all.
- */
 const STATS_INTERVAL_MS = 100;
 
-/**
- * Raw pointer event logger (handoff §68). Answers, from real hardware:
- * - what buttons/eraser the Slim Pen actually reports in this Electron build
- * - whether getCoalescedEvents works and how many samples it delivers
- * - real pressure/tilt/twist ranges
- * - what happens on hover, side button, eraser end, palm contact
- *
- * Scoped entirely to this view's capture area. Every export leads with the
- * platform capability header, because the question a remote session is sent to
- * answer (can inline ink draw on this device at all) is decided by which
- * pointer APIs exist. Nothing the tester can see on screen settles it.
- */
 export class PenDiagnosticsView extends ItemView {
 	private entries: LogRecord[] = [];
 	private seq = 0;
@@ -92,22 +59,13 @@ export class PenDiagnosticsView extends ItemView {
 	private captureEl!: HTMLElement;
 	private disposers: Array<() => void> = [];
 
-	/** Which scripted gesture the incoming rows belong to. */
 	private testIndex = 0;
 	private nextBtn: HTMLButtonElement | null = null;
-	/** Throttle gate for the stats block. */
 	private lastStatsAt = 0;
-	/**
-	 * The capture box's rect, read once per contact instead of once per event.
-	 * `getBoundingClientRect()` forces layout, and at input rate that was the
-	 * probe's single largest self-inflicted cost.
-	 */
 	private captureRect: { left: number; top: number } = { left: 0, top: 0 };
 
-	// Aggregates
 	private counts = new Map<string, number>();
 	private maxCoalesced = 0;
-	/** Whether any real event carried getCoalescedEvents, prototype aside. */
 	private coalescedSeen = false;
 	private minPressure = Infinity;
 	private maxPressure = -Infinity;
@@ -186,10 +144,6 @@ export class PenDiagnosticsView extends ItemView {
 		this.statsEl = content.createDiv({ cls: "handwriting-diag-stats" });
 		this.logEl = content.createDiv({ cls: "handwriting-diag-log" });
 
-		// The capture rect is cached instead of read per event. It is also
-		// refreshed on contact inside record(), which is what covers the case
-		// this listener cannot: a rotation or split-view change between
-		// gestures on a tablet.
 		const refreshRect = () => this.refreshCaptureRect();
 		window.requestAnimationFrame(refreshRect);
 		window.addEventListener("resize", refreshRect);
@@ -212,14 +166,12 @@ export class PenDiagnosticsView extends ItemView {
 			this.captureEl.addEventListener(type, fn);
 			this.disposers.push(() => this.captureEl.removeEventListener(type, fn));
 		}
-		// pointerrawupdate is not in TS lib but exists in Chromium.
 		const rawFn = (ev: Event) => this.record("pointerrawupdate", ev as PointerEvent);
 		this.captureEl.addEventListener("pointerrawupdate" as never, rawFn as never);
 		this.disposers.push(() =>
 			this.captureEl.removeEventListener("pointerrawupdate" as never, rawFn as never)
 		);
 		const downCapture = (ev: Event) => {
-			// Keep pen from selecting/scrolling; keep events flowing.
 			(ev as PointerEvent).preventDefault();
 			try {
 				this.captureEl.setPointerCapture((ev as PointerEvent).pointerId);
@@ -233,12 +185,6 @@ export class PenDiagnosticsView extends ItemView {
 		this.captureEl.addEventListener("contextmenu", ctx);
 		this.disposers.push(() => this.captureEl.removeEventListener("contextmenu", ctx));
 
-		// LOG-ONLY document-level tracer (capture phase). The capture box never
-		// received pen pointerdown/up on the test Surface even though the canvas view does;
-		// this logs where in the DOM pen contact events actually land. It never
-		// calls preventDefault/stopPropagation; observation only. Removed on
-		// close. On the view's own document: a probe opened in a popout sees
-		// that window's contacts, not the main window's (audit 160).
 		const doc = content.ownerDocument;
 		const trace = (ev: Event) => {
 			const e = ev as PointerEvent;
@@ -301,14 +247,8 @@ export class PenDiagnosticsView extends ItemView {
 
 	private record(type: string, e: PointerEvent): void {
 		if (this.paused) return;
-		// Contact is the one moment the box is guaranteed to be where the
-		// tester just touched, and it runs before this view's own capture
-		// handler, so the refresh belongs here.
 		if (type === "pointerdown" || type === "pointerenter") this.refreshCaptureRect();
 		const rect = this.captureRect;
-		// Counted for the raw stream too: on Chromium that is where the ink
-		// actually comes from, and the two numbers together are what says
-		// whether a pointermove path can match the rawupdate one.
 		const isMoveLike = type === "pointermove" || type === "pointerrawupdate";
 		const hasCoalesced = typeof e.getCoalescedEvents === "function";
 		if (isMoveLike && hasCoalesced) this.coalescedSeen = true;
@@ -334,12 +274,10 @@ export class PenDiagnosticsView extends ItemView {
 			t: Math.round(e.timeStamp),
 		};
 		this.entries.push(entry);
-		// Batched: a per-event shift() on a 50k array is O(n) at input rate.
 		if (this.entries.length > MEMORY_CAP + TRIM_SLACK) {
 			this.entries.splice(0, this.entries.length - MEMORY_CAP);
 		}
 
-		// Aggregates
 		const key = `${entry.pointerType || "?"}:${type}`;
 		this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
 		if (coalesced > this.maxCoalesced) this.maxCoalesced = coalesced;
@@ -351,10 +289,6 @@ export class PenDiagnosticsView extends ItemView {
 		if (type === "pointerdown") this.buttonSeen.add(e.button);
 		this.typesSeen.add(e.pointerType || "?");
 
-		// DOM row. The whole move stream is skipped now, contact included:
-		// a row plus a scrollIntoView per sample is layout work on the input
-		// path, and it depressed the very event rate this view reports.
-		// Memory keeps every one of them for the export.
 		const isSpammy = type === "pointermove" || type === "pointerrawupdate";
 		if (!isSpammy) {
 			const row = this.logEl.createDiv({ cls: "handwriting-diag-row" });
@@ -367,15 +301,12 @@ export class PenDiagnosticsView extends ItemView {
 			this.trimDom();
 			row.scrollIntoView({ block: "nearest" });
 		}
-		// Throttled: rebuilding the summary string and writing it into the DOM
-		// on every sample is the other half of the measurement distortion.
 		const now = e.timeStamp;
 		if (isSpammy && now - this.lastStatsAt < STATS_INTERVAL_MS) return;
 		this.lastStatsAt = now;
 		this.updateStats();
 	}
 
-	/** One row the tester placed, so the export says which gesture is which. */
 	private mark(label: string): void {
 		this.entries.push({ seq: this.seq++, type: "mark", label, t: Math.round(performance.now()) });
 		const row = this.logEl?.createDiv({
@@ -392,11 +323,6 @@ export class PenDiagnosticsView extends ItemView {
 		this.captureRect = { left: r.left, top: r.top };
 	}
 
-	/**
-	 * What the handlers actually received. The capability verdict is decided
-	 * from these instead of from a feature test, because Chromium fires
-	 * `pointerrawupdate` without advertising it anywhere detectable.
-	 */
 	private observations(): PointerObservations {
 		let rawUpdateEvents = 0;
 		let moveEvents = 0;
@@ -412,7 +338,6 @@ export class PenDiagnosticsView extends ItemView {
 		};
 	}
 
-	/** The platform preamble every export leads with. */
 	private capabilityHeader(): string {
 		try {
 			return formatCapabilities(

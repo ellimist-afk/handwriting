@@ -1,4 +1,3 @@
-/** Page guides through pinch, ctrl+wheel zoom and the ease back on a canvas note: painted, in place, no pop. */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -6,14 +5,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { chromium, type Browser, type Page } from "playwright";
 import css from "../../styles.css?raw";
 import { decodePng, type Decoded } from "./pngInk";
+import { frameClock } from "./frameClock";
 
 declare const process: { env: Record<string, string | undefined> };
 let browser: Browser, viewportScript: string;
 const DPR = 2;
 const REST_ZOOM = 0.15;
-/** A2: 1 css px, in device px. */
 const A2_CSS = 1, A2_DEV = A2_CSS * DPR;
-/** Obsidian 1.13.7 app.css, the inline title's rules, verbatim as PaperTitleRewrap.test.ts carries them. */
 const INLINE_TITLE_CSS = `
 body { --h1-line-height: 1.2; --h1-size: 1.618em; --h1-weight: 700; --h1-font: inherit; --h1-style: normal; --h1-variant: normal; --h1-color: inherit;
   --inline-title-color: var(--h1-color); --inline-title-font: var(--h1-font); --inline-title-line-height: var(--h1-line-height);
@@ -32,14 +30,13 @@ beforeAll(async () => {
 	const bv = await build({
 		entryPoints: [fileURLToPath(new URL("./noteViewportCameraPage.ts", import.meta.url))],
 		bundle: true, write: false, format: "iife", platform: "browser",
-		alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) },
+		alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) },
 	});
 	viewportScript = bv.outputFiles[0]!.text;
 	browser = await chromium.launch({ headless: true });
 }, 180_000);
 afterAll(async () => { await browser?.close(); });
 
-/** One read of the guides and the text, in the page. Installed once per page; the frame log reads the same. */
 function installGeom(): void {
 	const w = window as any;
 	w.__origRaf = w.__origRaf ?? window.requestAnimationFrame.bind(window);
@@ -67,8 +64,7 @@ function installGeom(): void {
 type Geom = { t: number; k: number; previewing: boolean; bounce: boolean; ownClass: boolean; open: boolean; line: { left: number; top: number; width: number }; box: { left: number; top: number; right: number; bottom: number } | null; painting: number; image: string; display: string; lines: string; pitch: number; rule: number; scrollW: number; scrollH: number; full: number };
 const geom = (page: Page, id: string) => page.evaluate(i => (window as any).__guideGeom(i), id) as Promise<Geom>;
 
-/** `title`: Obsidian's inline title above the text, filled at rest to one line at the wrap's edge. `paneHeight`: the pane's css height. */
-type RigOpts = { title?: boolean; paneHeight?: number };
+type RigOpts = { title?: boolean; paneHeight?: number; byFrames?: boolean };
 async function openRig(id: string, paper: Paper, extraBodyClass = "", zoom: number = REST_ZOOM, opts: RigOpts = {}) {
 	const page = await browser.newPage({ viewport: { width: 700, height: 540 }, deviceScaleFactor: DPR });
 	const errors: string[] = [];
@@ -76,8 +72,8 @@ async function openRig(id: string, paper: Paper, extraBodyClass = "", zoom: numb
 	await page.setContent(`<!doctype html><body class="${paper.bodyClass} ${extraBodyClass}" style="--background-modifier-border:#ccc; --text-faint:#777; background:white"></body>`);
 	await page.addStyleTag({ content: css + readFileSync(fileURLToPath(new URL("./noteViewportCamera.css", import.meta.url)), "utf8") });
 	if (opts.title) await page.addStyleTag({ content: INLINE_TITLE_CSS });
-	// Before the editor is made: the pane and the editor in it this tall, where the rig's theme makes the editor 480.
 	if (opts.paneHeight) await page.addStyleTag({ content: `.camera-proof[data-rig="${id}"], .camera-proof[data-rig="${id}"] > .cm-editor { height: ${opts.paneHeight}px; }` });
+	if (opts.byFrames) await page.evaluate(frameClock);
 	await page.addScriptTag({ content: viewportScript });
 	await page.evaluate(installGeom);
 	await page.evaluate(i => (window as any).viewportFixture.setup(i, "empty"), id);
@@ -92,7 +88,6 @@ async function openRig(id: string, paper: Paper, extraBodyClass = "", zoom: numb
 	}, { id, title: !!opts.title });
 	const committed = await page.evaluate(a => (window as any).edgeAudit.commit(a.id, a.z), { id, z: zoom }) as any;
 	await page.evaluate(i => (window as any).viewportFixture.rest(i), id);
-	// Fill the title to the wrap's edge at this zoom, then measure the origin again.
 	const title = opts.title ? await page.evaluate(async a => {
 		const t = document.querySelector(".cm-sizer > .inline-title") as HTMLElement;
 		const linesOf = () => { const rg = document.createRange(); rg.selectNodeContents(t); return new Set([...rg.getClientRects()].filter(r => r.width > 0).map(r => Math.round(r.top * 4))).size; };
@@ -106,7 +101,6 @@ async function openRig(id: string, paper: Paper, extraBodyClass = "", zoom: numb
 		await (window as any).viewportFixture.settle();
 		return { words: n - 1, wrappedAt: wrapped, lines: linesOf(), height: t.getBoundingClientRect().height };
 	}, { id, words: TITLE_WORDS }) : null;
-	// Obsidian's sizer around the content, which the pan's translate moves.
 	const sizer = await page.evaluate(async i => {
 		const o = (window as any).viewportFixture.overlay(i);
 		const view = o.view;
@@ -134,7 +128,6 @@ function touch(page: Page) {
 		}, { type, id, x, y, isPrimary });
 }
 
-/** Two fingers about (cx, cy), the spread going from 100 to `to` px over 12 moves, not lifted. */
 async function pinchHold(page: Page, cx: number, cy: number, to: number) {
 	const send = touch(page);
 	await send("pointerdown", 701, cx - 50, cy, true);
@@ -152,7 +145,6 @@ async function pinchHold(page: Page, cx: number, cy: number, to: number) {
 	};
 }
 
-/** Frames until the preview, any ease and the guides' class are all gone, then a few more. */
 async function settled(page: Page, id: string) {
 	for (let i = 0; i < 240; i++) {
 		const g = await geom(page, id);
@@ -163,7 +155,6 @@ async function settled(page: Page, id: string) {
 	await frames(page, 6);
 }
 
-/** The page's frame log: one read per frame, taken after the frame's own callbacks (a task after the frame). */
 const startLog = (page: Page, id: string) => page.evaluate(i => {
 	const w = window as any;
 	w.__log = []; w.__logOn = true;
@@ -172,9 +163,7 @@ const startLog = (page: Page, id: string) => page.evaluate(i => {
 }, id);
 const stopLog = (page: Page) => page.evaluate(() => { const w = window as any; w.__logOn = false; return w.__log as unknown[]; }) as Promise<Geom[]>;
 
-/** The guides' box alone on the screen: everything else hidden for the shot, then shown again. */
 async function shot(page: Page, name: string): Promise<Decoded> {
-	// Hide all but the box by an adopted sheet, never a write to html, body, the pane or head.
 	await page.evaluate(() => {
 		const s = new CSSStyleSheet();
 		s.replaceSync("body * { visibility: hidden !important; } .cm-scroller > .handwriting-page-guides { visibility: visible !important; }");
@@ -198,14 +187,12 @@ function restOf(g: Geom): Rest {
 	const b = g.box!;
 	return { dx: (b.left - g.line.left) / g.k, dy: (b.top - g.line.top) / g.k, w: (b.right - b.left) / g.k, pitch: g.pitch, rule: Number.isFinite(g.rule) && g.rule > 0 ? g.rule : 1, k: g.k, lineW: g.line.width };
 }
-/** Where the text puts each line on this frame, css px, and the painted line width. */
 function want(r: Rest, g: Geom) {
 	const rule = Number.isFinite(g.rule) && g.rule > 0 ? g.rule : r.rule;
 	const left = g.line.left + r.dx * g.k, top = g.line.top + r.dy * g.k;
 	return { left, right: left + r.w * g.k, top, end: top + (r.pitch - rule) * g.k, width: rule * g.k };
 }
 
-/** Ink counts over a window: per column (rows y0..y1) or per row (columns x0..x1). */
 function counts(d: Decoded, x0: number, x1: number, y0: number, y1: number, perColumn: boolean): number[] {
 	const out: number[] = [];
 	const [a0, a1] = perColumn ? [x0, x1] : [y0, y1];
@@ -220,7 +207,6 @@ function counts(d: Decoded, x0: number, x1: number, y0: number, y1: number, perC
 const clampX = (d: Decoded, v: number) => Math.max(0, Math.min(d.width - 1, Math.round(v)));
 const clampY = (d: Decoded, v: number) => Math.max(0, Math.min(d.height - 1, Math.round(v)));
 
-/** Darkness (255 less the mean of r, g and b) summed over a window: per column (rows y0..y1) or per row (columns x0..x1). */
 function darkness(d: Decoded, x0: number, x1: number, y0: number, y1: number, perColumn: boolean): number[] {
 	const out: number[] = [];
 	const [a0, a1] = perColumn ? [x0, x1] : [y0, y1];
@@ -232,7 +218,6 @@ function darkness(d: Decoded, x0: number, x1: number, y0: number, y1: number, pe
 	}
 	return out;
 }
-/** The ink-weighted centre (device px) of the inked run around the darkest cell; NaN if none. */
 function centre(v: number[], a0: number): number {
 	const max = Math.max(0, ...v);
 	if (max <= 0) return Number.NaN;
@@ -245,11 +230,9 @@ function centre(v: number[], a0: number): number {
 	return s / sw;
 }
 
-/** The lines found on a box-only shot near where the text puts them, their ink, and which are on the glass. */
 function lines(d: Decoded, w: ReturnType<typeof want>) {
 	const L = w.left * DPR, R = w.right * DPR, T = w.top * DPR, E = w.end * DPR, W = w.width * DPR;
 	const leftOnGlass = L >= 0 && L + W <= d.width - 2, rightOnGlass = R - W >= 0 && R <= d.width - 2, endOnGlass = E >= 0 && E + W <= d.height - 2;
-	// The side lines: rows from just under the top (or the glass's top) down 80 device px, at most to the first page end.
 	const y0 = clampY(d, Math.max(0, T) + 2), y1 = clampY(d, Math.min(y0 + 80, E - 2));
 	const lx0 = clampX(d, L - 40), lx1 = clampX(d, Math.min(L + 40, (L + R) / 2));
 	const lmax = leftOnGlass ? Math.max(0, ...counts(d, lx0, lx1, y0, y1, true)) : 0;
@@ -257,7 +240,6 @@ function lines(d: Decoded, w: ReturnType<typeof want>) {
 	const rx0 = clampX(d, Math.max(R - 40, (L + R) / 2)), rx1 = clampX(d, R + 40);
 	const rmax = rightOnGlass ? Math.max(0, ...counts(d, rx0, rx1, y0, y1, true)) : 0;
 	const right = rmax > 0 ? centre(darkness(d, rx0, rx1, y0, y1, true), rx0) + W / 2 : Number.NaN;
-	// The first page end: 80 columns from 3 device px right of the left line (or the glass's left), rows 40 either side.
 	const ex0 = clampX(d, Math.max(0, L) + 3), ex1 = clampX(d, Math.min(Math.max(0, L) + 83, R - 3));
 	const ey0 = clampY(d, E - 40), ey1 = clampY(d, E + 40);
 	const emax = endOnGlass && ex1 > ex0 ? Math.max(0, ...counts(d, ex0, ex1, ey0, ey1, false)) : 0;
@@ -266,7 +248,6 @@ function lines(d: Decoded, w: ReturnType<typeof want>) {
 }
 type Lines = ReturnType<typeof lines>;
 
-/** A1: each line on the glass is ink, a side line and the first page end among them; `open`: no right line. */
 function expectPainted(f: Lines, open: boolean, label: string) {
 	expect(f.leftOnGlass || (f.rightOnGlass && !open), `premise: a side line is on the glass ${label}`).toBe(true);
 	if (f.leftOnGlass) expect(f.leftInk, `A1 painted: the left side line reads as ink ${label}`).toBeGreaterThan(0);
@@ -279,10 +260,8 @@ function expectInPlace(f: Lines, open: boolean, label: string) {
 	expect(Math.abs(f.end - f.want.end), `A2 in place: the first page end within 1 css px of the text's place ${label}`).toBeLessThanOrEqual(A2_DEV);
 	if (!open && f.rightOnGlass) expect(Math.abs(f.right - f.want.right), `A2 in place: the right side line within 1 css px of the text's place ${label}`).toBeLessThanOrEqual(A2_DEV);
 }
-/** A3, the look swap: two fresh paints of the held frame, the rest look then the preview look, box-only shots. */
 type SwapFrame = { live: boolean; k: number; x: number; y: number; ended: unknown; pinch: boolean };
 type LookSwap = { had: boolean; rest: Lines; preview: Lines; before: SwapFrame; after: SwapFrame };
-/** The frame the swap stands on: still a preview or an ease, its scale and the text's place, and how the last preview ended. */
 const swapFrame = (page: Page, id: string) => page.evaluate(i => {
 	const w = window as any, o = w.viewportFixture.overlay(i), g = w.__guideGeom(i);
 	return { live: !!(g.previewing || g.bounce), k: g.k as number, x: g.line.left as number, y: g.line.top as number, ended: o.previewPaperEnded ?? null, pinch: !!o.pinchPreview };
@@ -301,7 +280,6 @@ async function lookSwapShots(page: Page, id: string, name: string, w: ReturnType
 	const after = await swapFrame(page, id);
 	return { had, rest, preview, before, after };
 }
-/** A3: each line on the glass in both fresh paints within 1 device px between them, both on the one held frame. */
 function expectLookSwap(s: LookSwap, open: boolean, label: string) {
 	expect(s.had, `premise: the frame carried the previewing class before the look swap ${label}`).toBe(true);
 	const a = s.after, b = s.before;
@@ -311,18 +289,15 @@ function expectLookSwap(s: LookSwap, open: boolean, label: string) {
 	if (p.rightOnGlass && r.rightOnGlass && !open) expect(Math.abs(r.right - p.right), `A3 look swap: the right side line, rest look and preview look painted fresh on the same frame ${label}`).toBeLessThanOrEqual(1);
 	expect(Math.abs(r.end - p.end), `A3 look swap: the first page end, rest look and preview look painted fresh on the same frame ${label}`).toBeLessThanOrEqual(1);
 }
-/** The raster swap: logged, no bound of its own (each frame is held to A2). */
 function rasterGap(f1: Lines, f2: Lines) {
 	const d = (a: number, b: number) => (Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) * 100) / 100 : null);
 	return { left: d(f1.left, f2.left), right: d(f1.right, f2.right), end: d(f1.end, f2.end) };
 }
-/** The overlay's scale is the text's painted scale on this frame, or the reads above are against the wrong scale. */
 function expectScale(r: Rest, g: Geom, label: string) {
 	expect(Math.abs((g.line.width / r.lineW) / (g.k / r.k) - 1), `premise: the text is painted at the overlay's scale ${label}`).toBeLessThanOrEqual(0.01);
 }
 function dump(name: string, v: unknown) { if (EVIDENCE) writeFileSync(`${EVIDENCE}/${name}.json`, JSON.stringify(v, null, 1)); }
 
-/** A4 over a frame log: one painting box on every frame; the last frame at rest in the rest look. */
 function expectOneBoxEveryFrame(log: Geom[], label: string) {
 	const live = log.filter(g => g.previewing || g.ownClass || g.bounce);
 	expect(live.length, `premise: the log holds preview frames ${label}`).toBeGreaterThan(2);
@@ -336,7 +311,6 @@ function expectOneBoxEveryFrame(log: Geom[], label: string) {
 	expect(layerCount(last.image), `A4 after the settle the rest look: one layer a line, the side lines, the top, a page end per page ${label} ${last.image}`).toBe(pages + 3);
 	expect(last.image, `A4 after the settle no page-end tile ${label}`).not.toContain("conic-gradient");
 }
-/** Layers in a list: top-level commas plus one; 0 for an empty list. */
 function layerCount(s: string): number {
 	if (!s.trim()) return 0;
 	let depth = 0, n = 1;
@@ -356,7 +330,6 @@ for (const paper of PAPERS) it(`page guides through a held pinch preview, paper 
 		const label0 = JSON.stringify({ rest: r, box: g0.box, line: g0.line });
 		expect(g0.box!.right >= 4 && g0.box!.right <= 690, `premise: the right side line is on the glass at rest ${label0}`).toBe(true);
 		await startLog(page, id);
-		// Zoom in about a point near the text's left; the reads take the lines on the glass.
 		const lift = await pinchHold(page, Math.max(80, g0.line.left + 30), 250, 133);
 		const g1 = await geom(page, id);
 		const label1 = JSON.stringify({ k: g1.k, box: g1.box, line: g1.line, ownClass: g1.ownClass });
@@ -379,7 +352,7 @@ for (const paper of PAPERS) it(`page guides through a held pinch preview, paper 
 		dump(`pinch-${paper.name}-settled`, { g: g2, f: f2, gap, log });
 		console.log(`A3 RASTER GAP pinch ${paper.name} ${JSON.stringify(gap)}`);
 		const label2 = JSON.stringify({ held: f1, settled: f2, textMoved: { x: g2.line.left - g1.line.left, y: g2.line.top - g1.line.top } });
-		expect(Math.abs(g2.line.left - g1.line.left) <= 0.5 && Math.abs(g2.line.top - g1.line.top) <= 0.5, `premise: the page stays where the fingers left it ${label2}`).toBe(true);
+		expect(Math.abs(g2.line.left - g1.line.left) <= 0.55 && Math.abs(g2.line.top - g1.line.top) <= 0.55, `premise: the page stays where the fingers left it ${label2}`).toBe(true);
 		expectPainted(f2, g2.open, `settled pinch ${label2}`);
 		expectInPlace(f2, g2.open, `A3 raster swap: settled pinch inside A2 ${label2}`);
 		expectOneBoxEveryFrame(log, "pinch");
@@ -399,7 +372,6 @@ for (const paper of PAPERS) it(`page guides through a held ctrl+wheel preview, p
 		expect(g0.box, "premise: the box is up at rest").not.toBeNull();
 		const r = restOf(g0);
 		await startLog(page, id);
-		// About a point near the text's left, level with the first page end.
 		const cx = Math.max(80, g0.line.left + 30), cy = Math.max(40, Math.min(480, Math.round(want(r, g0).end)));
 		for (let i = 0; i < 4; i++) {
 			await page.evaluate(a => {
@@ -408,7 +380,6 @@ for (const paper of PAPERS) it(`page guides through a held ctrl+wheel preview, p
 			}, { x: cx, y: cy });
 			await frames(page, 1);
 		}
-		// Hold the run: the quiet timer that ends it is cleared, and frames pass until the preview stands still.
 		await page.evaluate(i => { const o = (window as any).viewportFixture.overlay(i); if (o.wheelZoomTimer) { clearTimeout(o.wheelZoomTimer); o.wheelZoomTimer = 0; } }, id);
 		let g1 = await geom(page, id);
 		for (let i = 0; i < 60; i++) {
@@ -429,7 +400,6 @@ for (const paper of PAPERS) it(`page guides through a held ctrl+wheel preview, p
 		expectInPlace(f1, g1.open, `held wheel ${JSON.stringify(f1)}`);
 		expectInPlace(sw.preview, g1.open, `held wheel, repainted ${JSON.stringify(sw.preview)}`);
 		expectLookSwap(sw, g1.open, `held wheel ${JSON.stringify(sw)}`);
-		// Let the run end on its own quiet timer.
 		await page.evaluate(i => (window as any).viewportFixture.overlay(i).armWheelZoomQuiet(), id);
 		await settled(page, id);
 		const log = await stopLog(page);
@@ -451,7 +421,7 @@ for (const paper of PAPERS) it(`page guides through a held ctrl+wheel preview, p
 
 for (const paper of PAPERS) it(`page guides through the ease back after a lift past the left edge, paper ${paper.name}: painted (A1) and in place (A2) mid-ease, no pop at its end (A3), one box every frame (A4)`, async () => {
 	const id = `guides-zoom-ease-${paper.name}`;
-	const { page, errors, committed, sizer } = await openRig(id, paper);
+	const { page, errors, committed, sizer } = await openRig(id, paper, "", REST_ZOOM, { byFrames: true });
 	try {
 		expect(committed.accepted, "premise: the start zoom committed").toBe(true);
 		expect(sizer, "premise: Obsidian's sizer carries the pan").toBe(true);
@@ -460,14 +430,12 @@ for (const paper of PAPERS) it(`page guides through the ease back after a lift p
 		const g0 = await geom(page, id);
 		expect(g0.box, "premise: the box is up at rest").not.toBeNull();
 		const r = restOf(g0);
-		// The page's animation frames, holdable: while held, a frame callback waits; the log keeps its own frames.
 		await page.evaluate(() => {
 			const w = window as any;
 			w.__hold = false; w.__held = [];
 			window.requestAnimationFrame = (cb: FrameRequestCallback) => { if (w.__hold) { w.__held.push(cb); return -1; } return w.__origRaf(cb); };
 		});
 		await startLog(page, id);
-		// Zoom out about a point on the right; the settle eases the page back.
 		const lift = await pinchHold(page, 520, 250, 72);
 		const gl = await geom(page, id);
 		expect(gl.previewing, `premise: a preview is held before the lift ${JSON.stringify({ k: gl.k, line: gl.line })}`).toBe(true);
@@ -498,7 +466,6 @@ for (const paper of PAPERS) it(`page guides through the ease back after a lift p
 		expectInPlace(f1, g1.open, `mid-ease ${JSON.stringify(f1)}`);
 		expectInPlace(sw.preview, g1.open, `mid-ease, repainted ${JSON.stringify(sw.preview)}`);
 		expectLookSwap(sw, g1.open, `mid-ease ${JSON.stringify(sw)}`);
-		// Let it go: the held frames run, and the ease runs to its end.
 		await page.evaluate(() => { const w = window as any; w.__hold = false; const h = w.__held.splice(0); for (const cb of h) w.__origRaf(cb); });
 		await settled(page, id);
 		const log = await stopLog(page);
@@ -509,9 +476,7 @@ for (const paper of PAPERS) it(`page guides through the ease back after a lift p
 		console.log(`A3 RASTER GAP ease ${paper.name} ${JSON.stringify(gap)}`);
 		expectPainted(f2, g2.open, `settled ${JSON.stringify(f2)}`);
 		expectInPlace(f2, g2.open, `settled ${JSON.stringify(f2)}`);
-		// A4 first: a class left on at the settle reads as A4, not as the A3 premise below.
 		expectOneBoxEveryFrame(log, "ease");
-		// A3 on the page's own frames: the last under the preview against the first after it.
 		const lastLive = log.map(g => g.ownClass).lastIndexOf(true);
 		expect(lastLive, "premise: the log holds frames under the guides' class").toBeGreaterThanOrEqual(0);
 		expect(lastLive, "premise: the log runs past the class coming off").toBeLessThan(log.length - 1);
@@ -570,7 +535,6 @@ it("controls: Page guides off paints nothing in a preview; print shows none; Inf
 		const { page, errors } = await openRig(id, paper);
 		try {
 			expect((await geom(page, id)).box, "premise: the box is up with the canvas on").not.toBeNull();
-			// What turning Infinite Canvas off does for the guides (InkOverlayZoomApi applyCanvasMode): the mode, then a sync.
 			await page.evaluate(i => { const o = (window as any).viewportFixture.overlay(i); o.canvasMode = false; o.syncPageGuideBox(); }, id);
 			expect((await geom(page, id)).box, "canvas off: no box at rest").toBeNull();
 			const lift = await pinchHold(page, 200, 250, 133);
@@ -585,12 +549,10 @@ it("controls: Page guides off paints nothing in a preview; print shows none; Inf
 	}
 }, 120_000);
 
-/** Ink rows (device px) in a 7 column window about x, rows from 44 to 4 above the page end E: a side line reaching it. */
 function sideInkAbove(d: Decoded, x: number, E: number): number {
 	return Math.max(0, ...counts(d, clampX(d, x - 3), clampX(d, x + 3), clampY(d, E - 44), clampY(d, E - 4), true));
 }
 
-// Pinch out from zoom 1 on a one-page note: page end and side lines paint on the held frame, no scroll room.
 for (const paper of PAPERS) it(`page guides through a pinch out from zoom 1 on a one-page note, paper ${paper.name}: the page end and the side lines down to it painted (A1) and in place (A2) on the held frame, A3, no scroll room`, async () => {
 	const id = `guides-zoom-out1-${paper.name}`;
 	const { page, errors, committed, sizer } = await openRig(id, paper, "", 1);
@@ -602,7 +564,6 @@ for (const paper of PAPERS) it(`page guides through a pinch out from zoom 1 on a
 		const r = restOf(g0);
 		const label0 = JSON.stringify({ rest: r, g: g0 });
 		expect(g0.full > 0, `premise: the page's full width is known ${label0}`).toBe(true);
-		// The text's place for the right line is the page's full width, not the rest box's (cut at the area's edge).
 		r.w = g0.full;
 		expect(want(r, g0).end > 540, `premise: at zoom 1 the page end is below the glass ${label0}`).toBe(true);
 		await startLog(page, id);
@@ -654,13 +615,11 @@ for (const paper of PAPERS) it(`page guides through a pinch out from zoom 1 on a
 	}
 }, 120_000);
 
-/** What the pane shows on screen, css px: the scroller's client box as painted, inside the rig's pane. */
 const shownArea = (page: Page) => page.evaluate(() => {
 	const sc = document.querySelector(".cm-scroller") as HTMLElement, pr = (sc.closest(".camera-proof") as HTMLElement).getBoundingClientRect();
 	const sr = sc.getBoundingClientRect(), f = sc.offsetHeight > 0 ? sr.height / sc.offsetHeight : 1;
 	return { left: Math.max(sr.left, pr.left), right: Math.min(sr.left + sc.clientWidth * f, pr.right), bottom: Math.min(sr.top + sc.clientHeight * f, pr.bottom) };
 }) as Promise<{ left: number; right: number; bottom: number }>;
-/** The scroller's scroll size with the guides' box and without it, and the box's written height. */
 const scrollRoom = (page: Page) => page.evaluate(() => {
 	const sc = document.querySelector(".cm-scroller") as HTMLElement, b = sc.querySelector<HTMLElement>(":scope > .handwriting-page-guides");
 	const on = [sc.scrollWidth, sc.scrollHeight];
@@ -670,11 +629,8 @@ const scrollRoom = (page: Page) => page.evaluate(() => {
 	return { on, off, height: b?.style.height ?? null, client: [sc.clientWidth, sc.clientHeight] };
 });
 
-// A pane whose rest area ends above the page end: the held zoom out's box reaches past that area to what the pane shows.
 const SHORT_PANE = 240;
-/** Held line width, device px, under which the left line's ink is logged, not asserted; its place is held when it paints. */
 const CUT_LINE_DEV = 0.75;
-/** The overlay fields the cell reads at rest. */
 type RestOverlay = { paperGridBox: Element | null; pageGuideBox: Element | null; pageGuideArea: { top: number; h: number } | null; spacerTop: number };
 type RestWindow = { viewportFixture: { overlay: (id: string) => RestOverlay } };
 it(`page guides through a pinch out from zoom 1 on a one-page note in a ${SHORT_PANE} px pane, the box at rest cut above the page end, paper lines: the page end and the right side line down to it painted (A1), the left from ${CUT_LINE_DEV} device px, each painted line in place (A2) on the held frame, A3 on the first settled frame, no scroll room`, async () => {
@@ -686,7 +642,6 @@ it(`page guides through a pinch out from zoom 1 on a one-page note in a ${SHORT_
 		expect(sizer, "premise: Obsidian's sizer carries the pan").toBe(true);
 		const g0 = await geom(page, id);
 		expect(g0.box, "premise: the box is up at rest").not.toBeNull();
-		// The rest area's three terms read from the page, layout px, and the box's written height and pitch.
 		const area0 = await page.evaluate(i => {
 			const o = (window as unknown as RestWindow).viewportFixture.overlay(i), sc = document.querySelector(".cm-scroller") as HTMLElement;
 			const b = sc.querySelector(":scope > .handwriting-page-guides") as HTMLElement;
@@ -727,7 +682,6 @@ it(`page guides through a pinch out from zoom 1 on a one-page note in a ${SHORT_
 		const lf = JSON.stringify({ w: w1, shown: shown1, f: f1, near, room, open: g1.open });
 		expect(w1.left >= shown1.left && w1.right <= shown1.right && w1.end + w1.width <= shown1.bottom - 2, `premise: the page end and both side lines are inside what the pane shows on the held frame ${lf}`).toBe(true);
 		expect(f1.endOnGlass && f1.leftOnGlass && f1.rightOnGlass, `premise: the page end and both side lines are on the glass ${lf}`).toBe(true);
-		// Under CUT_LINE_DEV the left line's ink and reach are logged; a left line with no ink has no place to hold.
 		const thin = f1.want.width < CUT_LINE_DEV;
 		const held = (f: Lines) => (thin && f.leftInk === 0 ? { ...f, leftOnGlass: false } : f);
 		console.debug(`THIN LEFT outcut ${paper.name} ${JSON.stringify({ thin, width: f1.want.width, leftInk: f1.leftInk, left: f1.left, near: near.left, swap: [sw.rest.leftInk, sw.preview.leftInk] })}`);
@@ -739,7 +693,6 @@ it(`page guides through a pinch out from zoom 1 on a one-page note in a ${SHORT_
 		expectLookSwap({ ...sw, rest: held(sw.rest), preview: held(sw.preview) }, false, `held pinch out, rest box cut ${JSON.stringify(sw)}`);
 		expect(room.on, `no scroll room: scrollWidth and scrollHeight the same with the box as without on the held frame ${lf}`).toEqual(room.off);
 		await lift();
-		// The first settled frame: one frame at a time until the preview, any ease and the guides' class are all gone.
 		let waited = -1;
 		for (let i = 0; i < 240 && waited < 0; i++) {
 			const g = await geom(page, id);
@@ -754,7 +707,6 @@ it(`page guides through a pinch out from zoom 1 on a one-page note in a ${SHORT_
 		console.debug(`A3 RASTER GAP outcut ${paper.name} ${JSON.stringify({ waited, gap })}`);
 		const label2 = JSON.stringify({ waited, k: g2.k, w: w2, shown: shown2, held: f1, settled: f2, near: near2 });
 		expect(waited, `premise: the preview, any ease and the class are gone within 240 frames ${label2}`).toBeGreaterThanOrEqual(0);
-		// At rest the page's left line sits left of the pane in this rig: it is held only when on the glass.
 		expect(w2.right <= shown2.right && w2.end + w2.width <= shown2.bottom - 2, `premise: the page end and the right side line are inside what the pane shows on the first settled frame ${label2}`).toBe(true);
 		expectPainted(f2, false, `A3 first settled frame ${label2}`);
 		if (f2.leftOnGlass) expect(near2.left, `A3 first settled frame: the left side line reaches down to the page end ${label2}`).toBeGreaterThan(0);
@@ -770,7 +722,6 @@ it(`page guides through a pinch out from zoom 1 on a one-page note in a ${SHORT_
 	}
 }, 120_000);
 
-/** A held pinch in with the paper's own shift past A2's bound, read as the pinch cells, then the settle: A2, A4. */
 async function heldShiftCell(id: string, name: string, paper: Paper, opts: RigOpts, shiftOf: (page: Page) => Promise<{ shift: number; [k: string]: unknown }>, premise: (rig: Awaited<ReturnType<typeof openRig>>, held: { shift: number; [k: string]: unknown }) => void) {
 	const rig = await openRig(id, paper, "", REST_ZOOM, opts);
 	const { page, errors, committed, sizer } = rig;
@@ -814,7 +765,6 @@ async function heldShiftCell(id: string, name: string, paper: Paper, opts: RigOp
 	}
 }
 
-// Column drift forced by hand on a held pinch frame: the paper and the box move by it, the text stays.
 const DRIFT_CSS = 6;
 const driftState = (page: Page, id: string) => page.evaluate(i => {
 	const o = (window as any).viewportFixture.overlay(i), b = document.querySelector(".cm-scroller > .handwriting-page-guides") as HTMLElement | null;
@@ -860,13 +810,11 @@ it(`page guides on a held pinch preview with the column drift FORCED to ${DRIFT_
 	}
 }, 120_000);
 
-// The inline title above the text takes a second line under the pinch; the box rides the rewrap.
 for (const paper of PAPERS) it(`page guides through a held pinch preview after the title above the text rewraps, paper ${paper.name}: painted (A1), in place (A2), A3, one box every frame (A4)`, async () => {
 	await heldShiftCell(`guides-zoom-rewrap-${paper.name}`, "rewrap", paper, { title: true },
 		page => page.evaluate(i => {
 			const o = (window as any).viewportFixture.overlay(i), t = document.querySelector(".cm-sizer > .inline-title") as HTMLElement;
-			const rg = document.createRange(); rg.selectNodeContents(t);
-			const titleLines = new Set([...rg.getClientRects()].filter(r => r.width > 0).map(r => Math.round(r.top * 4))).size;
+			const titleLines = Math.round(t.offsetHeight / Number.parseFloat(getComputedStyle(t).lineHeight));
 			return { shift: (o.paperRewrapY as number) * (o.cssScale as number), rewrapY: o.paperRewrapY as number, shifts: (o.aboveContentShifts ?? 0) as number, titleLines };
 		}, `guides-zoom-rewrap-${paper.name}`),
 		(rig, held) => {

@@ -1,7 +1,3 @@
-/** A selected automated regression floor, never device or release acceptance.
- * Keep explicit paths: a removed test must fail, not silently shrink coverage.
- * The existing gate/release scripts deliberately remain unchanged.
- */
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";

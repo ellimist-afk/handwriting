@@ -1,4 +1,3 @@
-/** Real SlidesDeck paint, input and history; the Obsidian host and persistence are fixtures. */
 import { SlidesDeck, type SlideNib, type SlidesInkHost } from "../../src/slides/SlidesInkSurface";
 import { emptyPage, type PageData } from "../../src/model/PageData";
 import { setPenToolsMode } from "../../src/inline/PenToolsMode";
@@ -76,8 +75,6 @@ async function startContact(path: Pt[]) {
 	live = { target: document.elementFromPoint(path[0]!.x, path[0]!.y)!, id: ++pointer, last: path[path.length - 1]! };
 	fire("pointerdown", path[0]!);
 	for (const p of path.slice(1)) { await frames(1); fire("pointermove", p); }
-	// Keep this real contact alive while the test asks Chromium for a screenshot.
-	// Otherwise the production 300 ms silent-lift timer can commit before sampling.
 	keepAlive = setInterval(() => { if (live) fire("pointermove", live.last); }, 50);
 }
 function lift() {
@@ -96,7 +93,6 @@ function state() {
 	};
 }
 async function eraseSecond() {
-	// Eraser end in a part of the vertical swipe beyond both the pen and first wash.
 	live = { target: reveal, id: ++pointer, last: { x: 455, y: 425 } };
 	for (const [type, x] of [["pointerdown", 447], ["pointermove", 463], ["pointerup", 463]] as const) {
 		reveal.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "pen", pointerId: live.id,

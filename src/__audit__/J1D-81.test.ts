@@ -16,29 +16,25 @@ import { PageStore } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
 import { PdfInkStore } from "../pdf/PdfInkStore";
 
-// The onload phases live in PluginOnload.ts, read here with main.ts.
 const source = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
-// The PDF host is built in loadSettings, which moved to settings/PluginSettings.ts.
 const settingsSource = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(settingsSource.split(hostStart)).toHaveLength(2);
 const hostAt = settingsSource.indexOf(hostStart);
 const hostEnd = settingsSource.indexOf("\n\t\t});", hostAt);
-// An empty slice makes installPdfHost a no-op and the test below passes without a host.
 expect(hostEnd, "the PDF host block has no closing line").toBeGreaterThan(hostAt);
 const hostBlock = settingsSource.slice(hostAt, hostEnd + "\n\t\t});".length);
 expect(hostBlock.length, "the PDF host slice is empty or too small to hold the host").toBeGreaterThan(200);
 expect(hostBlock, "the PDF host slice lost its adoption wiring").toContain("acceptExternalAdoption");
 const installPdfHost = new Function("Notice", "blockNotice", hostBlock);
 
-const renameStart =
-	'\t\t\t\tif (file instanceof TFile && file.extension === "pdf") {\n' +
-	"\t\t\t\t\t// The deletion waiting at the old name as the rename is heard, before any claim moves: a pane still being\n" +
-	"\t\t\t\t\t// identified moves its own claim at the end, and tells a later deletion there from this one.\n" +
-	"\t\t\t\t\tconst atRename = this.pdfStore.deletionAt(oldPath);\n" +
-	"\t\t\t\t\tfor (const [root, p] of this.pdfFiles) {";
-expect(source.split(renameStart)).toHaveLength(2);
-const renameAt = source.indexOf(renameStart);
+const renameHead = '\t\t\t\tif (file instanceof TFile && file.extension === "pdf") {\n';
+const renameFirst = "\t\t\t\t\tconst atRename = this.pdfStore.deletionAt(oldPath);\n\t\t\t\t\tfor (const [root, p] of this.pdfFiles) {";
+expect(source.split(renameFirst)).toHaveLength(2);
+const renameAt = source.lastIndexOf(renameHead, source.indexOf(renameFirst));
+expect(renameAt, "the PDF rename branch does not open above its first statement").toBeGreaterThan(-1);
+const renameGap = source.slice(renameAt + renameHead.length, source.indexOf(renameFirst)).split("\n");
+expect(renameGap.filter((line) => line.trim() !== "" && !line.trim().startsWith("//")), "code stands between the PDF rename branch and its first statement").toEqual([]);
 const renameEnd = source.indexOf("\n\t\t\t\t}\n", renameAt);
 const pdfRenameBranch = new Function("TFile", "file", "oldPath", source.slice(renameAt, renameEnd + "\n\t\t\t\t}\n".length));
 

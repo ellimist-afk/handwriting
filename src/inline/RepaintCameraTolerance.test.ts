@@ -1,18 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { stroke } from "../../test/recover/findHarness";
+import * as renderer from "../ink/StrokeRenderer";
+import * as imageLayer from "../images/NoteImageLayer";
+import * as imageStore from "../images/NoteImageStore";
+import * as imageDecode from "../images/NoteImageDecode";
+import { inlineInk } from "./InkOverlayRegistry";
 import { CAMERA_STILL_BACKING_PX, cameraWithin, committedRepaintPlan, InkOverlayPlugin, type RasterCamera } from "./InkOverlay";
 
-/**
- * The committed raster redraws when the camera really moved, not when a DOM re-measure lands a hair off.
- *
- * On Orion a touch scroll at fractional offsets re-measured the camera a fraction of a device pixel away from
- * the camera the raster was painted with, and the exact compare redrew the whole layer on 59 of 67 still-band
- * scroll repaints. A move under a tenth of a backing pixel is no move; the compare is against the camera the
- * raster was painted with, which is kept while the camera stays inside the bar, so small steps add up and the
- * one that crosses the bar redraws once.
- */
 const BACKING = 2;
 const ZOOM = 1.1176426850344592;
-/** One backing pixel in camera units at this backing and zoom. */
 const PX = 1 / (BACKING * ZOOM);
 const painted: RasterCamera = { x: -151.77, y: -265.41, zoom: ZOOM };
 const none: never[] = [];
@@ -43,7 +39,6 @@ describe("the committed raster's camera test", () => {
 			if (plan.work === "all") alls.push(i);
 			rec = plan.painted;
 		}
-		// 0.03, 0.06, 0.09 stay under the bar; 0.12 crosses it and redraws; the fifth step is 0.03 from that redraw.
 		expect(alls).toEqual([4]);
 	});
 
@@ -123,5 +118,73 @@ describe("a band carry records the camera its pixels sit at", () => {
 		});
 		expect(o.carryBandUnderLock({ left: 0, top: 300, width: 800, height: 1200 })).toBe("moved");
 		expect(o.lastPaintCam).toEqual({ x: rec.x, y: rec.y + 300, zoom: 1 });
+	});
+});
+
+describe("picture damage while the preview holds its raster", () => {
+	it.each(["pinch", "no work", "ordinary"])("paints each layer once on the right camera during %s", async mode => {
+		const path = "held-camera.md";
+		const held = Object.freeze({ x: 4, y: 2, zoom: 2 });
+		const current = Object.freeze({ x: 6, y: 3, zoom: 3 });
+		const picture = { id: "photo", x: 10, y: 10, width: 20, height: 12, z: 0 };
+		const mark = stroke("mark");
+		delete mark.page;
+		const rec = inlineInk.record(path);
+		rec.images = [picture];
+		rec.strokes = [mark];
+		const original = JSON.stringify([rec.images, rec.strokes]);
+		const damage = mode === "no work" ? [] : "all";
+		const preview = mode !== "ordinary";
+		const syncCamera = vi.fn(), clearPreviewInkOffset = vi.fn(), syncBand = vi.fn();
+		const o = Object.create(InkOverlayPlugin.prototype, { winRef: { value: { devicePixelRatio: 1 } } }) as InkOverlayPlugin;
+		const canvas = { getContext: () => ({ drawImage }) };
+		const drawImage = vi.fn(), style = vi.fn();
+		const frame = { setCssStyles: style, replaceChildren: noop, remove: noop, classList: { add: noop, remove: noop } };
+		const root = { createDiv: vi.fn(() => frame), setAttribute: noop, remove: noop };
+		const layer = { createDiv: () => root } as unknown as HTMLElement;
+		Object.assign(o, {
+			deferPinchRaster: () => false, restorePinchLayers: noop, container: {}, pinchPreview: preview,
+			lastPaintCam: held, camera: { snapshot: current }, damage: { take: () => damage, isEmpty: true },
+			syncBand, syncCamera, clearPreviewInkOffset, rasterPanNeedsBake: () => false,
+			filePath: () => path, freeStrokes: () => rec.strokes, committedStrokes: (list: typeof rec.strokes) => list,
+			cssWidth: 400, cssHeight: 600, cssScale: 1, dpr: 1,
+			committedBacking: 1, frame: { locked: false }, selection: { isEmpty: true }, spaceLineY: null,
+			extentBuildAllowed: () => false, usableExtent: () => null, markCommittedPaint: noop,
+			highlightPairDeferred: true, armOverviewWhenNoExtent: noop, committedCtx: {}, paintAttached: noop, updateExtent: noop,
+		});
+		const draw = vi.spyOn(renderer, "drawCommitted").mockImplementation(noop);
+		const paint = vi.spyOn(imageLayer, "paintImages");
+		vi.spyOn(imageStore, "pendingBytes").mockReturnValue(new ArrayBuffer(1));
+		vi.spyOn(imageDecode, "decodeImage").mockResolvedValue({ close: noop } as ImageBitmap);
+		vi.stubGlobal("createEl", () => canvas);
+		try {
+			imageLayer.mountImages(o, layer, {});
+			o.repaint();
+			await Promise.resolve();
+			const expected = preview ? held : current;
+			expect(syncCamera).toHaveBeenCalledTimes(preview ? 0 : 1);
+			expect(syncBand).toHaveBeenCalledTimes(preview ? 0 : 1);
+			expect(clearPreviewInkOffset).not.toHaveBeenCalled();
+			expect(o.lastPaintCam).toEqual(expected);
+			if (preview) expect(o.lastPaintCam).toBe(held);
+			expect(o.camera.snapshot).toBe(current);
+			expect(JSON.stringify([rec.images, rec.strokes])).toBe(original);
+			const count = mode === "no work" ? 0 : 1;
+			for (const fn of [paint, root.createDiv, style, drawImage, draw]) expect(fn).toHaveBeenCalledTimes(count);
+			if (!count) return;
+			expect(paint.mock.calls[0]![2]).toBe(path);
+			expect(paint.mock.calls[0]![3]).toBe(o.lastPaintCam);
+			expect(draw.mock.calls[0]![1]).toBe(expected);
+			expect(draw.mock.calls[0]![2]).toEqual([mark]);
+			expect(draw.mock.calls[0]![6]).toBe("pen");
+			expect(style.mock.calls[0]![0]).toEqual(preview
+				? { transform: "translate(12px,16px)", width: "40px", height: "24px", zIndex: "0" }
+				: { transform: "translate(12px,21px)", width: "60px", height: "36px", zIndex: "0" });
+		} finally {
+			imageLayer.closeImages(o);
+			inlineInk.byPath.delete(path);
+			vi.restoreAllMocks();
+			vi.unstubAllGlobals();
+		}
 	});
 });

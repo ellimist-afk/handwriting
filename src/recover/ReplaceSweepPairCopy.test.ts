@@ -1,4 +1,3 @@
-// Replace and Recover from a sync pair's copy: the page written carries neither of the pair's own fields, and other unknown fields stay.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parsePage } from "../model/PageData";
 import { resetForks } from "../persistence/ForkResolution";
@@ -31,7 +30,6 @@ afterEach(() => {
 	undoWindow();
 });
 
-/** A note whose page is empty now, beside the outgoing copy of a sync pair this install wrote of its ink a, b. */
 async function pairCopy(d: ListingAdapter): Promise<string> {
 	d.dirs.add(F);
 	d.dirs.add(T);
@@ -48,7 +46,6 @@ async function pairCopy(d: ListingAdapter): Promise<string> {
 	return leg;
 }
 
-/** The ink file's pair fields, then the strokes the conflicts window gives for a copy of the page after one later save. */
 async function afterLaterSave(d: ListingAdapter, id: string): Promise<{ fields: string[]; decided: string[] }> {
 	const path = `${F}/${id}.json`;
 	const top = Object.keys(JSON.parse(d.files.get(path) ?? "{}") as Record<string, unknown>);

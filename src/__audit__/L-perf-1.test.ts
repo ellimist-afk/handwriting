@@ -1,25 +1,3 @@
-/**
- * Audit probe L-perf-1 (1.4.21 @ 1a05f62c). Read-only audit; this file is the
- * only one written.
- *
- * CLAIM: the `.cm-content` ResizeObserver (InkOverlay.ts:2438-2442) calls
- * `scheduleRepaint("content-resize")` unconditionally, so a content-height
- * change with the camera standing still (Enter, a wrap, a CM height fix)
- * clears and redraws the whole committed layer and dirties the stroke index.
- *
- * HOW: a REAL overlay (`new InkOverlayPlugin`, every field initialiser runs),
- * then the real `mount()` against a DOM-free fake editor. The global
- * `ResizeObserver` is a capturing stand-in, so the exact closure mount wires
- * to `view.contentDOM` is the one this file fires. `InlinePenRouter` is
- * replaced with an inert stub (same seam as MoveRateInstrument.test.ts).
- * `drawCommitted` / `drawRegion` are wrapped only to COUNT calls; the real
- * functions still run. Repaints go through the real `scheduleRepaint` and the
- * real `repaint()` via the captured requestAnimationFrame queue.
- *
- * The assertions state the CORRECT behaviour: with the camera and band
- * unchanged, a content resize must not redraw the whole committed layer nor
- * dirty the index. Red means the claim reproduces on production code.
- */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 const g = vi.hoisted(() => {
@@ -165,7 +143,6 @@ function fakeCanvas(doc: El | undefined): El {
 	return c;
 }
 
-/** A `.cm-line` the origin scan accepts (same shape as OriginLineObserved.test.ts). */
 function fakeLine(left: number): El {
 	return {
 		classList: { contains: (c: string) => c === "cm-line" },
@@ -197,7 +174,6 @@ interface Rig {
 
 function makeRig(): Rig {
 	const raf: Array<() => void> = [];
-	// Overview and extent pieces post to the window's channel; held here, so none runs on a stand-in canvas after the tests.
 	let heldPosts = 0;
 	class HeldChannel {
 		port1 = { onmessage: null as unknown, close: noop };
@@ -221,13 +197,10 @@ function makeRig(): Rig {
 	const doc: El = { defaultView: win };
 	doc.body = baseEl(doc);
 
-	// A long note scrolled into its middle: the band's placement does not
-	// depend on the note's total height here, as in a real long note.
 	const scroll = { top: 2000, height: 6000 };
 	let contentHeight = 6000;
 
 	const scroller = baseEl(doc);
-	// defineProperty, not Object.assign: assign would snapshot the getters.
 	Object.defineProperty(scroller, "scrollTop", { get: () => scroll.top, set: () => undefined });
 	Object.defineProperty(scroller, "scrollHeight", { get: () => scroll.height });
 	Object.assign(scroller, {
@@ -236,8 +209,6 @@ function makeRig(): Rig {
 		clientWidth: 800,
 		clientHeight: 600,
 	});
-	// The overlay container lives inside the scroller at the band's content
-	// coordinates; its screen rect follows the band `syncBand` writes.
 	const container = baseEl(doc);
 	const cstyle = container.style as Record<string, string>;
 	const px = (v: unknown): number => Number.parseFloat(String(v ?? "0")) || 0;
@@ -267,7 +238,6 @@ function makeRig(): Rig {
 		}),
 	});
 
-	// Satisfies ownsMarkdownEditorRoot, exactly as MoveRateInstrument.test.ts does.
 	const dom = baseEl(doc);
 	const root = baseEl(doc);
 	root.querySelector = (sel: string) => (sel === ".cm-editor" ? dom : null);
@@ -291,9 +261,7 @@ function makeRig(): Rig {
 		dispatch: noop,
 	};
 
-	// Constructed with no editor info: mount()'s own cheap exit.
 	const overlay = new InkOverlayPlugin(view as never) as unknown as Rig["overlay"];
-	// Now a file-backed note editor; no `app`, so the pen-tools strip bails.
 	info = { file: { path: PATH } };
 	let mountError: unknown = null;
 	try {
@@ -349,14 +317,11 @@ describe("L-perf-1: .cm-content resize with a still camera", () => {
 
 	beforeAll(() => {
 		rig = makeRig();
-		// Ink in the note: 40 pen and 10 highlighter strokes across the
-		// visible band (world y 1850..2750 at this scroll) and 30 below it.
 		const strokes: InkStroke[] = [];
 		for (let i = 0; i < 40; i++) strokes.push(stroke(`p${i}`, "pen", 20 + (i % 8) * 80, 1900 + Math.floor(i / 8) * 60));
 		for (let i = 0; i < 10; i++) strokes.push(stroke(`h${i}`, "highlighter", 20 + i * 60, 2300));
 		for (let i = 0; i < 30; i++) strokes.push(stroke(`far${i}`, "pen", 20, 4500 + i * 40));
 		inlineInk.applyAddLive(PATH, strokes);
-		// First paint of the note, as mount's own repaint would produce.
 		rig.overlay.scheduleRepaint();
 		rig.flush();
 	});
@@ -390,7 +355,6 @@ describe("L-perf-1: .cm-content resize with a still camera", () => {
 	});
 
 	it("an Enter-sized .cm-content resize with the camera still does not redraw the whole committed layer", () => {
-		// Build the index once via a partial repaint, so indexDirty starts false.
 		(rig.overlay.damage as { addRect(b: unknown): void }).addRect({ x: 20, y: 1900, width: 10, height: 10 });
 		rig.overlay.scheduleRepaint("partial");
 		rig.flush();
@@ -401,12 +365,10 @@ describe("L-perf-1: .cm-content resize with a still camera", () => {
 		const painted0 = JSON.stringify(rig.overlay.lastPaintCam);
 		const before = counters();
 
-		// Enter: one more 24px line; .cm-content and scrollHeight grow, nothing above moves.
 		rig.grow(24);
 		rig.fireContentResize();
 		const frames = rig.flush();
 
-		// Precondition: the trigger really left the camera and the band still.
 		expect(JSON.stringify(rig.overlay.band)).toBe(band0);
 		expect(snap()).toEqual(cam0);
 		expect(JSON.stringify(rig.overlay.lastPaintCam)).toBe(painted0);
@@ -420,7 +382,6 @@ describe("L-perf-1: .cm-content resize with a still camera", () => {
 			penFillsForStrokes: after.penFills - before.penFills,
 			indexDirtyAfter: rig.overlay.indexDirty,
 		};
-		// CORRECT behaviour: nothing moved, so no full-layer redraw.
 		expect(delta, `per-Enter cost: ${JSON.stringify(delta)}`).toEqual({
 			frames: delta.frames,
 			drawCommitted: 0,
@@ -434,7 +395,6 @@ describe("L-perf-1: .cm-content resize with a still camera", () => {
 	it("the next small partial repaint after a still-camera content resize does not rebuild the whole index", () => {
 		const index = rig.overlay.strokeIndex as { rebuild(s: unknown): void };
 		const spy = vi.spyOn(index, "rebuild");
-		// Clean state first.
 		(rig.overlay.damage as { addRect(b: unknown): void }).addRect({ x: 20, y: 1900, width: 10, height: 10 });
 		rig.overlay.scheduleRepaint("partial");
 		rig.flush();
@@ -443,7 +403,6 @@ describe("L-perf-1: .cm-content resize with a still camera", () => {
 		rig.grow(24);
 		rig.fireContentResize();
 		rig.flush();
-		// A later one-rect damage frame (an erase or a stroke commit).
 		(rig.overlay.damage as { addRect(b: unknown): void }).addRect({ x: 20, y: 1900, width: 10, height: 10 });
 		rig.overlay.scheduleRepaint("partial");
 		rig.flush();

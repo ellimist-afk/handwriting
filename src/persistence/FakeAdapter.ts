@@ -1,33 +1,18 @@
 import type { PageAdapterLike } from "./PageStore";
 
-/**
- * Test-only in-memory vault adapter for the persistence suites: a fake
- * filesystem with fault injection (failing writes/renames) and gates that
- * hold an operation open so a race can be staged deterministically.
- *
- * Lives under src/ so it is typechecked with the tests. Nothing the plugin
- * bundle imports references it.
- */
 export class FakeAdapter implements PageAdapterLike {
 	files = new Map<string, string>();
 	mtimes = new Map<string, number>();
 	dirs = new Set<string>();
 	clock = 1000;
-	/** Every mutating call, in order: `write <p>`, `rename <a> -> <b>`, `remove <p>`. */
 	log: string[] = [];
-	/** Writes that reached the adapter, counted BEFORE any gate or failure. */
 	writeAttempts = 0;
 
 	failWriteTimes = 0;
 	failRenameTimes = 0;
 	failRenameWhen: (from: string, to: string) => boolean = () => true;
-	/**
-	 * Opt-in: a rename onto a path that already holds a file is refused, as the
-	 * desktop vault adapter refuses it. Off by default, so a rename overwrites.
-	 */
 	refuseRenameOntoFile = false;
 
-	/** While set, the operation waits on the promise before doing anything. */
 	readGate: Promise<void> | null = null;
 	writeGate: Promise<void> | null = null;
 	renameGate: Promise<void> | null = null;
@@ -81,11 +66,6 @@ export class FakeAdapter implements PageAdapterLike {
 		this.dirs.add(path);
 	}
 
-	/**
-	 * The file's modified time and its size, as the vault adapter answers them (size in code units: the fixtures are
-	 * ASCII). A folder is answered too, as both hosts' adapters answer one: a path in `dirs`, or one that holds a file.
-	 * Null only for a path that is neither.
-	 */
 	async stat(path: string): Promise<{ type?: "folder"; mtime: number; size?: number } | null> {
 		const f = this.files.get(path);
 		if (f !== undefined) return { mtime: this.mtimes.get(path)!, size: f.length };
@@ -94,13 +74,11 @@ export class FakeAdapter implements PageAdapterLike {
 		return null;
 	}
 
-	/** An external process or sync tool dropping bytes into the folder. */
 	externalWrite(path: string, data: string): void {
 		this.files.set(path, data);
 		this.mtimes.set(path, ++this.clock);
 	}
 
-	/** A sync tool setting the modified time it carried from the other device, as Obsidian's write option `mtime` does. */
 	setMtime(path: string, mtime: number): void {
 		if (!this.files.has(path)) throw new Error(`ENOENT ${path}`);
 		this.mtimes.set(path, mtime);
@@ -111,7 +89,6 @@ export class FakeAdapter implements PageAdapterLike {
 	}
 }
 
-/** A gate: hand `promise` to an adapter field, call `release` to let it through. */
 export function gate(): { promise: Promise<void>; release: () => void } {
 	let release: () => void = () => {};
 	const promise = new Promise<void>((r) => (release = r));

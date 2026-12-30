@@ -1,23 +1,3 @@
-/**
- * OLD INK IS ANCHORED ONLY ON HEIGHTS A MEASURE READ, NEVER WHILE THE EDITOR IS HIDDEN.
- *
- * Obsidian hides a note behind another tab with display:none and keeps its editor alive, so a sync from another device can
- * change its text while it is hidden. CodeMirror's measure reads no line height then (the view is not in view), yet the
- * old-ink pass still fires on its timer, and the measure asked for after a document change still runs its write. Neither may
- * mark a height measured while the editor is hidden. Off screen the pass arms no timer: it waits for the next lines drawn.
- *
- * Cells (shown again, a scroll away and back draws lines: the shown editor's measure alone may change nothing):
- *  1. old ink: the note's ink is held back until the pane is hidden. It lands, and the pass time passes: no anchor. A wrapped
- *     paragraph is typed above it, and the pass time passes again: no anchor, and the measured prefix as the change left it.
- *     Shown again and scrolled, the pass anchors the ink on the line under its top, where it shows.
- *  2. anchored ink: the ink lands while the note is shown and is anchored. Hidden, a paragraph typed above it opens the rebase
- *     window, and the measure that follows reads no line: the window stays open and the prefix as the change left it. Shown
- *     again and scrolled, the measure reads the lines, the window closes, and the anchor still names the words it was written on.
- *  3. old ink, no change: the ink lands while hidden on lines measured before the hide, and the pass comes due: no anchor.
- *     Shown again and scrolled, the lines drawn grow nothing, yet the waiting pass runs and anchors the ink.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/LineAnchorHiddenPass.test.ts
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -37,7 +17,6 @@ Object.assign(Platform, { isMobile: false, isDesktop: true, isIosApp: false, isD
 installObsidianDom();
 const PATH = "hidden-pass.md", PAGE_ID = "hidden-pass-page", INK_LINE = 12, WORDS = "line 12 words";
 const ids = new Map([[PATH, PAGE_ID]]), pages = new Map();
-// The note's ink is held back until release().
 let release = null;
 const held = new Promise((r) => { release = r; });
 inlineInk.attachHost({ readPageId: (p) => ids.get(p) ?? null, claimId: async (p, id) => { ids.set(p, id); return { pageId: id }; },
@@ -52,7 +31,6 @@ function readout() {
 	const o = overlayForPath(PATH), st = inlineInk.strokes(PATH)[0], px = view.scaleY * (o.fontZoom || 1), a = st && st.lineAnchor;
 	const truth = st ? view.state.doc.lineAt(view.lineBlockAtHeight(st.bbox.y * px).from).number : null;
 	const dy = st ? o.lineAnchorDy(st) : null;
-	// The ink's shown top against the top of the words it was written on (line 12's text, wherever that line is now), world units.
 	let words = null;
 	for (let n = 1; n <= view.state.doc.lines; n++) if (view.state.doc.line(n).text === WORDS) { words = n; break; }
 	const onWords = st && words !== null ? st.bbox.y + dy - view.lineBlockAt(view.state.doc.line(words).from).top / px : null;
@@ -70,13 +48,11 @@ window.hiddenPass = {
 			editorInfoField.init(() => ({ app: { commands: { executeCommandById: () => false } }, file: { path: PATH }, editor: {} })), inkOverlayExtension(),
 			EditorView.theme({ "&": { width: "640px", height: "480px" }, ".cm-content": { fontFamily: "monospace", fontSize: "16px", lineHeight: "24px" } })] }) });
 		await settle(12);
-		// A scroll away and back: the lines drawn on the way back mark the mount's lines measured.
 		view.scrollDOM.scrollTop = 4000;
 		await settle(8);
 		view.scrollDOM.scrollTop = 0;
 		await settle(8);
 		if (!overlayForPath(PATH)) throw new Error("no overlay for " + PATH);
-		// Old ink, written by an older build: no anchor, its top a third of the way down line 12 as the editor lays it out now.
 		const b = view.lineBlockAt(view.state.doc.line(INK_LINE).from), y = b.top + (b.bottom - b.top) / 3;
 		const data = emptyPage(PAGE_ID);
 		data.surface = "inline";
@@ -86,28 +62,24 @@ window.hiddenPass = {
 		pages.set(PAGE_ID, serializePage(data));
 		return readout();
 	},
-	/** The note's ink lands. */
 	async release() {
 		release();
 		for (let i = 0; i < 60 && inlineInk.strokes(PATH).length === 0; i++) await frame();
 		await settle(2);
 		return readout();
 	},
-	/** The pane hidden as Obsidian hides a background tab; the next measure finds the editor out of view. */
 	async hide() {
 		host.style.display = "none";
 		view.requestMeasure();
 		await settle(8);
 		return readout();
 	},
-	/** Shown again: the editor measures. */
 	async show() {
 		host.style.display = "";
 		view.requestMeasure();
 		await settle(12);
 		return readout();
 	},
-	/** A scroll far down and back to the top: the editor draws lines both ways. */
 	async scrollTrip() {
 		view.scrollDOM.scrollTop = 4000;
 		await settle(8);
@@ -115,11 +87,6 @@ window.hiddenPass = {
 		await settle(8);
 		return readout();
 	},
-	/**
-	 * A wrapped paragraph and a blank line typed at the start of line n. The prefix and the window are read at once, before the
-	 * measure the change asks for: readout()'s lineBlockAtHeight runs that measure on the spot (CodeMirror's readMeasured), so
-	 * its own measured and windowOpen are printed only, as what that measure's write left.
-	 */
 	async type(n) {
 		view.dispatch({ changes: { from: view.state.doc.line(n).from, insert: "a wrapped paragraph ".repeat(20) + "\\n\\n" } });
 		const a = overlayForPath(PATH).lineAnchors, measured = a.measuredThrough, windowOpen = a.windowOpen;
@@ -127,7 +94,6 @@ window.hiddenPass = {
 		await settle(4);
 		return { ...r, measured, windowOpen, measuredAfterWrite: r.measured, windowOpenAfterWrite: r.windowOpen };
 	},
-	/** Well past the old-ink pass's quiet time, several times over. */
 	async pass() {
 		await wait(1500);
 		await settle(4);
@@ -179,7 +145,6 @@ it("old ink: hidden, its landing and a change above it take no anchor and grow n
 		expect(after.anchorLine, "hidden, after a change: the pass anchors nothing on heights no measure read").toBe(null);
 		expect(after.measured, "hidden, after a change: nothing is marked measured, the prefix stays as the change left it").toBe(typed.measured);
 		expect((await call("show")).inView, "premise: shown, the editor is in view").toBe(true);
-		// Printed only: whether the shown editor's own measure drew lines and ran the pass.
 		await call("pass");
 		await call("scrollTrip");
 		const shown = await call("pass");
@@ -206,7 +171,6 @@ it("anchored ink: hidden, a change above it leaves the rebase window open and gr
 		const shown = await call("pass");
 		expect(shown.windowOpen, "shown and drawn: a measure read the changed lines and the window closed").toBe(false);
 		expect(shown.words, "premise: the ink's words moved down with the typed lines").toBe(14);
-		// Typing never moves ink: the anchor names the words it was written on. Where the ink shows against them is printed only.
 		expect(shown.anchorLine, "the anchor still names the words the ink was written on").toBe(shown.words);
 	});
 }, 60_000);

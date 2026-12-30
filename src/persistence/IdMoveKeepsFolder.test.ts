@@ -1,4 +1,3 @@
-/** An id move with no file and no pin under the new id keeps the ink in the folder the old file was found in. */
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -37,7 +36,6 @@ function pageOf(id: string, ...strokeIds: string[]): PageData {
 	return p;
 }
 
-/** A store configured for `folder` (`.handwriting` when omitted), that folder and both well-known ones present, `files` on disk. */
 function setup(files: Record<string, string>, folder = DOT): { store: PageStore; fake: FakeAdapter } {
 	const fake = new FakeAdapter();
 	fake.dirs.add(DOT);
@@ -49,7 +47,6 @@ function setup(files: Record<string, string>, folder = DOT): { store: PageStore;
 	return { store, fake };
 }
 
-/** Every path on disk naming `id` (its live file, a copy, a tmp), in any folder. */
 function namesOf(fake: FakeAdapter, id: string): string[] {
 	return [...fake.files.keys()].filter((p) => p.slice(p.lastIndexOf("/") + 1).startsWith(`${id}.`) || p.includes(`/${id}+`)).sort();
 }
@@ -68,7 +65,6 @@ function strokeIds(text: string): string[] {
 	return ((json(text).strokes as { id: string }[]) ?? []).map((s) => s.id).sort();
 }
 
-/** Paths on disk, in `folder` (or anywhere when omitted), that start with `<id>` and are not its live file. */
 function copiesOf(fake: FakeAdapter, id: string, folder?: string): string[] {
 	return [...fake.files.keys()].filter((p) => {
 		const slash = p.lastIndexOf("/");
@@ -112,7 +108,6 @@ describe("an id move keeps the ink in the folder it was found in", () => {
 		const first = serializePage(pageOf(OLD, "s1"));
 		const late = serializePage(pageOf(OLD, "s1", "late"));
 		const { store, fake } = setup({ [at(PLAIN, OLD)]: first });
-		// One-shot: right after the old file is renamed away, a sync tool lands another revision at its path.
 		const rename = fake.rename.bind(fake);
 		let landed = false;
 		fake.rename = async (from: string, to: string): Promise<void> => {
@@ -149,7 +144,6 @@ describe("an id move keeps the ink in the folder it was found in", () => {
 		const round1 = await store.keepAsideUnder(OLD, NEW);
 		const stamp = round1.kind === "moved" ? round1.stamp : undefined;
 		expect(stamp, "premise: round 1 made the new id's live file and answered its stamp").toBeTypeOf("string");
-		// The note keeps saving under the old id between rounds.
 		await store.saveNow(OLD, pageOf(OLD, "s1", "s2"));
 		expect(fake.files.has(at(DOT, OLD)), "premise: the save under the old id landed in the configured folder").toBe(true);
 
@@ -203,7 +197,6 @@ describe("an id move keeps the ink in the folder it was found in", () => {
 
 	it("control: a new id pinned to a file since gone lands at the pin, as before", async () => {
 		const oldText = serializePage(pageOf(OLD, "s1"));
-		// Three folders apart: configured `Ink`, the pin in `.handwriting`, the old file in `handwriting`.
 		const { store, fake } = setup({ [at(PLAIN, OLD)]: oldText, [at(DOT, NEW)]: serializePage(pageOf(NEW, "gone")) }, CUSTOM);
 		expect(await store.resolvePath(NEW), "premise: the new id resolves to its file in .handwriting/").toBe(at(DOT, NEW));
 		await fake.remove(at(DOT, NEW));

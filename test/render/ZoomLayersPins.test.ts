@@ -1,37 +1,3 @@
-/**
- * The small live pen layers across note zoom, in Chromium: pinned per arm (ARMS), from 100 percent to the pinch
- * ceiling of 800 percent.
- * Where the note zoom leaves no exact grid (ratio 1.8257 above 100 percent, ratio 2 at 1.79) the wet tile is off and the tail tile is on.
- *
- * The raster scale is b = dpr x min(zoom, MAX_ZOOM_BACKING). That cap was 2 when this cell was written: above 200
- * percent b stayed at 2 x dpr, f = zoom x dpr / b = zoom / 2 was not 1, and at a ratio with no exact grid the live
- * layers stayed full size. It is now the pinch ceiling (6 when written, 8 now), so f is 1 at every arm here, as it is up to 200 percent:
- * a backing px is a displayed device px, the compact tail is on, and the wet tile is on where its arm holds it on.
- * The area cap never binds on this pane. The cell pins that state at every arm, so a later change to the
- * live layers, or to how much of the zoom is spent on resolution, has to move these numbers on purpose.
- *
- * Asserted per arm: the wet tile on or off as written, the tail has a compact tile, a 160-move stroke draws into the full
- * wet canvas at most 10 times (tile on) or 160 times, once per pen event (tile off), and the backing is ratio x zoom
- * (f = 1). The backing check comes last, so at ratio 2, where the tile still finds a grid with the cap at 2, it is the
- * line that reads a lost zoom. 2.5 and 3.5 were printed and not pinned while the cap was 2, when that range was the full size state at ratio
- * 1.8257; 2, 4 and 8 are the boundary, a middle arm and the ceiling, and 6 the old ceiling.
- *
- * Arms: ratio 2 and ratio 1.8257, each at note zoom 1.5, 1.79, 1.95, 2, 2.5, 3.5, 4, 6 and 8, and 1 as the base case (the
- * band reads 1778 x 1367 css there). Per arm, on the real overlay:
- * - LAYERS: the wet tile, the tail, and the committed band as sized by the overlay (layers() line, printed).
- * - COST: one 160-move pen stroke; draws into the full wet canvas per pen event (full size layers draw there
- *   every event, the tile does not), printed.
- *
- * Mode: Infinite Canvas ON for the note (canvas mode on, readable line length on), as the mount helper sets it: a
- * note's own choice wins over the global setting, and the note zoom exists only with the canvas on.
- *
- * Device ratio regime: every page runs in a browser launched with the real --force-device-scale-factor flag
- * and no viewport (window-size only), never Playwright's deviceScaleFactor emulation, which does not place layers on device px the way the real flag does.
- *
- * The text column: every page carries the owned `.cm-content` column rule, read verbatim from styles.css, as the app
- * does (the same load as ZoomSharpInk800). Without it the rig's column is only CodeMirror's memo of its widest line,
- * which it drops past 600 percent on this pane: the text wraps to the pane and the tear anchor finds no line in the DOM.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -44,7 +10,6 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 let overlayBundle: string;
 let ownedColumnRule = "";
 const browsers = new Map<number, Browser>();
-/** A page in a browser launched with the real device scale factor flag, viewport from the window. */
 async function pageAt(dsf: number): Promise<Page> {
 	let b = browsers.get(dsf);
 	if (!b) {
@@ -56,8 +21,6 @@ async function pageAt(dsf: number): Promise<Page> {
 }
 
 beforeAll(async () => {
-	// The owned column rule as the app loads it: the styles.css block whose first selector is `head`, through its
-	// closing brace. Exactly one match, and the width pins present, or the run stops.
 	const css = readFileSync(root + "styles.css", "utf8").replace(/\r\n/g, "\n");
 	const head = ".cm-editor.handwriting-note-viewport:not(.handwriting-note-viewport-own-lines) > .cm-scroller > .cm-content,\n";
 	const at = css.indexOf(head);
@@ -67,20 +30,13 @@ beforeAll(async () => {
 	overlayBundle = (await build({
 		entryPoints: [root + "test/render/gridFallbackPage.ts"], bundle: true, write: false, format: "iife", platform: "browser", target: "es2022",
 		nodePaths: process.env.HW_TAIL_TEST_NODE_MODULES ? [process.env.HW_TAIL_TEST_NODE_MODULES] : undefined,
-		alias: { obsidian: root + "test/render/iphoneObsidianStub.ts" },
+		alias: { obsidian: root + "test/render/androidObsidianStub.ts" },
 	})).outputFiles[0]!.text;
 }, 180_000);
 afterAll(async () => { for (const b of browsers.values()) await b.close(); });
 
 const ODD_DPR = 1.8257418870925903;
-/**
- * Orion's pane in css px. Its band at 100 percent is 1778 x 1367 css: the band is the
- * pane plus a margin of round(0.25 x height) on each side, so height 911 gives 911 + 2 x 228 = 1367 and width
- * 1322 gives 1322 + 2 x 228 = 1778. At ratio 1.8257 that is 8.10M device px, under the 10M area cap; a larger pane
- * puts the cap in force and no tile is the right answer there (the first run of this cell, pane 1596 x 1236, read it).
- */
 const pane = { w: 1322, h: 911 };
-/** Every arm and its wet tile, written as read. Zoom 1 is the base case: the band reads 1778 x 1367 css there. */
 const ARMS: ReadonlyArray<{ dsf: number; zoom: number; tile: "on" | "off" }> = [
 	{ dsf: 2, zoom: 1, tile: "on" },
 	{ dsf: 2, zoom: 1.5, tile: "on" },
@@ -118,8 +74,6 @@ async function arm(dsf: number, zoom: number) {
 		await page.addScriptTag({ content: overlayBundle });
 		await page.addStyleTag({ content: ownedColumnRule });
 		const read = await page.evaluate(([p, k]) => (window as any).scrollColumnAnchor.runTearMount(k, 0, p, true, { fx: 0.5, fy: 0.5 }), [pane, zoom] as const);
-		// The rule resolved on this page's DOM: `.cm-content`'s min-width is the column the overlay wrote. At 100 percent
-		// the overlay writes no column (nothing to hold), so the rule is inert there; above it the column must be written.
 		const column = await page.evaluate(() => {
 			const host = document.querySelector(".cm-editor") as HTMLElement, content = document.querySelector(".cm-content") as HTMLElement;
 			return { want: host.style.getPropertyValue("--handwriting-note-column-width").trim(), minWidth: getComputedStyle(content).minWidth };
@@ -160,14 +114,11 @@ for (const { dsf, zoom, tile } of ARMS) it(tile === "on"
 		expect({ w: L.tile.w, h: L.tile.h, grid: L.tile.grid }, `the wet tile is on at ${zoom}: this arm holds it off (a 1 x 1 bitmap, no grid)`).toEqual({ w: 1, h: 1, grid: null });
 	}
 	expect(L.tail.tileW, "the tail has no compact tile").toBeGreaterThan(0);
-	// A meter that saw no pen event passes the draw bound with 0: the stroke must have reached it.
 	expect(meter.events, "the meter saw no pen event: the draw count below proves nothing").toBeGreaterThan(0);
 	if (tile === "on") {
 		expect(meter.fullDraws, `a 160-move stroke drew ${meter.fullDraws} times into the full wet canvas`).toBeLessThanOrEqual(10);
 	} else {
 		expect(meter.fullDraws, `a 160-move stroke drew ${meter.fullDraws} times into the full wet canvas: this arm holds 160, one per pen event`).toBe(160);
 	}
-	// f = 1: all of the zoom is spent on resolution, so a backing px is a displayed device px. Last on purpose: at
-	// ratio 2 a capped backing still leaves the tile a grid, and this is the line that reads it.
 	expect(L.backing, `the backing is ${L.backing} at ratio ${dsf}, zoom ${zoom}: not ratio x zoom, so the ink is a smaller raster stretched to the zoom`).toBeCloseTo(dsf * zoom, 9);
 }, 120_000);

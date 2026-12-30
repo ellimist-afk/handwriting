@@ -1,21 +1,3 @@
-/**
- * The column margin and overscroll - the painted and applied margin, the
- * column rest, and the overscroll give and bounce - live in
- * InkOverlayColumnMargin.ts and are installed on InkOverlayPlugin.prototype
- * when InkOverlay.ts loads. Two things a type check cannot see are held here,
- * as the install tests of the other split files hold them for theirs.
- *
- * LOAD ORDER. InkOverlay.ts imports the install function, and the margin file
- * imports values back, so the two modules form a cycle. Every other test
- * imports InkOverlay.ts first. This file imports the margin file first, so a
- * cycle that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with
- * the descriptor a class method has, declared once in the margin file and in
- * neither the class body nor the pan settle file. A name left out of the
- * install still type-checks, because the interface declares it; every pan
- * frame that reaches the column rest or the overscroll would then throw.
- */
 import { describe, expect, it } from "vitest";
 
 import { installInkOverlayColumnMargin } from "./InkOverlayColumnMargin";
@@ -40,7 +22,6 @@ const MOVED = [
 	"notePanBound",
 ] as const;
 
-/** What the margin file takes back from InkOverlay.ts: the pan fit slack, the overscroll constants, the travelled ease room, and the class as a type. */
 const BACK = ["PAN_FIT_SLACK_PX", "OVERSCROLL_BOUNCE_MS", "OVERSCROLL_BOUNCE_MIN_PX", "OVERSCROLL_GIVE_PX", "travelledEaseRoom", "InkOverlayPlugin"] as const;
 
 type Layout = NonNullable<InkOverlayPlugin["viewportLayout"]>;
@@ -66,7 +47,6 @@ describe("column margin and overscroll methods on the overlay prototype", () => 
 		overlay.panBoundMaxPx = 0;
 		overlay.notePanBound(true, 10, 7);
 		overlay.notePanBound(true, 4, 5);
-		// Not fitting, not finite, or granted as asked: no bound was hit.
 		overlay.notePanBound(false, 10, 0);
 		overlay.notePanBound(true, Number.NaN, 0);
 		overlay.notePanBound(true, 6, 6);
@@ -82,10 +62,8 @@ describe("column margin and overscroll methods on the overlay prototype", () => 
 		expect(overlay.appliedColumnMargin(1)).toBe(0);
 		overlay.viewportLayout = layout({});
 		expect(overlay.appliedColumnMargin(1)).toBe(100);
-		// A sized column at zoom one: (700 - 40 fixed - 0 bar - 500 line) / 2 = 80 caps the 100 it wants.
 		overlay.viewportLayout = layout({ sizerColumn: true, columnAuto: { lineWidth: 500, fixed: 40, scrollbar: 0 } });
 		expect(overlay.appliedColumnMargin(1)).toBe(80);
-		// A rest margin, once set, is what the column wants instead.
 		overlay.columnRestMargin = 30;
 		expect(overlay.appliedColumnMargin(1)).toBe(30);
 	});
@@ -96,9 +74,7 @@ describe("column margin and overscroll methods on the overlay prototype", () => 
 		overlay.viewportLayout = layout({ ownLines: true });
 		expect(overlay.columnRestPan(1, 1)).toBe(0);
 		overlay.viewportLayout = layout({ ownLines: false });
-		// (40 centred - 100 applied) * 1 effective scale.
 		expect(overlay.columnRestPan(1, 1)).toBe(-60);
-		// No inset to rest in at all is null, not zero.
 		overlay.columnRestCentred = () => null;
 		expect(overlay.columnRestPan(1, 1)).toBeNull();
 	});

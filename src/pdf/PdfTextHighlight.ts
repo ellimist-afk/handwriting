@@ -1,4 +1,3 @@
-/** The PDF text pick's bar, line boxes and highlight write: PdfInkController methods, installed on its prototype at load. */
 import { tl } from "../i18n/tl";
 import { getInkColorHex } from "../ink/InkColor";
 import { getInlineEraserMode, getInlineLassoMode, getInlinePanMode, getInlineSpaceMode, getInlineTool } from "../inline/InkOverlay";
@@ -38,13 +37,11 @@ declare module "./PdfInkController" {
 	}
 }
 
-/** One page's text as pdf.js reads it: items, font styles, and the page's upright scale-1 frame. */
 export interface PdfPageText {
 	items: readonly PdfTextItem[];
 	styles: Readonly<Record<string, PdfTextStyle>>;
 	toView: (x: number, y: number) => readonly number[];
 	width: number;
-	/** The page's own turn in its frame; a turned page keeps its client-rect boxes. */
 	rotation?: number;
 }
 
@@ -55,12 +52,10 @@ const kept = new WeakMap<PdfInkController, Range>();
 const textSources = new WeakMap<PdfInkController, PdfTextSource>();
 const highlighting = new WeakSet<PdfInkController>();
 
-/** Where this controller reads a page's pdf.js text from; with none, a line keeps its client-rect box. */
 export function setPdfTextSource(controller: PdfInkController, source: PdfTextSource): void {
 	textSources.set(controller, source);
 }
 
-/** A page's text from the leaf's pdf.js viewer, or null when any step is missing. */
 export async function readPdfPageText(view: unknown, root: HTMLElement, pageNumber: number): Promise<PdfPageText | null> {
 	const step = (obj: unknown, key: string): unknown =>
 		obj !== null && typeof obj === "object" ? (obj as Record<string, unknown>)[key] : undefined;
@@ -97,7 +92,6 @@ export async function readPdfPageText(view: unknown, root: HTMLElement, pageNumb
 	};
 }
 
-/** Every item's font box on a page, in page units (`unit` page units per scale-1 viewport unit). */
 function fontBoxes(text: PdfPageText, unit: number): TextRect[] {
 	const out: TextRect[] = [];
 	if ((text.rotation ?? 0) % 360 !== 0) return out;
@@ -109,7 +103,6 @@ function fontBoxes(text: PdfPageText, unit: number): TextRect[] {
 	return out;
 }
 
-/** The tool state a pick in the strip changes. */
 function textToolKey(): string {
 	return [getInlineTool(), getInlineEraserMode(), getInlineLassoMode(), getInlineSpaceMode(), getInlinePanMode(), mouseInkEnabled(), penInkEnabled()].join("|");
 }
@@ -134,7 +127,6 @@ const boxOf = (el: Element): TextRect => {
 		});
 		bars.set(this, bar);
 		const unbind = bar.attach();
-		// The pick is kept while the selection sits in a dialog, so the palette's command still finds it.
 		const keep = (): void => {
 			if (bar.pressing) return;
 			const sel = this.win.getSelection?.();
@@ -163,14 +155,12 @@ const boxOf = (el: Element): TextRect => {
 		return bars.get(this)?.peelEscape(ev) ?? false;
 	}
 
-	/** Does this pointer draw ink here, so its lift is not a text pick? */
 	function textInkTakes(this: PdfInkController, ev: PointerEvent): boolean {
 		if (ev.pointerType === "mouse") return mouseInkEnabled() || (this.router?.mouseActsAsPen(ev) ?? false);
 		if (ev.pointerType === "pen") return penInkEnabled();
 		return false;
 	}
 
-	/** The live pick's ranges, else the one kept while focus went elsewhere and still on this pane. */
 	function textPickRanges(this: PdfInkController): Range[] {
 		if (this.textSelectionLive()) {
 			const sel = this.win.getSelection()!;
@@ -190,7 +180,6 @@ const boxOf = (el: Element): TextRect => {
 		return this.textPickClientRects().length > 0;
 	}
 
-	/** The pick's first and last lines and their pages, in client px, for the bar. */
 	function textBarPick(this: PdfInkController): TextBarPick | null {
 		const lines = mergeLines(this.textPickClientRects());
 		if (lines.length === 0) return null;
@@ -211,7 +200,6 @@ const boxOf = (el: Element): TextRect => {
 		return { first, last, firstPage: boxOf(firstPage), lastPage: boxOf(lastPage), page: lastPage };
 	}
 
-	/** The pick's lines in page units, one per visual line per page; null with no pick or no viewer. */
 	function textPickLines(this: PdfInkController): PageLine[] | null {
 		const rects = this.textPickClientRects();
 		if (rects.length === 0) return null;
@@ -236,7 +224,6 @@ const boxOf = (el: Element): TextRect => {
 		return lines.length > 0 ? lines : null;
 	}
 
-	/** Highlight the pick: one highlighter stroke per line, one undo step; false when there is nothing to highlight. */
 	async function highlightTextSelection(this: PdfInkController): Promise<boolean> {
 		const id = this.documentId();
 		if (!id) {
@@ -250,7 +237,6 @@ const boxOf = (el: Element): TextRect => {
 			this.notify(tl("Handwriting: ink on a rotated PDF page is not supported"));
 			return true;
 		}
-		// One highlight in flight per controller: a second call while pdf.js reads the text writes nothing.
 		if (highlighting.has(this)) return true;
 		highlighting.add(this);
 		try {
@@ -265,7 +251,6 @@ const boxOf = (el: Element): TextRect => {
 				const boxes = text && unit > 0 ? fontBoxes(text, unit) : [];
 				for (const l of lines) if (l.page === page) fitted.push({ ...fitLineToFont(l, boxes), page });
 			}
-			// The pane closed or moved to another document while pdf.js read the text.
 			if (!this.mounted || this.documentId() !== id) return true;
 			const strokes = highlightStrokes(fitted, getInkColorHex("highlighter"), Date.now());
 			if (strokes.length === 0) return false;

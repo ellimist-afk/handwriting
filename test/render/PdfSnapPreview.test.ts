@@ -1,23 +1,3 @@
-/**
- * The held shape on a PDF page, in a real browser (issue 72, the preview).
- *
- * What the user would see if it fails: on a PDF a pen held still at the end of a line shows nothing; the clean shape
- * appears only once the pen lifts, so there is nothing to resize or turn, and no way to see what will land. On a note the
- * shape shows while the pen holds.
- *
- * THE PAGE: the PDF page stand-in (pdfSnapPreviewPage.ts) under the real PdfInkController, device scale 1, page zoom 1 and
- * 2, scrolled 300 px down. A wobbly line is drawn through the controller's own pen callbacks, one sample a frame, and
- * the pen is held still on the page's real clock.
- *
- * THE READ, each zoom: before DWELL_MS no preview canvas; after it one, on the stroke's page div, with ink pixels, inside
- * the page, and nothing saved yet. At the lift, 12 px off the hold: one stroke saved, straight, its box where the preview
- * showed it (the preview canvas is the shape's box plus 2 px, SnapPreview.ts SnapPreviewCanvas), the preview gone, and the
- * page and its scroll where they were. A zoom while the shape shows: the preview goes and the freehand lands. A file
- * switch while the shape shows: the preview goes, the pen held on shows nothing more, and the lift lands nothing. A pane
- * resize or a same-width redraw of the page while the shape shows: the stroke lands freehand. Right to left: as left to right.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/PdfSnapPreview.test.ts
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -43,7 +23,6 @@ afterAll(async () => {
 	await browser?.close();
 });
 
-/** The line, in the scroller's client px: on the page, well inside it, at either zoom. */
 const A = { x: 120, y: 300 }, B = { x: 400, y: 300 };
 const SCROLL = 300;
 
@@ -87,7 +66,6 @@ for (const zoom of [1, 2]) {
 			const s = landed.stored[0]!;
 			expect(s.page).toBe(1);
 			expect(s.wobble, "the clean shape landed").toBeLessThan(1e-6);
-			// The preview's canvas is the shape's box, 2 px out each side, at whole px (SnapPreviewCanvas.show).
 			expect(Math.abs(box.left - (s.bbox.x - 2)), `left: shown ${box.left}, landed ${s.bbox.x}`).toBeLessThanOrEqual(1);
 			expect(Math.abs(box.top - (s.bbox.y - 2)), `top: shown ${box.top}, landed ${s.bbox.y}`).toBeLessThanOrEqual(1);
 			expect(Math.abs(box.width - (s.bbox.width + 4)), `width: shown ${box.width}, landed ${s.bbox.width}`).toBeLessThanOrEqual(2);

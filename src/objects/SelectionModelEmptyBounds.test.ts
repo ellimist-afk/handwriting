@@ -1,11 +1,3 @@
-/**
- * The cost of a selection's box follows the selection, never the note.
- *
- * Drawing a lasso loop with nothing selected asks for the box of an empty
- * selection on every pen sample. That pass used to read every stroke of the
- * note to find none of them. These cells count reads of the stroke list: a
- * list that throws when it is read stands in for a note of 20,000 strokes.
- */
 import { describe, expect, it } from "vitest";
 
 import { SelectionModel } from "./SelectionModel";
@@ -19,7 +11,6 @@ function stroke(id: string, x: number): InkStroke {
 	return { id, tool: "pen", color: "#000000", width: 2, createdAt: 7, points, bbox: computeBBox(points, 4), page: 1 };
 }
 
-/** A stroke list that records every read of it, by index or by iteration. */
 function countedList(strokes: InkStroke[]): { list: readonly InkStroke[]; reads: () => number } {
 	let reads = 0;
 	const list = new Proxy(strokes, {

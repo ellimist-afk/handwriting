@@ -2,10 +2,12 @@
 src/PluginApply.ts	"Handwriting: cursor"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
 src/PluginApply.ts	"Handwriting: eraser {}"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
 src/PluginApply.ts	"Handwriting: {}"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/PluginApply.ts	"save the toolbar buttons"	log only - runDetached context; only printed by console.error on failure
 src/PluginApply.ts	"save the toolbar fold order"	log only - runDetached context; only printed by console.error on failure
 src/PluginLifecycle.ts	"finish persistence during unload"	log only - runDetached context goes only to console.error
 src/PluginLifecycle.ts	"flush parked ink on hide"	log only - runDetached context goes only to console.error
 src/PluginLifecycle.ts	"flush settings on hide"	log only - runDetached context goes only to console.error
+src/PluginLifecycle.ts	"keep block ink again after a folder move"	log only - runDetached context goes only to console.error
 src/PluginLifecycle.ts	"read owed pdf ink again at exit {}"	log only - runDetached context goes only to console.error
 src/PluginLifecycle.ts	"remember the version whose notes were shown"	log only - runDetached context goes only to console.error
 src/PluginOnload.ts	"move the ink claim of {} to {}"	log only - runDetached context goes only to console.error
@@ -14,6 +16,40 @@ src/PluginOnloadReload.ts	"live-reload poll"	log only - runDetached context, onl
 src/PluginOnloadReload.ts	"read a rendered note's text for its ink"	log only - runDetached context, only printed by console.error on failure
 src/PluginOnloadReload.ts	"refresh ink for an embed"	log only - runDetached context, only printed by console.error on failure
 src/PluginOnloadReload.ts	"render ink into an embed"	log only - runDetached context, only printed by console.error on failure
+src/blocks/BlockPlaceRead.ts	"look at a handwriting block's new picture"	log only - runDetached context goes only to console.error
+src/blocks/BlockPlaceRead.ts	"put a handwriting block's picture where it belongs"	log only - runDetached context goes only to console.error
+src/blocks/BlockPlaceRead.ts	"read a note's handwriting blocks before its view is drawn again"	log only - runDetached context goes only to console.error
+src/blocks/BlockInsert.ts	"the note's page id did not show in the editor"	not shown - thrown as BlockMakeFailed; caught in insertHandwritingBlock, console.error only
+src/blocks/BlockInsert.ts	"the note was closed before its block went in"	not shown - thrown as BlockMakeFailed; caught in insertHandwritingBlock, console.error only
+src/blocks/BlockInView.ts	"a scroll request the overlay did not issue"	diag: bound 4 - retirePanSettle reason goes to scroll probe row only
+src/blocks/BlockInsert.ts	"insert a handwriting block"	log only - runDetached context goes only to console.error
+src/blocks/BlockKeepWiring.ts	"the block pictures are not ready"	not shown - rejected to BlockKeeper.makeCopy, which catches it; console.error only
+src/blocks/BlockKeepWiring.ts	"the embed the copy was for is gone"	not shown - thrown as BlockMakeFailed to stop a claim the keeper no longer wants; BlockKeeper.makeCopy catches it and logs nothing
+src/blocks/BlockMake.ts	"the note declares a newer Handwriting format"	not shown - thrown as BlockMakeFailed; caught in insertHandwritingBlock, console.error only
+src/blocks/BlockMake.ts	"the note is not there"	not shown - thrown as BlockMakeFailed; caught in insertHandwritingBlock, console.error only
+src/blocks/BlockMake.ts	"the note's text width or line height could not be read"	not shown - thrown as BlockMakeFailed; caught in insertHandwritingBlock, console.error only
+src/blocks/BlockMake.ts	"the note's page id is not found as this note's"	not shown - thrown as BlockMakeFailed; caught in insertHandwritingBlock, console.error only
+src/blocks/BlockMake.ts	"the note's page id cannot name a block"	not shown - thrown as BlockMakeFailed; caught in insertHandwritingBlock, console.error only
+src/blocks/BlockMake.ts	"its page was not saved"	not shown - thrown as BlockMakeFailed; caught in insertHandwritingBlock, console.error only
+src/blocks/BlockMake.ts	"its picture was not written: {}"	not shown - thrown as BlockMakeFailed; caught in insertHandwritingBlock, console.error only
+src/blocks/BlockGrow.ts	"not a handwriting block's page: {}"	not shown - thrown in saveBlockStrokes for a page that is not a block's; every caller passes a block page, never put in a notice
+src/blocks/BlockSvgWiring.ts	"save where a handwriting block is"	log only - runDetached context goes only to console.error
+src/blocks/BlockSvgWiring.ts	"list a note's handwriting blocks"	log only - runDetached context goes only to console.error
+src/blocks/BlockSvgWiring.ts	"read a note's handwriting block places"	log only - runDetached context goes only to console.error
+src/blocks/BlockSvgWiring.ts	"move a renamed note's handwriting block pictures"	log only - runDetached context goes only to console.error
+src/blocks/BlockSvgWriter.ts	"the block picture writes only .svg files, not {}"	not shown - thrown before a write; caught in writeOnce, console.error only
+src/blocks/BlockSvgWriter.ts	"{} is no longer empty"	not shown - thrown in write when the empty file changed; the turn chooses the name again, console.error only after the last try
+src/blocks/BlockSvgWriter.ts	"no free name for the handwriting block's picture beside {}"	not shown - thrown in findPicture; caught in writeOnce, console.error only
+src/blocks/BlockSvgWriter.ts	"the plugin was unloaded"	not shown - a skipped write's reason; read only by makeBlock, which throws it as BlockMakeFailed, console.error only
+src/blocks/BlockSvgWriter.ts	"no note holds its note's page id"	not shown - a skipped write's reason; read only by makeBlock, which throws it as BlockMakeFailed, console.error only
+src/blocks/BlockSvgWriter.ts	"its page's save has not landed"	not shown - a skipped write's reason; read only by makeBlock, which throws it as BlockMakeFailed, console.error only
+src/blocks/BlockSvgWriter.ts	"its page holds no box"	not shown - a skipped write's reason; read only by makeBlock, which throws it as BlockMakeFailed, console.error only
+src/blocks/CopiedBlocks.ts	"keep a copied handwriting block's picture as owed"	log only - runDetached context goes only to console.error
+src/blocks/CopiedBlocks.ts	"show a copied note's handwriting blocks"	log only - runDetached context goes only to console.error
+src/blocks/CopiedBlocks.ts	"the copy of a note was ended"	not shown - thrown in copyWork; caught in resolveDuplicate, console.error only
+src/blocks/CopiedBlocks.ts	"the save of {} has not landed"	not shown - thrown in copyPages; caught in resolveDuplicate, console.error only
+src/blocks/CopiedBlocks.ts	"write a copied handwriting block's picture"	log only - runDetached context goes only to console.error
+src/blocks/CopiedBlocks.ts	"{} was not copied: {}"	not shown - thrown in copyPages; caught in resolveDuplicate, console.error only
 src/commands/RegisterCommands.ts	"Handwriting: eraser"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
 src/commands/RegisterCommands.ts	"Handwriting: highlighter"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
 src/commands/RegisterCommands.ts	"Handwriting: insert space"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
@@ -25,6 +61,7 @@ src/commands/RegisterCommands.ts	"a note on the page is claiming its page id"	no
 src/commands/RegisterCommands.ts	"a note on the page is damage-locked"	not shown - thrown in restore; caught, console.error, outcome uses fixed words
 src/commands/RegisterCommands.ts	"a note on the page is still read"	not shown - thrown in fork restore; caught, logged, mapped to fixed reason
 src/commands/RegisterCommands.ts	"a pane on the PDF is mid-gesture"	not shown - thrown in fork restore; caught, logged, mapped to fixed reason
+src/commands/RegisterCommands.ts	"insert a handwriting block"	log only - runDetached context goes only to console.error
 src/commands/RegisterCommands.ts	"open the fork resolution list"	log only - runDetached context goes only to console.error
 src/commands/RegisterCommands.ts	"open the orphaned ink list"	log only - runDetached context goes only to console.error
 src/commands/RegisterCommands.ts	"save the eraser size"	log only - runDetached context goes only to console.error
@@ -101,6 +138,31 @@ src/diag/Telemetry.ts	*	diag: bound 4 - telemetry panel text; panelText() has no
 src/export/AutoSvgCopy.ts	"no free name for the svg copy beside {}"	not shown - thrown in findCopy; caught, console.error only
 src/export/AutoSvgCopy.ts	"{} is no longer empty"	not shown - thrown in write when the empty file changed; the turn chooses the name again, console.error only after the last try
 src/export/AutoSvgCopyHost.ts	"the svg copy writes only .svg files, not {}"	not shown - thrown by the host before a write; caught in copyOnce, console.error only
+src/images/NoteImageCopy.ts	"the picture's file is not there"	log only - the notice says the image could not be encoded
+src/images/NoteImageCopy.ts	"Canvas unavailable"	log only - the notice says the image could not be encoded
+src/images/NoteImageCopy.ts	"no PNG was made"	log only - the notice says the image could not be encoded
+src/images/NoteImageCopy.ts	"no picture to copy"	log only - the notice says the image could not be encoded
+src/images/NoteImageCopy.ts	"something else was copied"	not shown - it only holds an older picture back from the clipboard; no notice, no console
+src/images/NoteImageCopy.ts	"the copy took too long"	log only - the notice says the image could not be encoded
+src/images/NoteImageFiles.ts	"Binary read unavailable"	log only - read failure details stay in the console
+src/images/NoteImageFiles.ts	"Binary write unavailable"	log only - write failure details stay in the console
+src/images/NoteImageFiles.ts	"Image copy differs"	log only - verification details stay in the console
+src/images/NoteImageFiles.ts	"Invalid image identity"	log only - validation details stay in the console
+src/images/NoteImageInput.ts	"Shift"	KeyboardEvent.key name of a modifier key; compared, never shown
+src/images/NoteImageInput.ts	"Control"	KeyboardEvent.key name of a modifier key; compared, never shown
+src/images/NoteImageInput.ts	"Alt"	KeyboardEvent.key name of a modifier key; compared, never shown
+src/images/NoteImageInput.ts	"Meta"	KeyboardEvent.key name of a modifier key; compared, never shown
+src/images/NoteImageInput.ts	"Super"	KeyboardEvent.key name of a modifier key; compared, never shown
+src/images/NoteImageInput.ts	"Hyper"	KeyboardEvent.key name of a modifier key; compared, never shown
+src/images/NoteImageInput.ts	"Symbol"	KeyboardEvent.key name of a modifier key; compared, never shown
+src/images/NoteImageInput.ts	"Home"	KeyboardEvent.key name of a cursor key; compared, never shown
+src/images/NoteImageInput.ts	"End"	KeyboardEvent.key name of a cursor key; compared, never shown
+src/images/NoteImageInput.ts	"Enter"	KeyboardEvent.key name of a key in the title; compared, never shown
+src/images/NoteImageInput.ts	"Tab"	KeyboardEvent.key name of a key in the title; compared, never shown
+src/images/NoteImageInput.ts	"Escape"	KeyboardEvent.key name of a key in the title; compared, never shown
+src/images/NoteImageLayer.ts	"Canvas unavailable"	log only - the layer shows the missing image frame
+src/images/NoteImageLayer.ts	"Missing file"	log only - the layer shows the missing image frame
+src/images/NoteImageStore.ts	"save note images"	log only - runDetached reports failures to the console
 src/ink/DeleteAllInk.ts	"delete all ink on {}"	log only - runDetached context goes only to console.error
 src/ink/DeleteAllInk.ts	"read ink before deleting all of it on {}"	log only - runDetached context goes only to console.error
 src/ink/InkPdfPageShade.ts	"a curve with no current point"	not shown - stop() throws Unknown; caught, pageShade returns "unknown", message dropped
@@ -110,6 +172,7 @@ src/ink/InkPdfPageShade.ts	"a fill under transparency, a blend or a soft mask"	n
 src/ink/InkPdfPageShade.ts	"a fill with a point that is not a finite number"	not shown - stop() throws Unknown; caught, pageShade returns "unknown", message dropped
 src/ink/InkPdfPageShade.ts	"a glyph procedure operator"	not shown - OPAQUE_TO_US value passed to stop(); message dropped
 src/ink/InkPdfPageShade.ts	"a hex string runs off the end"	not shown - stop() throws Unknown; caught, pageShade returns "unknown", message dropped
+src/ink/InkPdfPageShade.ts	"a layer, which may be off"	not shown - stop() throws Unknown; caught, pageTone returns null, message dropped
 src/ink/InkPdfPageShade.ts	"a line with no current point"	not shown - stop() throws Unknown; caught, pageShade returns "unknown", message dropped
 src/ink/InkPdfPageShade.ts	"a matrix that is not a finite number"	not shown - stop() throws Unknown; caught, pageShade returns "unknown", message dropped
 src/ink/InkPdfPageShade.ts	"a mean that is not a finite number"	not shown - stop() throws Unknown; caught, pageShade returns "unknown", message dropped
@@ -140,6 +203,7 @@ src/ink/InkPdfPageShade.ts	"page could not be read"	not shown - stop() throws Un
 src/ink/InkPdfPageShade.ts	"q nests too deep"	not shown - stop() throws Unknown; caught, pageShade returns "unknown", message dropped
 src/ink/InkPdfPageShade.ts	"resources could not be read"	not shown - stop() throws Unknown; caught, pageShade returns "unknown", message dropped
 src/ink/InkPdfPageShade.ts	"the fills are past the work cap, or their work is not a number"	not shown - stop() throws Unknown; caught, pageShade returns "unknown", message dropped
+src/ink/InkPdfPageShade.ts	"the lines are past the work cap, or their work is not a number"	not shown - stop() throws Unknown; caught, pageTone returns null, message dropped
 src/ink/InkPdfPageShade.ts	"the page box is empty"	not shown - stop() throws Unknown; caught, pageShade returns "unknown", message dropped
 src/ink/InkPdfPageShade.ts	"{} has an operand that is not a number"	not shown - stop() throws Unknown; caught, pageShade returns "unknown", message dropped
 src/ink/InkPdfPageShade.ts	"{} has too few operands"	not shown - stop() throws Unknown; caught, pageShade returns "unknown", message dropped
@@ -179,19 +243,31 @@ src/ink/TailRenderer.ts	"tail: req {} | granted {}"	diag: bound 4 - tail rendere
 src/ink/WetInkRenderer.ts	"Handwriting: could not acquire wet ink 2d context"	not shown - constructor Error; only catch logs it via console debug
 src/inline/CanvasNoteOverride.ts	"Infinite canvas choice could not be saved"	not shown - thrown Error; only caller shows fixed tl Notice, message unused
 src/inline/CanvasNoteOverride.ts	"Infinite canvas override target no longer exists"	not shown - thrown Error; only caller shows fixed tl Notice, message unused
+src/inline/ContentOrigin.ts	".cm-table-widget, .image-embed, .bases-embed, img, :has(table, .image-embed, .bases-embed, .bases-view, .block-language-base, .block-language-chart, .block-language-dataviewjs canvas, iframe, .cm-html-embed)"	CSS selector list, not words
 src/inline/EmbedInkMeasure.ts	".internal-embed, .markdown-embed, blockquote, .callout"	CSS selector list, not words
 src/inline/EmbedInkMeasure.ts	"iframe, video, audio, canvas, object, embed, input"	CSS selector list, not words
 src/inline/EmbedInkMeasure.ts	"svg, math, mjx-container, .math, .internal-embed, .markdown-embed"	CSS selector list, not words
 src/inline/EmbedInkMeasure.ts	"table, tr"	CSS selector list, not words
+src/inline/EmbedInkMeasure.ts	"ul, ol, p"	CSS selector list, not words
 src/inline/EmbedInkMobileExport.ts	"svg.handwriting-embed-ink, svg.handwriting-embed-ink-strip, canvas.handwriting-embed-ink"	CSS selector list, not words
+src/inline/EmbedInkPrint.ts	"@page { background-color: var(--handwriting-export-paper); }"	a print rule, no words
 src/inline/EmbedInkRoot.ts	"[handwriting] embed ink root via {} after {}ms: {}"	log only - console.debug line, devDiagnostics only
 src/inline/EmbedInkRoot.ts	"[handwriting] export fit {}: {}"	log only - console.debug line, devDiagnostics only
 src/inline/EmbedInkWatch.ts	"check whether a hover preview rendered the whole note"	log only - runDetached context goes only to console.error
 src/inline/FoldOrderControl.ts	"button, input"	CSS selector list, not words
+src/inline/FoldOrderControl.ts	"tooltip handwriting-blocks-name"	CSS class names, not words
+src/inline/HeightsFollowScale.ts	"a height is no number"	diag: bound 4 - scroll probe extent row, shown in devDiagnostics scroll trace
+src/inline/HeightsFollowScale.ts	"its scale is no plain field"	diag: bound 4 - scroll probe extent row, shown in devDiagnostics scroll trace
+src/inline/HeightsFollowScale.ts	"no row of text to go by"	diag: bound 4 - scroll probe extent row, shown in devDiagnostics scroll trace
+src/inline/HeightsFollowScale.ts	"no way to choose the lines it draws"	diag: bound 4 - scroll probe extent row, shown in devDiagnostics scroll trace
+src/inline/HeightsFollowScale.ts	"no way to renew the lines it draws"	diag: bound 4 - scroll probe extent row, shown in devDiagnostics scroll trace
+src/inline/HeightsFollowScale.ts	"the editor's heights do not follow its scale: {}"	diag: bound 4 - scroll probe extent row, shown in devDiagnostics scroll trace
+src/inline/InkFeedHeld.ts	"held raw at stroke end ({}): {} raw(s), no move after them"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InkOverlay.ts	"inline ink off"	diag: bound 4 - skip reason; null-checked, printed only in diag pen trace
 src/inline/InkOverlay.ts	"mobile app"	diag: bound 4 - skip reason; null-checked, printed only in diag pen trace
 src/inline/InkOverlay.ts	"overlay gone"	diag: bound 4 - skip reason; null-checked, printed only in diag pen trace
 src/inline/InkOverlay.ts	"pen ink off"	diag: bound 4 - skip reason; null-checked, printed only in diag pen trace
+src/inline/InkOverlay.ts	"viewport input"	diag: bound 4 - settle-cancel reason into scroll probe, diagnostics gated
 src/inline/InkOverlayBand.ts	" (held by a view)"	diag: bound 4 - scroll probe extent row, shown in devDiagnostics scroll trace
 src/inline/InkOverlayBand.ts	"axis guard: overflow-x \"{}\" -> auto"	diag: bound 4 - scroll probe extent row, shown in devDiagnostics scroll trace
 src/inline/InkOverlayBand.ts	"band bottom released: height without the band {}"	diag: bound 4 - scroll probe extent row, shown in devDiagnostics scroll trace
@@ -207,6 +283,7 @@ src/inline/InkOverlayColumnMargin.ts	"settle ease {} correction {},{} cover {},{
 src/inline/InkOverlayDiagnostics.ts	*	diag: bound 4 - the overlay diagnostics report, a diagnostics window body
 src/inline/InkOverlayKeys.ts	"Handwriting: copied {} stroke(s)"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
 src/inline/InkOverlayKeys.ts	"Handwriting: pasted {} stroke(s)"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/inline/InkOverlayKeys.ts	"paste note images"	log only - runDetached context goes only to console.error
 src/inline/InkOverlayLassoSpace.ts	"drag end: move dx={} dy={}"	diag: bound 4 - record row text, written only while recording
 src/inline/InkOverlayLassoSpace.ts	"drag end: {} scale={}% angle={}"	diag: bound 4 - record row text, written only while recording
 src/inline/InkOverlayLassoSpace.ts	"drag start: {}, {} strokes, picture={}, {}"	diag: bound 4 - record row text, written only while recording
@@ -222,9 +299,13 @@ src/inline/InkOverlayLifecycle.ts	"dropped: scrolled already"	diag: bound 4 - ca
 src/inline/InkOverlayLifecycle.ts	"dropped: zoomed already"	diag: bound 4 - camera restore outcome, printed only in pen trace row
 src/inline/InkOverlayLifecycle.ts	"ink change"	diag: bound 4 - via label in font-ref-taken pen trace row, diagnostics gated
 src/inline/InkOverlayLifecycle.ts	"ink read"	diag: bound 4 - caller label in camera-restore pen trace row
+src/inline/InkOverlayLifecycle.ts	"insert a handwriting block"	log only - runDetached context goes only to console.error
 src/inline/InkOverlayLifecycle.ts	"load inline ink for {}"	log only - runDetached context goes only to console.error
 src/inline/InkOverlayLifecycle.ts	"no strip mounted"	diag: bound 4 - describeChrome note in window-mirror pen trace row
+src/inline/InkOverlayLifecycle.ts	"note switch"	diag: bound 4 - lift-wait end reason in the held-raw pen trace note, shown only in bug report
+src/inline/InkOverlayLifecycle.ts	"view closed"	diag: bound 4 - lift-wait end reason in the held-raw pen trace note, shown only in bug report
 src/inline/InkOverlayLifecycle.ts	"viewport input"	diag: bound 4 - settle-cancel reason into scroll probe, diagnostics gated
+src/inline/InkOverlayLineAnchors.ts	"1px serif"	internal canvas font used to detect a rejected font assignment
 src/inline/InkOverlayLineAnchors.ts	"no place read"	diag: bound 4 - pin drop end word, record row only, written only while recording
 src/inline/InkOverlayLineAnchors.ts	"no signature"	diag: bound 4 - pin drop end word, record row only, written only while recording
 src/inline/InkOverlayLineAnchors.ts	"no text"	diag: bound 4 - pin drop end word, record row only, written only while recording
@@ -242,6 +323,7 @@ src/inline/InkOverlayPaperPinch.ts	"left calc({} * var(--handwriting-page-guide-
 src/inline/InkOverlayPaperPinch.ts	"left top"	CSS position value, not words
 src/inline/InkOverlayPaperPinch.ts	"left top, right top, var(--handwriting-page-guide-lines-position)"	CSS position value, not words
 src/inline/InkOverlayPaperPinch.ts	"settle paper {} t {} since {} scroll {},{} sizer {} ink {} pan {},{} phase {},{} preview {} transform {} inset {} gridbox {} origin {},{} drift {},{} residual {},{} viewpan {},{} scale {} column preview {} anchor {} anchorScroll {}"	diag: bound 4 - scroll probe extent row; devDiagnostics scroll trace only
+src/inline/InkOverlayPaperPinch.ts	"{}px auto auto {}px"	CSS inset value, not words
 src/inline/InkOverlayPenPath.ts	"note mouse (offer)"	diag: bound 4 - snap try record row text, written only while recording
 src/inline/InkOverlayPenPath.ts	"stroke end: ev={} pointerType={} pointerId={} pressure={} buttons={} strokes this contact={}"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InkOverlayPenSupport.ts	"settle hold cancelled while pending: {}"	diag: bound 4 - scroll probe entry, diagnostics-gated, shown in scroll trace
@@ -267,13 +349,20 @@ src/inline/InkOverlayRegistry.ts	"ink cache: {} note(s), {} strokes, {} points"	
 src/inline/InkOverlayRegistry.ts	"ribbon cache: {} hit / {} miss"	diag: bound 4 - copyInlineInkMetrics; devDiagnostics show ink metrics modal
 src/inline/InkOverlayRegistry.ts	"session: up {} min  overlays {}  embed layers {}  print swaps {}"	diag: bound 4 - copyInlineInkMetrics; devDiagnostics show ink metrics modal
 src/inline/InkOverlayReload.ts	"a transaction the settle did not issue"	diag: bound 4 - retirePanSettle reason goes to scroll probe row only
+src/inline/InkOverlayReload.ts	"note switch"	diag: bound 4 - lift-wait end reason in the held-raw pen trace note, shown only in bug report
 src/inline/InkOverlayViewportBox.ts	"not asked yet"	diag: bound 4 - zoom report re-measure flag value only
 src/inline/InkOverlayViewportBox.ts	"viewState is missing, so {} was not set"	diag: bound 4 - console.warn plus zoom report re-measure flag line
 src/inline/InkOverlayZoomApi.ts	"a commit at a new scale or scroll"	diag: bound 4 - settle-cancel reason into scroll probe, diagnostics gated
+src/inline/InkOverlayZoomApi.ts	"a new land"	diag: canvas-off hold end reason - test-only hold report, and scroll probe line when diagnostics are on
+src/inline/InkOverlayZoomApi.ts	"a readback that needed nothing"	diag: canvas-off hold end reason - test-only hold report, and scroll probe line when diagnostics are on
+src/inline/InkOverlayZoomApi.ts	"a write-back that changed nothing"	diag: canvas-off hold end reason - test-only hold report, and scroll probe line when diagnostics are on
 src/inline/InkOverlayZoomApi.ts	"a zoom button"	diag: bound 4 - settle-cancel reason into scroll probe, diagnostics gated
 src/inline/InkOverlayZoomApi.ts	"another settle"	diag: bound 4 - settle-cancel reason into scroll probe, diagnostics gated
+src/inline/InkOverlayZoomApi.ts	"canvas-off hold {} by {}: held {} actual {}, {} write-backs, {} readbacks that needed one"	diag: canvas-off hold scroll probe entry, diagnostics gated
 src/inline/InkOverlayZoomApi.ts	"first pass"	not shown - wasted-paint site label, read only by render test rig
 src/inline/InkOverlayZoomApi.ts	"inside CodeMirror's update"	diag: bound 4 - settle-cancel reason into scroll probe, diagnostics gated
+src/inline/InkOverlayZoomApi.ts	"it lost the viewport"	diag: canvas-off hold end reason - test-only hold report, and scroll probe line when diagnostics are on
+src/inline/InkOverlayZoomApi.ts	"its last readback"	diag: canvas-off hold end reason - test-only hold report, and scroll probe line when diagnostics are on
 src/inline/InkOverlayZoomApi.ts	"its settle measure lost ownership or the scroll moved"	diag: bound 4 - settle-cancel reason into scroll probe, diagnostics gated
 src/inline/InkOverlayZoomApi.ts	"measure attempt {}"	diag: bound 4 - stage label inside scroll probe line
 src/inline/InkOverlayZoomApi.ts	"measure commit"	diag: bound 4 - stage label inside scroll probe line
@@ -282,17 +371,21 @@ src/inline/InkOverlayZoomApi.ts	"the zoom commit was refused"	diag: bound 4 - se
 src/inline/InkSurfaces.ts	"no such ink surface: {}"	not shown - assertion in lookup called only from test util
 src/inline/InlineClaim.ts	"Handwriting: Obsidian cannot read this note's frontmatter"	not shown - caught by instanceof; separate fixed noteOnce text is shown
 src/inline/InlineClaim.ts	"Handwriting: the page id key in this note cannot be changed"	not shown - caught by instanceof; separate fixed noteOnce text is shown
+src/inline/InlineFocus.ts	", policy before={} after={}"	diag: bound 4 - pen trace row, tr() gated by diagnosticsEnabled
 src/inline/InlineFocus.ts	", row time is the {}ms read"	diag: bound 4 - pen trace row, bug report text
 src/inline/InlineFocus.ts	"focusin after pen-down: active before={} now={}, scrollTop at down={} at focusin={} next frame={}, stack: {}; caret at pen-down {}, scrollTop after focusin at 3 frames={} at {}ms={}{}"	diag: bound 4 - pen trace row, tr() gated by diagnosticsEnabled
-src/inline/InlineFocus.ts	"keyboard at pen-down: editor focused={}, inputmode before={} after={}, hold={}"	diag: bound 4 - pen trace row, tr() gated by diagnosticsEnabled
+src/inline/InlineFocus.ts	"keyboard at pen-down: editor focused={}, inputmode before={} after={}, hold={}{}"	diag: bound 4 - pen trace row, tr() gated by diagnosticsEnabled
 src/inline/InlineInkStore.ts	"inline ink history"	not shown - Symbol description for history identity
 src/inline/InlineInkStoreLoad.ts	"inline ink history"	not shown - Symbol description used as identity token
+src/inline/InlineInkStorePersist.ts	"a note on the page holds a picture not saved yet"	not shown - thrown in restore (fork surface and Replace); caught, console.error, outcome uses fixed words
 src/inline/InlineInkStorePersist.ts	"clear {} once the read under way is over"	log only - trackPersist label goes to runDetached console.error only
 src/inline/InlineInkStorePersist.ts	"finish tracking the first inline sidecar write"	log only - runDetached context, only printed by console.error on failure
+src/inline/InlineInkStorePersist.ts	"keep a spare copy of ink beside {}"	log only - trackPersist label goes to runDetached console.error only
 src/inline/InlineInkStorePersist.ts	"load {} for the ink carried off its shared page id"	log only - trackPersist label goes to runDetached console.error only
 src/inline/InlineInkStorePersist.ts	"look again at the page id key of {}"	log only - trackPersist label goes to runDetached console.error only
 src/inline/InlineInkStorePersist.ts	"persist inline ink after loading {}"	log only - trackPersist label goes to runDetached console.error only
 src/inline/InlineInkStorePersist.ts	"persist inline ink after reloading {}"	log only - trackPersist label goes to runDetached console.error only
+src/inline/InlineInkStorePersist.ts	"read the copied ink file of {}"	log only - trackPersist label goes to runDetached console.error only
 src/inline/InlineInkStorePersist.ts	"read {} again before saving the ink drawn on it while locked"	log only - trackPersist label goes to runDetached console.error only
 src/inline/InlineInkStorePersist.ts	"save inline ink after claiming {}"	log only - trackPersist label goes to runDetached console.error only
 src/inline/InlinePenRouter.ts	"guard disabled/disposed"	diag: bound 4 - pen trace note via tr; shown only in bug report
@@ -308,6 +401,7 @@ src/inline/InlinePenRouterBind.ts	"; hover hold ended"	diag: bound 4 - tr() note
 src/inline/InlinePenRouterBind.ts	"DURING STROKE"	diag: bound 4 - tr() note in pen trace, shown by Bug report text
 src/inline/InlinePenRouterBind.ts	"DURING STROKE: committing"	diag: bound 4 - tr() note in pen trace, shown by Bug report text
 src/inline/InlinePenRouterBind.ts	"DURING STROKE; "	diag: bound 4 - tr() note in pen trace, shown by Bug report text
+src/inline/InlinePenRouterBind.ts	"a pointerdown in the window"	diag: bound 4 - lift-wait end reason in the held-raw pen trace note, shown only in bug report
 src/inline/InlinePenRouterBind.ts	"another part of the app"	diag: bound 4 - tr() note in pen trace, shown by Bug report text
 src/inline/InlinePenRouterBind.ts	"composing mods={}"	diag: bound 4 - keydown row in bug-report pen trace
 src/inline/InlinePenRouterBind.ts	"inside the pane"	diag: bound 4 - tr() note in pen trace, shown by Bug report text
@@ -323,7 +417,9 @@ src/inline/InlinePenRouterBind.ts	"touch radii: {}"	diag: bound 4 - tr() note in
 src/inline/InlinePenRouterInput.ts	"  <-- PRESSED BUT NO pointerdown"	diag: bound 4 - pen trace note, bug report text
 src/inline/InlinePenRouterInput.ts	"+{}ms after down, {} coalesced spanning {}ms"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"END VIA WINDOW BACKSTOP"	diag: bound 4 - pen trace note, shown only in bug report
+src/inline/InlinePenRouterInput.ts	"HELD for the next move ({} waiting): the claim came after the newest fed sample"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"INK-FED {} sample(s), no rawupdate this session"	diag: bound 4 - pen trace note, bug report text
+src/inline/InlinePenRouterInput.ts	"LATE DOWN: {} pressed sample(s) seen before this pointerdown joined the stroke"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"NO CONTACT CLAIMED; buttons={} pressure={}{}"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"SILENT LIFT, TERMINATES STROKE"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"TERMINATES STROKE"	diag: bound 4 - pen trace note, shown only in bug report
@@ -334,8 +430,15 @@ src/inline/InlinePenRouterInput.ts	"ended by a pinch"	diag: bound 4 - selection 
 src/inline/InlinePenRouterInput.ts	"ended by the window backstop"	diag: bound 4 - selection touch end word, record row only, written only while recording
 src/inline/InlinePenRouterInput.ts	"ended by {}"	diag: bound 4 - selection touch end word, record row only, written only while recording
 src/inline/InlinePenRouterInput.ts	"fed nothing (all samples at or below the stroke's high-water mark)"	diag: bound 4 - pen trace note, bug report text
+src/inline/InlinePenRouterInput.ts	"flat pair is a pinch: {}x{} and {}x{} px, {} ms after the second landing"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"geo rect=({},{}) scale={} pan=({},{}) offset=({},{}) tgt={} sample=({},{})"	diag: bound 4 - pen trace note, shown only in bug report
+src/inline/InlinePenRouterInput.ts	"held raw released by this move: {} raw(s) merged, the move ends in a lift"	diag: bound 4 - pen trace note, shown only in bug report
+src/inline/InlinePenRouterInput.ts	"held raw released by this move: {} raw(s) merged, {} sample(s) the move lacked"	diag: bound 4 - pen trace note, shown only in bug report
+src/inline/InlinePenRouterInput.ts	"lift on the raw stream before the stroke's first move: the stroke waits for that move ({} ms at most)"	diag: bound 4 - pen trace note, shown only in bug report
+src/inline/InlinePenRouterInput.ts	"lift on the raw stream released by this move: {} raw(s) merged"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"move-fed coalesced={}"	diag: bound 4 - pen trace note, shown only in bug report
+src/inline/InlinePenRouterInput.ts	"no lift in {} ms"	diag: bound 4 - stroke-end words in the pen trace note, shown only in bug report
+src/inline/InlinePenRouterInput.ts	"no move {} ms after the lift"	diag: bound 4 - stroke-end words in the held raw pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"none at the lift"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"palm parole: swallowed touch became assist pan"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"pen CLAIMED ({}) guard={} | last finger {}, last pen hover {} | touch-action at entry \"{}\""	diag: bound 4 - pen trace note; "CLAIMED" also matched by trace summary
@@ -343,10 +446,12 @@ src/inline/InlinePenRouterInput.ts	"pen IGNORED: stroke {} still active"	diag: b
 src/inline/InlinePenRouterInput.ts	"pen NOT CLAIMED: button pressed in the air (buttons={}); the tip landing claims"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"pen NOT CLAIMED: pen off on this surface"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"pen contact after a button pressed in the air: claimed on this row"	diag: bound 4 - pen trace note, shown only in bug report
+src/inline/InlinePenRouterInput.ts	"pen {} sent no lift after its touch end, STROKE ENDED: {}"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"pen-down in another pane"	diag: bound 4 - guard reason printed only in pen trace row
 src/inline/InlinePenRouterInput.ts	"pinch cancelled: pen claimed the surface"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"pre-lift INK-FED {} sample(s)"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"primary touch with a contact still held: lost lift retired"	diag: bound 4 - pen trace note, shown only in bug report
+src/inline/InlinePenRouterInput.ts	"silent lift"	diag: bound 4 - stroke-end word in the held raw pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"touch (guard held)"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"touch (guard held; assist will carry this gesture)"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"touch HAND: touch {} already down {} px from a palm, pan and pinch stopped"	diag: bound 4 - pen trace note, shown only in bug report
@@ -368,6 +473,7 @@ src/inline/InlinePenRouterInput.ts	"touch on the selection passed the tap limit:
 src/inline/InlinePenRouterInput.ts	"touch passthrough (native window){}"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"touch the selection took: {}"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"touch {} PALM-SIZED: a second touch landed, its lone pan stopped"	diag: bound 4 - pen trace note, shown only in bug report
+src/inline/InlinePenRouterInput.ts	"touch {} beside a flat touch in the native window: carried by the assist"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"touch {} watch ended: a second touch landed"	diag: bound 4 - pen trace note, shown only in bug report
 src/inline/InlinePenRouterInput.ts	"touched element"	diag: bound 4 - label in computed touch-action trace note, diagnostics gated
 src/inline/InlinePenRouterInput.ts	"{}ms ago"	diag: bound 4 - part of pen CLAIMED trace note
@@ -387,7 +493,6 @@ src/inline/LineAnchor.ts	"lines {}-{} outside the lines drawn {}-{}"	not shown -
 src/inline/LineAnchor.ts	"no layout"	not shown - changePaths.why read only by tests, never displayed
 src/inline/LineAnchor.ts	"no lines read whole since the record last changed"	not shown - staleWhy into changePaths.why, read only by tests
 src/inline/LineAnchor.ts	"no signature"	not shown - staleWhy into changePaths.why, read only by tests
-src/inline/LineAnchor.ts	"no tops"	not shown - staleWhy into changePaths.why, read only by tests
 src/inline/MobileToolsButtons.ts	"color-mix(in srgb, {} 70%, var(--text-normal))"	not shown - CSS color value
 src/inline/NotePaper.ts	"Paper background could not be saved"	not shown - thrown; callers catch and show fixed tl Notice
 src/inline/NotePaper.ts	"Paper background target no longer exists"	not shown - thrown; callers catch and show fixed tl Notice
@@ -400,13 +505,16 @@ src/inline/PenProbe.ts	*	diag: bound 4 - the pen probe, a diagnostics view
 src/inline/PointerDeliveryTrace.ts	"trace lacks additive event identity, epoch, role, or source/observation timing fields"	diag: bound 4 - analysis field in bug report replay JSON modal
 src/inline/PresentProbe.ts	*	diag: bound 4 - the presentation capture, a diagnostics report body
 src/inline/RasterProbe.ts	*	diag: bound 4 - the raster probe, a diagnostics report body
+src/inline/ReadRowsFirst.ts	*	log only - why the rows were not read for an export; only printed by console.debug
+src/inline/RowsAboveRead.ts	*	log only - how far the rows above the pane were read; only printed by console.debug, a failure by console.error
 src/inline/ScrollProbe.ts	*	diag: bound 4 - the scroll trace, a diagnostics report body
 src/inline/SideButtonAir.ts	"side button held into a touch: no switch"	diag: bound 4 - returned trace line written to pen trace via tr; slides console.debug
 src/inline/SideButtonAir.ts	"side button in the air: {} -> {}"	diag: bound 4 - returned trace line written to pen trace via tr
+src/inline/SlideWaits.ts	"Shift"	KeyboardEvent.key name of a modifier key; compared, never shown
+src/inline/SlideWaits.ts	"Control"	KeyboardEvent.key name of a modifier key; compared, never shown
+src/inline/SlideWaits.ts	"Alt"	KeyboardEvent.key name of a modifier key; compared, never shown
+src/inline/SlideWaits.ts	"Meta"	KeyboardEvent.key name of a modifier key; compared, never shown
 src/inline/SnapPreview.ts	"note pen"	diag: bound 4 - snap try record row text, written only while recording
-src/inline/attachTapRig.test.util.ts	"a layout read"	not shown - test-only rig helper throw
-src/inline/mountRig.test.util.ts	"mountOverlay: mount() stopped before the container"	not shown - test-only helper error
-src/inline/mountRig.test.util.ts	"mountOverlay: mount() stopped before the ink-change subscription"	not shown - test-only helper error
 src/input/PalmGate.ts	"a pen stroke overlapped it (palm for life)"	diag: bound 4 - parole refusal reason, read only into the pen trace note, shown only in bug report
 src/input/PalmGate.ts	"contact {} px over {}"	diag: bound 4 - parole refusal reason, read only into the pen trace note, shown only in bug report
 src/input/PalmGate.ts	"contact {} px over {}: travel {} px came after {} ms"	diag: bound 4 - parole refusal reason, read only into the pen trace note, shown only in bug report
@@ -440,6 +548,7 @@ src/pdf/PdfClaims.ts	"move the other ink claims of {} to {}"	log only - runDetac
 src/pdf/PdfClaims.ts	"no require: not an Electron renderer"	not shown - thrown Error swallowed by readPdfHead, whole-file fallback
 src/pdf/PdfClaims.ts	"take {} off the paths it was to leave, no pane showing it"	log only - runDetached context goes only to console.error
 src/pdf/PdfClaims.ts	"take {} off {}, drawn on before it moved"	log only - runDetached context goes only to console.error
+src/pdf/PdfEdgeGap.ts	"{} .canvasWrapper canvas:not([hidden])"	CSS selector, not words
 src/pdf/PdfFlattenedCopy.ts	"pdf read stopped at {} of {} bytes"	not shown - thrown inside isOwnFlattenOf; caught, returns false
 src/pdf/PdfFlattenedCopy.ts	"read past the end of the file"	not shown - thrown inside isOwnFlattenOf; caught, returns false
 src/pdf/PdfHead.ts	"pdf head read stopped at {} of {} bytes"	not shown - caught by readPdfHead, falls back to whole-file read
@@ -447,6 +556,7 @@ src/pdf/PdfInkCursors.ts	"reticle rebuilt: old parent {} -> new scroller {}"	dia
 src/pdf/PdfInkCursors.ts	"reticle resumed: first hover after hide/pen-up"	diag: bound 4 - traceSurface into pen trace, diagnostics-gated
 src/pdf/PdfInkPenPath.ts	"pdf pen"	diag: bound 4 - snap try record row text, written only while recording
 src/pdf/PdfInkReport.ts	*	diag: bound 4 - the PDF ink report, a diagnostics report body
+src/pdf/PdfInkSelection.ts	"paste ink on a page not loaded yet"	log only - runDetached context goes only to console.error
 src/pdf/PdfInkStore.ts	"Handwriting: applyLivePage takes a single-page replace"	not shown - internal invariant Error; no caller shows its message
 src/pdf/PdfInkStore.ts	"look again for the ink file of {}"	log only - runDetached context goes only to console.error
 src/pdf/PdfInkStore.ts	"persist pdf ink after loading {}"	log only - runDetached context goes only to console.error
@@ -514,6 +624,7 @@ src/persistence/PageIdentity.ts	"repaint ink carried off {}'s shared page id"	lo
 src/persistence/PageIdentity.ts	"repair duplicate page identity for {}"	log only - runDetached context goes only to console.error
 src/persistence/PageIdentity.ts	"set the ink {} left under its old page id beside its page"	log only - runDetached context goes only to console.error
 src/persistence/PageIdentity.ts	"wait for owner"	diag: bound 4 - duplicate-seen pen trace row only, diagnostics gated
+src/persistence/PageStore.ts	"the live file did not read back as the save's bytes ({}): {}"	not shown - thrown; caught, console.error; the save-failure notice is handed the path only
 src/persistence/PageStoreAdopt.ts	"Handwriting: could not allocate a free pair of recovery copies"	not shown - adoption prepare throw; callers only console.error or slides log
 src/persistence/PageStoreAdopt.ts	"Handwriting: no secure random source for the recovery copies"	not shown - adoption prepare throw; callers only console.error or slides log
 src/persistence/PageStoreAdopt.ts	"Handwriting: the newest ink could not be written to disk"	not shown - preserve() error; callers show fixed text or discard message
@@ -528,17 +639,21 @@ src/persistence/PageStoreLoad.ts	"recovered strokes from an interrupted backgrou
 src/persistence/PageStoreLoad.ts	"restored from the ink trash"	not shown - LoadResult.problem has no production reader
 src/persistence/PageStoreRemove.ts	"move a deleted note's ink file into the trash again {}"	log only - runDetached context; only printed by console.error on failure
 src/persistence/PageStoreRemove.ts	"recycle a save that failed after its note was deleted {}"	log only - runDetached context; only printed by console.error on failure
+src/persistence/PageStoreRemove.ts	"the copy of {} was ended"	not shown - thrown in clone; caught in resolveDuplicate, console.error only
+src/persistence/PageStoreRemove.ts	"{} was there and is not found now"	not shown - thrown in clone; caught in resolveDuplicate, console.error only
 src/persistence/PageStoreSchedule.ts	"background flush of {}"	log only - runDetached context, only printed by console.error on failure
 src/persistence/PageStoreSchedule.ts	"write a displaced batch for {}"	log only - runDetached context, only printed by console.error on failure
 src/persistence/PageStoreSchedule.ts	"write bounded-dirty sidecar at the lift {}"	log only - runDetached context, only printed by console.error on failure
 src/persistence/PageStoreSchedule.ts	"write bounded-dirty sidecar {}"	log only - runDetached context, only printed by console.error on failure
 src/persistence/PageStoreSchedule.ts	"write capped sidecar {}"	log only - runDetached context, only printed by console.error on failure
 src/persistence/PageStoreSchedule.ts	"write queued sidecar {}"	log only - saveUnlessPenDown label goes to runDetached context only
+src/persistence/PageStoreSchedule.ts	"flush carrier cleanup of {}"	log only - runDetached context, only printed by console.error on failure
 src/persistence/PageStoreWrite.ts	"Handwriting: the recovery copy at {} did not read back identical"	not shown - thrown; caught, console.error, fixed notice text
 src/persistence/PageStoreWrite.ts	"Handwriting: the recovery copy at {} did not reopen with the ink that was captured"	not shown - thrown; caught, console.error, fixed notice text
 src/persistence/PageStoreWrite.ts	"Handwriting: the recovery copy at {} does not parse on its own"	not shown - thrown; caught, console.error, fixed notice text
 src/persistence/PageStoreWrite.ts	"retry sidecar write {}"	log only - runDetached context, only printed by console.error on failure
 src/persistence/PageStoreWrite.ts	"write held for the folder move {}"	log only - runDetached context, only printed by console.error on failure
+src/persistence/PageStoreWrite.ts	"flush carrier cleanup of {}"	log only - runDetached context, only printed by console.error on failure
 src/persistence/SplitInk.ts	"1 note has ink in more than one folder."	report body: A1 rule 2 (add1 e207d9e9), the split-ink check's report window body stays English
 src/persistence/SplitInk.ts	"Both copies are on disk and nothing has been deleted. The app shows one of them; the other is not visible in the app."	report body: A1 rule 2 (add1 e207d9e9), the split-ink check's report window body stays English
 src/persistence/SplitInk.ts	"No split ink files. Every note's ink is in one place.\n\nScanned {} sidecar files in: {}."	report body: A1 rule 2 (add1 e207d9e9), the split-ink check's report window body stays English
@@ -559,6 +674,7 @@ src/recover/ReplaceInk.ts	"a pane on the PDF is mid-gesture"	not shown - thrown 
 src/recover/ReplaceInk.ts	"a wait holds the page"	not shown - thrown internally; catch swaps in fixed REPLACE_WORDS reason
 src/recover/ReplaceInk.ts	"the page holds ink"	not shown - thrown internally; catch swaps in fixed REPLACE_WORDS reason
 src/recover/ReplaceInk.ts	"the page's file was saved during the copy"	not shown - thrown internally; catch swaps in fixed REPLACE_WORDS reason
+src/recover/ReplaceInk.ts	"the PDF's links cannot be put with the page's"	not shown - thrown internally; catch swaps in fixed REPLACE_WORDS reason
 src/settings/HandwritingSettingTab.ts	"A command per color and size"	not shown - settings search alias; matched, not displayed
 src/settings/HandwritingSettingTab.ts	"Hide status bar on handwriting notes"	not shown - settings search alias; matched, not displayed
 src/settings/HandwritingSettingTab.ts	"Hotkeys for colors and sizes"	not shown - settings search alias; matched, not displayed
@@ -568,7 +684,9 @@ src/settings/HandwritingSettingTab.ts	"Ink color when exporting"	not shown - set
 src/settings/HandwritingSettingTab.ts	"Ink color when flattening PDFs"	not shown - settings search alias; matched, not displayed
 src/settings/HandwritingSettingTab.ts	"Page color when exporting"	not shown - settings search alias; matched, not displayed
 src/settings/HandwritingSettingTab.ts	"Readable ink on any theme"	not shown - settings search alias; matched, not displayed
+src/settings/HandwritingSettingTab.ts	"Toolbar visibility"	not shown - settings search alias; matched, not displayed
 src/settings/HandwritingSettingTab.ts	"Zoom bar"	not shown - settings search alias; matched, not displayed
+src/settings/HandwritingSettingTab.ts	"Zoom bar visibility"	not shown - settings search alias; matched, not displayed
 src/settings/HandwritingSettingTab.ts	"auto attach"	not shown - settings search alias; matched, not displayed
 src/settings/HandwritingSettingTab.ts	"command palette"	not shown - settings search alias; matched, not displayed
 src/settings/HandwritingSettingTab.ts	"command per color"	not shown - settings search alias; matched, not displayed
@@ -592,6 +710,7 @@ src/settings/PluginSettings.ts	"save the ink color"	log only - runDetached conte
 src/settings/PluginSettings.ts	"save the ink presets"	log only - runDetached context, only printed by console.error on failure
 src/settings/PluginSettings.ts	"save the ink size"	log only - runDetached context, only printed by console.error on failure
 src/settings/PluginSettings.ts	"save the toolbar placement"	log only - runDetached context, only printed by console.error on failure
+src/settings/SettingsPictures.ts	"Arrow"	not shown - KeyboardEvent.key prefix matched by the picture's arrow keys
 src/slides/SlidesBind.ts	" (load never finished)"	log only - part of slides teardown log line, console.debug
 src/slides/SlidesBind.ts	"flushed to {}"	log only - part of slides teardown log line, console.debug
 src/slides/SlidesBind.ts	"no page id was claimed"	log only - part of slides teardown log line, console.debug

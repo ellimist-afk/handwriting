@@ -1,22 +1,3 @@
-/**
- * SHA-256, written out, for exactly one caller: pdf identity on platforms
- * where `crypto.subtle` is missing.
- *
- * WKWebView contexts do not reliably expose SubtleCrypto, and the failure
- * mode was the worst kind: `pdfInkId` threw, `runDetached` logged it where
- * nobody looks, and every pen contact on every PDF said "still identifying"
- * forever - which read as erase, colours and ink all being broken at once
- * (an iPad, 2026-08-30, release eve).
- *
- * The SAME algorithm as the subtle path on purpose, not a cheaper hash: the
- * id derived on an iPad must equal the id derived on the desktop, or the two
- * devices file the same document's ink under different names and sync
- * silently splits. The test suite pins this implementation against the
- * platform digest byte for byte.
- *
- * Sync, which the caller prefers anyway; the input is at most 64 KiB.
- */
-
 const K = new Uint32Array([
 	0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
 	0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -32,8 +13,6 @@ const rotr = (x: number, n: number): number => (x >>> n) | (x << (32 - n));
 
 export function sha256(bytes: Uint8Array): Uint8Array {
 	const len = bytes.length;
-	// Padded message: original, 0x80, zeros to 56 mod 64, then the bit length
-	// as a 64-bit big-endian integer.
 	const padded = new Uint8Array((((len + 8) >> 6) + 1) << 6);
 	padded.set(bytes);
 	padded[len] = 0x80;

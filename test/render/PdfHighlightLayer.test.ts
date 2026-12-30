@@ -1,19 +1,3 @@
-/**
- * Composite pixels of PDF highlights: the page's text stays dark under a
- * highlight, crossings and the live stroke are one flat wash, the lift changes
- * nothing, pen ink keeps its colour, dark pages, and the snip.
- *
- * A PDF page stand-in (test/render/pdfHighlightPage.ts): an opaque page canvas
- * with a glyph block, the shipped stylesheet and the real controller. Each
- * cell screenshots the page and reads composited pixels, in the pattern of
- * SlidesHighlighter.test.ts. Yellow is HIGHLIGHTER_HEX (255, 214, 10) and the
- * wash is HIGHLIGHTER_ALPHA, 0.35.
- *
- * Arithmetic: a group at
- * opacity a blended multiply over a backdrop b with an opaque colour s gives
- * b(1 - a + a s): black text stays black, white paper takes today's colour.
- * Today's plain wash is b(1 - a) + a s.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -49,7 +33,6 @@ const gap = (a: RGB, b: RGB) => Math.max(...a.map((v, i) => Math.abs(v - b[i]!))
 const multiplied = (b: RGB) => b.map((v, i) => v * (1 - A + (A * yellow[i]!) / 255)) as RGB;
 const plainWash = (b: RGB) => b.map((v, i) => v * (1 - A) + A * yellow[i]!) as RGB;
 
-/** The horizontal saved highlight runs along y = 300, across the glyph (200..260, 285..315). */
 const P = {
 	glyph: { x: 230, y: 300 },
 	paperUnder: { x: 380, y: 300 },
@@ -91,7 +74,6 @@ describe("PDF highlights: one wash, the page's text stays dark", () => {
 			await page.evaluate((h) => window.pdfHighlight.save([h]), horizontal);
 			const s = await pixels(page, P, "r1");
 			expect(Math.max(...s.glyph!), `glyph under the highlight ${s.glyph}`).toBeLessThanOrEqual(20);
-			// White paper takes today's colour.
 			expect(gap(s.paperUnder!, multiplied(white)), `paper under the highlight ${s.paperUnder}`).toBeLessThanOrEqual(3);
 			expect(gap(s.paper!, white)).toBeLessThanOrEqual(2);
 		} finally {
@@ -104,7 +86,6 @@ describe("PDF highlights: one wash, the page's text stays dark", () => {
 		try {
 			await page.evaluate(([h, v]) => window.pdfHighlight.save([h, v]), [horizontal, vertical] as const);
 			const s = await pixels(page, P, "r2");
-			// The marks are on screen at all: a page with nothing painted is flat too.
 			expect(gap(s.horizontalOnly!, multiplied(white)), `once-covered paper ${s.horizontalOnly}`).toBeLessThanOrEqual(3);
 			expect(gap(s.verticalOnly!, multiplied(white)), `once-covered paper ${s.verticalOnly}`).toBeLessThanOrEqual(3);
 			expect(gap(s.crossing!, s.horizontalOnly!), `crossing ${s.crossing} once ${s.horizontalOnly}`).toBeLessThanOrEqual(2);
@@ -135,7 +116,6 @@ describe("PDF highlights: one wash, the page's text stays dark", () => {
 	it("R4: a highlighter held for several samples: the pixels behind the nib match the trail (no darker dot)", async () => {
 		const page = await open();
 		try {
-			// Along y = 560, clear of the glyph and the saved marks; held at x = 420.
 			await page.evaluate(() => window.pdfHighlight.hold("highlighter", { x: 140, y: 560 }, { x: 420, y: 560 }));
 			const points: Record<string, Pt> = { mid: { x: 220, y: 560 } };
 			for (let x = 340; x <= 412; x += 8) points[`head${x}`] = { x, y: 560 };
@@ -166,14 +146,10 @@ describe("PDF highlights: one wash, the page's text stays dark", () => {
 			const s = await pixels(page, { black: { x: 300, y: 300 }, red: { x: 360, y: 300 } }, "r5-saved", 0);
 			expect(gap(s.black!, [0, 0, 0]), `black pen over the highlight ${s.black}`).toBeLessThanOrEqual(12);
 			expect(gap(s.red!, [208, 32, 32]), `red pen over the highlight ${s.red}`).toBeLessThanOrEqual(12);
-			// A highlighter stroke, lifted, then a pen held across the saved black pen ink.
 			await page.evaluate(() => window.pdfHighlight.hold("highlighter", { x: 120, y: 650 }, { x: 440, y: 650 }));
 			await page.evaluate(() => window.pdfHighlight.lift());
 			await page.evaluate(() => window.pdfHighlight.hold("pen", { x: 260, y: 400 }, { x: 340, y: 400 }, "#1060e0"));
 			const live = await pixels(page, { over: { x: 300, y: 400 } }, "r5-live-pen", 0);
-			// The live pen is thinner than the saved one, so the sampled pixel is part covered (0.75 at
-			// 0ffa3c71 as here): it must read as the live colour over the black it covers, at some coverage k,
-			// not as the black, and not washed.
 			const k = live.over![2] / 224;
 			expect(k, `live pen over saved pen ink ${live.over}`).toBeGreaterThanOrEqual(0.5);
 			expect(gap(live.over!, [16 * k, 96 * k, 224 * k]), `live pen over saved pen ink ${live.over}`).toBeLessThanOrEqual(3);
@@ -188,9 +164,6 @@ describe("PDF highlights: one wash, the page's text stays dark", () => {
 		try {
 			await tinted.evaluate((h) => window.pdfHighlight.save([h]), horizontal);
 			const s = await pixels(tinted, P, "r6-darken");
-			// The default on a page the file itself draws dark: no highlight layer, the plain wash on the
-			// pen canvas, b(1 - a) + a s, the same formula as the setting below. On the white glyph the
-			// two formulas give the same number; the dark paper is the pixel that tells them apart.
 			expect(gap(s.glyph!, white), `the glyph under the highlight is not tinted ${s.glyph}`).toBeGreaterThanOrEqual(40);
 			expect(gap(s.glyph!, plainWash(white)), `glyph ${s.glyph}`).toBeLessThanOrEqual(3);
 			expect(gap(s.paperUnder!, plainWash(dark)), `dark paper under the highlight ${s.paperUnder}`).toBeLessThanOrEqual(3);
@@ -201,7 +174,6 @@ describe("PDF highlights: one wash, the page's text stays dark", () => {
 		try {
 			await plain.evaluate((h) => window.pdfHighlight.save([h]), horizontal);
 			const s = await pixels(plain, P, "r6-lighten");
-			// The plain wash, as at 0ffa3c71: b(1 - a) + a s.
 			expect(gap(s.glyph!, plainWash(white)), `glyph ${s.glyph}`).toBeLessThanOrEqual(3);
 			expect(gap(s.paperUnder!, plainWash(dark)), `dark paper under the highlight ${s.paperUnder}`).toBeLessThanOrEqual(3);
 		} finally {

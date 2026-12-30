@@ -1,21 +1,3 @@
-/**
- * A PEN THAT IS NOT THE PRIMARY POINTER STILL DRAGS THE TOOLBAR AND WRITES ON A SLIDE.
- *
- * Windows with a second mouse live beside the pen (Alan's Orion, lanmouse):
- * Chromium reported the pen with `isPrimary: false` on every event. The
- * toolbar's grip and its folded pill refused the press - their drag gate
- * turned away any non-primary pointer to keep a second finger from starting a
- * second drag - and a slide refused the pen outright, so the same pen drew
- * nothing there. The note itself was unaffected: its router has no such gate.
- *
- * The non-primary state cannot be produced through headless Chromium's input
- * pipeline, so `penNotPrimaryPage.ts` shadows `isPrimary` on real, trusted
- * events at window capture (see its header). Every row checks that premise
- * from what the page's first listener actually saw.
- *
- * The second-finger rule is kept, and pinned here: a non-primary touch on the
- * grip still starts nothing.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -67,11 +49,6 @@ interface DragRow {
 	downs: Array<{ pointerType: string; isPrimary: boolean; trusted: boolean }>;
 }
 
-/**
- * Real note, real strip. A primary pen stroke on the note first (that is what
- * raises the desktop strip), then `device` presses the handle with its
- * `isPrimary` shadowed as asked, and drags it 12 steps.
- */
 async function dragHandle(handle: "grip" | "pill", device: Device, notPrimary: boolean): Promise<DragRow> {
 	const context: BrowserContext = await browser.newContext({ viewport: { width: 1100, height: 760 }, hasTouch: device === "touch" });
 	const page: Page = await context.newPage();
@@ -140,7 +117,6 @@ describe("the toolbar handles take a pen that is not the primary pointer", () =>
 });
 
 describe("a slide takes a pen that is not the primary pointer", () => {
-	/** The production Slides chain (slidesNibPage.ts), its pen strokes shadowed or not. */
 	async function slidesStored(notPrimary: boolean): Promise<{ stored: number; downs: Array<{ isPrimary: boolean }> }> {
 		const page = await browser.newPage({ viewport: { width: 1060, height: 820 } });
 		try {

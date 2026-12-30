@@ -1,18 +1,3 @@
-/**
- * A pinch's lift lands the page where the fingers left it, including the touch scroll taken after the last preview frame.
- *
- * Probe 2's settle 1090.4 (Alan's device, a zoom-out from 1.2650 to 1.0704 at scroll (1231, 1563), Infinite Canvas on), replayed
- * with the fingers resting on the glass: the browser's touch scroll moves the scroller about 0.3 px every 10 ms after the last
- * preview frame, about 5 scroller px by the lift, and the page moves with it on screen. The settle's measured target comes from
- * that last frame's geometry; without carrying the scroll taken since, the commit pulled the page back about 5.4 px at the lift
- * and the settle eased it (or refused the ease and jumped). Here the correction handed to the settle's bounce must stay within
- * 0.5 px: the browser keeps the scroll at whole px, and the pan carries the rest.
- *
- * Four setups: outer scales 0.894, 0.913 and 1 at dpr 1.8257 and pane 1184 by 824 (the outer scale a CSS transform on the pane
- * that hosts the editor, read by the plugin as viewportLayout.externalScale), and outer scale 1 at dpr 2 and pane 1181 by 834.
- * Premise on every cell: the scroller moved at least 2 px on y between the gesture start and the lift, so the cell exercises
- * the late scroll at all.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -67,7 +52,6 @@ const W: any = { log: [] as any[] };
 		const s0 = [sd.scrollLeft, sd.scrollTop];
 		o.pinch("start", 1, focal);
 		for (let i = 1; i <= steps; i++) { o.pinch("move", 1 + (to / from - 1) * i / steps, focal); await frame(); }
-		// Fingers resting: the browser's touch scroll moves the scroller by about 0.3 px every 10 ms until the lift.
 		for (let i = 0; i < 30; i++) {
 			sd.scrollLeft = sd.scrollLeft + (i % 2 ? 0.3 : -0.3); sd.scrollTop = sd.scrollTop + (i % 3 === 0 ? -0.3 : 0.3);
 			await sleep(10);

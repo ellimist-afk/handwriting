@@ -1,26 +1,3 @@
-/**
- * A DRAWN LINE'S BOX AND ITS HEIGHT-MAP TOP AGREE AT EVERY LINE AND ZOOM.
- *
- * The line anchors read each drawn anchored line's top twice: from CodeMirror's height map, and from the line's box in a
- * measure (LineAnchors.boxesRead). Both see the same pixel; they differ only in the scale each divides by. Read at the
- * rendered scale (the content's box height over its layout height, CodeMirror's own quotient), the box agrees with the height
- * map to float noise at every line while CodeMirror's scale is the current quotient; read at the nominal camera scale it
- * drifts by about 0.006 screen px a line at 10 percent.
- *
- *   1. On the stand-in rig's four lines, the gap is under 1e-4 screen px at 100 percent, after a settle at 60, and back at 100;
- *      the settle to 60 moves no correction. A step that big redraws by design, so no stand-in is claimed there.
- *   2. The same at 10 percent and after the settle to 12, which holds the stand-in the same way.
- *   3. A note of 64 lines with anchored ink sixty lines down, mounted at 10 percent, where CodeMirror's scale stays at the
- *      quotient it took first (0.0999846) while the content's own is 0.1. CodeMirror lays the note out 1820 px tall at 10
- *      percent and 1825 at 12, so the text far down really moves at the settle to 12 (about 1.2 device px at line 64): every
- *      moved line's ink is shown on its text, within 1e-4 world units of its box at the rendered scale, and the stand-in, which
- *      pictures the old places, is let go and the layer drawn by path. The plant that reds this cell: the stand-in kept while
- *      corrections moved (usableStandIn's shown-places test taken out), held at the 12 percent settle.
- *
- * Rig: the PanBakeRepaint page (panBakeRepaintPage.ts) and its synthetic note, with the read in lineBoxAgreePage.ts.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/LineBoxAgree.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -34,14 +11,12 @@ const TEMPLATE = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/alan-
 const PANE = { w: 1184, h: 824 };
 const DSF = 2;
 const PAGE_ID = "75d1627a-c4d7-4a11-947d-bc26b7f83c20";
-/** Screen px: the two readers agree to float noise. */
 const AGREE_PX = 1e-4;
 
 function seeded(seed: number): () => number {
 	let a = seed >>> 0;
 	return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
-/** The PanBakeRepaint note: the same seeded generator, so the same ink. */
 function syntheticInk(count: number): string {
 	const rnd = seeded(37);
 	const strokes = [];
@@ -96,7 +71,6 @@ async function withRig(zoom: number, lines: number, body: (call: <T>(name: strin
 	} finally { await context.close(); }
 }
 
-/** Every drawn anchored line was read from its box, and its gap to the height map is under AGREE_PX. */
 function expectAgree(state: string, a: Agree, minLines: number): void {
 	const drawn = a.lines.filter(l => l.drawn);
 	expect(drawn.length, `premise, ${state}: anchored lines drawn (${JSON.stringify(a.drawn)})`).toBeGreaterThanOrEqual(minLines);
@@ -109,7 +83,6 @@ function expectAgree(state: string, a: Agree, minLines: number): void {
 		`(worst line ${worst.n}: ${worst.gapPx}; cssScale ${a.cssScale}, scaleY ${a.scaleY}, rendered ${a.rendered})`).toBeLessThan(AGREE_PX);
 }
 
-/** A settle to `to` with the extent pieces held: the rows it painted, whether the stand-in is up, and the read after it. */
 async function heldSettle(call: <T>(name: string, ...a: unknown[]) => Promise<T>, to: number) {
 	await call("holdPieces", true);
 	const n0 = (await call<Row[]>("rows")).length;
@@ -121,6 +94,17 @@ async function heldSettle(call: <T>(name: string, ...a: unknown[]) => Promise<T>
 const dyOf = (a: Agree) => new Map(a.lines.map(l => [l.n, JSON.stringify(l.dy)]));
 const movedLines = (was: Agree, now: Agree) => now.lines.filter(l => dyOf(was).get(l.n) !== JSON.stringify(l.dy));
 const works = (rows: Row[]) => JSON.stringify(rows.map(r => [r.work, r.pts]));
+
+type Tied = { end: number; over: number; without: number; other: number; off: number; moved: number; under: number; edge: number; changed: number; stuck: number };
+async function readThrough(call: <T>(name: string, ...a: unknown[]) => Promise<T>): Promise<Tied> {
+	const down = await call<{ steps: number; there: boolean }>("down");
+	expect(down.there, `premise: the last row came into the pane (${down.steps} steps)`).toBe(true);
+	let is = await call<Tied>("tied", FIXTURE, PAGE_ID);
+	for (let i = 0; i < 50 && is.without > 0; i++) { await sleep(200); is = await call<Tied>("tied", FIXTURE, PAGE_ID); }
+	// eslint-disable-next-line no-console
+	console.log(`BOXAGREE read through at 100, ${down.steps} steps ${JSON.stringify(is)}`);
+	return is;
+}
 
 it("1: four lines agree within 1e-4 px at 100 percent, after a settle at 60, and back at 100", async () => {
 	await withRig(1, 4, async call => {
@@ -151,7 +135,12 @@ it("2: four lines agree within 1e-4 px at 10 percent and after the settle to 12,
 }, 180_000);
 
 it("3: on a 64-line note the text far down moves at the settle to 12 percent: the ink follows it onto its text, and the stand-in is let go", async () => {
-	await withRig(0.1, 64, async call => {
+	await withRig(1, 64, async call => {
+		expect((await readThrough(call)).without, "premise: gone through at 100, every stroke over the text has its line").toBe(0);
+		await call("up");
+		expect((await call<{ ok: boolean }>("rezoom", 0.1)).ok, "premise: the zoom committed").toBe(true);
+		await sleep(600);
+		expect((await call<{ pending: boolean }>("awaitWhole")).pending, "premise: the build the zoom armed finished").toBe(false);
 		await sleep(700);
 		const rest = await call<Agree>("boxAgree");
 		expect(rest.docLines, "premise: the note has 64 lines").toBe(64);
@@ -170,5 +159,27 @@ it("3: on a 64-line note the text far down moves at the settle to 12 percent: th
 		expect({ pathPts: s.pathPts > 0, held: s.held }, `12 percent settle: the stand-in is let go and the layer drawn by path (${works(s.rows)})`)
 			.toEqual({ pathPts: true, held: false });
 		await call("holdPieces", false);
+	});
+}, 240_000);
+
+it("4: first seen at 10 percent and then gone through at 100: no stroke over the 64 lines has another row's line, none under their end has one, each stands where it was drawn, and no more than 227 are left without a line", async () => {
+	await withRig(0.1, 64, async call => {
+		await sleep(700);
+		const low = await call<Tied>("tied", FIXTURE, PAGE_ID);
+		// eslint-disable-next-line no-console
+		console.log(`BOXAGREE old ink at 10 percent ${JSON.stringify(low)}`);
+		expect(low.without, "premise: at 10 percent some ink over the text has no line").toBeGreaterThan(0);
+		expect(low.stuck, "at 10 percent: no row the lines cannot get past").toBe(0);
+		expect((await call<{ ok: boolean }>("rezoom", 1)).ok, "premise: the zoom committed").toBe(true);
+		await sleep(700);
+		const is = await readThrough(call);
+		// eslint-disable-next-line no-console
+		console.log(`BOXAGREE known gap: ${is.without} of ${is.over} strokes over the text have no line back at 100, ${low.without} of ${low.over} at 10 percent`);
+		expect(is.over, "premise: ink over the text").toBeGreaterThan(100);
+		expect(is.over - is.without, "premise: some of it has a line, one to judge").toBeGreaterThan(0);
+		expect(is.without, "at 100, gone through: strokes over the text left without a line, the known gap").toBeLessThanOrEqual(227);
+		expect({ other: is.other, under: is.under, changed: is.changed }, `at 100, gone through: another row's line, a line under the text's end, other points (${is.edge} strokes within half a px of the end left out)`)
+			.toEqual({ other: 0, under: 0, changed: 0 });
+		expect(Math.max(is.off, is.moved), "at 100, gone through: the furthest a stroke is shown from its line, or was moved, px").toBeLessThanOrEqual(0.5);
 	});
 }, 240_000);

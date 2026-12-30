@@ -1,13 +1,3 @@
-/**
- * The column a print reads when the note is in Reading view.
- *
- * Reading view hides the editor, so the editor's column reads null, and a print with no column keeps the plain layout:
- * Alan's 10-23 export of Untitled 1 from Reading view printed its ink at full size over several pages, cut at the right.
- * The print falls back to the note's own Reading view column, its sizer's content width. Only a laid-out view of the
- * note itself counts: not the print container, not an embed of the note in another note, not a hover popover, not a
- * hidden view. With an editor laid out too, the editor's column wins. The render cell test/render/ExportShape.test.ts
- * prints the note; these cells pin the choice.
- */
 import { afterEach, describe, expect, it } from "vitest";
 import { attachEmbedInk, disarmPrintSwaps, initEmbedInkColumnWidth, initEmbedInkRefresh, layers, teardownEmbedInk } from "./EmbedInk";
 import { readingColumnFor } from "./EmbedInkPrint";
@@ -20,7 +10,6 @@ interface Fake {
 	querySelector(sel: string): unknown;
 }
 
-/** A `.markdown-preview-view` root; `sizer` null is a print container (no sizer). */
 function view(opts: { sizer: { width: number; padLeft?: number; padRight?: number } | null; inside?: string; connected?: boolean }): Fake {
 	const sizer = opts.sizer
 		? {
@@ -84,9 +73,6 @@ describe("the Reading view column a print falls back to", () => {
 	});
 });
 
-// EmbedPrintFit.test.ts's fake print container, copied: a real attach and a real beforeprint against a planted box.
-// Two changes: a selector may name a class without a tag (`:scope > .markdown-preview-sizer`), and an element has a
-// clientWidth, so a Reading view (a view with a sizer) can be built from the same fakes.
 function stroke(id: string, x0: number, x1: number): InkStroke {
 	return {
 		id,
@@ -119,7 +105,6 @@ class FEl {
 		getPropertyValue(this: Record<string, string | undefined>, p: string): string {
 			return this[p.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())] ?? "";
 		},
-		// No priority kept: these cells read values only.
 		getPropertyPriority(): string {
 			return "";
 		},
@@ -209,10 +194,7 @@ class FEl {
 
 class FDoc {
 	readonly listeners = new Map<string, Array<() => void>>();
-	/** The page height the print layout reports (0: none). */
 	readonly documentElement = { clientHeight: 0 };
-	/** What getComputedStyle answers for a print container: the paddings and the box model the theme sets. */
-	/** Whether the print media is on: false in the screen layout `beforeprint` fires in, true once the print lays out. */
 	printMedia = true;
 	computed: Record<string, string> = { position: "relative", paddingLeft: "32px", paddingRight: "32px", boxSizing: "border-box" };
 	readonly defaultView = {
@@ -230,7 +212,6 @@ class FDoc {
 	};
 	createElementNS(_ns: string, tag: string): FEl {
 		const el = new FEl(tag, this);
-		// A div we add to a laid-out print container is laid out too.
 		if (tag === "div") el.offsetParent = {};
 		return el;
 	}
@@ -239,14 +220,9 @@ class FDoc {
 	}
 }
 
-/** Where the first block's top lands: lower when the text wraps at the paper's width (one more line above it). */
 const TOP_AT_COLUMN = 100;
 const TOP_AT_PAPER = 124;
 
-/**
- * Obsidian's print container: a markdown-preview-view with no sizer, one block in a div, `paper` px wide in total.
- * The block's top depends on the width the print swap leaves on the container, as a re-wrap does.
- */
 function printContainer(doc: FDoc, paper: number, columnWidth = 700, padShifts = false): { root: FEl; block: FEl } {
 	const root = new FEl("div", doc);
 	root.attrs.set("class", "markdown-preview-view markdown-rendered");
@@ -267,7 +243,6 @@ describe("an editor and a Reading view of the note both laid out", () => {
 		const ink = [stroke("a", 20, 600)];
 		initEmbedInkRefresh(() => ink);
 		initEmbedInkColumnWidth(() => 700);
-		// The note's Reading view: a view with a sizer, its content 500 px (564 less the theme's 32 px each side).
 		const reading = new FEl("div", doc);
 		reading.attrs.set("class", "markdown-preview-view markdown-rendered");
 		reading.offsetParent = {};
@@ -280,7 +255,6 @@ describe("an editor and a Reading view of the note both laid out", () => {
 			attachEmbedInk(reading as unknown as HTMLElement, "a.md", ink);
 			expect(readingColumnFor("a.md"), "premise: the Reading view answers, with another width").toBe(500);
 			doc.fire("beforeprint");
-			// Border box: the column plus the 64 px of padding. The Reading view's 500 would give 564.
 			expect(root.style.width).toBe("764px");
 		} finally {
 			disarmPrintSwaps();

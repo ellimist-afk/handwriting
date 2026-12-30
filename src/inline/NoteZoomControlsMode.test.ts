@@ -14,9 +14,6 @@ import {
 	setNoteZoomControlsMode,
 } from "./NoteZoomControlsMode";
 
-// Module unit cells, mirroring PenToolsMode.test.ts's own "pen tools
-// visibility" / "pen tools change notifications" describes, minus everything
-// about pen-hardware discoverability - this module has none of that.
 describe("note zoom controls visibility", () => {
 	beforeEach(resetNoteZoomControlsForTest);
 
@@ -66,8 +63,6 @@ describe("note zoom controls change notifications", () => {
 		onNoteZoomControlsChanged(heard);
 		setNoteZoomControlsMode("hide");
 		expect(heard).toHaveBeenCalledTimes(1);
-		// Re-applying the same mode is what a settings save does. Nothing
-		// changed, so nothing is told.
 		setNoteZoomControlsMode("hide");
 		expect(heard).toHaveBeenCalledTimes(1);
 		setNoteZoomControlsMode("auto");
@@ -106,12 +101,6 @@ describe("note zoom controls change notifications", () => {
 	});
 });
 
-/**
- * The canvas gate is a SECOND condition over the user's mode,
- * not a fourth mode: with the canvas off the note cannot zoom at all, so the
- * bar has no job, and turning the canvas back on must return the user to the
- * mode they chose rather than to a default.
- */
 describe("the zoom bar's Infinite Canvas gate", () => {
 	beforeEach(resetNoteZoomControlsForTest);
 
@@ -124,7 +113,6 @@ describe("the zoom bar's Infinite Canvas gate", () => {
 	it("canvas on leaves the mode in charge, both ways", () => {
 		expect(noteZoomControlsVisibleWithCanvas("show", true)).toBe(true);
 		expect(noteZoomControlsVisibleWithCanvas("auto", true)).toBe(true);
-		// The user's own Hide is still theirs: the canvas does not override it.
 		expect(noteZoomControlsVisibleWithCanvas("hide", true)).toBe(false);
 	});
 

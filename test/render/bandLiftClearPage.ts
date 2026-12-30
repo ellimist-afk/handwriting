@@ -16,13 +16,11 @@ const sidecars = new Map<string, string>();
 const save = (id: string, page: PageData) => { sidecars.set(id, serializePage(page)); };
 inlineInk.attachHost({readPageId:path=>ids.get(path) ?? null,claimId:async (path,id)=>{ids.set(path,id);return{pageId:id};},loadSidecar:async id=>sidecars.has(id) ? parsePage(sidecars.get(id)!,id) : null,scheduleSidecar:save,scheduleSidecarNow:async(id,page)=>save(id,page),notify:()=>{}});
 const frames = async (count = 5) => { for (let i = 0; i < count; i++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); };
-/** Past the quiet a held shrink waits for after a scroll, and a few frames for its pass. */
 const idle = async () => { await new Promise<void>(resolve => setTimeout(resolve, SHRINK_SCROLL_IDLE_MS + 150)); await frames(4); };
 
 const stroke = (id: string, x: number, y: number): InkStroke => ({ id, tool: "pen", color: "#000000", width: 2, createdAt: 1,
 	points: [{ x, y, pressure: .5, t: 0 }, { x: x + 40, y: y + 30, pressure: .5, t: 10 }], bbox: { x, y, width: 40, height: 30 } } as InkStroke);
 
-/** Three short strokes well inside the pane, at the left. */
 function seed(path: string) {
 	const pageId = `page-${path}`;
 	const data = emptyPage(pageId); data.surface = "inline";
@@ -30,10 +28,6 @@ function seed(path: string) {
 	ids.set(path, pageId); sidecars.set(pageId, serializePage(data));
 }
 
-/**
- * One note, Infinite Canvas off, the real overlay and scroller, every pen event through the real router. The page walks
- * one lasso lift through to a growth that has no lift of its own and writes down the band at each step.
- */
 async function run() {
 	const path = "band-lift-clear/note.md";
 	surfaceExtents.handleDelete(path);
@@ -58,7 +52,6 @@ async function run() {
 		view.contentDOM.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "pen", pointerId: 83, isPrimary: true, clientX: x, clientY: y, buttons, pressure: buttons ? 0.5 : 0 }));
 		if (type === "pointerdown") down = true; else if (type === "pointerup") down = false;
 	};
-	/** Where a note point is on the screen, as the erase arm of the sideways page places the pen. */
 	const screenOf = (wx: number, wy: number) => {
 		const cam = overlay.camera, a = cam.worldToScreen(wx, wy), k = overlay.cssScale as number;
 		return { x: overlay.lastSyncRectLeft + a.x * k, y: overlay.lastSyncRectTop + a.y * k };
@@ -68,7 +61,6 @@ async function run() {
 	try {
 		await frames(8); await idle();
 		out.push(snap("mounted"));
-		// The lift: select the three strokes, grab one, drag them right until they reach past the pane's right edge, let go.
 		overlay.selection.selectExactly(["seed-0", "seed-1", "seed-2"]);
 		setInlineLassoMode(true);
 		await frames(4);
@@ -81,17 +73,14 @@ async function run() {
 		await frames(8);
 		events.push(`grabbed ${grabbed}`);
 		out.push(snap("lifted"));
-		// The pane scrolls one css px right: it leaves the band, and the growth the lift waited on is taken.
 		scroller.scrollLeft = 1;
 		await frames(8);
 		out.push(snap("scrolled"));
-		// The ink is deleted and the pane goes home: the range narrows back to the pane and the band's margin goes.
 		overlay.deleteSelectedInk();
 		await frames(6);
 		scroller.scrollLeft = 0;
 		await idle();
 		out.push(snap("emptied"));
-		// A growth with no lift of its own, as a paste or a note arriving: a stroke added at the right, past the pane.
 		inlineInk.applyAdd(path, [stroke("late-0", scroller.clientWidth - 30, 160)]);
 		overlay.updateExtent(true);
 		overlay.scheduleRepaint();

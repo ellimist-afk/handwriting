@@ -1,12 +1,3 @@
-/**
- * A target a change collapsed is found again only where that change put its words. A note with two weeks of the same
- * checklist holds the same words with the same context twice; the stored offsets pick the group's own week. When a
- * change rewrites the group's line (a list item moved by two replaces, a paste over the line, a replace over the
- * words), the other week's words become the one place holding the old text and context, and the group must not take
- * them: it stays Needs reattachment. Words the change itself put back (an undo of a delete, a cut line pasted, a moved
- * line whose context lies within it) are still taken. The overlay's editor update on a bare overlay over a fake view;
- * no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -18,17 +9,14 @@ import { mapTarget, refindCollapsed, resolveTarget, targetAt, type AttachmentDat
 
 const WATER = "- [ ] water plants", BANK = "- [ ] call the bank about the card", SAM = "- [ ] email Sam";
 const WEEK = `${WATER}\n${BANK}\n${SAM}\n- [ ] buy milk\n`;
-/** Two weeks with the same checklist: "bank" holds the same 32-character context in both. */
 const DOC = `## Week 1\n${WEEK}\n## Week 2\n${WEEK}`;
 const W1 = DOC.indexOf("bank"), W2 = DOC.indexOf("bank", W1 + 1);
 const WATER1 = DOC.indexOf(WATER), BANK1 = DOC.indexOf(BANK), SAM1 = DOC.indexOf(SAM);
 
-/** A long line whose target's context lies within it. */
 const LONG = "Intro line here.\nA long line where the chemist wrote benzene beside the ring and kept going on.\nNext line one.\nNext line two.\nLast line.\n";
 const BENZ = LONG.indexOf("benzene");
 const LH = 30;
 
-/** Week 1's "bank" line swapped with the line above it, by two replaces, as a list item moved up is written. */
 const swapUp = (len: number) => ChangeSet.of([{ from: WATER1, to: WATER1 + WATER.length, insert: BANK }, { from: BANK1, to: BANK1 + BANK.length, insert: WATER }], len);
 
 function rig(path: string, doc: string, groups: { id: string; from: number; to: number }[]) {
@@ -48,7 +36,6 @@ function rig(path: string, doc: string, groups: { id: string; from: number; to: 
 	const follow = overlay.lineAnchors.follow;
 	follow.setList(inlineInk.attachments(path));
 	for (const r of records) follow.attached(r, r.ref.y);
-	/** One editor change; returns its inverse against the document before it, as CodeMirror's undo builds it. */
 	const apply = (changes: ChangeSet): ChangeSet => {
 		const startState = { doc: state.doc };
 		const inverse = changes.invert(state.doc);
@@ -60,20 +47,17 @@ function rig(path: string, doc: string, groups: { id: string; from: number; to: 
 	return {
 		apply,
 		follows: (id: string) => follow.followsText(id),
-		/** The follow's target and the session's stored one, as offsets. */
 		at: (id: string) => ({ from: find(follow.attachments, id).from, to: find(follow.attachments, id).to }),
 		stored: (id: string) => ({ from: find(inlineInk.attachments(path), id).from, to: find(inlineInk.attachments(path), id).to }),
 		doc: () => state.doc.toString(),
 	};
 }
 
-/** Week 2's "bank" in the document now: the twin, never to be taken by week 1's group. */
 const twin = (doc: string) => {
 	const at = doc.lastIndexOf("bank");
 	return { from: at, to: at + 4 };
 };
 
-/** The group is tagged, and neither its follow nor its stored target sits on week 2's word. */
 function expectTaggedOffTwin(r: ReturnType<typeof rig>, id: string): void {
 	const tw = twin(r.doc());
 	expect(r.at(id), "the follow's target is not the twin").not.toEqual(tw);

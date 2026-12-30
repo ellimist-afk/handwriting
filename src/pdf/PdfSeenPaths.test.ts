@@ -1,8 +1,3 @@
-/**
- * This device's record of the PDF paths it saw, on its own: what the next session's record answers before its listing
- * (is this path one the record never held?), how it is kept in the device's local store, and how it fails. Every
- * failure answers "held", today's result.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MOST_GONE_KEPT, PdfSeenPaths, SAVE_AFTER_MS, seenPdf, type PdfSeenPathsStore } from "./PdfSeenPaths";
 
@@ -11,18 +6,10 @@ const NEW = "New.pdf";
 const NEVER = "Never.pdf";
 const COMPOSED = `Caf${String.fromCharCode(0xe9)}.pdf`;
 const DECOMPOSED = COMPOSED.normalize("NFD");
-/** The most characters the events key may take before the whole record is written in the event's task. */
 const EVENTS_CAP = 32 * 1024;
 
 const seen = (path: string, size = 100, mtime = 1) => seenPdf({ path, stat: { size, mtime } });
 
-/**
- * This device's local store for the record and its events key: what each holds, how many times each was written and
- * how many times the events were cleared (a clear is not a write), and the longest events value written. `keepEvents`
- * drops every clear of the events key, as an app stopped right after a whole write would. `stopAtWrite` stops the app
- * inside the next whole write: that write throws, and nothing after it reaches the store. `refuse` makes every save of
- * the record throw, a clear too when `refuseClear`; `refuseLoad` makes its load throw.
- */
 function device() {
 	const held = new Map<string, string>();
 	const d = {
@@ -76,17 +63,14 @@ function device() {
 }
 type Device = ReturnType<typeof device>;
 
-/** The next session's record, before its listing. */
 const next = (d: Device) => new PdfSeenPaths(d.record, d.events);
 
-/** The next session's record holds `path`: it is not unknown, while a path never seen is (so there is a record). */
 function expectHeld(d: Device, path: string) {
 	const record = next(d);
 	expect(record.unknownBeforeListing(NEVER), "precondition: the next session has a record").toBe(true);
 	expect(record.unknownBeforeListing(path), `${path} read as never seen`).toBe(false);
 }
 
-/** The next session has no record: every path, one never seen too, answers held. */
 function expectNoRecord(d: Device) {
 	expect(next(d).unknownBeforeListing(NEVER), "a path read as never seen with no record").toBe(false);
 }
@@ -279,7 +263,6 @@ describe("the record's events are kept in the event's own task, the whole record
 		first.arrived(seen(NEW));
 		const replayed = next(d);
 		replayed.listed([seen(PAPER)]);
-		// The listing ends the span of a file there after the replay: it ends one tick before the listing's.
 		const record = JSON.parse(d.held.get("record")!) as { tick: number; spans: [string, number, number | null][] };
 		const span = record.spans.find(([p]) => p === NEW)!;
 		expect(span[2], "the replay left the path gone").toBe(record.tick - 1);

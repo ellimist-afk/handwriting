@@ -1,27 +1,3 @@
-/**
- * The pen router's lifecycle trace and window delivery mirror live in
- * InlinePenRouterTrace.ts and InlinePenRouter.ts re-exports them, so every
- * importer keeps its import line. Four things a type check cannot see are held
- * here, in the way the install tests of the other split files hold theirs for a
- * prototype install.
- *
- * LOAD. This file imports the trace module first. That module takes only a type
- * from InlinePenRouter.ts, so the two form no cycle at run time, and the order
- * of the two imports cannot matter. A value import added back would make the
- * order matter, and the one-door cell below says so.
- *
- * ONE COPY. Each re-exported name must be the very same function or object from
- * both files, not a second definition that happens to behave alike. The four
- * registries the router class reads must be the very Set objects the mirror and
- * the clear read.
- *
- * NO BODY LEFT BEHIND. InlinePenRouter.ts holds no declaration of a moved name,
- * and the trace module holds exactly one of each.
- *
- * THE COUNTER. The ownership guard's suppressed-native count is written from
- * outside the trace module through one function, and it must show in the summary
- * line and reset with the trace clear.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import * as trace from "./InlinePenRouterTrace";
@@ -31,7 +7,6 @@ import traceRaw from "./InlinePenRouterTrace.ts?raw";
 import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
 import { fakeEl, harness, installFakeWindow, recorder } from "../../test/routerHarness";
 
-/** Exported by the trace module and re-exported, under the same name, by InlinePenRouter.ts. */
 const REEXPORTED = [
 	"anyHandOnGlass",
 	"captureInlinePenTrace",
@@ -47,7 +22,6 @@ const REEXPORTED = [
 	"traceSurface",
 ] as const;
 
-/** Exported by the trace module for the router class's own code, and never re-exported from InlinePenRouter.ts. */
 const SHARED = [
 	"armWindowMirror",
 	"disarmWindowMirror",
@@ -57,7 +31,6 @@ const SHARED = [
 	"noteSuppressedNative",
 ] as const;
 
-/** Types exported by the trace module and re-exported by InlinePenRouter.ts. */
 const TYPES = ["TraceCapture", "TraceEntry", "TraceEnv", "TraceSample"] as const;
 
 const routerSrc = routerRaw.replace(/\r\n/g, "\n");

@@ -1,15 +1,10 @@
-/** A pdf pane whose viewer steps synthetic ctrl+wheels as the measured pdf viewer does: small wheels by a floored factor, others by whole 1.1 ticks. */
-
-/** Under node the test installs the WheelEvent and HTMLElement shims and hands in its timers. */
 const asEl = <T extends object>(o: T): T => Object.setPrototypeOf(o, HTMLElement.prototype) as T;
 
-/** The timers the pane's window runs on: the test's own, so its fake clock drives them. */
 export interface StubTimers {
 	setTimeout(fn: () => void, ms: number): number;
 	clearTimeout(id: number): void;
 }
 
-/** The bridge reads --scale-factor: the viewer's scale x 96/72. */
 export const SCALE_FACTOR = 96 / 72;
 export const STUB_PANE = { w: 800, h: 600 };
 export const STUB_PAGE = { w: 1000, h: 1500 };
@@ -17,7 +12,6 @@ export const STUB_PAGE = { w: 1000, h: 1500 };
 const clamp = (s: number): number => Math.min(Math.max(s, 0.1), 10);
 const r6 = (x: number): number => Math.round(x * 1e6) / 1e6;
 
-/** n whole ticks from scale s: x1.1 rounded up to 0.1 in, /1.1 rounded down to 0.1 out. */
 export function tickStep(s: number, n: number): number {
 	const f = n > 0 ? 1.1 : 1 / 1.1;
 	const round = n > 0 ? Math.ceil : Math.floor;
@@ -34,22 +28,16 @@ export interface StubWheel {
 	road: Road;
 	before: number;
 	after: number;
-	/** Frames painted before this wheel since the pane was made. */
 	frame: number;
 }
 
 export class PdfViewerStub {
-	/** The viewer's own scale (1 = 100%). */
 	scale = 3;
-	/** Tick fraction carried to the next tick wheel. */
 	ticks = 0;
-	/** Factor carried to the next small wheel. */
 	factor = 1;
-	/** false = this viewer has no small-wheel road; every wheel goes by ticks. */
 	smallRoad = true;
 	wheels: StubWheel[] = [];
 	styles: Record<string, string> = {};
-	/** Scale at each painted frame. */
 	frames: number[] = [];
 	sx = 0;
 	sy = 0;
@@ -58,15 +46,11 @@ export class PdfViewerStub {
 	private preview = 1;
 	private origin = { x: 0, y: 0 };
 	private handlers = new Map<string, (e: unknown) => void>();
-	/** The window's capture listeners, by type. */
 	readonly winHandlers = new Map<string, (e: unknown) => void>();
-	/** The page element, the target a contact in the pane lands on. */
 	readonly pageEl: HTMLElement;
 
-	/** What the bridge reads. */
 	read = (): number | null => this.scale * SCALE_FACTOR;
 
-	/** Where the page sits in the viewport: centred while narrower than the pane. */
 	pageRect(): { left: number; top: number; right: number; bottom: number } {
 		const w = STUB_PAGE.w * this.scale;
 		const h = STUB_PAGE.h * this.scale;
@@ -75,7 +59,6 @@ export class PdfViewerStub {
 		return { left, top, right: left + w, bottom: top + h };
 	}
 
-	/** Scroll room: the content's box, shrunk by a preview transform about its origin. */
 	private maxScroll(): { x: number; y: number } {
 		const w = STUB_PAGE.w * this.scale;
 		const h = STUB_PAGE.h * this.scale;
@@ -90,7 +73,6 @@ export class PdfViewerStub {
 		this.sy = Math.min(Math.max(0, this.sy), m.y);
 	}
 
-	/** One wheel through the viewer's two roads. */
 	wheel(deltaY: number): Road {
 		const f = Math.exp(-deltaY / 100);
 		if (this.smallRoad && Math.abs(f - 1) < 0.05) {
@@ -180,12 +162,10 @@ export class PdfViewerStub {
 		this.el = el as unknown as HTMLElement;
 	}
 
-	/** The transform on the viewer's content now ("" for none). */
 	get transform(): string {
 		return this.styles["transform"] ?? "";
 	}
 
-	/** A contact the window hears first, at capture: on the page, or on something outside the pane. */
 	contact(type: "pointerdown" | "touchstart" | "wheel", inPane = true): void {
 		this.winHandlers.get(type)?.({ type, target: inPane ? this.pageEl : {} });
 	}
@@ -201,7 +181,6 @@ export class PdfViewerStub {
 		});
 	}
 
-	/** Two fingers at spread 100 about (cx, cy). */
 	fingersDown(cx = 400, cy = 300): void {
 		this.fire("touchstart", [
 			[1, cx - 50, cy],
@@ -209,7 +188,6 @@ export class PdfViewerStub {
 		]);
 	}
 
-	/** Fingers to spread 100 x ratio about the same centre. */
 	fingersApart(ratio: number, cx = 400, cy = 300): void {
 		const half = (100 * ratio) / 2;
 		this.fire("touchmove", [
@@ -222,7 +200,6 @@ export class PdfViewerStub {
 		this.fire("touchend", [], [1, 2]);
 	}
 
-	/** Down, apart to ratio, off. */
 	pinch(ratio: number, cx = 400, cy = 300): void {
 		this.fingersDown(cx, cy);
 		this.fingersApart(ratio, cx, cy);

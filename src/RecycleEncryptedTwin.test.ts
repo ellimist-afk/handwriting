@@ -1,16 +1,3 @@
-/**
- * A note that turns into an encrypted file of the same name is not gone.
- *
- * An encryption plugin rewrites `note.md` as `note.mdenc`. The device that
- * encrypts sees a rename; a synced device sees the .md deleted and the
- * .mdenc created. The id search cannot read an encrypted file, so the delete
- * path used to decide the note was gone and moved its ink to the trash ten
- * seconds later, on every device. The ink belongs to a note that is still
- * there, under a name the id search cannot open, so it stays.
- *
- * Drives the real `onFileDeleted` -> grace -> recycle path on a prototype
- * rig; only the vault, the metadata cache and the store are stubbed.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -33,13 +20,11 @@ function tfile(path: string): TFile {
 	return Object.assign(new TFile(), {
 		path,
 		name,
-		// Obsidian lower-cases the extension; the path keeps its case.
 		extension: dot >= 0 ? name.slice(dot + 1).toLowerCase() : "",
 		basename: dot >= 0 ? name.slice(0, dot) : name,
 	});
 }
 
-/** A vault holding `note` with the page id in its frontmatter, and a plugin over it. */
 function rig(note: string) {
 	const files = new Set<string>([note]);
 	const ids = new Map<string, string>([[note, ID]]);
@@ -51,8 +36,6 @@ function rig(note: string) {
 			getFileByPath: (p: string) => (files.has(p) ? tfile(p) : null),
 		},
 		metadataCache: {
-			// The cache for a deleted file can still answer, as it does in
-			// the app for the moment the delete event runs.
 			getCache: (p: string) => (ids.has(p) ? { frontmatter: { "handwriting-page-id": ids.get(p) } } : null),
 		},
 	};
@@ -75,11 +58,9 @@ function rig(note: string) {
 	return {
 		plugin,
 		remove,
-		/** The vault drops the file, then the plugin's real delete handler runs. */
 		async deleteFile(path: string) {
 			files.delete(path);
 			await plugin.onFileDeleted(tfile(path));
-			// After the event, the cache no longer knows the file.
 			ids.delete(path);
 		},
 		createFile(path: string) {
@@ -89,7 +70,6 @@ function rig(note: string) {
 }
 
 beforeEach(() => {
-	// The plugin arms its grace timer on `window`; here that is the global the fake timers replace.
 	vi.stubGlobal("window", globalThis);
 	vi.useFakeTimers();
 });
@@ -151,8 +131,6 @@ describe("a real delete still recycles", () => {
 	});
 
 	it("an .md at the same stem is the id search's to judge, not this rule's", async () => {
-		// The note comes back as .md without its id: the id search finds no
-		// carrier, and an .md is not an encrypted twin, so it recycles as before.
 		const r = rig("Notes/note.md");
 		await r.deleteFile("Notes/note.md");
 		r.createFile("Notes/note.md");

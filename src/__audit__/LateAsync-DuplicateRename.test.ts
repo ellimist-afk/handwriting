@@ -1,24 +1,3 @@
-/**
- * Late async result: a duplicate copy renamed, deleted or named again while
- * its repair is in flight.
- *
- * resolveDuplicate (main.ts:4752) captures `copyPath` before two awaits -
- * the sidecar clone (store.clone) and the frontmatter rewrite
- * (vault.process). A rename landing in that gap moves the copy's live
- * record to the new path (inlineInk.handleRename, main.ts:4241), and
- * vault.process follows the TFile, so the new id is written into the
- * renamed note. After the awaits, pageIds.register and
- * inlineInk.reassignPage still use the OLD path: reassignPage finds no
- * record there, and the renamed copy's live record keeps the SHARED id, so
- * its new strokes save into the original note's ink file.
- *
- * Rig: real resolveDuplicate on a minimal `this`, real PageStore over
- * FakeAdapter, real inlineInk store, with TFile objects that follow a rename
- * the way Obsidian's do. The fake vault.process rejects for a note that is no
- * longer there, as Obsidian's does when its read of the file fails.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => ({ list: [] as string[] }));
@@ -32,7 +11,6 @@ vi.mock("obsidian", async (importOriginal) => {
 				notices.list.push(message);
 			}
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -71,7 +49,6 @@ function note(id: string): string {
 	return `---\nhandwriting-page-id: ${id}\n---\nbody text\n`;
 }
 
-/** An adapter whose FIRST read of one path is held until released. */
 class GatedAdapter extends FakeAdapter {
 	gatePath: string | null = null;
 	private gate: Promise<void> | null = null;
@@ -83,7 +60,7 @@ class GatedAdapter extends FakeAdapter {
 	override async read(path: string): Promise<string> {
 		if (this.gate && path === this.gatePath) {
 			const g = this.gate;
-			this.gate = null; // only the first read of that path waits
+			this.gate = null;
 			await g;
 		}
 		return super.read(path);
@@ -93,14 +70,11 @@ class GatedAdapter extends FakeAdapter {
 interface Rig {
 	fake: GatedAdapter;
 	store: PageStore;
-	/** Every path pageIds.register was called with, in order. */
 	registered: string[];
 	notes: Map<string, string>;
 	indexed: Map<string, string | null>;
 	resolve: (copyPath: string, id: string, ownerPath: string) => Promise<void>;
-	/** Obsidian's rename: the TFile keeps its identity and takes the new path. */
 	rename: (from: string, to: string) => void;
-	/** The note is deleted: its file is gone from the vault. */
 	remove: (path: string) => void;
 }
 
@@ -175,7 +149,6 @@ function rig(): Rig {
 		notes.delete(from);
 		indexed.set(to, indexed.get(from) ?? null);
 		indexed.delete(from);
-		// main.ts:4233, the vault "rename" handler.
 		inlineInk.handleRename(from, to);
 	};
 	const remove = (path: string): void => {
@@ -227,11 +200,9 @@ describe("late async: a duplicate copy renamed while its repair awaits", () => {
 		r.notes.set("late-copy-b.md", note(SHARED));
 		r.indexed.set("late-orig-b.md", SHARED);
 		r.indexed.set("late-copy-b.md", SHARED);
-		// The copy is open: its record is loaded under the shared id.
 		await inlineInk.ensureLoaded("late-copy-b.md");
 		expect(inlineInk.pageIdOf("late-copy-b.md")).toBe(SHARED);
 
-		// The clone's read of the shared sidecar is held; the user renames the copy meanwhile.
 		r.fake.armGate(LIVE);
 		const repair = r.resolve("late-copy-b.md", SHARED, "late-orig-b.md");
 		for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(0);
@@ -241,9 +212,7 @@ describe("late async: a duplicate copy renamed while its repair awaits", () => {
 		await repair;
 
 		const newId = r.indexed.get("late-renamed-b.md")!;
-		// Precondition: the frontmatter rewrite followed the file to its new path.
 		expect(newId, "the renamed note never got a fresh id").not.toBe(SHARED);
-		// CORRECT: the open copy now writes under its own id, not the original's.
 		expect(
 			inlineInk.pageIdOf("late-renamed-b.md"),
 			"the renamed copy still saves into the original note's ink file"
@@ -293,9 +262,6 @@ describe("late async: a duplicate copy renamed while its repair awaits", () => {
 		r.remove("late-copy-d.md");
 		r.fake.release();
 
-		// As today: vault.process is not caught inside resolveDuplicate, so the
-		// method rejects. Both callers hand it to runDetached (main.ts:4535 and
-		// main.ts:4711), which catches and logs it.
 		await expect(repair).rejects.toThrow("ENOENT");
 		expect(r.registered).toEqual([]);
 		expect(inlineInk.pageIdOf("late-copy-d.md")).toBe(SHARED);
@@ -319,7 +285,6 @@ describe("late async: a duplicate copy renamed while its repair awaits", () => {
 		const first = r.resolve("late-copy-e.md", SHARED, "late-orig-e.md");
 		for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(0);
 		r.rename("late-copy-e.md", "late-renamed-e.md");
-		// The same note, named by the path it has now, while the first repair waits.
 		const second = r.resolve("late-renamed-e.md", SHARED, "late-orig-e.md");
 		for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(0);
 		r.fake.release();

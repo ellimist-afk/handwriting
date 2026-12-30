@@ -1,4 +1,3 @@
-// A closed note's id move copies the old id's files and leaves them under their names; green = the correct behaviour.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -54,7 +53,6 @@ function slidesPage(id: string, strokeIds: string[]): string {
 
 const file = (id: string): string => `.handwriting/${id}.json`;
 const note = (id: string): string => `---\nhandwriting-page-id: ${id}\n---\nThe page\n`;
-// Frontmatter the index cannot parse: a flow list left open.
 const brokenNote = (id: string): string => `---\nhandwriting-page-id: ${id}\ntags: [journal\n---\nThe page\n`;
 
 function frontmatterOf(text: string): Record<string, string> | undefined {
@@ -72,7 +70,6 @@ function frontmatterOf(text: string): Record<string, string> | undefined {
 	return out;
 }
 
-/** The fake adapter seen through a folder listing, as the fork scan needs. */
 function listing(fake: FakeAdapter): FakeAdapter {
 	return Object.assign(Object.create(fake) as FakeAdapter, {
 		async list(dir: string): Promise<{ files: string[]; folders: string[] }> {
@@ -87,18 +84,14 @@ type Vault = {
 	texts: Map<string, string>;
 	files: Map<string, TFile>;
 	listed: Set<string>;
-	/** Notes the index has an entry for. */
 	cached: Set<string>;
-	/** Notes whose entry has no frontmatter and a first section of type yaml: frontmatter the index cannot parse. */
 	broken: Set<string>;
-	/** Each note's text reads through vault.read, counted; a read waits on `readGate` while it is set. */
 	readCount: Map<string, number>;
 	readGate?: Promise<void>;
 };
 
 const tfile = (path: string): TFile => Object.assign(new TFile(), { path, extension: "md", basename: path.slice(path.lastIndexOf("/") + 1, -3) });
 
-/** N carries X, with an ink file and a Slides file; `liveY` gives Y a live ink file of another device's. */
 function vaultWith(liveY = false): Vault {
 	const fake = new FakeAdapter();
 	fake.files.set(file(X), inlinePage(X, INK));
@@ -117,7 +110,6 @@ function cacheOf(vault: Vault, path: string) {
 	return frontmatter === undefined ? { sections } : { frontmatter, sections };
 }
 
-/** One app session over `vault`; `settings` carries what the last session kept (a launch). */
 function session(vault: Vault, settings: Record<string, unknown> = { pageOwners: {}, cameras: {} }) {
 	const { fake, texts, files, listed } = vault;
 	const store = new PageStore({ vault: { adapter: fake } });
@@ -184,14 +176,12 @@ async function settle(r: Rig): Promise<void> {
 	await r.store.flush();
 }
 
-/** A sync rewrites a note's id line; the index hears it unless the note is held back. */
 function setId(r: Rig, path: string, id: string): void {
 	r.texts.set(path, note(id));
 	r.broken.delete(path);
 	if (r.cached.has(path)) r.plugin.checkPageIdentity(path);
 }
 
-/** A note arrives: listed at once, heard by the index only when `indexed`. */
 function arrive(r: Rig, path: string, text: string, indexed: boolean): void {
 	r.texts.set(path, text);
 	r.files.set(path, tfile(path));
@@ -202,7 +192,6 @@ function arrive(r: Rig, path: string, text: string, indexed: boolean): void {
 	}
 }
 
-/** M carries X on disk from the start, in a first block that does not parse. */
 function brokenOnDisk(v: Vault): void {
 	v.texts.set(M, brokenNote(X));
 	v.files.set(M, tfile(M));
@@ -211,7 +200,6 @@ function brokenOnDisk(v: Vault): void {
 	v.broken.add(M);
 }
 
-/** The index reaches a note it held back, or parses it again. */
 function index(r: Rig, path: string): void {
 	r.cached.add(path);
 	r.broken.delete(path);
@@ -223,7 +211,6 @@ function idsIn(r: Rig, path: string, id: string): string[] | null {
 	return t === undefined ? null : parsePage(t, id).data.strokes.map((s) => s.id);
 }
 
-/** Stroke ids of each kept copy beside `id`'s live file, by file name. */
 function copiesBeside(r: Rig, id: string): string[][] {
 	const prefix = `.handwriting/${id}.conflict-`;
 	return [...r.fake.files.keys()].filter((k) => k.startsWith(prefix)).sort().map((k) => idsIn(r, k, id) ?? []);
@@ -243,17 +230,14 @@ function declaredId(r: Rig, id: string): string | null {
 	return t === undefined ? null : ((JSON.parse(t) as { pageId?: string }).pageId ?? null);
 }
 
-/** The old id's two files, as the vault started. */
 function oldBytes(r: Rig): Map<string, string | undefined> {
 	return new Map([X, slidesSidecarId(X)].map((id) => [file(id), r.fake.files.get(file(id))]));
 }
 
-/** Each old file under its name, byte-same. */
 function oldKept(r: Rig, was: Map<string, string | undefined>, when: string): void {
 	for (const [path, text] of was) expect.soft(r.fake.files.get(path), `${when}: ${path} is not under its name with its bytes`).toBe(text);
 }
 
-/** What a note reads once opened, each stroke once. */
 async function reads(path: string): Promise<string[]> {
 	await inlineInk.ensureLoaded(path);
 	const ids = inlineInk.strokes(path).map((s) => s.id);
@@ -645,7 +629,6 @@ describe("what the copy must not do", () => {
 
 	it("a second round of the same copy makes no second copy beside the new page", async () => {
 		const v = vaultWith(true);
-		// The Slides step's last rename fails once, so the round throws after the inline copy and runs again.
 		v.fake.failRenameTimes = 1;
 		v.fake.failRenameWhen = (from) => from.includes(".slides") && from.endsWith(".tmp");
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -698,7 +681,6 @@ describe("what the copy must not do", () => {
 });
 
 describe("a kept entry's kind across a restart", () => {
-	/** The real settingsFrom, run on a bare instance: it reads only its argument. */
 	const load = (raw: unknown): Record<string, Record<string, unknown>> =>
 		((Object.create(HandwritingPlugin.prototype) as { settingsFrom: (r: unknown) => Record<string, unknown> }).settingsFrom(raw).partDoneFollows ?? {}) as Record<string, Record<string, unknown>>;
 	const entry = (kind?: unknown): Record<string, unknown> => ({ held: X, id: Y, rounds: 4, keptLive: false, ...(kind !== undefined ? { kind } : {}) });
@@ -718,7 +700,6 @@ describe("a kept entry's kind across a restart", () => {
 });
 
 describe("the copy beside a page the new id already had", () => {
-	/** The new id's live page: one stroke the old page lacks, and one old stroke missing. */
 	const LIVE = ["n1", "n2", "n3", "y1"];
 
 	it.each([
@@ -845,14 +826,12 @@ describe("an unindexed note whose first block a YAML parse refuses", () => {
 });
 
 describe("a later round of the same copy finds a pair's old file as an earlier round copied it", () => {
-	/** The first round copies the inline file and stops on the Slides file's rename; the retry is the second round. */
 	function slidesFailsOnce(v: Vault): void {
 		v.fake.failRenameTimes = 1;
 		v.fake.failRenameWhen = (from) => from.includes(".slides") && from.endsWith(".tmp");
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
 	}
 
-	/** The first round of a copy, stopped on the Slides step: the note then opens under the new id and erases n1. */
 	async function firstRoundThenErase(r: Rig): Promise<void> {
 		setId(r, N, Y);
 		await vi.advanceTimersByTimeAsync(5500);

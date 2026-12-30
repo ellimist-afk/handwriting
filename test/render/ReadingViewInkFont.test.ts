@@ -1,23 +1,3 @@
-/**
- * INK IN READING VIEW IS DRAWN AT THE SIZE OF ITS TEXT.
- *
- * A note's ink is stored in world units: one px at the note's reference font, the editor font the note was first inked
- * at. The editor draws it at its current font over that reference, so ink grows and shrinks with the text. Reading
- * view drew world units at one px each whatever its text size: on Alan's three-paragraph note (reference 26 px, his
- * vault's text 12 px) the ink came out 2.17 times too large, and each stroke's distance under its line 2.17 times too
- * long, so the circle on paragraph 2 sat over paragraph 3 and the underline fell well below its words.
- *
- * The note and its three strokes are Alan's (fixtures/three-paragraph-note.md, fixtures/alan-ink-e5cb5010.json, copied
- * from his vault). Each case paints one stroke with the text at the reference size, where world units are px, and
- * again at the case's size; the second paint must be the first scaled by font over reference, about its anchor line's
- * top and the column's left: centre within 1 px, width and height within 2 px. At the reference size the picture is
- * the same as before, byte for byte; a note with no reference keeps one px per world unit.
- *
- * Regime: the real --force-device-scale-factor flag, 1 and 1.8257 (Orion's ratio), viewport from the window; never
- * deviceScaleFactor emulation.
- *
- * Run: npm run test:render -- ReadingViewInkFont.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
@@ -25,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 import type { FontCase, FontNote } from "./readingViewInkFontPage";
 
-/** Reading view geometry, as ReadingViewInk.test.ts lays it out; the text size is set per case on the view. */
 const VIEW_CSS = `
 body { margin: 0; font-family: sans-serif; }
 .markdown-preview-view { font-size: 16px; line-height: 1.5; padding: 32px; position: relative; overflow-y: auto; box-sizing: border-box; width: 100%; }
@@ -55,7 +34,6 @@ beforeAll(async () => {
 }, 180_000);
 afterAll(async () => { for (const b of browsers.values()) await b.close(); });
 
-/** A page in a browser launched with the real device scale factor flag, viewport from the window. */
 async function pageAt(dsf: number): Promise<Page> {
 	const held = pages.get(dsf);
 	if (held) return held;

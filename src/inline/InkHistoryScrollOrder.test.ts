@@ -1,6 +1,3 @@
-/**
- * The overlay's scroll handler sees every scroll request before the undo reveal's, in any install order.
- */
 import { describe, expect, it } from "vitest";
 import { EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";

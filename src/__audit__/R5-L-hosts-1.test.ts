@@ -1,29 +1,3 @@
-/**
- * AUDIT PROBE R5-L-hosts-1 (1.4.21, tag 1a05f62c). Read-only probe, not a fix.
- *
- * Claim: a section-only editor (hover preview of [[Note#Heading]], a Canvas
- * card with a heading subpath, a footnote popover) is an HJ-based Obsidian
- * editor whose `editorInfoField` is the owner (owner.file = the WHOLE note)
- * while its CodeMirror document holds ONE section. The note overlay mounts on
- * it anyway, takes the whole note's path, and puts world y = 0 at the
- * SECTION's first line. So ink drawn there is saved into the note's record
- * measured from the section, and the eraser there hit-tests the whole note's
- * ink against the section's origin.
- *
- * The Obsidian half (the embed editor's DOM, owner and section-cut doc) is not
- * runnable here; it is modelled from Obsidian 1.13.7 app.js: HJ's constructor
- * creates `n.createDiv("markdown-source-view cm-s-obsidian mod-cm6")` with the
- * CodeMirror view as its child (@2540838), only the table-cell subclass UJ
- * removes that class (@2570428), the embed's doc is `ID(...)`'s substring
- * (@1381122, @2650037) and `editorInfoField` is `MJ.init(() => e.owner)`
- * (@2545347). The plugin half below is REAL production code: the mount gate,
- * the constructor's mount() up to the router, `filePath()`, `syncCamera`,
- * `penDown`, `eraseAt`, `penUp` and `inlineInk.commitGesture`.
- *
- * Assertions state the CORRECT behaviour: pen input in a section-only editor
- * must not erase note ink that sits above the section, and must not store a
- * stroke drawn on the section into the note above the section.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { editorInfoField } from "obsidian";
@@ -37,7 +11,6 @@ const g = globalThis as unknown as Record<string, unknown>;
 g.ResizeObserver ??= NoopObserver;
 g.MutationObserver ??= NoopObserver;
 
-/** What the real mount() handed the router: which editor the overlay went live on. */
 const captured = vi.hoisted(() => ({ scrollEl: null as unknown, built: 0 }));
 
 vi.mock("../inline/InlinePenRouter", async (importOriginal) => {
@@ -63,10 +36,8 @@ import { DEFAULT_PEN } from "../ink/PenStyle";
 import type { PenSample } from "../input/PointerRouter";
 
 const NOTE = "audit-hosts-note.md";
-/** Lines above the heading's first body line in the note itself. */
 const LINES_ABOVE = 42;
 const LINE_PX = 20;
-/** Where the section's first body line sits in the note's own world frame. */
 const SECTION_TOP = LINES_ABOVE * LINE_PX;
 
 const NOTE_TEXT = [
@@ -76,15 +47,12 @@ const NOTE_TEXT = [
 	"Section line one.",
 	"Section line two.",
 ].join("\n");
-/** What ID() leaves an EDITABLE heading embed: the body, heading line dropped. */
 const SECTION_TEXT = "Section line one.\nSection line two.";
 
 const noop = (): void => undefined;
 
-/** The owner object Obsidian puts in editorInfoField: owner.file is the whole note. */
 const ownerInfo = { file: { path: NOTE }, editor: {} };
 
-/** The section editor's state: a real CM state for the doc, the owner for the field. */
 function sectionState(): { doc: EditorState["doc"]; field(f: unknown, req?: boolean): unknown } {
 	const real = EditorState.create({ doc: SECTION_TEXT });
 	return {
@@ -93,7 +61,6 @@ function sectionState(): { doc: EditorState["doc"]; field(f: unknown, req?: bool
 	};
 }
 
-/** A small element tree with a REAL ancestor walk, so the gate decides for itself. */
 class Node {
 	readonly classes: Set<string>;
 	readonly children: Node[] = [];
@@ -170,15 +137,9 @@ function win(): Record<string, unknown> {
 	};
 }
 
-/**
- * The hover popover of [[Note#Heading]] in 1.13.7, made editable:
- * body > .popover.hover-popover > .markdown-embed > .markdown-embed-content
- *   > .markdown-source-view (HJ.editorEl) > .cm-editor (the CM view).
- */
 function popoverEditor(): { dom: Node; scroller: Node; doc: Record<string, unknown> } {
 	const doc: Record<string, unknown> = { defaultView: win() };
 	const body = new Node(doc, "app-container-body");
-	// The popover sits in document.body; mount() puts the reticle there too.
 	doc.body = body;
 	const popover = new Node(doc, "popover hover-popover", body);
 	const embed = new Node(doc, "markdown-embed is-loaded", popover);
@@ -189,7 +150,6 @@ function popoverEditor(): { dom: Node; scroller: Node; doc: Record<string, unkno
 	return { dom, scroller, doc };
 }
 
-/** Control: a table-cell editor (UJ removed its own markdown-source-view class). */
 function tableCellEditor(): Node {
 	const doc: Record<string, unknown> = { defaultView: win() };
 	const source = new Node(doc, "markdown-source-view mod-cm6");
@@ -238,7 +198,6 @@ function contact(x: number, y: number, eraser: boolean): PointerEvent {
 	} as unknown as PointerEvent;
 }
 
-/** A proxy that answers every paint call with a no-op (and keeps what is set on it). */
 function paintStub(answers: Record<string, unknown> = {}): Record<string, unknown> {
 	const store: Record<string, unknown> = { ...answers };
 	return new Proxy(store, {
@@ -250,14 +209,6 @@ function paintStub(answers: Record<string, unknown> = {}): Record<string, unknow
 	});
 }
 
-/**
- * EraserColdPage.test.ts's rig: a REAL constructed overlay (class fields run)
- * with zero origins, so client (x, y) inside the popover's editor is world
- * (x, y) of whatever the overlay thinks its document is. Constructed with the
- * field absent (mount() takes its inert exit, no canvases), then handed the
- * section editor's state, so `filePath()` is the real method reading the
- * owner through editorInfoField.
- */
 function sectionOverlay(): { overlay: Record<string, unknown>; eraserStyle: Record<string, unknown>; view: Record<string, unknown> } {
 	const eraserStyle: Record<string, unknown> = { display: "none" };
 	const view: Record<string, unknown> = {
@@ -329,10 +280,6 @@ describe("R5-L-hosts-1: a section-only editor owns the whole note's ink", () => 
 		inlineInk.applyRemove(NOTE, noteIds());
 	});
 
-	// Tracked cell for audit #13 (1.4.22 lane R). The audit probe's erase and
-	// stroke cases drove an overlay injected past mount(); the fix is the mount
-	// gate itself, so what is pinned here is that gate and the real mount(),
-	// with an ordinary note editor in the same fake DOM as the positive control.
 	it("control: an ordinary note editor passes the gate and mount() builds its router", () => {
 		const doc: Record<string, unknown> = { defaultView: win() };
 		const body = new Node(doc, "app-container-body");
@@ -356,7 +303,6 @@ describe("R5-L-hosts-1: a section-only editor owns the whole note's ink", () => 
 		const { dom, scroller } = popoverEditor();
 		const view = { state: sectionState(), dom, scrollDOM: scroller, contentDOM: scroller };
 
-		// The editor's document is one section, not the note it names.
 		expect(view.state.doc.toString()).toBe(SECTION_TEXT);
 		expect(NOTE_TEXT.endsWith(SECTION_TEXT)).toBe(true);
 		expect(proto.filePath.call({ view })).toBe(NOTE);

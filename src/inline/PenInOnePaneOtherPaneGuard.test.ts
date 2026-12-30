@@ -1,19 +1,3 @@
-/**
- * THE PEN IN ONE PANE STOPS THE OTHER PANE'S FINGER, AND THAT PANE'S GUARD HEARS IT.
- *
- * Two panes side by side, one hand. The pen landing in pane A already stops the finger pan and the pinch the hand
- * was running in pane B: those fingers are the writing hand now. But B's own guard was never told. It stayed in its
- * finger state with the gesture marked as panned, so when the hand lifted off B the lift opened B's native touch
- * window for a second, and the edge of the writing hand landing in B inside that second was handed to the browser
- * and panned the other note.
- *
- * THE FIX tells B's guard what a pen in B itself would: the standing guard is up and those fingers are palm. Nothing
- * else of B's moves: no new guard, no timer, no palm timing, and B's "this gesture panned" mark stays as it is, so a
- * lift of a finger that panned is never mistaken for a tap.
- *
- * Every pane here is its own element fake and its own real router; they share only the fake window, and nothing
- * these cells drive is delivered through it.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
@@ -41,10 +25,8 @@ afterEach(() => {
 });
 
 const PEN = 77;
-/** The second finger of a pair in pane B. */
 const SECOND = 32;
 
-/** The router state these cells read, none of it public. */
 interface Peek {
 	manip: { current: string };
 	rearmTimer: unknown;
@@ -54,10 +36,6 @@ interface Peek {
 	touchPos: Map<number, unknown>;
 }
 
-/**
- * One pane: a scroller in the middle of a page that scrolls both ways, so no lift lands against an end. "note" is
- * built with the defaults (the note surface keeps the native window); "pdf" the way the PDF surface builds it.
- */
 function pane(surface: "note" | "pdf" = "note") {
 	resetPenToolsForTest();
 	const el: ReturnType<typeof fakeEl> & { scrollWidth: number; clientWidth: number; scrollHeight: number; clientHeight: number; scrollTo(o: { left?: number; top?: number }): void } =
@@ -75,8 +53,6 @@ function pane(surface: "note" | "pdf" = "note") {
 	const peek = router as unknown as Peek;
 
 	function fire(type: string, id: number, x: number, y: number, t: number, pointerType = "touch", down = type !== "pointerup" && type !== "pointercancel"): void {
-		// The second finger of a pair lands while the first is down, so it is not the primary touch: a primary one
-		// would tell the router the first finger's lift was lost.
 		const ev = penEvent(type, t, {
 			pointerId: id, pointerType, x, y, isPrimary: id !== SECOND,
 			pressure: pointerType === "pen" && down ? 0.5 : 0,
@@ -94,7 +70,6 @@ function pane(surface: "note" | "pdf" = "note") {
 		taps: () => taps,
 		guard: () => peek.manip.current,
 		fire,
-		/** One finger down at (x, y), dragged up in `steps` 10 px steps; left down. */
 		fingerPan(id: number, x: number, y: number, steps: number, t0 = 10): void {
 			fire("pointerdown", id, x, y, t0);
 			for (let i = 1; i <= steps; i++) fire("pointermove", id, x, y - i * 10, t0 + i * 16);

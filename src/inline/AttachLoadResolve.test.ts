@@ -1,9 +1,3 @@
-/**
- * Ink attached to text at load (spec section 5.3): when a note's ink has loaded, its records are
- * resolved against the note's text. A target found elsewhere has its offsets rewritten in the session's list, with no
- * page write; a target not found needs reattachment: its group is held, shown at its stored points and never pending,
- * and typing does not move it. The real lineAnchorInkLoaded on a bare overlay over a CodeMirror Text; no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -13,9 +7,7 @@ import { emptyPage } from "../model/PageData";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
 import { targetAt, type AttachmentRecord } from "./InkAttachments";
 
-/** Line 2 is longer than the target context, so line 3's context is line 2 alone. */
 const SAVED = "line 1 words\nline 2 has a good many more words in it\nline 3 words";
-/** Since the save, two lines were typed above and line 1 was rewritten: line 3's words moved, line 1's are gone. */
 const NOW = "new a\nnew bb words\n" + SAVED.replace("line 1 words", "line one");
 
 function strokeAt(id: string, x: number, y: number): InkStroke {
@@ -38,8 +30,6 @@ function rig(path: string) {
 	const doc = Text.of(NOW.split("\n"));
 	const anchors = new LineAnchors(() => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => (n - 1) * 40, pxPerWorld: 1 }));
 	anchors.setSignature({ width: 892, fontPx: 26, charWidth: 14 });
-	// The overlay reaches its window through winRef, over the view's document: the ink load's box read asks it for a frame,
-	// which never comes here.
 	const win = { requestAnimationFrame: () => 1, cancelAnimationFrame: () => undefined };
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
 	Object.assign(overlay, { filePath: () => path, view: { state: { doc }, dom: { ownerDocument: { defaultView: win } } }, lineAnchorState: anchors, lineAnchorPassTimer: 0, lineDrawnAt: 0 });
@@ -48,7 +38,6 @@ function rig(path: string) {
 
 describe("attached ink at load", () => {
 	it("rewrites a target found elsewhere in the session's list, with no page write", () => {
-		// Defect: the stored offsets stand, so the group follows the text now at the stored offsets until someone edits the note.
 		const path = "attach-load-moved.md";
 		const { overlay, anchors, writes } = rig(path);
 		overlay.lineAnchorInkLoaded(path);
@@ -59,8 +48,6 @@ describe("attached ink at load", () => {
 	});
 
 	it("holds a group whose target is not found: shown at its stored points, not pending, and typing does not move it", () => {
-		// Defect: the status never reaches the follow, so the group waits for a read of a target that is gone: pending,
-		// never painted; or a read lands it on whatever text now sits at the stale offsets.
 		const path = "attach-load-gone.md";
 		const { overlay, anchors } = rig(path);
 		overlay.lineAnchorInkLoaded(path);

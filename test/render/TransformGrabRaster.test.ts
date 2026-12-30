@@ -1,30 +1,3 @@
-/**
- * WHAT GRABBING A LASSO HANDLE DRAWS, AGAINST WHAT GRABBING THE SELECTION TO DRAG IT DRAWS, ON A NOTE TALLER THAN THE PANE.
- *
- * A resize or rotate grab makes the gesture's picture: every selected stroke drawn into one canvas covering the whole
- * selection box, the off-screen strokes too, and that picture is made again whenever the camera, the backing or the tail's
- * size changes. A drag grab draws only the rows the pane shows and draws more rows as the drag reaches them. Measured, not
- * fixed: this file counts.
- *
- * The page is TransformPreviewRedraws.test.ts's (a plain editor, dark, font 26, device scale 2), with the note's ink loaded
- * from a sidecar: STROKES strokes of 12 points in a grid down 120 lines of text, most of them below the pane. All are
- * selected. The gesture: a real pen-down on the ne handle (resize), on the rotate knob, or inside the box near its top
- * (drag), a frame, then MOVES pen moves one per frame, then the lift.
- *
- * Read per gesture: the picture canvas's size, and on that canvas, for the grab frame and for the move window apart, the
- * whole clears (a picture made) and the fill calls (each stroke drawn is at least one); whole repaints of the note; strokes
- * on the note and on screen; in the move window, the shown frames, the redraws' attach chrome reads (the sel.bounds part,
- * once per redraw) and the free list's calls, holds and builds. A second cell runs the resize with 40 strokes attached to
- * the text in groups of four. Each line is printed as GRAB-RASTER and, with HW_GRAB_OUT=<file>, written as JSON.
- *
- * Off unless HW_GRAB_RASTER=1. With HW_GRAB_BOUND=1 a resize or rotate grab must draw no more fills than the drag grab
- * (the picture culled to what the pane shows, as the drag does), no gesture makes its picture again during moves that
- * leave the camera alone, and the attach chrome is read at most once per shown frame.
- * With HW_GRAB_TIME=1 as well, a timing arm: five resize grabs, each on a fresh page, the grab
- * frame's time read as the pen-down handler's own time plus the selection box drawn after it (picture included) up to the
- * next frame; the five and their median printed as GRAB-TIME and written to HW_GRAB_OUT. No bar: the number is evidence.
- * Run: HW_GRAB_RASTER=1 npx vitest run --config vitest.render.mts test/render/TransformGrabRaster.test.ts
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -68,7 +41,6 @@ const frame = () => new Promise(r => requestAnimationFrame(() => r()));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
 let rig = null;
 
-// Per canvas: whole clears (clearRect from 0, 0 over the canvas) and fill calls.
 const byCanvas = new Map();
 const tally = (c) => { let t = byCanvas.get(c); if (!t) byCanvas.set(c, t = { clears: 0, fills: 0 }); return t; };
 const P = CanvasRenderingContext2D.prototype, clearRect = P.clearRect, fill = P.fill;
@@ -122,7 +94,6 @@ window.grabRaster = {
 		ptr("pointermove", at.x, at.y, 0);
 		await frame();
 		const paints0 = overlay.wholePaints ?? 0;
-		// The grab frame's time: the pen-down's own handler, and the selection box drawn (picture included) after it, to the frame.
 		let dispatched = false, boxAfter = 0;
 		overlay.spaceTime = (part, ms) => { if (dispatched && part === "sel.box") boxAfter += ms ?? 0; };
 		const tg = performance.now();
@@ -136,7 +107,6 @@ window.grabRaster = {
 		const began = gesture === "drag" ? !!(snap && snap.kind === "lasso" && !snap.transform) : !!(snap && snap.transform);
 		const grab = read(pic), paintsGrab = (overlay.wholePaints ?? 0) - paints0;
 		const size = pic ? { w: pic.width, h: pic.height, px: pic.width * pic.height } : null;
-		// The move window: redraws (sel.bounds runs once in each, around the attach chrome) and the free list's calls and holds.
 		const timers = {}, fc = overlay.lineAnchors?.freeCounts ?? overlay.lineAnchorState?.freeCounts ?? null, fc0 = fc ? { ...fc } : null;
 		overlay.spaceTime = (part) => { timers[part] = (timers[part] ?? 0) + 1; };
 		let last = at, frames = 0;
@@ -149,7 +119,6 @@ window.grabRaster = {
 		await settle(8);
 		return { gesture, began, strokes: inlineInk.strokes(path).length, attached: inlineInk.attachments(path).length, onScreen, picture: size, grab, grabTime, moves, wholePaintsGrab: paintsGrab };
 	},
-	/** Attach the first k strokes on screen to the text, in groups of 4, so the note carries attached groups. */
 	async attach(k) {
 		const { overlay, path } = rig;
 		const list = inlineInk.strokes(path).slice(0, k);

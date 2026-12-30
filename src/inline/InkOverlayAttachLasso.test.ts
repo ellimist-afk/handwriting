@@ -1,8 +1,3 @@
-/**
- * The lasso on attached ink (PREP section 6 item 13): a loop that touches one member selects the
- * whole group; a drop of a group keeps its record, moves the probe with the ink and is one undo step with the move.
- * A bare overlay with the real selection model, a fake view: no DOM, no layout read.
- */
 import { describe, expect, it } from "vitest";
 import { Text, type TransactionSpec } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -20,7 +15,6 @@ const LINES = 40;
 const doc = Text.of(Array.from({ length: LINES }, (_, i) => `line ${i + 1} words`));
 const DOC = doc.toString();
 const word = "line 3 words";
-/** The group is read 6 right and 12 down of its record. */
 const READ = { x: 6, y: 92 };
 
 function strokeAt(id: string, x: number, y: number): InkStroke {
@@ -86,7 +80,6 @@ function rig(path: string) {
 		overlay.lassoUp();
 		return [...selection.strokeIds].sort();
 	};
-	/** A live drag already moved the store by (dx, dy) (no picture); the lift commits it. */
 	const drop = (ids: string[], dx: number, dy: number) => {
 		inlineInk.moveStrokes(path, ids, dx, dy);
 		Object.assign(overlay, { dragTotal: { dx, dy }, dragIds: ids, dragBox: null, dragFrom: null });
@@ -106,14 +99,12 @@ const close = (got: { id: string; x: number; y: number }[], want: { id: string; 
 
 describe("the lasso on attached ink", () => {
 	it("a loop around one member selects its whole group; a loop around free ink selects only it", () => {
-		// Defect: the loop selects only the member it touched, so a drag splits the group from its own ink.
 		const { loop } = rig("lasso-expand.md");
 		expect(loop(12, 95, 30, 110), "s1 is shown at 16..28, 101..103").toEqual(["s1", "s2"]);
 		expect(loop(5, 200, 30, 220)).toEqual(["free"]);
 	});
 
 	it("a group dropped elsewhere keeps its record, its probe moves with the ink, one step with the move", () => {
-		// Defect: the drop leaves the probe where the ink was, or writes the record change as a second undo step.
 		const { sent, shown, drop, path } = rig("lasso-drop.md");
 		const before = shown();
 		drop(["s1", "s2"], 5, 7);
@@ -130,7 +121,6 @@ describe("the lasso on attached ink", () => {
 	});
 
 	it("one undo of a group drop puts the ink and the record back", () => {
-		// Defect: the undo moves the ink back and leaves the probe at the drop.
 		const { overlay, sent, shown, drop, path } = rig("lasso-drop-undo.md");
 		const before = shown();
 		drop(["s1", "s2"], 5, 7);
@@ -140,7 +130,6 @@ describe("the lasso on attached ink", () => {
 	});
 
 	it("Attach on free ink: to the paragraph under the box's centre, one step, nothing moves", async () => {
-		// Defect: the target is not the line under the selection, the step is two history entries, or the ink moves.
 		const { overlay, sent, shown, path } = rig("lasso-attach.md");
 		const before = shown();
 		(overlay as unknown as { selection: SelectionModel }).selection.selectExactly(["free"]);
@@ -157,7 +146,6 @@ describe("the lasso on attached ink", () => {
 	});
 
 	it("Attach of free ink with a group changes that group: its members settle by its correction, nothing moves", async () => {
-		// Defect: the members keep their stored points under a record read where they are shown, so they jump 6 left, 12 up.
 		const { overlay, sent, shown, path } = rig("lasso-change.md");
 		const before = shown();
 		(overlay as unknown as { selection: SelectionModel }).selection.selectExactly(["s1", "free"]);
@@ -173,7 +161,6 @@ describe("the lasso on attached ink", () => {
 	});
 
 	it("the Attach's record and its settled points are in the store before its step is dispatched: one update shows both", async () => {
-		// Defect: the step is dispatched first, so the update it causes paints the record over unsettled points for a frame.
 		const { overlay, anchors, path } = rig("lasso-attach-one-update.md");
 		const seen: { members: number; x: number }[] = [];
 		Object.assign((overlay as unknown as { view: object }).view, {
@@ -187,7 +174,6 @@ describe("the lasso on attached ink", () => {
 	});
 
 	it("a drop of free ink only is the move alone, as before", () => {
-		// Defect: every drop carries an attach step, or a free drop changes a record it does not touch.
 		const { sent, drop, path } = rig("lasso-drop-free.md");
 		drop(["free"], 5, 7);
 		expect(sent).toHaveLength(1);
@@ -201,7 +187,6 @@ describe("the Attach button on the selection", () => {
 	const lastMenu = () => ((obsidian as unknown as { Menu?: { last: Opened } }).Menu?.last ?? null);
 	const clearMenu = () => { const M = (obsidian as unknown as { Menu?: { last: Opened } }).Menu; if (M) M.last = null; };
 
-	/** The group selected on a bare overlay with a camera at zoom 1: screen px are world units. */
 	function armed(path: string) {
 		const r = rig(path);
 		Object.assign(r.overlay, {
@@ -220,20 +205,17 @@ describe("the Attach button on the selection", () => {
 		});
 		(r.overlay as unknown as { selection: SelectionModel }).selection.selectExactly(["s1", "s2"]);
 		const box = r.overlay.selectionBounds()!;
-		// The contract: centred under the drawn box (6 css px pad), 12 clear, 28 across.
 		const button = { x: box.x + box.width / 2, y: box.y + box.height + 6 + 12 + 14 };
 		const sample = (x: number, y: number) => ({ x, y, pressure: 0.5, t: 0 }) as unknown as Parameters<InkOverlayPlugin["lassoDown"]>[0];
 		const state = () => {
 			const o = r.overlay as unknown as { dragTotal: unknown; lassoActive: boolean; selection: SelectionModel };
 			return { drag: o.dragTotal !== null, lasso: o.lassoActive, selected: [...o.selection.strokeIds].sort() };
 		};
-		/** Whether att-1 is still attached: a tap on the button with the whole group selected detaches it. */
 		const attached = () => inlineInk.attachments(path).some((a) => a.id === "att-1");
 		return { ...r, box, button, sample, state, attached };
 	}
 
 	it("a tap on the button detaches the whole group at the lift, opens no menu, and moves, loops and drops nothing", () => {
-		// Defect: the contact lands as a lasso (the selection goes) or a drag; or the lift opens a menu and detaches nothing.
 		const { overlay, button, sample, state, attached } = armed("attach-button-tap.md");
 		clearMenu();
 		overlay.lassoDown(sample(button.x, button.y), "pen");
@@ -247,7 +229,6 @@ describe("the Attach button on the selection", () => {
 	});
 
 	it("a move past the grab pad lets the press go: no detach, no drag, no loop", () => {
-		// Defect: a drag that started on the button detaches at the lift, or turns into a drag of the selection.
 		const { overlay, button, sample, state, attached } = armed("attach-button-drag.md");
 		clearMenu();
 		overlay.lassoDown(sample(button.x, button.y), "pen");
@@ -260,7 +241,6 @@ describe("the Attach button on the selection", () => {
 	});
 
 	it("is asked before the corner handles: a finger where the corner's square overlaps the button gets the button", () => {
-		// Defect: the handle is asked first, so a finger on the button's top corner starts a resize.
 		const { overlay, box, button, sample, state, attached } = armed("attach-button-order.md");
 		clearMenu();
 		const w = { x: box.x + box.width - 8, y: box.y + box.height + 20 };
@@ -273,7 +253,6 @@ describe("the Attach button on the selection", () => {
 	});
 
 	it("a bare pen tip on the button reaches it with the selection kept; one px outside its square dissolves and inks", () => {
-		// Defect: the tip path asks only the handles and the padded box, so a bare tip on the button clears the selection and draws.
 		const { overlay, button, state, attached } = armed("attach-button-bare-tip.md");
 		const noop = () => {};
 		Object.assign(overlay, {
@@ -308,7 +287,6 @@ describe("the Attach button on the selection", () => {
 	});
 
 	it("each contact starts a fresh press: a let-go press does nothing, the next tap detaches, and a lost press never reaches a lift elsewhere", () => {
-		// Defect: the old press stays, swallows the new contact's moves and its lift, and the drag never ends.
 		const { overlay, box, button, sample, state, attached, path } = armed("attach-button-lost-lift.md");
 		clearMenu();
 		overlay.lassoDown(sample(button.x, button.y), "pen");
@@ -319,7 +297,6 @@ describe("the Attach button on the selection", () => {
 		overlay.lassoUp();
 		expect(attached(), "the next tap on the button detaches").toBe(false);
 		const groups = inlineInk.attachments(path).length;
-		// A press whose contact was lost: no lift ever came. The next contact lands inside the selection.
 		overlay.lassoDown(sample(button.x, button.y), "pen");
 		const inside = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 		overlay.lassoDown(sample(inside.x, inside.y), "pen");
@@ -331,7 +308,6 @@ describe("the Attach button on the selection", () => {
 	});
 
 	it("is not there with nothing selected: a contact where it would be starts a loop", () => {
-		// Defect: the button's square swallows a contact when it is hidden.
 		const { overlay, button, sample, state, attached } = armed("attach-button-hidden.md");
 		clearMenu();
 		(overlay as unknown as { selection: SelectionModel }).selection.clear();

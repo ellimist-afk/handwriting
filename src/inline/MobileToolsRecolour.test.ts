@@ -1,4 +1,3 @@
-// A colour tap in a pen's pop while strokes are selected, on notes and PDFs: the pop's route, the recolour, and what stays as before.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
 import { history, undoDepth } from "@codemirror/commands";
@@ -15,7 +14,6 @@ import { computeBBox, type InkStroke, type InkTool } from "../ink/Stroke";
 import * as pdfHosts from "../pdf/PdfInkTools";
 import type { PenSample } from "../input/PointerRouter";
 import type { PageBox } from "../pdf/PageMap";
-// The PDF pen path reads its pages from the viewer probe; the lift tests give it one page, every other test none.
 const probe = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("../pdf/PdfViewerProbe", () => ({ probeViewer: () => probe.current, viewerCanvasOf: () => null }));
 import { PdfInkController } from "../pdf/PdfInkController";
@@ -46,7 +44,6 @@ const BLACK = "#000000", YELLOW = "#ffd60a";
 const PEN_CMD = "handwriting:inline-tool-pen";
 
 type Seam = Pick<MobileToolsHost, "strokeSelected" | "recolourSelected" | "inkGestureLive">;
-/** The surface's own selection reads, by the name it exports them under; none means the strip sees base. */
 function seamOf(mod: object, name: string, owner: unknown): Seam {
 	const make = (mod as Record<string, unknown>)[name];
 	return typeof make === "function" ? (make as (o: unknown) => Seam)(owner) : {};
@@ -60,27 +57,16 @@ interface Surface {
 	colours(): string[];
 	widths(): string[];
 	depth(): number;
-	/** Each live gesture, by name: switch it on, and read it to compare after a tap. */
 	lives: Record<string, { on(): void; read(): string }>;
-	/** Recolour failures this surface has beyond "nothing changes". */
 	fails: Record<string, () => void>;
-	/** Select a picture alone, or a text box alone (notes only). */
 	selectOnly?(kind: "picture" | "text box"): void;
-	/** The recolour's save lands and a poll reads the file. */
 	landAndPoll(): Promise<void>;
-	/** The recolour call on this pane, with no strip (notes only). */
 	recolour?(ids: string[], tool: InkTool, hex: string): boolean;
-	/** Hand the pane the strip, so its own refreshStrip reaches it. */
 	attach(tools: unknown): void;
-	/** The pane's own strip refresh, as the plugin's fan-out calls it. */
 	refreshStrip(): void;
-	/** Each gesture that lifts into a step: start it for real and leave it live, then lift it. */
 	lifts: Record<string, { start(): void; live(): boolean; lift(): void; step: string }>;
-	/** The step types the pane has recorded, oldest first. */
 	steps(): string[];
 }
-
-// ---- notes: the production store, the overlay's call, CodeMirror history ----
 
 let serial = 0;
 const notePaths = new Set<string>();
@@ -114,14 +100,12 @@ async function noteSurface(strokes: InkStroke[]): Promise<Surface> {
 	Object.assign(overlay, {
 		filePath: () => path, selection: new SelectionModel(), redrawSelectionUI() {}, scheduleRepaint() {}, repaintPath() {},
 		builder: null, dragTotal: null, dragFrom: null, dragIds: [], lassoPts: [], spaceSnapshot: null, spaceLineY: null,
-		// What the real lasso grab, move and lift read: the transform test's bare overlay (InkOverlayLassoTransform.test.ts).
 		camera: { screenToWorld: (x: number, y: number) => ({ x, y }), snapshot: { x: 0, y: 0, zoom: 1 } },
 		scale: 1, cssScale: 1, fontZoom: 1, paintedStrokeCount: 0, repaintQueued: true, lassoActive: false,
 		damage: { addRect() {}, addAll() {} }, frontierCache: { invalidate() {} },
 		strokesHere: () => inlineInk.strokes(path), showLassoCursor() {}, dropExtentBuild() {}, endLiveGestureForHistory() {},
 		lineAnchorsMoved() {}, currentIndexes: () => [], retakeLineAnchors() {}, retirePanSettle() {}, clearSpaceFeedback() {},
 		mobileTools: null, snapPreview: null, noteZoomControls: null,
-		// A reload's font-frame and attached-text halves; the selection line between them runs for real.
 		adoptStoredFontRef() {}, resolveAttachedText() {},
 	});
 	const ops: string[] = [];
@@ -134,11 +118,9 @@ async function noteSurface(strokes: InkStroke[]): Promise<Surface> {
 		}
 	};
 	overlay.view = { get state() { return state; }, dispatch };
-	// The pane's own subscription (mount): an ink change elsewhere prunes this selection.
 	offs.push(onInkChanged((p) => overlay.pruneSelectionOnInkChange(p)));
 	const field = (k: string) => ({ read: () => JSON.stringify(overlay[k] ?? null) });
 	const at = (p: { x: number; y: number }): PenSample => ({ x: p.x, y: p.y, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 });
-	/** A pen-down on the selection at `from` (inside it, or on a handle) and one move: the gesture live, nothing lifted. */
 	const grab = (from: () => { x: number; y: number }) => () => {
 		const p = from();
 		overlay.lassoDown(at(p), "pen");
@@ -171,7 +153,6 @@ async function noteSurface(strokes: InkStroke[]): Promise<Surface> {
 			landed.add(snap);
 			inlineInk.save(path);
 			disk = snap;
-			// The poll's two steps (PluginOnloadReload.ts): adopt the file, then every open pane on the note takes it.
 			const adoption = await inlineInk.adoptExternal(path, () => true);
 			if (adoption.outcome !== "adopted") throw new Error(`precondition: the poll adopted the file, got ${adoption.outcome}`);
 			instances.add(overlay);
@@ -191,8 +172,6 @@ async function noteSurface(strokes: InkStroke[]): Promise<Surface> {
 		steps: () => [...ops],
 	};
 }
-
-// ---- PDFs: the controller's call, its undo ring, a store op path ----
 
 function pdfStroke(id: string, tool: InkTool, color: string, x = 100): InkStroke {
 	const points = [0, 30, 60].map((v, i) => ({ x: x + v, y: 200 + i * 2, pressure: 0.5, t: i * 8 }));
@@ -220,7 +199,6 @@ async function pdfSurface(initial: InkStroke[]): Promise<Surface> {
 	c.recordOp = (op: { type: string }) => { ops.push(op.type); record(op); };
 	const field = (k: string) => ({ read: () => JSON.stringify(c[k] ?? null) });
 	const at = (x: number, y: number): PenSample => ({ x, y, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 });
-	/** One page at scale 1 under the pen path (CX5ClipboardDuringDrag.test.ts's rig): page points are screen points. */
 	const penPath = () => {
 		const scroller = { scrollLeft: 0, scrollTop: 0, classList: { add() {}, remove() {} }, querySelector: () => null };
 		const page: PageBox = { pageNumber: 1, leftPx: 0, topPx: 0, widthPx: 600, heightPx: 800 };
@@ -249,7 +227,6 @@ async function pdfSurface(initial: InkStroke[]): Promise<Surface> {
 			"synthetic sources": () => { synthetic = true; },
 		},
 		async landAndPoll() {
-			// The file read back as a fresh list, then the repaint every sync and other-pane commit runs.
 			ink = structuredClone(ink);
 			c.refresh();
 			flush();
@@ -268,10 +245,7 @@ async function pdfSurface(initial: InkStroke[]): Promise<Surface> {
 	};
 }
 
-// ---- the real strip over a host whose tool state is the plugin's own ----
-
 let presets: InkPreset[] = [];
-/** Listeners a test registered (the pane's ink-change prune, a strip in the plugin's fan-out), dropped after it. */
 const offs: Array<() => unknown> = [];
 
 function strip(surface: Surface | null, over: Partial<MobileToolsHost> = {}) {
@@ -306,7 +280,6 @@ function strip(surface: Surface | null, over: Partial<MobileToolsHost> = {}) {
 		paletteFor: (t) => colorsFor(t as InkTool),
 		pickColor: (name, hex) => { calls.pickColor.push(hex); pickStripColor(name, hex); },
 		presetsFor: (t) => inkPresetsFor(t as InkTool),
-		// The base apply as the plugin wires it: the nib picked up, colour and size worn.
 		applyPreset: (t, i) => {
 			calls.applyPreset.push(`${t}:${i}`);
 			const p = inkPresetsFor(t as InkTool)[i]!;
@@ -333,7 +306,6 @@ function strip(surface: Surface | null, over: Partial<MobileToolsHost> = {}) {
 	const button = (label: string): FakeEl => {
 		const all = pane.querySelectorAll("button");
 		const named = (k: FakeEl) => k.dataset.tipLabel ?? k.getAttribute("aria-label") ?? "";
-		// The nibs' labels carry the pen's colour ("Pen: black").
 		const b = all.find((k) => named(k) === label || named(k).startsWith(`${label}: `));
 		if (!b) throw new Error(`no ${label} button among: ${all.map((k) => k.dataset.tipLabel ?? k.getAttribute("aria-label")).join(", ")}`);
 		return b;
@@ -390,7 +362,6 @@ function strip(surface: Surface | null, over: Partial<MobileToolsHost> = {}) {
 	};
 }
 
-/** The pen and highlighter as the user holds them, to show a tap changed neither. */
 const pens = () => ({ pen: getInkColorHex("pen"), hl: getInkColorHex("highlighter"), penSize: getInkSizeMult("pen"), hlSize: getInkSizeMult("highlighter") });
 
 const held = { penColor: "", hlColor: "", penSize: 1, hlSize: 1 };
@@ -433,12 +404,10 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The live gestures each surface has, by name, so `it.each` can list them before a surface is built. */
 const SURFACE_LIVES: Record<string, string[]> = {
 	notes: ["a lasso drag", "a resize", "a loop being drawn", "a pen-down"],
 	PDFs: ["a lasso drag", "a loop being drawn", "a pen-down", "an erase"],
 };
-/** The real gestures each surface lifts into a step, by name, as `Surface.lifts` builds them. */
 const SURFACE_LIFTS: Record<string, string[]> = {
 	notes: ["a lasso drag", "a resize", "a rotate"],
 	PDFs: ["a lasso drag"],
@@ -452,7 +421,6 @@ const SURFACES: Array<[string, Make, typeof noteStroke]> = [
 
 describe.each(SURFACES)("on %s, a colour tap in a pen's pop with strokes selected", (surfaceName, make, stroke) => {
 	const page = () => [stroke("p1", "pen", BLACK, 10), stroke("p2", "pen", BLACK, 200), stroke("h1", "highlighter", YELLOW, 400)];
-	/** Lasso on, p1 and h1 selected, nominal pen. */
 	async function lassoed(over: Partial<MobileToolsHost> = {}) {
 		const s = await make(page());
 		setInlineLassoMode(true);
@@ -567,7 +535,6 @@ describe.each(SURFACES)("on %s, a colour tap in a pen's pop with strokes selecte
 		});
 		it("nominal highlighter, the Pen pop: a swatch changes only pen strokes, neither pen's colour moves", async () => {
 			const { s, t } = await lassoed();
-			// Picking a nib puts the lasso down, so the lasso goes back on after it.
 			setInlineTool("highlighter");
 			setInlineLassoMode(true);
 			t.refresh();

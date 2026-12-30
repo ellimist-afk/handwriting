@@ -1,9 +1,3 @@
-/**
- * Two editor panes on one note at different widths: the old-ink pass of one pane leaves an anchor alone while another open
- * pane's signature holds it, so the ink stays on the words the other pane shows it on. One pane alone behaves as before.
- * Rig: the two-pane rig of LineAnchorRetakeById.test.ts (fake view, one store list). HW_PEER_HOLD_RECORD=<file> writes the
- * one-pane record instead of comparing with it.
- */
 import { describe, expect, it } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
 import { ChangeSet, Text } from "@codemirror/state";
@@ -25,7 +19,6 @@ const LINES = ["a first line at the top", "the quick brown fox jumps", "a second
 const DOC = [...LINES, "a sixth line", "the seventh line"];
 const RECORD = "test/fixtures/peer-hold-one-pane-kept-anchors.json";
 
-/** The rows of one line wrapped at `cols`: [start, end) offsets, a row's trailing spaces kept on it. */
 function rowsOf(text: string, cols: number): { start: number; end: number }[] {
 	const rows: { start: number; end: number }[] = [];
 	let start = 0;
@@ -40,21 +33,17 @@ function rowsOf(text: string, cols: number): { start: number; end: number }[] {
 	return rows;
 }
 
-/** A stroke through the given points, its box computed. */
 function strokeOf(id: string, pts: [number, number][]): InkStroke {
 	const points = pts.map(([x, y], i) => ({ x, y, pressure: 0.5, t: i }));
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** A loop around [x0, x1] x [y0, y1]. */
 const loop = (id: string, x0: number, x1: number, y0: number, y1: number) =>
 	strokeOf(id, [[x0, (y0 + y1) / 2], [(x0 + x1) / 2, y0], [x1, (y0 + y1) / 2], [(x0 + x1) / 2, y1], [x0 + 2, (y0 + y1) / 2]]);
 
-/** World x of column `c`. */
 const X = (c: number) => c * CW;
 const FIRST = LINES[0]!.indexOf("first"), FOX = LINES[1]!.indexOf("fox");
 
-/** Group members on "first" and "fox", free ink on lines 3 and 5. */
 function noteInk(): InkStroke[] {
 	return [
 		loop("b1", X(FIRST) - 4, X(FIRST + 5) + 4, 4, 36),
@@ -66,7 +55,6 @@ function noteInk(): InkStroke[] {
 	];
 }
 
-/** The store's record for `path`, emptied and given `strokes`. */
 function freshNote(path: string, strokes: InkStroke[]): void {
 	const rec = inlineInk.record(path);
 	rec.pageId = `page-${path}`;
@@ -78,7 +66,6 @@ function freshNote(path: string, strokes: InkStroke[]): void {
 
 type Pane = ReturnType<typeof pane>;
 
-/** One pane on `path`: its own document copy, anchors, follow and measure queue; the store shared. */
 function pane(path: string, lines: readonly string[], focused = true) {
 	const state = { doc: Text.of([...lines]) };
 	let cols = COLS;
@@ -161,12 +148,10 @@ function pane(path: string, lines: readonly string[], focused = true) {
 	Object.assign(overlay, { lineWindowMeasure: { key: {}, read: () => null, write: () => overlay.lineWindowMeasured() } });
 	const retake = anchors.retakeMembers.bind(anchors);
 	anchors.retakeMembers = (p: string, src: readonly InkStroke[], before: FollowSnapshot) => retake(p, src, before);
-	/** One measure cycle: every read made before any write. */
 	const cycle = () => {
 		const now = queue.splice(0), reads = now.map((q) => q.read());
 		now.forEach((q, i) => q.write(reads[i]));
 	};
-	/** The editor's update for one change: the anchors hear it, then the follow; the changed lines are drawn. */
 	const hear = (changes: ChangeSet) => {
 		const startState = { doc: state.doc };
 		state.doc = changes.apply(state.doc);
@@ -181,26 +166,21 @@ function pane(path: string, lines: readonly string[], focused = true) {
 		const changed = anchors.changedLines, first = Math.max(1, changed.from), last = Math.min(state.doc.lines, changed.to);
 		if (first <= last) anchors.drawn(first, last, false);
 	};
-	/** The measure loop's update: every line read and marked. */
 	const settle = () => anchors.drawn(1, state.doc.lines, true, true);
-	/** The editor quiet: every line drawn and measured, then the old-ink pass. */
 	const quiet = () => {
 		anchors.drawn(1, state.doc.lines);
 		anchors.drawn(1, state.doc.lines, true, true);
 		return anchors.anchorMeasured(path, inlineInk.strokes(path));
 	};
-	/** The words wrap at `n` columns and the content's resize observer reads the groups. */
 	const widen = (n: number) => {
 		cols = n;
 		overlay.followMeasureNow();
 	};
-	/** The pane resized to `n` columns: a new width read as a new signature. */
 	const resize = (n: number, fontPx = 26) => {
 		widen(n);
 		anchors.setSignature({ width: n * CW, fontPx, charWidth: CW });
 		anchors.layoutChanged(path, inlineInk.strokes(path), "signature");
 	};
-	/** The follow takes the store's list and reads the groups in view: a pane that has just opened the note. */
 	const open = () => {
 		anchors.tracks(path, inlineInk.strokes(path));
 		anchors.follow.setList(inlineInk.attachments(path));
@@ -208,7 +188,6 @@ function pane(path: string, lines: readonly string[], focused = true) {
 		cycle();
 		settle();
 	};
-	/** The pane closed (the overlay unmounts). */
 	const close = () => anchors.detached();
 	const attach = async (ids: string[]) => {
 		selection.selectExactly(ids);
@@ -225,7 +204,6 @@ function pane(path: string, lines: readonly string[], focused = true) {
 	return { anchors, overlay, hear, cycle, settle, quiet, widen, resize, open, close, attach, text, offset };
 }
 
-/** The row top of the line holding `words` in the pane, and where the stroke shows (first point y plus dy). */
 function whereIs(p: Pane, path: string, id: string, words: string) {
 	const s = inlineInk.strokes(path).find((x) => x.id === id)!;
 	const lines = p.text().split("\n"), n = lines.indexOf(words) + 1;
@@ -234,15 +212,12 @@ function whereIs(p: Pane, path: string, id: string, words: string) {
 	return { n, top, dy, y, on: y >= top && y < top + LH, anchor: anchorOf(s) };
 }
 
-/** The fields of a stroke's anchor a cell compares. */
 const anchorOf = (s: InkStroke) => s.lineAnchor ? { line: s.lineAnchor.line, top: s.lineAnchor.top, width: s.lineAnchor.width, fontPx: s.lineAnchor.fontPx } : null;
 
-/** Up to `n` old-ink passes in the pane. */
 const passes = (p: Pane, n = 4) => {
 	for (let i = 0; i < n; i++) p.quiet();
 };
 
-/** The first pane reads its lines again and runs its pass. */
 const reread = (p: Pane, path: string) => {
 	p.anchors.layoutChanged(path, inlineInk.strokes(path), "transaction");
 	p.quiet();
@@ -250,7 +225,6 @@ const reread = (p: Pane, path: string) => {
 
 const WORDS = DOC[4]!;
 
-/** Free ink anchored by the first pane at 420 while the lines above were taller, so it shows on line 5's words at -2 LH. */
 function corrected(path: string) {
 	freshNote(path, [strokeOf("f5", [[X(2), 6 * LH + 12], [X(9), 6 * LH + 24]])]);
 	const list = () => inlineInk.strokes(path);
@@ -269,7 +243,6 @@ function corrected(path: string) {
 	return { s, p1 };
 }
 
-/** The first pane still shows the ink on line 5's words at -2 LH, and the anchor is its own. */
 function firstPaneKept(p1: Pane, path: string, what: string) {
 	reread(p1, path);
 	const after = whereIs(p1, path, "f5", WORDS);
@@ -279,7 +252,6 @@ function firstPaneKept(p1: Pane, path: string, what: string) {
 	expect(after.anchor, `${what}: the anchor is the first pane's`).toEqual({ line: 5, top: 6 * LH, width: COLS * CW, fontPx: 26 });
 }
 
-// Free ink corrected in one pane, then a second pane opens at the same width or a narrower one.
 describe("a second pane at another width leaves the first pane's correction", () => {
 	for (const arm of ["control, second pane same width", "second pane narrower"] as const) {
 		it(`two panes, ${arm}`, () => {
@@ -601,7 +573,6 @@ describe("one pane, and panes that hold nothing back", () => {
 		expect(anchorOf(s)?.width, "at the panes' width").toBe(NARROW * CW);
 	});
 
-	// 30/26 of 420 px is 484.6 and of 280 px is 323.1: 35 and 23 columns are within the ratio's slack, 30 and 20 are not.
 	it("a font size change with the first pane's column scaled: the second pane's pass leaves the anchor the first pane honours", () => {
 		const path = "peer-hold-ratio-peer.md";
 		const { s, p1 } = corrected(path);

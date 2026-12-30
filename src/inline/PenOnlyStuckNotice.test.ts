@@ -1,7 +1,4 @@
-/** Pen only: a notice when a finger keeps trying a note with no pen near, and its button turns Pen only off. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---- a DOM element and Obsidian's notice, enough for the gates and the notice -----------------------------------------
 
 const fake = vi.hoisted(() => {
 	class El {
@@ -70,7 +67,6 @@ const fake = vi.hoisted(() => {
 		removeEventListener(type: string, fn: (ev: unknown) => void): void {
 			this.handlers.set(type, (this.handlers.get(type) ?? []).filter((h) => h !== fn));
 		}
-		/** The click a finger's tap makes, from this element up through its ancestors. */
 		click(): void {
 			const path: El[] = [this];
 			for (let e = this.parentElement; e; e = e.parentElement) path.push(e);
@@ -81,7 +77,6 @@ const fake = vi.hoisted(() => {
 		}
 	}
 	const where: { parent: El | null } = { parent: null };
-	/** Obsidian's notice: its words, its box and message, hidden by `hide()` or by a click on it. */
 	class FakeNotice {
 		readonly containerEl = new El("notice");
 		readonly messageEl: El;
@@ -112,7 +107,7 @@ import { PEN_ONLY_KEY, mountPenOnlyGate, mountPenOnlyReading, penOnlyEnabled, re
 type El = InstanceType<typeof fake.El>;
 type Notice = InstanceType<typeof fake.FakeNotice>;
 
-const WORDS = "Handwriting: Pen only mode (touch off) is on. Touch does nothing in notes. Turn it off?";
+const WORDS = "Pen only mode is on. Touch is blocked.";
 const BUTTON = "Turn off";
 
 interface Listener {
@@ -161,24 +156,18 @@ function fakeEvent(type: string, target: unknown, fields: Record<string, unknown
 	};
 }
 
-/** Runs the window's capture listeners; true when the event was kept from the browser and the page. */
 function send(win: Win, ev: FakeEvent): boolean {
 	for (const l of win.listeners.filter((x) => x.type === ev.type && x.capture)) l.fn(ev as unknown as Event);
 	expect(ev.defaultPrevented, `premise: ${ev.type} prevented without being stopped, or the reverse`).toBe(ev.stopped);
 	return ev.defaultPrevented;
 }
 
-// ---- contacts ---------------------------------------------------------------------------------------------------------
-
-/** Touch radii in css px; a pointer's width and height are twice these. */
 type Size = { rx: number; ry: number };
-/** His finger and palm, from the palm report rows (radii). */
 const FINGER: Size = { rx: 31.5, ry: 32 };
 const PALM: Size = { rx: 21.5, ry: 42 };
 
 let nextId = 1;
 
-/** One contact's pointer and touch events at a point. */
 function contact(win: Win, target: El, size: Size) {
 	const id = nextId++;
 	const at = (type: string, x: number, y: number, primary: boolean): boolean =>
@@ -187,10 +176,6 @@ function contact(win: Win, target: El, size: Size) {
 	return { id, at, t };
 }
 
-/**
- * One finger on both streams, in the order Chromium sends them: pointerdown, touchstart, `moves` moves spread over
- * `ms`, pointerup, touchend. True for each event kept from the browser.
- */
 function finger(win: Win, target: El, o: { x?: number; y?: number; dy?: number; ms?: number; moves?: number; size?: Size } = {}): boolean[] {
 	const { x = 400, y = 300, dy = 0, ms = 80, moves = 0, size = FINGER } = o;
 	const c = contact(win, target, size);
@@ -208,10 +193,8 @@ function finger(win: Win, target: El, o: { x?: number; y?: number; dy?: number; 
 
 const tap = (win: Win, target: El, size: Size = FINGER): boolean[] => finger(win, target, { size });
 const swipe = (win: Win, target: El): boolean[] => finger(win, target, { dy: -300, ms: 200, moves: 10 });
-/** One contact held a full second with small moves: a resting hand. */
 const hold = (win: Win, target: El): boolean[] => finger(win, target, { ms: 1000, moves: 4, dy: 6 });
 
-/** A pen stroke on `target`, or a hover over it with the tip up. */
 function pen(win: Win, target: El, hover = false): void {
 	const id = 900 + nextId++;
 	const p = (type: string, y: number, buttons: number) => send(win, fakeEvent(type, target, { pointerType: "pen", pointerId: id, isPrimary: true, clientX: 400, clientY: y, buttons, width: 1, height: 1 }));
@@ -227,7 +210,6 @@ function pen(win: Win, target: El, hover = false): void {
 	p("pointerup", 312, 0);
 }
 
-/** Taps with `gapMs` between their downs. */
 function taps(win: Win, target: El, n: number, gapMs = 500, size: Size = FINGER): boolean[][] {
 	const out: boolean[][] = [];
 	for (let i = 0; i < n; i++) {
@@ -237,9 +219,6 @@ function taps(win: Win, target: El, n: number, gapMs = 500, size: Size = FINGER)
 	return out;
 }
 
-// ---- notes --------------------------------------------------------------------------------------------------------------
-
-/** A markdown tab in editing view: header, the editor's scroller with a line and the ink layer inside it. */
 function editNote(win: Win) {
 	const leaf = win.root.div("workspace-leaf-content", { "data-type": "markdown" });
 	const header = leaf.div("view-header");
@@ -254,7 +233,6 @@ function mountEdit(win: Win, n: ReturnType<typeof editNote>, penOff: () => boole
 	mountPenOnlyGate(n.owner, n.scroller as unknown as HTMLElement, win as unknown as Window, penOff);
 }
 
-/** A markdown tab in reading view: header, the reading view and a paragraph in it. */
 function readNote(win: Win) {
 	const leaf = win.root.div("workspace-leaf-content", { "data-type": "markdown" });
 	const header = leaf.div("view-header");
@@ -267,7 +245,6 @@ function mountRead(win: Win, penOff: () => boolean = () => false): void {
 	mountPenOnlyReading(win as unknown as Window, penOff);
 }
 
-/** The one notice shown so far. */
 function theNotice(): Notice {
 	expect(fake.notices.length, "claim: not exactly one notice").toBe(1);
 	return fake.notices[0]!;
@@ -275,7 +252,6 @@ function theNotice(): Notice {
 
 const buttonsOf = (n: Notice): El[] => n.containerEl.all().filter((e) => e.tag === "button");
 
-/** The notice's one button. */
 function buttonOf(n: Notice): El {
 	const b = buttonsOf(n);
 	expect(b.length, "claim: the notice has not exactly one button").toBe(1);
@@ -285,7 +261,6 @@ function buttonOf(n: Notice): El {
 const allEaten = (steps: boolean[][]): boolean => steps.every((s) => s.every(Boolean));
 const noneEaten = (steps: boolean[][]): boolean => steps.every((s) => s.every((x) => !x));
 
-/** Pen only turned on, then past the 5 s in which the switch counts as a pen near the note. */
 function turnOn(): void {
 	setPenOnly(true);
 	vi.advanceTimersByTime(5100);
@@ -308,8 +283,6 @@ afterEach(() => {
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
-
-// ---- cells --------------------------------------------------------------------------------------------------------------
 
 describe("pen only: the stuck notice shows", () => {
 	it("F1 pen only on, no pen: three finger taps on the note within 5 s show one notice, with the words and one button", () => {
@@ -560,7 +533,7 @@ describe("pen only: the stuck notice does not show", () => {
 		expect(fake.notices.length, "claim: shown for touches outside the note").toBe(0);
 	});
 
-	it("N6 a notice up: no second; closed by a tap: none till pen only is turned on again; closed by its 10 s: none for 30 s", () => {
+	it("N6 a notice up: no second", () => {
 		const win = new Win();
 		const n = editNote(win);
 		turnOn();
@@ -570,28 +543,7 @@ describe("pen only: the stuck notice does not show", () => {
 		vi.advanceTimersByTime(500);
 		taps(win, n.line, 6, 300);
 		expect(fake.notices.length, "claim: a second notice while one is up").toBe(1);
-
-		first.containerEl.click();
-		expect(first.hidden, "premise: a tap did not close it").toBe(true);
-		vi.advanceTimersByTime(40_000);
-		taps(win, n.line, 3);
-		vi.advanceTimersByTime(40_000);
-		taps(win, n.line, 3);
-		expect(fake.notices.length, "claim: shown again after a tap closed it, with pen only never turned on again").toBe(1);
-		setPenOnly(false);
-		turnOn();
-		taps(win, n.line, 3);
-		expect(fake.notices.length, "claim: not shown after pen only was turned on again").toBe(2);
-
-		const second = fake.notices[1]!;
-		vi.advanceTimersByTime(10_000);
-		expect(second.hidden, "premise: its 10 s did not close it").toBe(true);
-		vi.advanceTimersByTime(25_000);
-		taps(win, n.line, 3);
-		expect(fake.notices.length, "claim: shown again within 30 s of its timeout").toBe(2);
-		vi.advanceTimersByTime(6000);
-		taps(win, n.line, 3);
-		expect(fake.notices.length, "claim: not shown 31 s after its timeout").toBe(3);
+		expect(first.hidden, "claim: the tries closed it").toBe(false);
 	});
 
 	it("N7 two tries, a 6 s gap, one more: no notice; two more within the 5 s then show it", () => {
@@ -642,6 +594,85 @@ describe("pen only: the stuck notice does not show", () => {
 	});
 });
 
+describe("pen only: the stuck notice shows once for each time pen only is turned on, and once after a start with it on", () => {
+	const CLOSERS: [name: string, close: (win: Win, ink: El, notice: Notice) => void][] = [
+		["a pen stroke", (win, ink) => pen(win, ink)],
+		["a pen hover", (win, ink) => pen(win, ink, true)],
+		["its 10 s", () => void vi.advanceTimersByTime(10_000)],
+		["a tap on it", (_win, _ink, notice) => notice.containerEl.click()],
+	];
+	const later = (win: Win, target: El): void => {
+		for (const ms of [6000, 40_000, 600_000]) {
+			vi.advanceTimersByTime(ms);
+			taps(win, target, 3);
+		}
+	};
+
+	it.each(CLOSERS)("O1 closed by %s: none again while pen only stays on; turned off and on again, once more", (name, close) => {
+		const win = new Win();
+		const n = editNote(win);
+		mountEdit(win, n);
+		for (const turn of [1, 2]) {
+			setPenOnly(false);
+			turnOn();
+			taps(win, n.line, 3);
+			expect(fake.notices.length, `claim: turned on ${turn} times, not shown ${turn} times`).toBe(turn);
+			const notice = fake.notices[turn - 1]!;
+			close(win, n.ink, notice);
+			expect(notice.hidden, `premise: ${name} did not close it`).toBe(true);
+			later(win, n.line);
+			expect(fake.notices.length, `claim: shown again after ${name} closed it, with pen only never turned off`).toBe(turn);
+		}
+	});
+
+	it.each(CLOSERS)("O2 a start with pen only on, closed by %s: once in all", (name, close) => {
+		setPenOnlyStore({ load: () => "true", save: () => undefined });
+		const win = new Win();
+		const n = editNote(win);
+		mountEdit(win, n);
+		taps(win, n.line, 3);
+		const notice = theNotice();
+		close(win, n.ink, notice);
+		expect(notice.hidden, `premise: ${name} did not close it`).toBe(true);
+		later(win, n.line);
+		expect(fake.notices.length, `claim: shown again after ${name} closed it`).toBe(1);
+	});
+
+	it("O3 two windows, a reading view and a board: once in all, not once each", () => {
+		const [here, there] = [new Win(), new Win()];
+		const n = editNote(here);
+		const other = editNote(there);
+		const r = readNote(there);
+		const board = there.root.div("workspace-leaf-content", { "data-type": "canvas" }).div("canvas-wrapper");
+		turnOn();
+		mountEdit(here, n);
+		mountEdit(there, other);
+		mountRead(there);
+		mountPenOnlyGate({}, board as unknown as HTMLElement, there as unknown as Window, () => false, undefined, undefined, undefined, { held: () => false, act: () => false });
+		taps(here, n.line, 3);
+		const notice = theNotice();
+		pen(here, n.ink);
+		expect(notice.hidden, "premise: the pen did not close it").toBe(true);
+		for (const target of [other.line, r.para, board]) {
+			vi.advanceTimersByTime(40_000);
+			expect(allEaten(taps(there, target, 3)), "premise: a finger passed").toBe(true);
+		}
+		expect(fake.notices.length, "claim: shown once more somewhere else").toBe(1);
+	});
+
+	it("O4 pen only set on while it is on is no new turn", () => {
+		const win = new Win();
+		const n = editNote(win);
+		turnOn();
+		mountEdit(win, n);
+		taps(win, n.line, 3);
+		pen(win, n.ink);
+		turnOn();
+		later(win, n.line);
+		expect(fake.notices.length, "claim: shown again though pen only was never turned off").toBe(1);
+	});
+});
+
 describe("pen only: the stuck notice goes away", () => {
 	it("G1 a pen on or over the note closes it, in a note and in reading view", () => {
 		const win = new Win();
@@ -653,7 +684,8 @@ describe("pen only: the stuck notice goes away", () => {
 		pen(win, n.ink);
 		expect(first.hidden, "claim: a pen stroke on the note left it up").toBe(true);
 
-		vi.advanceTimersByTime(6000);
+		setPenOnly(false);
+		turnOn();
 		taps(win, n.line, 3);
 		expect(fake.notices.length, "premise: not shown again").toBe(2);
 		pen(win, n.line, true);
@@ -661,7 +693,8 @@ describe("pen only: the stuck notice goes away", () => {
 
 		const r = readNote(win);
 		mountRead(win);
-		vi.advanceTimersByTime(6000);
+		setPenOnly(false);
+		turnOn();
 		taps(win, r.para, 3);
 		expect(fake.notices.length, "premise: not shown in reading view").toBe(3);
 		pen(win, r.para, true);
@@ -707,5 +740,52 @@ describe("pen only: touch is eaten as before", () => {
 			expect(fake.notices[0]!.hidden, `premise (${view}): not closed`).toBe(true);
 			expect(allEaten([tap(win, target), swipe(win, target), hold(win, target)]), `claim (${view}): a finger passed after it closed`).toBe(true);
 		}
+	});
+});
+
+describe("pen only: a gesture that starts on an edge strip is not a try", () => {
+	const raw = (win: Win, ev: FakeEvent): void => {
+		for (const l of win.listeners.filter((x) => x.type === ev.type && x.capture)) l.fn(ev as unknown as Event);
+	};
+
+	function stripFinger(win: Win, target: El, x: number, dy = 0, moves = 0): void {
+		const id = nextId++;
+		const p = (type: string, y: number): void =>
+			raw(win, fakeEvent(type, target, { pointerType: "touch", pointerId: id, isPrimary: true, clientX: x, clientY: y, width: FINGER.rx * 2, height: FINGER.ry * 2 }));
+		const t = (y: number) => ({ identifier: 100 + id, clientX: x, clientY: y, target, radiusX: FINGER.rx, radiusY: FINGER.ry });
+		p("pointerdown", 300);
+		raw(win, fakeEvent("touchstart", target, { changedTouches: [t(300)], touches: [t(300)] }));
+		for (let i = 1; i <= moves; i++) {
+			vi.advanceTimersByTime(20);
+			const y = 300 + (dy * i) / moves;
+			p("pointermove", y);
+			raw(win, fakeEvent("touchmove", target, { changedTouches: [t(y)], touches: [t(y)] }));
+		}
+		vi.advanceTimersByTime(20);
+		p("pointerup", 300 + dy);
+		raw(win, fakeEvent("touchend", target, { changedTouches: [t(300 + dy)], touches: [] }));
+	}
+
+	it("N9 three taps and three swipes on a strip within 5 s show no notice, in a note with the canvas on and in reading view; three body taps then show it", () => {
+		const win = new Win();
+		const e = editNote(win);
+		const r = readNote(win);
+		turnOn();
+		const host = e.scroller.parentElement as unknown as HTMLElement;
+		mountPenOnlyGate(e.owner, e.scroller as unknown as HTMLElement, win as unknown as Window, () => false, { host: () => host, canvasOn: () => true });
+		mountRead(win);
+		for (const [view, target] of [["note", e.line], ["reading view", r.para]] as const) {
+			for (let i = 0; i < 3; i++) {
+				vi.advanceTimersByTime(300);
+				stripFinger(win, target, 20);
+			}
+			for (let i = 0; i < 3; i++) {
+				vi.advanceTimersByTime(300);
+				stripFinger(win, target, 780, -300, 10);
+			}
+			expect(fake.notices.length, `claim (${view}): strip gestures counted as tries and showed the notice`).toBe(0);
+		}
+		taps(win, e.line, 3);
+		expect(fake.notices.length, "premise: three body taps did not show the notice").toBe(1);
 	});
 });

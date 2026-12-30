@@ -1,10 +1,3 @@
-/**
- * A stroke in a file is never dropped on load. Two strokes under one id (a hand edit, an outside merge tool, a sync
- * client's union merge) are two strokes: the second gets a name of its own, the first `<id>-N` that nothing in the
- * file carries (strokes, text boxes and images share one id space through unknownByObject). An exact copy, equal in
- * every field, is one stroke written twice and loads once: kept twice, a highlighter copy would draw darker. A new
- * name the id rules refuse counts as an unusable id at this read, so the note locks instead of losing the stroke.
- */
 import { expect, it } from "vitest";
 import { parsePage } from "./PageData";
 

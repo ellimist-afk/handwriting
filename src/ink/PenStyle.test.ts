@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PEN, HIGHLIGHTER_PEN, shapeFor } from "./PenStyle";
 
-/**
- * `shapeFor` is the one place StrokeRenderer and StrokeOutline both read the
- * pen's minWidthFactor/gamma from (§5e, 1.4.6). Pinning its return to the
- * named constants' actual values, rather than to the literals it replaced,
- * means a tuning change to DEFAULT_PEN or HIGHLIGHTER_PEN shows up here as a
- * visible test change instead of silently drifting apart from either caller.
- */
 describe("shapeFor", () => {
 	it("returns DEFAULT_PEN's shape for a non-flat (pen) stroke", () => {
 		expect(shapeFor(false)).toEqual({

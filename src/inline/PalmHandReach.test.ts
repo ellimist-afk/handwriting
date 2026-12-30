@@ -1,10 +1,6 @@
-/**
- * The hand on a note: a touch within reach of a palm-sized contact that is down is the hand. Alan's report: the hand
- * landed as two contacts in one frame, 343 px apart, a 31.5 x 32 px finger and a 21.5 x 42 px palm (touch radii); the
- * palm was refused by its size and the finger panned. Sizes here are radii; a pointer's width and height are twice that.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { forgetPenForTest } from "./HandReach";
 import { InlinePenRouter } from "./InlinePenRouter";
 import { resetPenToolsForTest } from "./PenToolsMode";
 import { captureInlinePenTrace, clearInlinePenTrace } from "./InlinePenRouterTrace";
@@ -22,6 +18,7 @@ beforeEach(() => {
 	clock = 1000;
 	vi.spyOn(performance, "now").mockImplementation(() => clock);
 	resetPenToolsForTest();
+	forgetPenForTest();
 	setDiagnosticsEnabled(true);
 	clearInlinePenTrace();
 });
@@ -40,7 +37,6 @@ const PALM: Size = { rx: 21.5, ry: 42 };
 const TIP: Size = { rx: 16, ry: 16 };
 const START_TOP = 1000;
 
-/** His pair: the finger and the palm where they landed, 343 px apart, and where each closed to. */
 const HIS = {
 	finger: { x: 396, y: 362.5 },
 	palm: { x: 375.5, y: 705 },
@@ -71,9 +67,7 @@ function rig(more: object = {}) {
 	const sizes = new Map<number, Size>();
 	const at = new Map<number, Spot>();
 	const live = new Set<number>();
-	/** A contact's native id when it is given one an earlier contact had. */
 	const nativeIds = new Map<number, number>();
-	/** Native touch events the router prevented, as "type:id,id". */
 	const prevented: string[] = [];
 	const touch = (id: number) => ({
 		identifier: nativeIds.get(id) ?? 500 + id,
@@ -83,7 +77,6 @@ function rig(more: object = {}) {
 		radiusX: sizes.get(id)!.rx,
 		radiusY: sizes.get(id)!.ry,
 	});
-	/** One native touch event carrying every id in `ids`: a frame's worth, aimed at the note unless `target` is given. */
 	function native(type: string, ids: number[], target: unknown = el): void {
 		if (type === "touchstart") for (const id of ids) live.add(id);
 		const changed = ids.map(touch);
@@ -102,7 +95,6 @@ function rig(more: object = {}) {
 			stopPropagation() {},
 		} as unknown as Event);
 	}
-	/** Pointer ids down, and which one is primary: the first contact made while no other touch is down. */
 	const pointersDown = new Set<number>();
 	let primaryId: number | null = null;
 	function pointer(type: string, id: number): void {
@@ -120,7 +112,6 @@ function rig(more: object = {}) {
 			if (primaryId === id) primaryId = null;
 		}
 	}
-	/** Contacts that land in one frame: each pointerdown, then one touchstart carrying them all. */
 	const land = (...contacts: Array<[number, Spot, Size]>) => {
 		for (const [id, p, s] of contacts) {
 			sizes.set(id, s);
@@ -139,7 +130,6 @@ function rig(more: object = {}) {
 		pointer("pointerup", id);
 		native("touchend", [id]);
 	};
-	/** Off the note: a contact's touch events aim at another element; `sent` false, they never reach this window. */
 	const OFF = {};
 	const landOff = (id: number, p: Spot, s: Size, sent = true) => {
 		sizes.set(id, s);
@@ -151,9 +141,7 @@ function rig(more: object = {}) {
 		if (sent) native("touchend", [id], OFF);
 		else live.delete(id);
 	};
-	/** The browser gives contact `id` the native id contact `of` had. */
 	const reuse = (id: number, of: number) => nativeIds.set(id, nativeIds.get(of) ?? 500 + of);
-	/** Each contact walks from where it is to its goal in `n` even steps, the moves interleaved as a hand's are. */
 	const walk = (goals: Record<number, Spot>, n = 10) => {
 		const from = new Map(Object.keys(goals).map((k) => [Number(k), { ...at.get(Number(k))! }]));
 		for (let i = 1; i <= n; i++)
@@ -162,7 +150,11 @@ function rig(more: object = {}) {
 				move(Number(id), a.x + ((g.x - a.x) * i) / n, a.y + ((g.y - a.y) * i) / n);
 			}
 	};
-	return { el, pinches, taps, prevented, land, move, up, walk, landOff, upOff, reuse, top: () => el.scrollTop };
+	const penBefore = (ms: number) => {
+		el.handlers.get("pointermove")!(penEvent("pointermove", (clock += 8), { pointerId: 9, pointerType: "pen", x: 600, y: 200, pressure: 0, buttons: 0 }) as unknown as Event);
+		clock += ms - 8;
+	};
+	return { el, pinches, taps, prevented, land, move, up, walk, landOff, upOff, reuse, penBefore, top: () => el.scrollTop };
 }
 
 const notes = (type: string): string[] => captureInlinePenTrace({}).events.filter((r) => r.type === type).map((r) => r.note);
@@ -171,8 +163,9 @@ describe("his pair, replayed: two contacts in one frame, 343 px apart, radii 32 
 	it.each([
 		["finger first", true],
 		["palm first", false],
-	] as const)("%s: the pair closes, the page stays, no pinch, no tap", (_name, fingerFirst) => {
+	] as const)("%s, 464 ms after his pen: the pair closes, the page stays, no pinch, no tap", (_name, fingerFirst) => {
 		const h = rig();
+		h.penBefore(464);
 		const finger: [number, Spot, Size] = [1, HIS.finger, FINGER];
 		const palm: [number, Spot, Size] = [2, HIS.palm, PALM];
 		h.land(...(fingerFirst ? [finger, palm] : [palm, finger]));
@@ -181,6 +174,22 @@ describe("his pair, replayed: two contacts in one frame, 343 px apart, radii 32 
 		h.up(2);
 		expect(h.top(), "the page did not move").toBe(START_TOP);
 		expect(h.pinches, "no pinch phase reached the page").toEqual([]);
+		expect(h.taps, "no tap").toEqual([]);
+	});
+
+	it.each([
+		["finger first", true],
+		["palm first", false],
+	] as const)("%s, no pen for three seconds: the same pair is a flat thumb and a finger, and pinches; no tap", (_name, fingerFirst) => {
+		const h = rig();
+		h.penBefore(3000);
+		const finger: [number, Spot, Size] = [1, HIS.finger, FINGER];
+		const palm: [number, Spot, Size] = [2, HIS.palm, PALM];
+		h.land(...(fingerFirst ? [finger, palm] : [palm, finger]));
+		h.walk({ 1: HIS.fingerTo, 2: HIS.palmTo });
+		h.up(1);
+		h.up(2);
+		expect([h.pinches[0], h.pinches.at(-1)], "a whole pinch").toEqual(["start", "end"]);
 		expect(h.taps, "no tap").toEqual([]);
 	});
 });

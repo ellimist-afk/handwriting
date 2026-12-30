@@ -1,26 +1,3 @@
-/**
- * The slides surface's contact and eraser helpers live in SlidesContact.ts and
- * SlidesInkSurface.ts re-exports them, so every importer keeps its import line.
- * Four things a type check cannot see are held here.
- *
- * LOAD. SlidesContact.ts is imported first and alone. It takes three hoisted
- * declarations back from the surface file (the screen mapping, the screen
- * rectangle type and the slide scale), so the two modules form a cycle. Every
- * other test imports the surface first; a cycle that only works in that order
- * fails here, at load.
- *
- * ONE COPY. Each moved value must be the very same function, constant or array
- * from both files, not a second definition that happens to behave alike.
- *
- * THE LITERALS. The surface tests compare the tap and tail windows through the
- * constants, and loop over the two event lists, so changing a number or
- * dropping a name from a list would shrink or move the comparison with it. The
- * numbers and both lists are pinned here on the new module.
- *
- * NO BODY LEFT BEHIND. The surface file holds no declaration of a moved name,
- * and the new file holds exactly one of each, so a half-finished move cannot
- * pass with the old copy still shadowing the new one.
- */
 import { describe, expect, it } from "vitest";
 
 import { codeOnly } from "../CodeOnly";
@@ -55,7 +32,6 @@ const MOVED_VALUES = [
 
 const MOVED_TYPES = ["SlideEraseCircle"] as const;
 
-/** Every name the new file takes from the surface, and nothing else. */
 const FROM_SURFACE = ["mapScreenToSlide", "ScreenRect", "slideScale"];
 
 function declarations(source: string, name: string): number {
@@ -133,7 +109,6 @@ describe("the contact and eraser helpers live in SlidesContact.ts", () => {
 	});
 
 	it("keeps the moved type importable from the surface file", () => {
-		// A 200 px wide rect for a 100 unit wide slide: a scale of 2, so 8 px is a radius of 4.
 		const rect: surface.ScreenRect = { left: 10, top: 20, width: 200, height: 100 };
 		const circle: surface.SlideEraseCircle = contact.slideEraseCircle(30, 60, rect, 100, 8);
 		const same: contact.SlideEraseCircle = circle;

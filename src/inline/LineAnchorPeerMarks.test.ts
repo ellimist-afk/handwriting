@@ -1,13 +1,3 @@
-/**
- * Two panes on one note share the store's strokes, and each keeps its own list of the anchored ones, trusted while the
- * store list, its length and the ink revision are as they were (LineAnchor.ts anchoredIn). A stroke given an anchor while
- * it stays in the store moves none of those, so a pane that gives one (the quiet pass, anchorMeasured; a lasso drop or an
- * attach step, retake) marks every other pane's list on the note to be built again, as it marks its own. The other pane's
- * next read then holds the stroke and names its first and last lines' strokes as a build does, and its next edit moves the
- * stroke's anchor.
- *
- * Two bare surfaces over one store list and one layout, called as the overlay calls them; no DOM, no groups.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -26,7 +16,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** A stroke whose bbox top sits on line `n`. */
 const onLine = (id: string, n: number, x = 10) => strokeAt(id, x, (n - 1) * LH + 5);
 
 const lines = (n: number) => Text.of(Array.from({ length: n }, (_, i) => `line ${i + 1} words`));
@@ -35,10 +24,8 @@ type Rec = { src: readonly InkStroke[]; len: number; ink: number; list: InkStrok
 type Inner = { anchored: Rec | null; anchoredIn(src: readonly InkStroke[]): InkStroke[] };
 const inner = (x: LineAnchors) => x as unknown as Inner;
 
-/** The list as the cells compare it: its strokes in order, their places, the first and last line's strokes, stale. */
 const shape = (r: Rec | null) => r && { ids: r.list.map((s) => s.id), at: r.at.slice(), top: r.top?.id ?? null, bottom: r.bottom?.id ?? null, stale: r.stale };
 
-/** What a build from the store's list returns now: the list marked stale and read. Changes the surface's list. */
 function rebuilt(x: LineAnchors, src: readonly InkStroke[]) {
 	const i = inner(x);
 	if (i.anchored) i.anchored.stale = true;
@@ -48,11 +35,6 @@ function rebuilt(x: LineAnchors, src: readonly InkStroke[]) {
 
 const anchorLine = (s: InkStroke | undefined) => s?.lineAnchor?.line ?? null;
 
-/**
- * Panes A (the writer) and B on a 20-line note. The strokes go on the store list in the order given and A anchors each as
- * it is committed, but for the ids in `old` (ink from the file, not yet anchored). Both panes have read every line and
- * built their lists.
- */
 function twoPanes(path: string, strokes: InkStroke[], old: string[]) {
 	const before = lines(20);
 	const st = { layout: layoutOf(before), focus: "a" };
@@ -70,7 +52,6 @@ function twoPanes(path: string, strokes: InkStroke[], old: string[]) {
 	return { before, st, a, b, src, premise: { a: shape(inner(a).anchored), b: shape(inner(b).anchored) } };
 }
 
-/** A's list right after B's call, then A's next read, then a build of A's list from the store's list. */
 function aAfter(p: ReturnType<typeof twoPanes>) {
 	const stale = inner(p.a).anchored?.stale ?? null;
 	inner(p.a).anchoredIn(p.src);
@@ -116,7 +97,6 @@ describe("a pane that gives a stroke an anchor has every other pane's anchored l
 		const was = { ids: ["t", "f", "g"], at: [0, 1, 2], top: "t", bottom: "g", stale: false };
 		expect(p.premise, `premise: both lists built and current, t on the first line ${info0}`).toEqual({ a: was, b: was });
 		const t = p.src[0]!;
-		// A drag 13 lines down in B: shown on line 15, below g.
 		translateStroke(t, 0, 13 * LH);
 		p.b.retake(path, [t], undefined, p.src);
 		const r = aAfter(p);
@@ -134,7 +114,6 @@ describe("a pane that gives a stroke an anchor has every other pane's anchored l
 			const p = twoPanes(path, [onLine("f", 2), onLine("o", 8), onLine("h", 14)], ["o"]);
 			const took = p.b.anchorMeasured(path, p.src), at = anchorLine(p.src[1]);
 			if (arm === "built") rebuilt(p.a, p.src);
-			// An Enter at the end of line 3, typed in A; B takes no change and reads nothing.
 			const changes = ChangeSet.of({ from: p.before.line(3).to, insert: "\n" }, p.before.length);
 			const after = changes.apply(p.before);
 			p.st.layout = layoutOf(after);
@@ -157,15 +136,12 @@ describe("a pane that gives a stroke an anchor has every other pane's anchored l
 	});
 
 	it("A's attach step anchors ink while B is listed under a newer store list: B's list is marked, and after B types an Enter above and folds, the stroke's anchor names the next line, as on a pane whose list was built again", () => {
-		// The overlay's call, with the store list it hands in. Cast as `inner` is, so a build whose retake takes no store list
-		// runs the same call and drops it.
 		type Retake = { retake(path: string, strokes: readonly InkStroke[], dys: readonly number[] | undefined, src: readonly InkStroke[]): void };
 		const heldOf = (x: LineAnchors) => (x as unknown as { heldSrc: readonly InkStroke[] | null }).heldSrc;
 		const out: Record<string, unknown> = {};
 		for (const arm of ["kept", "built"] as const) {
 			const path = `peer-marks-newer-list-${arm}.md`;
 			const p = twoPanes(path, [onLine("f", 2), onLine("o", 8), onLine("h", 14)], ["o"]);
-			// The store gives the note a new array of the same strokes, as a persist swap does. B reads it; A reads nothing.
 			const next = p.src.slice();
 			p.b.tracks(path, next);
 			const premise = {
@@ -174,11 +150,9 @@ describe("a pane that gives a stroke an anchor has every other pane's anchored l
 				bUnder: [inner(p.b).anchored?.src === next, heldOf(p.b) === next],
 				aUnder: [inner(p.a).anchored?.src === p.src, heldOf(p.a) === p.src],
 			};
-			// A's attach step on o at correction 0, handed the store list as it is now.
 			(p.a as unknown as Retake).retake(path, [p.src[1]!], [0], next);
 			const at = anchorLine(p.src[1]), stale = inner(p.b).anchored?.stale ?? null;
 			if (arm === "built") rebuilt(p.b, next);
-			// An Enter at the end of line 3, typed in B, the writer; A takes no change and reads nothing.
 			p.st.focus = "b";
 			const changes = ChangeSet.of({ from: p.before.line(3).to, insert: "\n" }, p.before.length);
 			const after = changes.apply(p.before);
@@ -205,13 +179,10 @@ describe("a pane that gives a stroke an anchor has every other pane's anchored l
 	});
 
 	it("A's lasso drop takes the stroke on the first anchored line below the last while B is listed under a newer store list: B's list is marked", () => {
-		// The cell above's setup and call with no corrections handed in. A drop re-takes each stroke from its own anchor (a
-		// stroke without one is skipped), so here the stroke has one, as in the drop cell further up.
 		type Retake = { retake(path: string, strokes: readonly InkStroke[], dys: readonly number[] | undefined, src: readonly InkStroke[]): void };
 		const heldOf = (x: LineAnchors) => (x as unknown as { heldSrc: readonly InkStroke[] | null }).heldSrc;
 		const path = "peer-marks-newer-list-drop.md";
 		const p = twoPanes(path, [onLine("t", 2), onLine("f", 5), onLine("g", 12)], []);
-		// The store gives the note a new array of the same strokes, as a persist swap does. B reads it; A reads nothing.
 		const next = p.src.slice();
 		p.b.tracks(path, next);
 		const premise = {
@@ -224,7 +195,6 @@ describe("a pane that gives a stroke an anchor has every other pane's anchored l
 		const list = { ids: ["t", "f", "g"], at: [0, 1, 2], top: "t", bottom: "g", stale: false };
 		expect(premise, `premise: B's list built and current under the new array, t on the first line; A under the old one ${info0}`).toEqual({ start: { a: list, b: list }, b: list, bUnder: [true, true], aUnder: [true, true] });
 		const t = p.src[0]!;
-		// A drag 13 lines down in A: shown on line 15, below g.
 		translateStroke(t, 0, 13 * LH);
 		(p.a as unknown as Retake).retake(path, [t], undefined, next);
 		const stale = inner(p.b).anchored?.stale ?? null;
@@ -238,7 +208,6 @@ describe("a pane that gives a stroke an anchor has every other pane's anchored l
 	});
 
 	it("A's attach step takes a stroke at a new correction while B, listed under a newer store list, holds the correction it read for it: B then reads A's correction, as a pane listed with A does", () => {
-		// The bare surfaces have no groups, so the stroke is free in both panes and each reads it from its own anchor and memo.
 		type Retake = { retake(path: string, strokes: readonly InkStroke[], dys: readonly number[] | undefined, src: readonly InkStroke[]): void };
 		const heldOf = (x: LineAnchors) => (x as unknown as { heldSrc: readonly InkStroke[] | null }).heldSrc;
 		const D = 12;
@@ -247,14 +216,10 @@ describe("a pane that gives a stroke an anchor has every other pane's anchored l
 			const path = `peer-marks-saved-dy-${arm}.md`;
 			const p = twoPanes(path, [onLine("f", 2), onLine("o", 8), onLine("h", 14)], []);
 			const o = p.src[1]!;
-			// "newer": the store gives the note a new array of the same strokes, as a persist swap does; B reads it, A reads
-			// nothing. "with": B stays listed with A.
 			const handed = arm === "newer" ? p.src.slice() : p.src;
 			if (arm === "newer") p.b.tracks(path, handed);
 			const under = { a: heldOf(p.a) === p.src, b: heldOf(p.b) === handed };
-			// B reads o's correction, as its paint does, before A's step.
 			const saved = p.b.dyOf(o);
-			// A's attach step on o at correction D, handed the store list as it is now. Then B's next read, before any layout update.
 			(p.a as unknown as Retake).retake(path, [o], [D], handed);
 			out[arm] = { under, saved, line: anchorLine(o), a: p.a.dyOf(o), b: p.b.dyOf(o) };
 		}

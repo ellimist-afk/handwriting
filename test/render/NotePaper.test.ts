@@ -40,8 +40,6 @@ describe.each(["chromium", "webkit"] satisfies BrowserEngine[])("per-note paper 
 				if (effective === "none") expect(item.image).toBe("none");
 				else if (effective === "dots") expect(item.image).toContain("radial-gradient");
 				else expect(item.image.match(/repeating-linear-gradient/g)).toHaveLength(effective === "grid" ? 2 : 1);
-				// Dots tile one pitch square on every layer; lined and grid paper, and
-				// none, are untiled.
 				if (effective === "dots") expect(item.size.split(", ").every(size => size === "28px 28px"), item.size).toBe(true);
 				else expect(item.size.split(", ").every(value => value === "auto"), item.size).toBe(true);
 			}

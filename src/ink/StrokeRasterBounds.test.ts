@@ -1,8 +1,3 @@
-/**
- * A single sparse stroke can exceed the raster path limit even when its
- * points and backing are valid. Check emitted geometry, not stored bboxes.
- * Screen visibility and antialiasing are separate browser acceptance checks.
- */
 import { describe, expect, it } from "vitest";
 import { fillRibbon, ribbonBoundsPasses } from "./RibbonRenderer";
 import { drawSegment, drawStroke } from "./StrokeRenderer";
@@ -62,7 +57,6 @@ function recorder(options: { width?: number; height?: number; scale?: number; tx
 	return { ctx: ctx as unknown as CanvasRenderingContext2D, paints, commands, stack, get clip() { return clip; } };
 }
 
-/** Independent point-in-path oracle. Arc tessellation error stays below .01 layout px. */
 function contours(path: unknown[][], scale: number): Array<Array<[number, number]>> {
 	const result: Array<Array<[number, number]>> = [];
 	let current: Array<[number, number]> = [];
@@ -165,7 +159,6 @@ describe("bounded stroke raster geometry", () => {
 		for (const pts of shapes) {
 			const r = recorder({ tx: 20000.31, ty: 20000.73 }), reference = recorder();
 			fillRibbon(r.ctx, { x: 0, y: 0, zoom: 1 }, pts, "rgba(1,2,3,.4)", raw);
-			// Same original geometry at a scale that stays on the unsplit path.
 			fillRibbon(reference.ctx, { x: 0, y: 0, zoom: 0.125 }, pts, "rgba(1,2,3,.4)", raw);
 			expect(reference.paints).toHaveLength(1);
 			bounded(r.paints);
@@ -177,7 +170,6 @@ describe("bounded stroke raster geometry", () => {
 				for (const delta of [-0.1, 0.1]) {
 					samples.push([clip.left + delta, (clip.top + clip.bottom) / 2], [(clip.left + clip.right) / 2, clip.top + delta]);
 				}
-				// Real context translation, rather than camera zoom, controls alignment.
 				for (const x of [clip.left, clip.right]) expect(x * 0.2 + 20000.31).toBeCloseTo(Math.round(x * 0.2 + 20000.31), 8);
 				for (const y of [clip.top, clip.bottom]) expect(y * 0.2 + 20000.73).toBeCloseTo(Math.round(y * 0.2 + 20000.73), 8);
 			}
@@ -188,7 +180,6 @@ describe("bounded stroke raster geometry", () => {
 				expect(hits.reduce((a, b) => a + b, 0), `union at ${x},${y}`).toBe(wanted);
 				if (hits.slice(1).reduce((a, b) => a + b, 0) !== wanted) missingPieceDetected = true;
 			}
-			// Sensitivity control: dropping a region must lose visible coverage.
 			expect(missingPieceDetected).toBe(true);
 		}
 	});
@@ -221,7 +212,6 @@ describe("bounded stroke raster geometry", () => {
 	});
 
 	it("never closes a subpath on the bounded route", () => {
-		// fill closes every subpath; a close per piece is the cost ZoomFreezeHeavyNote counts.
 		const r = recorder();
 		fillRibbon(r.ctx, { x: 70000, y: 2000, zoom: 2 }, [
 			{ x: 70000, y: 2000, hw: 3 }, { x: 92860, y: 2000, hw: 7 }, { x: 92860, y: -20860, hw: 5 },
@@ -243,8 +233,6 @@ describe("bounded stroke raster geometry", () => {
 			];
 			return { id: `s${span}`, tool: "pen", color: "#202020", width: 2, points, bbox: computeBBox(points, 4), createdAt: 0 };
 		};
-		// An ordinary stroke through all three committed calls (uncached, cache miss, cache hit):
-		// its bbox answers, so the ribbon is never walked.
 		const ordinary = stroke(300);
 		let before = ribbonBoundsPasses();
 		drawStroke(r.ctx, cam, ordinary, undefined, true, false, floor);
@@ -252,11 +240,9 @@ describe("bounded stroke raster geometry", () => {
 		drawStroke(r.ctx, cam, ordinary, undefined, true, true, floor);
 		expect(ribbonBoundsPasses() - before).toBe(0);
 		expect(r.paints).toHaveLength(3);
-		// A direct caller that passes nothing (the wet strip, the tail) is measured.
 		before = ribbonBoundsPasses();
 		fillRibbon(r.ctx, cam, [{ x: 10, y: 10, hw: 1 }, { x: 310, y: 10, hw: 1 }], "#202020");
 		expect(ribbonBoundsPasses() - before).toBe(1);
-		// A committed stroke whose bbox could reach the limit is measured, and bounded.
 		before = ribbonBoundsPasses();
 		const long = recorder();
 		drawStroke(long.ctx, cam, stroke(9000), undefined, true, false, floor);

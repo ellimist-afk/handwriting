@@ -14,11 +14,6 @@ let view:EditorView,path:string,button:HTMLButtonElement,exts:Extension[];
 const focusLog:string[]=[];
 const inputMode=()=>view.contentDOM.getAttribute("inputmode");
 const snap=()=>({inputMode:inputMode(),top:view.scrollDOM.scrollTop,head:view.state.selection.main.head,focused:view.hasFocus,active:document.activeElement===button?"button":document.activeElement===view.contentDOM?"editor":document.activeElement?.tagName??"none",strokes:inlineInk.strokes(path).length,focusLog:[...focusLog]});
-/**
- * A note whose caret sits at the top of a long document, scrolled well past it,
- * with a button outside the editor like the one a page-scroll plugin puts on
- * the page body.
- */
 async function setup(){
 	setDiagnosticsEnabled(true);
 	path="pen-tap-focus.md";
@@ -37,12 +32,8 @@ async function setup(){
 	setPenInk(true);focusLog.length=0;
 	return snap();
 }
-/** CodeMirror drops the overlay when the editor is reconfigured without it and builds a new one when it is configured back, on the same root. */
 async function recycleOverlay(){view.dispatch({effects:StateEffect.reconfigure.of([])});await settle();view.dispatch({effects:StateEffect.reconfigure.of(exts)});await settle();if(!overlayForPath(path))throw Error("missing re-created overlay");return snap();}
-/** The pen-off button's keyboard request, through the same helper the strip calls. */
 async function askForKeyboard(){setKeyboardFocus(view,true);await settle();return snap();}
-/** CodeMirror rewrites the content element's attributes when its attribute facet changes. */
 async function syncAttributes(){view.dispatch({effects:StateEffect.appendConfig.of(EditorView.contentAttributes.of({"data-probe":"1"}))});await settle();return snap();}
-/** Waits, frame by frame, until the palm gate the keyboard hold asks would let a new touch land in this editor; returns the ms waited. */
 async function palmGateOpen(){const t0=performance.now();while(InlinePenRouter.rootGateBlocksNewTouch(view.dom,performance.now())){if(performance.now()-t0>5000)throw Error("palm gate still closed after 5 s");await new Promise<void>(r=>requestAnimationFrame(()=>r()));}return performance.now()-t0;}
 (window as any).penTapFocus={setup,snap,settle,askForKeyboard,syncAttributes,recycleOverlay,palmGateOpen,capture:()=>captureInlinePenTrace({})};

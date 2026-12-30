@@ -1,20 +1,3 @@
-/**
- * ARM: THE TEXT MOVES A FEW PX ON THE FIRST PEN STROKE AFTER THE ZOOM BAR'S ZOOM IN.
- *
- * Rig: the real overlay in headless Chromium (megaJumpArmPage.ts), mounted with a copy of a real note, its ink file and
- * the plugin's settings (hash-checked below). Zoom in on the zoom bar is clicked up to 800 percent, the page is left to
- * go still, then one pen stroke goes down, moves and lifts, each its own step. Before and after each step, and on each of
- * the ten frames after it, the page reads where the text sits (the content box and the first text line), the scroll, the
- * pan and the ink camera. The boxes, inline styles and computed layout of the pane, editor, scroller, sizer, content
- * container, content and zoom bar are read before and after each step, and every change is logged (TMDOM).
- *
- * Red: once the pen has lifted and the page is still, the content box or the first text line sits more than half a css
- * px from where it sat before the pen went down. No finger is down and the zoom does not change, so the text has no
- * reason to move.
- *
- * Run: HW_TM_COPIES=<dir> npx vitest run --config vitest.render.mts test/render/TextMoveAfterZoomBar.arm.test.ts --reporter=default
- * HW_TM_COPIES is the folder holding the three copies; without it the cell is skipped. HW_TM_OUT=<file> writes the rows.
- */
 import { afterAll, beforeAll, expect, it as vitestIt } from "vitest";
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
@@ -29,7 +12,6 @@ declare const process: { env: Record<string, string | undefined> };
 
 const DIR = process.env.HW_TM_COPIES;
 const it = vitestIt.skipIf(!DIR);
-/** The copies of the note, its ink file and the settings, by name and sha256. */
 const COPIES = {
 	ink: { name: "a1-ink-0355d038-copy-1357Z.json", sha: "110a9b8a" },
 	note: { name: "a1-note-alan-words-2-copy-1357Z.md", sha: "abdefd7a" },
@@ -40,7 +22,6 @@ const INK_STROKES = 1115;
 const PANE = { w: 1184, h: 824 };
 const DSF = 2;
 const FIRST_TEXT_LINE = 4;
-/** The top of the zoom range (PinchScale.ts MAX_PINCH_SCALE). */
 const FAR = 8;
 const MOVE_PX = 0.5;
 
@@ -57,10 +38,6 @@ type Row = { step: string; kind: string; k: number; scrollLeft: number; scrollTo
 type Dom = Record<string, Record<string, string>>;
 type Step = { step: string; before: Row; after: Row; frames: Row[]; textMove: number; on: string; domBefore: Dom; domAfter: Dom; domChanges: string[] };
 
-/**
- * The layout from the pane down to the text, read in the page. A string, so nothing the test's own transform adds to a
- * function reaches the page.
- */
 const DOM_READ = `(() => {
 	const r2 = v => String(Math.round(v * 100) / 100);
 	const pick = [["pane", ".markdown-source-view"], ["editor", ".cm-editor"], ["scroller", ".cm-scroller"], ["sizer", ".cm-sizer"],
@@ -110,7 +87,6 @@ afterAll(async () => {
 const call = <T = any>(p: Page, method: string, ...args: unknown[]) => p.evaluate(([m, a]) => (window as any).mj[m](...a), [method, args] as const) as Promise<T>;
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
-/** How far the text sits from `a` in `b`: the content box and the first text line, css px. */
 function textMove(a: Row, b: Row): { px: number; on: string } {
 	const parts: [string, number][] = [["content", Math.max(Math.abs(b.contentLeft - a.contentLeft), Math.abs(b.contentTop - a.contentTop))]];
 	if (a.lineLeft !== null && a.lineTop !== null && b.lineLeft !== null && b.lineTop !== null) parts.push(["line", Math.max(Math.abs(b.lineLeft - a.lineLeft), Math.abs(b.lineTop - a.lineTop))]);
@@ -129,7 +105,6 @@ class Cell {
 
 	dom() { return this.page.evaluate(DOM_READ) as Promise<Dom>; }
 
-	/** Read, act, read on each of the next frames and once the page is still; log what moved and what the layout changed. */
 	async step(step: string, kind: string, act: () => Promise<unknown>): Promise<Step> {
 		const domBefore = await this.dom();
 		const before = await call<Row>(this.page, "read", step + "~before", kind);
@@ -150,7 +125,6 @@ class Cell {
 
 	centre() { return { x: this.pane.left + this.pane.width / 2, y: this.pane.top + this.pane.height / 2 }; }
 
-	/** Zoom in on the zoom bar until it greys; an error unless the zoom reached the top of the range. */
 	async zoomButtons() {
 		let k = 1;
 		for (let i = 1; i <= 16; i++) {
@@ -162,7 +136,6 @@ class Cell {
 		if (k < FAR - 0.01) this.errors.push(`zoom reached ${k}, not ${FAR}`);
 	}
 
-	/** Wait until ten reads in a row are the same, at most 4 s. */
 	async settleWait(tag: string) {
 		const key = (r: Row) => [r.scrollLeft, r.scrollTop, r.panX, r.panY, r.contentLeft, r.contentTop, r.lineLeft, r.lineTop, r.camX, r.camY, r.camZ].join(",");
 		let waited = 0, same = 0, last = "";
@@ -182,7 +155,6 @@ class Cell {
 	}
 }
 
-/** A short stroke's points near the pane's centre, one row down (the stroke the earlier runs drew). */
 function strokePoints(c: { x: number; y: number }) {
 	const y = c.y - 120 + 34;
 	return Array.from({ length: 11 }, (_, i) => ({ x: c.x - 60 + 12 * i, y: y + (i % 2 ? 6 : -6) }));

@@ -1,18 +1,3 @@
-/**
- * Saved PDF highlights as one layer of their own, under the saved pen ink.
- *
- * A page that holds a highlight gets a group below its saved pen canvas: the
- * group carries the wash once (opacity HIGHLIGHTER_ALPHA, multiply), and the
- * highlights are painted opaque on a canvas inside it. A live highlighter
- * draws inside the same group and goes back over the saved pen ink at the
- * lift. These cells hold the structure and its bookkeeping: which elements
- * exist, where the pair sits, what the root observer sees, what is released.
- * The pixels are the render cells' (test/render/PdfHighlightLayer.test.ts).
- *
- * Driven through the controller's own sync, paint and pen callbacks over a
- * small element fake that keeps a child list and writes the childList records
- * a browser would. Only the viewer probe is stubbed.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOp } from "../inline/InkHistory";
 import { computeBBox, InkStroke } from "../ink/Stroke";
@@ -46,13 +31,10 @@ import { HIGHLIGHTER_ALPHA } from "../ink/PenStyle";
 import { HandwritingSettingTab } from "../settings/HandwritingSettingTab";
 import css from "../../styles.css?raw";
 
-/** Canvases that answer no 2d context, as a browser at its canvas memory cap does; null for none. */
 let contextless: ((el: El) => boolean) | null = null;
 
 const PAGE_W = 600;
 const PAGE_H = 800;
-
-// ---- an element fake with a real child list and the records a browser writes ----
 
 interface Rec {
 	type: "childList";
@@ -61,11 +43,6 @@ interface Rec {
 	removedNodes: El[];
 }
 let records: Rec[] = [];
-/**
- * The root observer, timed as a browser times it: the first record of a batch
- * queues one microtask, and every record written before it runs joins that
- * batch. Null: records are only kept in `records`.
- */
 let observer: ((batch: Rec[]) => void) | null = null;
 let pending: Rec[] | null = null;
 function record(rec: Rec): void {
@@ -81,7 +58,6 @@ function record(rec: Rec): void {
 	}
 	pending.push(rec);
 }
-/** Let every queued microtask run, as the browser does between two input events. */
 async function settle(): Promise<void> {
 	for (let i = 0; i < 6; i++) await Promise.resolve();
 }
@@ -101,23 +77,18 @@ const invert = (m: M): M => {
 	return [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det];
 };
 
-/** One fill or stroke a canvas took, with the alpha it was taken at. */
 interface Paint {
 	op: string;
 	alpha: number;
 	composite: string;
-	/** The fill or stroke colour the paint used. */
 	style?: string;
 }
 
-/** What one canvas's 2d context was asked to do. */
 class Ctx {
 	paints: Paint[] = [];
 	clears = 0;
 	calls: string[] = [];
-	/** Path points in device px, since the last setTransform on a cleared stack. */
 	device: Array<[number, number]> = [];
-	/** The transform the newest paint opened with. */
 	base: M | null = null;
 	private m: M = [1, 0, 0, 1, 0, 0];
 	private stack: M[] = [];
@@ -217,7 +188,6 @@ class El {
 	scrollWidth = 0;
 	scrollHeight = 0;
 	ctx: Ctx | null = null;
-	/** For the scroller: the page div the viewer would hand back. */
 	page: El | null = null;
 	constructor(readonly tag: string, cls?: string | string[]) {
 		for (const c of cls === undefined ? [] : Array.isArray(cls) ? cls : cls.split(" ")) if (c) this.classes.add(c);
@@ -318,13 +288,10 @@ class El {
 	get style() {
 		return this.css;
 	}
-	/** Every element under this one, depth first. */
 	all(): El[] {
 		return this.children.flatMap((c) => [c, ...c.all()]);
 	}
 }
-
-// ---- strokes ----
 
 function stroke(id: string, tool: "pen" | "highlighter", cx: number, cy: number, color: string): InkStroke {
 	const points = [-20, 0, 20].map((d, i) => ({ x: cx + d, y: cy, pressure: 0.5, t: i * 8 }));
@@ -336,8 +303,6 @@ const highlightAt = (id: string, cx: number, cy: number) => stroke(id, "highligh
 function sample(x: number, y: number, t: number): PenSample {
 	return { x, y, pressure: 0.5, timestamp: t, tiltX: 0, tiltY: 0 };
 }
-
-// ---- the rig ----
 
 interface Priv {
 	mounted: boolean;
@@ -366,12 +331,10 @@ interface Rig {
 	viewerCanvas: El;
 	strokes(): InkStroke[];
 	setStrokes(s: InkStroke[]): void;
-	/** The viewer still renders the page (true) or let go of it (false). */
 	rendered(on: boolean): void;
 	sync(): void;
 	box(): { pageNumber: number; leftPx: number; topPx: number; widthPx: number; heightPx: number };
 	turn(deg: 0 | 90 | 180 | 270): void;
-	/** Run every animation frame the controller asked for, until none is left; how many ran. */
 	frames(): number;
 }
 
@@ -380,7 +343,6 @@ const cleanups: Array<() => void> = [];
 function rig(saved: InkStroke[], assumption: PdfPageAssumption | (() => PdfPageAssumption) = "darken"): Rig {
 	resetTipModeForTest();
 	const assumed = typeof assumption === "function" ? assumption : () => assumption;
-	// Frames are held, not run, unless a cell asks (frames()); the id stays 0 as before.
 	const queued: Array<() => void> = [];
 	let strokes = saved;
 	let rendered = true;
@@ -477,7 +439,6 @@ beforeEach(() => {
 	observer = null;
 	pending = null;
 	setInlineTool("pen");
-	// The own-write filter asks each record's target `instanceOf(Element)`.
 	vi.stubGlobal("Element", El);
 });
 afterEach(() => {
@@ -488,20 +449,16 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The page's highlight layer: a div of ours directly under the page, holding a canvas. */
 function layerOf(page: El): { group: El; canvas: El } | null {
 	const group = page.children.find((c) => c.tag === "div" && c.classes.has(OVERLAY_CLASS));
 	const canvas = group?.children.find((c) => c.tag === "canvas" && c.classes.has(OVERLAY_CLASS));
 	return group && canvas ? { group, canvas } : null;
 }
-/** The saved pen canvas: the page's own overlay. */
 function penCanvasOf(r: Rig): El {
 	const a = r.priv.overlays.get(1);
 	if (!a) throw new Error("no saved-ink canvas on page 1");
 	return a.canvas;
 }
-/** Canvases under the page the viewer probe would count as the viewer's. */
-/** The declarations of one selector's rule in the shipped stylesheet; the selector must have exactly one rule. */
 function ruleOf(selector: string): Record<string, string> {
 	const head = `${selector} {`;
 	const at = css.indexOf(head);
@@ -517,14 +474,12 @@ function ruleOf(selector: string): Record<string, string> {
 }
 
 const viewerCanvases = (page: El) => page.all().filter((c) => c.tag === "canvas" && !c.classes.has(OVERLAY_CLASS));
-/** Does anything from this element up to the page take the wash (opacity under 1)? */
 function washedBetween(el: El, page: El): boolean {
 	for (let at: El | null = el; at && at !== page; at = at.parentElement) {
 		if (at.css.opacity !== undefined && Number(at.css.opacity) < 1) return true;
 	}
 	return false;
 }
-/** A highlighter (or pen) stroke on page 1, down and moved; `lift` ends it. */
 function strokeDown(r: Rig, tool: "pen" | "highlighter", y = 300): void {
 	setInlineTool(tool);
 	r.priv.penDown(sample(150, y, 0), { pointerType: "pen" } as PointerEvent);
@@ -541,21 +496,16 @@ describe("U1: the highlight layer's elements are ours and the viewer's canvas co
 		const pen = penCanvasOf(r);
 		const kids = r.page.children;
 		expect(kids.indexOf(layer!.group), "the group is not below the saved pen canvas").toBeLessThan(kids.indexOf(pen));
-		// The wash is the stylesheet's, on the group's class: the highlighter's alpha, multiplied.
 		expect(layer!.group.classes.has(HIGHLIGHT_GROUP_CLASS), "the group does not carry the wash").toBe(true);
 		const rule = ruleOf(`.${OVERLAY_CLASS}.${HIGHLIGHT_GROUP_CLASS}`);
 		expect(rule.opacity, "the group's rule does not carry the wash").toBe(String(HIGHLIGHTER_ALPHA));
 		expect(rule["mix-blend-mode"], "the group is not blended multiply").toBe("multiply");
-		// Opaque inside the group: the wash is the group's, once.
 		const hl = layer!.canvas.ctx!.paints.filter((p) => p.op === "fill");
 		expect(hl.length, "the highlight was not painted on its own canvas").toBeGreaterThan(0);
 		expect(hl.every((p) => p.alpha === 1), "a highlight was filled translucent inside the group").toBe(true);
-		// The pen canvas takes no translucent fill: it holds pen ink only.
 		const penFills = pen.ctx!.paints.filter((p) => p.op === "fill");
 		expect(penFills.length, "the pen ink was not painted").toBeGreaterThan(0);
 		expect(penFills.every((p) => p.alpha === 1), "a highlight is still filled at 0.35 on the pen canvas").toBe(true);
-		// Every element the fix adds carries the overlay class, so the probe's
-		// `canvas:not(.handwriting-pdf-ink)` count is the viewer's alone.
 		for (const el of [layer!.group, layer!.canvas]) expect(el.classes.has(OVERLAY_CLASS), el.tag).toBe(true);
 		expect(viewerCanvases(r.page).length).toBe(before);
 		expect(before).toBe(1);
@@ -571,7 +521,6 @@ describe("U1: the highlight layer's elements are ours and the viewer's canvas co
 });
 
 describe("U2: a highlighter pen-down and lift cause no sync from the root observer", () => {
-	/** The records the root observer acts on, as it is handed them, one batch per microtask. */
 	function watch(r: Rig): Array<string> {
 		const acted: string[] = [];
 		observer = (batch) => {
@@ -587,7 +536,6 @@ describe("U2: a highlighter pen-down and lift cause no sync from the root observ
 	it("on a page that already holds a highlight: the pair goes into the group and back, and every record is ours", async () => {
 		const r = rig([penAt("a", 300, 200), highlightAt("h", 300, 200)]);
 		r.sync();
-		// A pen stroke first, so the pair, the cursor and the canvases all exist.
 		strokeDown(r, "pen", 500);
 		r.priv.penUp();
 		await settle();
@@ -632,11 +580,9 @@ describe("U2: a highlighter pen-down and lift cause no sync from the root observ
 		r.priv.penUp();
 		await settle();
 		const acted = watch(r);
-		// The viewer adds a canvas of its own to the page.
 		r.page.createEl("canvas");
 		await settle();
 		expect(acted.length).toBe(1);
-		// The pair is moved off the page by a write that is not a group move.
 		const other = new El("div", "page");
 		other.appendChild(r.priv.pair!.wetCanvas);
 		await settle();
@@ -730,7 +676,6 @@ describe("U5: after a highlighter lift the pair is back over the saved pen ink a
 		const layer = layerOf(r.page);
 		const pair = r.priv.pair!;
 		expect(pair.wetCanvas.parentElement, "precondition: the live highlighter is inside the group").toBe(layer?.group);
-		// Inside the group the pair itself is opaque: the group carries the wash once.
 		expect(pair.wetCanvas.css.opacity).toBe("1");
 		expect(pair.headCanvas.css.opacity).toBe("1");
 		r.priv.penUp();
@@ -739,14 +684,12 @@ describe("U5: after a highlighter lift the pair is back over the saved pen ink a
 		expect(pair.wetCanvas.css.opacity).toBe("1");
 		expect(pair.headCanvas.css.opacity).toBe("1");
 		expect(kids.indexOf(layerOf(r.page)!.group)).toBeLessThan(kids.indexOf(penCanvasOf(r)));
-		// A lasso outline now draws on the wet canvas, and nothing over it washes it.
 		r.priv.drawLasso(r.box());
 		expect(washedBetween(pair.wetCanvas, r.page), "the lasso outline would show at a third of its strength").toBe(false);
 	});
 });
 
 describe("U6: a turned page paints the highlight canvas through the same turn matrix", () => {
-	/** Where the upright page point (x, y) shows on the page turned clockwise by `deg`. */
 	function turned(deg: 0 | 90 | 180 | 270, x: number, y: number): [number, number] {
 		switch (deg) {
 			case 0:
@@ -777,8 +720,6 @@ describe("U6: a turned page paints the highlight canvas through the same turn ma
 			r.sync();
 			const layer0 = layerOf(r.page);
 			expect(layer0, "no highlight layer on the upright page").not.toBeNull();
-			// Where each mark's ink sits upright, measured, not assumed: the
-			// highlighter's chisel ends are not symmetric about its samples.
 			const hl0 = centre(layer0!.canvas.ctx!);
 			const pen0 = centre(penCanvasOf(r).ctx!);
 			r.turn(deg);
@@ -786,7 +727,6 @@ describe("U6: a turned page paints the highlight canvas through the same turn ma
 			expect(layer, "no highlight layer on the turned page").not.toBeNull();
 			near(centre(layer!.canvas.ctx!), turned(deg, hl0[0], hl0[1]), "highlight");
 			near(centre(penCanvasOf(r).ctx!), turned(deg, pen0[0], pen0[1]), "pen");
-			// And the upright highlight is where it was drawn, within its chisel ends.
 			expect(Math.abs(hl0[0] - 400)).toBeLessThanOrEqual(4);
 			expect(Math.abs(hl0[1] - 600)).toBeLessThanOrEqual(4);
 		});
@@ -816,33 +756,28 @@ describe("control: where the reader declares dark pages, the highlights have the
 });
 
 describe("H1: changing \"Ink color on PDFs\" repaints an open PDF at once", () => {
-	it("to \"Lighten for dark pages\": the group blends normal and the pen canvas holds no wash; back: the group keeps the stylesheet's multiply", () => {
-		const settings = { inkPdfColorMode: "darken" as PdfPageAssumption };
+	it("to Keep original colors, and back to Automatic: the group stays, multiplied, and the pen canvas holds no wash", () => {
+		const settings = { inkPdfColorMode: "auto" as PdfPageAssumption };
 		const r = rig([penAt("a", 300, 200), highlightAt("h", 300, 200)], () => settings.inkPdfColorMode);
 		r.sync();
 		r.frames();
 		expect(layerOf(r.page), "precondition: a highlighted page has its group").not.toBeNull();
-		// The settings tab over the one open PDF, as the plugin holds it.
 		const tab = Object.create(HandwritingSettingTab.prototype) as { plugin: unknown; setControlValue(key: string, value: unknown): void };
 		tab.plugin = { settings, saveSettingsNow: () => {}, pdfInk: new Map([[r.scroller, r.priv]]) };
 		const pen = penCanvasOf(r);
-		pen.ctx!.paints = [];
-		tab.setControlValue("inkPdfColorMode", "lighten");
-		expect(settings.inkPdfColorMode).toBe("lighten");
-		expect(r.frames(), "H1 the setting change asked the open PDF for no repaint").toBeGreaterThan(0);
-		const dark = layerOf(r.page);
-		expect(dark, "H1 the group went after the change to Lighten for dark pages").not.toBeNull();
-		expect(dark!.group.css["mixBlendMode"], "H1 the group does not blend normal after the change").toBe("normal");
-		const washed = pen.ctx!.paints.filter((p) => p.op === "fill");
-		expect(washed.some((p) => p.alpha === HIGHLIGHTER_ALPHA), "H1 a highlight went onto the pen canvas at the wash").toBe(false);
-		pen.ctx!.paints = [];
-		tab.setControlValue("inkPdfColorMode", "darken");
-		expect(r.frames(), "H1 changing back asked for no repaint").toBeGreaterThan(0);
-		const back = layerOf(r.page);
-		expect(back, "H1 the group did not come back").not.toBeNull();
-		expect(back!.group.css["mixBlendMode"] ?? "", "H1 the group does not keep the stylesheet's multiply after changing back").toBe("");
-		expect(back!.canvas.ctx!.paints.some((p) => p.op === "fill" && p.alpha === 1), "H1 the highlight is not painted in the group").toBe(true);
-		expect(pen.ctx!.paints.filter((p) => p.op === "fill").every((p) => p.alpha === 1), "H1 the plain wash stayed on the pen canvas").toBe(true);
+		for (const [picked, stored] of [["keep", "keep"], ["auto", "auto"], ["keep", "keep"], ["lighten", "auto"]] as const) {
+			pen.ctx!.paints = [];
+			tab.setControlValue("inkPdfColorMode", picked);
+			expect(settings.inkPdfColorMode).toBe(stored);
+			expect(r.frames(), `H1 ${picked}: the setting change asked the open PDF for no repaint`).toBeGreaterThan(0);
+			const layer = layerOf(r.page);
+			expect(layer, `H1 ${picked}: the group went after the change`).not.toBeNull();
+			expect(layer!.group.css["mixBlendMode"] ?? "", `H1 ${picked}: the group does not keep the stylesheet's multiply`).toBe("");
+			expect(layer!.canvas.ctx!.paints.some((p) => p.op === "fill" && p.alpha === 1), `H1 ${picked}: the highlight is not painted in the group`).toBe(true);
+			const fills = pen.ctx!.paints.filter((p) => p.op === "fill");
+			expect(fills.some((p) => p.alpha === HIGHLIGHTER_ALPHA), `H1 ${picked}: a highlight went onto the pen canvas at the wash`).toBe(false);
+			expect(fills.every((p) => p.alpha === 1), `H1 ${picked}: the pen canvas holds more than pen ink`).toBe(true);
+		}
 	});
 });
 
@@ -865,7 +800,6 @@ describe("H2, H3: a highlight canvas with no 2d context leaves today's plain was
 			made.push(el);
 			return el;
 		});
-		// The snip's own canvas has a context; the second one it makes, for the highlights, has none.
 		contextless = (el) => made.indexOf(el) === 1;
 		r.priv.selectionPage = 1;
 		r.priv.selected = ["a", "h"];
@@ -898,7 +832,6 @@ describe("H4: a sync while a highlighter is down keeps the live pair in the grou
 describe("the readable-ink switch on a PDF page", () => {
 	const theme = InkTheme as unknown as { setInkReadableOnScreen?: (on: boolean) => void };
 	const GREY = "#9e9e9e";
-	/** Every colour a grey highlighter's saved and live ink paint, with the switch as given, and its predicted tail's own. */
 	function paintedWith(on: boolean): { all: string[]; tail: string[] } {
 		InkTheme.resetInkTheme();
 		expect(typeof theme.setInkReadableOnScreen, "the switch has a setter").toBe("function");
@@ -916,7 +849,6 @@ describe("the readable-ink switch on a PDF page", () => {
 			draw(...a);
 			for (const p of pair.headCanvas.ctx?.paints.slice(from) ?? []) if (p.style !== undefined && !tail.includes(p.style)) tail.push(p.style);
 		};
-		// Slow and straight, with prediction on, so the predicted tail paints inside its 10 px cap.
 		const slow = [64, 80, 96, 112, 128].map((t, i) => sample(304 + i * 4, 700, t));
 		const ev = { pointerType: "pen", buttons: 1, button: 0, timeStamp: 128 } as PointerEvent;
 		(r.priv as unknown as { penRaw(s: PenSample[], ev: PointerEvent): void }).penRaw(slow, ev);

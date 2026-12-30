@@ -1,8 +1,3 @@
-/**
- * Counter cells for the follow. Each cell counts layout reads, measures asked
- * for or membership rebuilds, never time, so a fix that takes a timed cost to 0 cannot hide one of these defects. Each
- * cell is red with its plant in. A bare follow or a bare overlay: no DOM, no layout.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -21,10 +16,8 @@ function record(id: string, strokeIds: string[], line: number): AttachmentRecord
 	return { v: 1, id, strokeIds, target: targetAt(DOC, from, from + word.length, "range"), ref: { x: 0, y: 80 }, layout: { width: 892, font: 26 }, probe: { id: strokeIds[0]!, x: 10, y: 100 } };
 }
 
-/** n groups on lines 2, 4, 6, ..., one member each. */
 const groups = (n: number) => Array.from({ length: n }, (_, i) => record(`att-${i + 1}`, [`s${i + 1}`], 2 * i + 2));
 
-/** A measure view that counts its layout reads; every target is in view and read at `at`. */
 function counted(at: { x: number; y: number }) {
 	const v = { reads: 0, inView: () => true, refAt: () => { v.reads++; return at; }, blockTop: () => 80 };
 	return v;
@@ -32,7 +25,6 @@ function counted(at: { x: number; y: number }) {
 
 describe("a measure reads only the groups not read in this layout or whose words moved", () => {
 	it("C1: a group read in this layout is not read again; a keystroke that moves one group's words reads that one group", () => {
-		// Defect: every measure reads every group in view again, each keystroke a layout read per group.
 		const anchors = new LineAnchors(() => null), follow = anchors.follow, list = groups(3);
 		follow.setList(list);
 		const first = counted({ x: 0, y: 80 });
@@ -41,7 +33,6 @@ describe("a measure reads only the groups not read in this layout or whose words
 		const again = counted({ x: 0, y: 80 });
 		follow.measure(again);
 		expect(again.reads, "a second measure with nothing changed reads no group").toBe(0);
-		// One keystroke above the second group's words: its target moves by one, the others hold.
 		const moved = list.map((a, i) => (i === 1 ? { ...a, target: { ...a.target, from: a.target.from + 1, to: a.target.to + 1 } } : a));
 		follow.setList(moved);
 		const key = counted({ x: 0, y: 80 });
@@ -52,7 +43,6 @@ describe("a measure reads only the groups not read in this layout or whose words
 
 describe("a measure reads at most eight groups and asks for another", () => {
 	it("C2: twelve groups in view: a measure reads eight and asks for another", () => {
-		// Defect: one measure reads every pending group in view, a long frame on a fling into many.
 		const follow = new LineAnchors(() => null).follow;
 		follow.setList(groups(12));
 		const v = counted({ x: 0, y: 80 });
@@ -63,7 +53,6 @@ describe("a measure reads at most eight groups and asks for another", () => {
 
 describe("a layout change reads every group in view again", () => {
 	it("C3: after a layout change the next measure reads every group in view once, and the groups take the new point", () => {
-		// Defect: a width change leaves every group at its last read, off its words.
 		const follow = new LineAnchors(() => null).follow;
 		follow.setList(groups(2));
 		follow.measure(counted({ x: 0, y: 80 }));
@@ -77,7 +66,6 @@ describe("a layout change reads every group in view again", () => {
 
 describe("a width change that moves words sideways moves the group with them, x included", () => {
 	it("C4: words read 37 right of the record after a width change: the group shows dx 37", () => {
-		// Defect: only dy is applied, so after a width change the ink sits left of its words.
 		const follow = new LineAnchors(() => null).follow;
 		follow.setList(groups(1));
 		follow.measure(counted({ x: 0, y: 80 }));
@@ -90,8 +78,6 @@ describe("a width change that moves words sideways moves the group with them, x 
 
 describe("a load with groups asks for one measure and leaves no group pending", () => {
 	it("C5: the load asks for one measure; it reads the groups in view and none is left pending", () => {
-		// Defect: the load reads no layout, so every group stays pending (unpainted) until some
-		// unrelated editor update asks for a measure.
 		const path = "attach-counters-load.md", list = groups(2);
 		const rec = inlineInk.record(path);
 		rec.pageId = `page-${path}`;
@@ -100,7 +86,7 @@ describe("a load with groups asks for one measure and leaves no group pending", 
 		delete (rec as { attachments?: unknown }).attachments;
 		const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin & Record<string, unknown>;
 		let asked = 0;
-		Object.assign(overlay, { view: { state: { doc } }, lineAnchorState: new LineAnchors(() => null), lineAnchorPassTimer: 1, requestFollowMeasure: () => { asked++; } });
+		Object.assign(overlay, { view: { state: { doc } }, lineAnchorState: new LineAnchors(() => null), lineAnchorPassTimer: 1, filePath: () => path, requestFollowMeasure: () => { asked++; } });
 		(overlay as unknown as { lineAnchorInkLoaded(p: string): void }).lineAnchorInkLoaded(path);
 		const follow = overlay.lineAnchors.follow, v = counted({ x: 0, y: 80 });
 		expect(follow.any, "premise: the load set the groups").toBe(true);
@@ -136,7 +122,6 @@ describe("an erase rebuilds membership only when it cuts a member", () => {
 			strokeIndex: index, indexDirty: true, currentIndexes: () => [index], damage: { addRect: () => {}, addAll: () => {} },
 			scheduleRepaint: () => {}, repaintPath: () => {}, camera: { screenToWorld: (x: number, y: number) => ({ x, y }) },
 		});
-		/** One erase sample; the membership rebuilds it caused (a rebuild gives a new member map, read without side effect). */
 		const erase = (x: number, y: number) => {
 			const before = anchors.follow.memberMap;
 			(overlay as unknown as { eraseAt(s: unknown): void }).eraseAt({ x, y, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 });
@@ -146,7 +131,6 @@ describe("an erase rebuilds membership only when it cuts a member", () => {
 	}
 
 	it("C6: cutting free ink rebuilds no membership; cutting a member rebuilds it once", () => {
-		// Defect: every erase sample rebuilds the stroke-to-group map over every record.
 		const r = rig("attach-counters-erase.md");
 		expect(r.erase(50, 300), "a cut through free ink").toBe(0);
 		expect(r.ids().filter((id) => id !== "s1" && id !== "free").length, "premise: the ring split the free line").toBe(2);

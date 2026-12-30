@@ -6,7 +6,6 @@ import tabSource from "./settings/HandwritingSettingTab.ts?raw";
 import onloadSource from "./PluginOnload.ts?raw";
 import { tl } from "./i18n/tl";
 
-// The onload phases live in PluginOnload.ts, read here with main.ts.
 const source = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const header = headerSource.replace(/\r\n/g, "\n");
 const tabText = tabSource.replace(/\r\n/g, "\n");

@@ -1,28 +1,3 @@
-/**
- * The note surface's module registry (the shared ink store, the set of
- * mounted overlays, the on/off switches, the sweeps and reports over every
- * overlay, the copy and cut notices and the committed-layer floor) lives in
- * InkOverlayRegistry.ts, and InkOverlay.ts re-exports it, so every importer
- * keeps its import line. Four things a type check cannot see are held here,
- * as the tool-state test holds them for its file.
- *
- * LOAD. This file imports the registry first. The registry reads
- * InkOverlayPlugin as a type only, so it loads without InkOverlay.ts; its value
- * import of the tool-state module leads back to InkOverlay.ts, which then loads
- * in full. Every other test imports InkOverlay.ts first and so checks the other
- * direction.
- *
- * ONE COPY. Each moved name must be the very same function or binding from
- * both files, not a second definition that happens to behave alike. The two
- * `let` switches are checked live: a write through the registry's setter is
- * read through InkOverlay.ts.
- *
- * NO BODY LEFT BEHIND. InkOverlay.ts holds no declaration of a moved name, and
- * the registry holds exactly one of each.
- *
- * LISTED. The note row of the ink-surface ledger names the registry, so every
- * rule that reads the note surface's files reads this one too.
- */
 import { describe, expect, it } from "vitest";
 
 import * as registry from "./InkOverlayRegistry";
@@ -31,13 +6,13 @@ import overlayRaw from "./InkOverlay.ts?raw";
 import registryRaw from "./InkOverlayRegistry.ts?raw";
 import { surfaceFiles } from "./surfaceFiles.testutil";
 
-/** Values exported by the registry and re-exported, under the same name, by InkOverlay.ts. */
 const MOVED = [
 	"enabled",
 	"inlineInk",
 	"instances",
 	"scrollExpansionEnabled",
 	"setScrollExpansionEnabled",
+	"setRegularNoteZoomEnabled",
 	"prepareFingerInkEverywhere",
 	"metrics",
 	"isInlineInkEnabled",
@@ -76,13 +51,10 @@ const MOVED = [
 	"onDeviceGrid",
 ] as const;
 
-/** Types exported by the registry and re-exported by InkOverlay.ts. */
 const MOVED_TYPES = ["InlineReloadBinding", "CutSelectionOutcome"] as const;
 
-/** Exported by the registry for InkOverlay.ts's own code, and never re-exported from it. */
 const SHARED_TYPES = ["GutterPanMode"] as const;
 
-/** Declared in the registry and used by nothing outside it. */
 const PRIVATE = ["sessionStartMs", "newestCommitInstance"] as const;
 
 function declarations(source: string, name: string): number {
@@ -148,13 +120,12 @@ describe("no declaration is left behind in InkOverlay.ts", () => {
 		}
 	});
 
-	it("re-exports the 43 names from InkOverlay.ts, and the registry takes only the overlay type back", () => {
+	it("re-exports the 44 names from InkOverlay.ts, and the registry takes only the overlay type back", () => {
 		const overlayText = overlayRaw.replace(/\r\n/g, "\n");
 		const registryText = registryRaw.replace(/\r\n/g, "\n");
 		expect(listFrom(overlayText, "export", "./InkOverlayRegistry")?.sort()).toEqual([...MOVED].sort());
-		expect(MOVED.length + MOVED_TYPES.length).toBe(43);
+		expect(MOVED.length + MOVED_TYPES.length).toBe(44);
 		expect(overlayText).toMatch(/^import \{[^}]*\} from "\.\/InkOverlayRegistry";/m);
-		// The one door back: the overlay class as a type, so the registry adds no load-time read of InkOverlay.ts.
 		expect(listFrom(registryText, "import", "./InkOverlay")).toBeUndefined();
 		expect(listFrom(registryText, "import type", "./InkOverlay")).toEqual(["InkOverlayPlugin"]);
 	});

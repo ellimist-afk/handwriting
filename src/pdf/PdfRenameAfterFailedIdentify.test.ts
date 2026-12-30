@@ -1,8 +1,3 @@
-// A PDF whose pane could not be identified (its ink file's claim unreadable mid-sync, or its head read failing)
-// stays open with no ink id. Renamed then, nothing moves the ink file's claim, and the reopen the notice asks
-// for adopts the ink file at the new name while its claim still holds the old one. A later file with the same
-// bytes at the old name then opens wearing this file's ink. The harness is the one in
-// PdfRenameDuringIdentifyKeepsOldClaim.test.ts: the plugin's own vault events, read from its source.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -22,7 +17,6 @@ import { PdfInkStore } from "./PdfInkStore";
 import { isMarkdownPath } from "../util/MarkdownPath";
 import type { InkStroke } from "../ink/Stroke";
 
-// The onload phases live in PluginOnload.ts, read here with main.ts.
 const source = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
 const eventsStart =
 	'\t\tthis.registerEvent(\n\t\t\tthis.app.vault.on("rename", (file, oldPath) => {\n\t\t\t\tif (file instanceof TFile && file.extension === "md") {\n\t\t\t\t\tinlineInk.handleRename(';
@@ -141,7 +135,6 @@ function session(v: ReturnType<typeof vault>) {
 	};
 }
 
-/** Session 1: Lecture.pdf annotated and saved; its sidecar claims "Lecture.pdf". */
 async function annotated() {
 	const v = vault();
 	v.files.add("Lecture.pdf");
@@ -153,7 +146,6 @@ async function annotated() {
 	return { v, id: a.id };
 }
 
-/** Rename Lecture.pdf -> Lecture annotated.pdf as Obsidian does: TFile moved, then "rename". */
 function rename(v: ReturnType<typeof vault>, s: ReturnType<typeof session>, file: TFile) {
 	v.files.delete("Lecture.pdf");
 	v.files.add("Lecture annotated.pdf");
@@ -161,7 +153,6 @@ function rename(v: ReturnType<typeof vault>, s: ReturnType<typeof session>, file
 	s.send("rename", file, "Lecture.pdf");
 }
 
-/** Session 3: a same-bytes file appears at the old name again (re-download, re-export). */
 async function reuseOldName(v: ReturnType<typeof vault>) {
 	v.files.add("Lecture.pdf");
 	const s3 = session(v);
@@ -170,7 +161,6 @@ async function reuseOldName(v: ReturnType<typeof vault>) {
 	return { s3, fresh, renamed };
 }
 
-/** Session 2: a pane on Lecture.pdf whose identification fails once, renamed while it is still open, then reopened. */
 async function failedThenRenamed(fail: "claim" | "head") {
 	const { v, id } = await annotated();
 	const s2 = session(v);
@@ -213,7 +203,6 @@ for (const fail of ["claim", "head"] as const) {
 		expect(reopened.id, "precondition: the reopen took the renamed file's ink").toBe(id);
 		await Promise.all(s2.detached);
 		await s2.store.flush();
-		// Soft, so the user-visible end below is read even when the claim is wrong.
 		expect.soft(await s2.store.readPdfPaths(id), "the ink file still claims the name the file left").toEqual(["Lecture annotated.pdf"]);
 		const { s3, fresh, renamed } = await reuseOldName(v);
 		expect(s3.pdfStore.strokes(fresh.id).map((s) => s.id), "a new file at the old name opened wearing the renamed file's ink").toEqual([]);

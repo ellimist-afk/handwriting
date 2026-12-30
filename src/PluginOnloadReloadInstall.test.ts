@@ -1,23 +1,3 @@
-/**
- * The embeds phase and the live reload phase of onload live in PluginOnloadReload.ts and are installed on
- * HandwritingPlugin.prototype when main.ts loads, right after the other phases; onload calls them in the order
- * their statements had (that order is held in PluginOnloadInstall.test.ts). Four things a type check cannot see
- * are held here, as the install tests of the other split files hold them for theirs.
- *
- * LOAD ORDER. main.ts imports the install function; PluginOnloadReload.ts imports only a type from main, so there
- * is no cycle. This file imports the new file first, and one cell loads main first in a fresh module graph, so a
- * value import added back from main fails here, in either order, at load and not on a device.
- *
- * THE INSTALL. Each phase must be an own property of the prototype with the descriptor a class method has. A phase
- * left out of the install still type-checks, because the interface declares it, and onload would only fail when it
- * reached the call.
- *
- * NO BODY LEFT BEHIND. The class body and PluginOnload.ts declare neither phase, and the new file declares each
- * once.
- *
- * THE CALL. main.ts installs the new file once, after the class closing brace and after the other phases. A
- * dropped call type-checks.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installPluginOnloadReload } from "./PluginOnloadReload";
@@ -28,7 +8,6 @@ import fileRaw from "./PluginOnloadReload.ts?raw";
 
 const MOVED = ["onloadEmbeds", "onloadLiveReload"] as const;
 
-/** Every name the new file takes from main, and nothing else. */
 const FROM_MAIN = ["HandwritingPlugin"];
 
 const mainSrc = mainRaw.replace(/\r\n/g, "\n");

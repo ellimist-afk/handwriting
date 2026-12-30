@@ -1,4 +1,3 @@
-/** The Copy and Highlight bar over a PDF text pick: when it shows, where it sits, when it steps aside for other UI. */
 import { tl } from "../i18n/tl";
 import type { TextRect } from "./PdfTextLines";
 
@@ -6,12 +5,10 @@ export const TEXT_BAR_GAP = 8;
 export const TEXT_BAR_RECHECK_MS = 300;
 export const TEXT_BAR_TOUCH_SETTLE_MS = 150;
 export const TEXT_BAR_CLASS = "handwriting-pdf-text-bar";
-/** The viewer's page div, as PdfViewerProbe finds it. */
 export const TEXT_PAGE_SELECTOR = "div.page[data-page-number]";
 
 export type BarSide = "below" | "above";
 
-/** The pick in client px: its first and last lines, the page boxes under them, and the last line's page element. */
 export interface TextBarPick {
 	first: TextRect;
 	last: TextRect;
@@ -20,7 +17,6 @@ export interface TextBarPick {
 	page: Element | null;
 }
 
-/** What the bar asks of the pane it serves. */
 export interface TextBarHost {
 	readonly root: HTMLElement;
 	win(): Window;
@@ -32,7 +28,6 @@ export interface TextBarHost {
 	highlight(): void;
 }
 
-/** The bar's top-left on one side of the pick, or null when that side leaves its page box. */
 export function barPlace(pick: TextBarPick, w: number, h: number, side: BarSide): { left: number; top: number } | null {
 	const line = side === "below" ? pick.last : pick.first;
 	const page = side === "below" ? pick.lastPage : pick.firstPage;
@@ -42,7 +37,6 @@ export function barPlace(pick: TextBarPick, w: number, h: number, side: BarSide)
 	return { left: Math.max(page.left, Math.min(centred, page.right - w)), top };
 }
 
-/** Is this element the bar, the PDF page or what holds the pages? Anything else is someone else's UI. */
 export function isOurs(el: Element, bar: Element, root: Element): boolean {
 	if (bar.contains(el)) return true;
 	if (el.contains(root)) return true;
@@ -54,7 +48,6 @@ export function isOurs(el: Element, bar: Element, root: Element): boolean {
 export class PdfTextBar {
 	el: HTMLElement | null = null;
 	side: BarSide | null = null;
-	/** A press on the bar is under way: a touch that collapses the pick meanwhile does not take the bar or the pick. */
 	pressing = false;
 	private pointerType = "";
 	private downHere = false;
@@ -69,7 +62,6 @@ export class PdfTextBar {
 		return this.side !== null;
 	}
 
-	/** Bind the listeners; the returned function unbinds them and takes the bar away. */
 	attach(): () => void {
 		const root = this.host.root;
 		const doc = root.ownerDocument;
@@ -124,7 +116,6 @@ export class PdfTextBar {
 		this.hide();
 	};
 
-	/** Show the bar by the live pick now, or hide it when there is none or no side is free. */
 	show(): void {
 		this.clearTimers();
 		const pick = this.host.pickLive() ? this.host.pick() : null;
@@ -142,7 +133,6 @@ export class PdfTextBar {
 		this.later(TEXT_BAR_RECHECK_MS, () => this.recheck());
 	}
 
-	/** Look again: someone else's UI may have arrived where the bar sits. */
 	recheck(): void {
 		if (!this.side) return;
 		const pick = this.host.pickLive() ? this.host.pick() : null;
@@ -166,7 +156,6 @@ export class PdfTextBar {
 		this.side = null;
 	}
 
-	/** Escape closes the bar as one layer of its own. */
 	peelEscape(ev: KeyboardEvent): boolean {
 		if (ev.key !== "Escape" || ev.defaultPrevented || !this.shown) return false;
 		this.hide();
@@ -174,7 +163,6 @@ export class PdfTextBar {
 		return true;
 	}
 
-	/** A tool was picked since the bar showed: it goes. */
 	toolMaybeChanged(): void {
 		if (this.shown && this.host.toolKey() !== this.toolAtShow) this.hide();
 	}
@@ -187,7 +175,6 @@ export class PdfTextBar {
 		this.el = null;
 	}
 
-	/** Put the bar on `first`, else the other side, each inside its page; below when neither fits; taken sides hide it. */
 	private settle(pick: TextBarPick, first: BarSide): boolean {
 		const el = this.el!;
 		const r = el.getBoundingClientRect();
@@ -212,7 +199,6 @@ export class PdfTextBar {
 		return false;
 	}
 
-	/** Is any of the bar's centre and four corners over someone else's UI, off the window, or over nothing? */
 	private taken(): boolean {
 		const el = this.el!;
 		const doc = this.host.root.ownerDocument;
@@ -232,7 +218,6 @@ export class PdfTextBar {
 		});
 	}
 
-	/** A zoom resizes the page under the bar: the bar goes. */
 	private watch(page: Element | null): void {
 		const RO = (this.host.win() as Window & { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
 		if (!RO || !page) return;
@@ -293,7 +278,6 @@ export class PdfTextBar {
 			color: "var(--text-normal)",
 			fontSize: "var(--font-ui-small)",
 		});
-		// The pick stays live: a press on the bar must not move the selection or the focus.
 		b.addEventListener("pointerdown", (ev) => {
 			ev.preventDefault();
 			this.pressing = true;

@@ -34,7 +34,6 @@ function hash(file) {
 }
 function textFiles(dir) {
 	const files = [];
-	// The build inputs are all text; walk only the source tree for EOL parity.
 	function walk(current) {
 		for (const name of readdirSync(current, { withFileTypes: true })) {
 			const file = path.join(current, name.name);
@@ -95,7 +94,6 @@ try {
 
 	const dev = tempRoot("dev");
 	copyInputs(dev);
-	// Dev/watch mode intentionally does not claim a frozen production identity.
 	const config = readFileSync(path.join(root, "esbuild.config.mjs"), "utf8");
 	if (!config.includes('prod ? canonicalBuildInputDigest() : "unverified"')) {
 		throw new Error("dev/watch provenance is not explicitly unverified");
@@ -103,7 +101,6 @@ try {
 	console.log(`build reproducibility passed: ${checkoutHash}`);
 } finally {
 	for (const dir of tempRoots) {
-		// Only remove the direct temporary child created above, never its parent.
 		if (path.dirname(path.resolve(dir)) !== fixtureParent || !path.basename(dir).startsWith("handwriting-")) {
 			throw new Error(`Refusing unexpected fixture cleanup path: ${dir}`);
 		}

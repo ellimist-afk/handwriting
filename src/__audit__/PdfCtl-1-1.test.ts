@@ -1,13 +1,3 @@
-/**
- * Audit probe PdfCtl-1-1: the PDF strip's pen/highlighter size slider, on
- * release (commit = true), must reach the persist hook the note strip reaches
- * (InkOverlay.ts:2954-2956), so the size lands in data.json and survives a
- * restart. Harness copied from src/pdf/PdfEraserModePersists.test.ts: the
- * real PdfInkController mounts, its `buildTools` spec is captured from the
- * MobileTools constructor, and the spec's own closure is driven.
- *
- * Asserts CORRECT behaviour: red only if the PDF host drops `commit`.
- */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { vi } from "vitest";
 
@@ -122,8 +112,6 @@ g.MutationObserver ??= NoopObserver;
 
 function fakePlugin(raw: unknown): Record<string, unknown> {
 	const plugin = Object.create(HandwritingPlugin.prototype) as Record<string, unknown>;
-	// data.json as it is now: persistSettings reads the file before each
-	// write and merges this device's changes over it.
 	plugin.loadData = (): Promise<unknown> => {
 		const saves = plugin.saves as unknown[];
 		return Promise.resolve(saves.length > 0 ? JSON.parse(JSON.stringify(saves[saves.length - 1])) : raw);
@@ -181,7 +169,6 @@ describe("PdfCtl-1-1: pdf strip size slider release persists like the note strip
 		setPersistInkSize((tool, mult) => persisted.push([tool, mult]));
 
 		captured.spec.setInkSizeMult("pen", 1.5, true);
-		// Precondition: the in-memory size DID change (the drag works this session).
 		expect(getInkSizeMult("pen"), "precondition: in-memory pen size changed").toBe(1.5);
 
 		captured.spec.setInkSizeMult("highlighter", 0.5, true);
@@ -199,30 +186,23 @@ describe("PdfCtl-1-1: pdf strip size slider release persists like the note strip
 			body: { classList: { add: () => {}, toggle: () => {}, contains: () => false } },
 		};
 
-		// Mount first (as PdfEraserModePersists.test.ts does): loadSettings applies
-		// the default pen-tools mode, which would hide the strip at a later mount.
 		const controller = makeController();
 		controller.mount();
 		open.push(controller);
 		if (!captured.spec) throw new Error("buildTools never ran - no strip spec captured");
 
-		// The real loadSettings registers main.ts's persistInkSize hook (main.ts:5438-5441).
 		const first = fakePlugin({ inkSizes: { pen: 1, highlighter: 1 } });
 		await pluginProto.loadSettings.call(first);
 		const settings = first.settings as { inkSizes: { pen: number; highlighter: number } };
 		expect(settings.inkSizes.pen).toBe(1);
 
-		// CONTROL: the documented set+persist road (applyInkSize) reaches a save,
-		// so the hook is live in this harness and a red below is not setup.
 		applyInkSize("highlighter", 1.2);
-		// The save reads data.json first, so it lands after the write chain settles.
 		await (first.settingsWriting as Promise<void> | null);
 		const saves = first.saves as Array<{ inkSizes: { pen: number; highlighter: number } }>;
 		expect(saves.length, "control: applyInkSize never reached saveData - harness broken").toBeGreaterThan(0);
 		expect(saves[saves.length - 1]!.inkSizes.highlighter).toBe(1.2);
 		const savesBefore = saves.length;
 
-		// Trigger: drag the pdf strip's Pen size slider and release.
 		captured.spec.setInkSizeMult("pen", 1.5, true);
 		expect(getInkSizeMult("pen"), "precondition: in-memory pen size changed").toBe(1.5);
 		await Promise.resolve();
@@ -233,7 +213,6 @@ describe("PdfCtl-1-1: pdf strip size slider release persists like the note strip
 		const bytes = saves[saves.length - 1]!;
 		expect(bytes.inkSizes.pen, "data.json would not hold the pdf-chosen pen size").toBe(1.5);
 
-		// Restart: the saved bytes back through the real loadSettings.
 		setInkSizeMult("pen", 1);
 		const second = fakePlugin(JSON.parse(JSON.stringify(bytes)));
 		await pluginProto.loadSettings.call(second);

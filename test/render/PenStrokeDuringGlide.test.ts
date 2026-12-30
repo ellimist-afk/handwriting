@@ -1,23 +1,3 @@
-/**
- * Case 3, and Alan's ruling on the conflict this cell first exposed. Off-centre pinch-out
- * 100% -> 10%, RLL off, IC off. 100ms into the post-lift glide, a real pen contact: pointerdown, a short move (a
- * stroke), pointerup - on view.scrollDOM, pointerType "pen". InlinePenRouter.pointerDown calls onViewportInput()
- * at its very top (:2502-2504), before any pen/touch classification, so this hits the same cancel path the tap
- * cell covers, and the same resumeStrandedPan resumes it - one method, called from both the touch and the pen
- * lift sites, with no branch on input type. Logs the cancelOverscrollBounce entry (build-time patch, source
- * untouched), viewportPan, leftEdgePx at rest.
- *
- * Nothing moves unless the page stands past its bound, then it eases back - no infinite blank forever.
- * This cell's page is well past its bound at the moment of the tap-equivalent pen contact (a 10% zoom-out has
- * plenty of room), so the correct rest here is the bound, same as the touch cells. OverscrollBounce.test.ts's
- * "PEN DOWN MID-BOUNCE" is the paired control for the OTHER regime - a page already inside its room, where a
- * caught-and-drawn stroke has nowhere to ease to and correctly does not move after.
- *
- * No separate floor-bound (-9ish) arm here: resumeStrandedPan clamps identically regardless of what cancelled the
- * ease, and TapDuringGlide.test.ts's floor cell already exercises that clamp end to end. This cell's job is
- * proving the PEN call site reaches resumeStrandedPan at all (it's a distinct wiring point, penUp -> the same
- * method), not re-proving the clamp math a second time.
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -26,7 +6,6 @@ import { chromium, type Browser, type Page } from "playwright";
 import css from "../../styles.css?raw";
 import REAL_OBSIDIAN_CSS from "./obsidianReadableWidth";
 
-/** Minimal 9.0.2's theme.css, verbatim (the fixture MinimalCameraScale.test.ts loads): every cell runs on both arms. */
 const MINIMAL_CSS = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
 const ARMS = ["stock", "minimal"] as const;
 type Arm = typeof ARMS[number];
@@ -62,12 +41,8 @@ function installSizer(view) {
 	void view.scrollDOM.clientWidth; return sizer;
 }
 const r2 = v => Math.round(v * 100) / 100;
-// ANY PAINTED PIXEL, not solid magenta. The committed pen layer holds ink and nothing else, and each page here has one
-// stroke on it. At 10% the stroke rasterises below full coverage, so a solid-colour test found none of it, on the
-// page as well as in the margin, on both arms: measured, 0 of about 40 painted pixels passed it.
 const INKED = (d, i) => d[i + 3] > 0;
 
-/** The committed canvas's painted pixels as a client box, beside the pane's: the stroke as painted, not as stored. */
 function inkBox() {
 	const { overlay, pane } = rig, cc = overlay.committedCanvas, pr = pane.getBoundingClientRect();
 	const paneBox = { left: r2(pr.left), right: r2(pr.right), top: r2(pr.top), bottom: r2(pr.bottom) };
@@ -81,6 +56,14 @@ function inkBox() {
 		top: r2(r.top + minY * r.height / h), bottom: r2(r.top + (maxY + 1) * r.height / h) };
 }
 
+const others = () => [rig.overlay.wetCanvas, rig.overlay.wetTileCanvas, rig.overlay.tailCanvas].map(c => {
+	if (!c || !c.width || !c.height) return 0;
+	const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+	let n = 0;
+	for (let i = 0; i < d.length; i += 4) if (INKED(d, i)) n++;
+	return n;
+});
+
 function sample(phase) {
 	const { view, overlay, pane } = rig;
 	const pr = pane.getBoundingClientRect(), cr = view.contentDOM.getBoundingClientRect();
@@ -93,11 +76,7 @@ function sample(phase) {
 
 window.penProbe = {
 	async mount(tag) {
-		// 1: MOUNT WITH THE CANVAS ON. This rig made its hang and its glide with a
-		// two-finger pinch through the router while the canvas was OFF - a gesture a later ruling removed and the ruling
-		// handed to the host, so every premise below read 0 and the cells failed without a product fault.
 		setScrollExpansionEnabled(true);
-		// A colour of its own, so a screenshot of a failing run shows the stroke plainly.
 		setInkColorHex("pen", "#ff00ff");
 		const path = "pen-probe-" + (tag || "x") + ".md";
 		const pane = document.body.appendChild(document.createElement("div"));
@@ -112,8 +91,6 @@ window.penProbe = {
 		const overlay = overlayForPath(path);
 		if (!overlay) throw new Error("no overlay for " + path);
 		rig = { pane, view, overlay, sizer, path, repaints: 0, bounceSyncs: 0, bounceResized: 0 };
-		// Band syncs that move or resize the band while a bounce plays, every call and not only those a row happens to
-		// see. Past a bound it is a loop, and the guard stops calling through so the cell reads the count.
 		const sync = overlay.syncBand.bind(overlay);
 		overlay.syncBand = () => {
 			if (overlay.bounceState && rig.bounceSyncs > 100) return "none";
@@ -121,12 +98,11 @@ window.penProbe = {
 			if (r !== "none" && overlay.bounceState) { rig.bounceSyncs++; if (r === "resized") rig.bounceResized++; }
 			return r;
 		};
-		// Counts the committed layer's repaints, so a cell can say how many a lift costs.
 		const repaint = overlay.repaint.bind(overlay);
 		overlay.repaint = () => { rig.repaints++; repaint(); };
 		return sample("natural");
 	},
-	async pinchOutThenPenStroke(to, widthFraction, tag, where) {
+	async pinchOutThenPenStroke(to, widthFraction, tag, where, again = 0) {
 		const { overlay, pane, view } = rig, router = overlay.router;
 		const r = pane.getBoundingClientRect(), cx = r.left + r.width * widthFraction, cy = r.top + r.height / 2;
 		const spread0 = 300, spread1 = 300 * to / overlay.pinchScaleNow, steps = 30;
@@ -136,29 +112,30 @@ window.penProbe = {
 		touch(spread0); router.beginPinch(ev("pointerdown"));
 		for (let i = 1; i <= steps; i++) { touch(spread0 + (spread1 - spread0) * i / steps); router.updatePinch(ev("pointermove")); await rendered(); rows.push(sample(tag + "-move-" + i)); }
 		router.endPinch(ev("pointerup"), { x: cx, y: cy }); router.touchPos.clear();
-		let penned = false, inked = false;
-		for (let j = 1; j <= 60; j++) {
+		let penned = false, inked = false, twice = !again, upAt = 0, eased = 0, still = 0;
+		const since = () => upAt && r2(performance.now() - upAt);
+		for (let j = 1; still < 10 && (!upAt || since() < 6000); j++) {
 			await rendered();
-			if (!penned && j >= 6) {
+			if (!penned && j >= 6 || !twice && upAt && since() >= again) {
+				const nth = penned ? "-again" : "";
+				if (penned) twice = true;
 				penned = true;
-				// "page": on the page, 20 px inside the column's left edge, so the stroke is ordinary ink and the cell keeps
-				// its intent. "margin": 20 px inside the pane, which during this glide is blank left of the page, so the
-				// stroke is margin ink and the left reserve grows at pen-up. Both 20 px below the page's top edge: the glide
-				// holds the page well down the pane, and a pen at the pane's top would put the stroke above the page as well.
 				const page = view.contentDOM.getBoundingClientRect();
-				const px = (where === "margin" ? r.left : page.left) + 20, py = page.top + 20;
+				const px = (where === "margin" ? r.left : page.left) + 20, py = page.top + (nth ? 60 : 20);
 				const pen = (type, x, y, buttons) => view.scrollDOM.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "pen", pointerId: 960, isPrimary: true, clientX: x, clientY: y, buttons, pressure: buttons ? 0.5 : 0 }));
 				pen("pointerdown", px, py, 1);
-				rows.push(sample(tag + "-pendown"));
+				rows.push({ ...sample(tag + "-pendown" + nth), ms: since() });
 				for (let s = 1; s <= 4; s++) { pen("pointermove", px + 10 * s, py, 1); await rendered(); }
-				rows.push(sample(tag + "-penmove"));
-				pen("pointerup", px + 40, py, 0);
-				const up = sample(tag + "-penup"); up.ink = inkBox(); inked = up.ink.n > 0; rows.push(up);
+				rows.push({ ...sample(tag + "-penmove" + nth), others: others() });
+				upAt = performance.now(); pen("pointerup", px + 40, py, 0);
+				const up = sample(tag + "-penup" + nth); up.ink = inkBox(); inked = up.ink.n > 0; rows.push(up);
 			}
 			const row = sample(tag + "-post-" + j);
+			row.ms = since();
+			if (upAt && row.bounce?.active) eased++;
+			else if (eased) still++;
 			if (penned && !inked) { row.ink = inkBox(); inked = row.ink.n > 0; }
-			// Two frames into the ease, while a stroke drawn beside the page is still partly on the pane.
-			else if (penned && (j === 7 || j === 8)) row.ink = inkBox();
+			else if (!still && (eased === 1 || eased === 2)) { row.ink = inkBox(); row.others = others(); }
 			rows.push(row);
 		}
 		rows.at(-1).ink = inkBox();
@@ -175,7 +152,7 @@ beforeAll(async () => {
 	const to = 'if (offset && state) console.log("CANCEL-BOUNCE-ACTIVE", JSON.stringify({x:offset.x,y:offset.y}), new Error().stack);\n\t\tif (!offset || (!state && offset.x === 0 && offset.y === 0)) return;';
 	let planted = 0;
 	const b = await build({ stdin: { contents: PAGE, resolveDir: fileURLToPath(new URL(".", import.meta.url)), loader: "ts", sourcefile: "penProbePage.ts" },
-		bundle: true, write: false, format: "iife", platform: "browser", alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) },
+		bundle: true, write: false, format: "iife", platform: "browser", alias: { obsidian: fileURLToPath(new URL("./androidObsidianStub.ts", import.meta.url)) },
 		plugins: [{ name: "cancel-log", setup(builder) {
 			builder.onLoad({ filter: /src[\\/]inline[\\/]InkOverlayPenSupport\.ts$/ }, args => {
 				const text = readFileSync(args.path, "utf8");
@@ -192,6 +169,23 @@ afterAll(async () => {
 	await browser?.close();
 	if (process.env.HW_PEN_OUT) writeFileSync(process.env.HW_PEN_OUT, JSON.stringify(record, null, 1));
 });
+
+const r2 = (v: number): number => Math.round(v * 100) / 100;
+function standsThenEasesHome(rows: any[], penup: any): any {
+	const after = rows.slice(rows.indexOf(penup) + 1), slide = after.find(r => r.bounce?.active), left = penup.leftEdgePx;
+	expect(Math.abs(left), "premise: the page stands past its edge at the pen's lift, px").toBeGreaterThan(100);
+	expect(slide, `the page goes home by itself after the lift (last row ${JSON.stringify(rows.at(-1))})`).toBeTruthy();
+	const strayed = Math.max(...after.slice(0, after.indexOf(slide)).map(r => Math.abs(r.leftEdgePx - left))), easing = after.slice(after.indexOf(slide));
+	const way = new Set(easing.map(r => r.leftEdgePx).filter(x => Math.abs(x) > 0.5 && Math.abs(x) < Math.abs(left) - 0.5)), home = easing.find(r => Math.abs(r.leftEdgePx) <= 0.5);
+	console.log(`GLIDE ${penup.phase}: stood ${slide.ms} ms at ${left} px, strayed ${strayed} px, ${way.size} places on the way, home ${home?.ms} ms after the lift, at rest ${rows.at(-1).leftEdgePx} px`);
+	expect(slide.ms, "how long the page stands after the lift, ms").toBeGreaterThanOrEqual(2900);
+	expect(strayed, "how far it goes from the lift's place meanwhile, px").toBeLessThanOrEqual(0.5);
+	expect(Math.abs(slide.bounce.x), "the resume actually started an ease: offset non-zero on its first row").toBeGreaterThan(0.5);
+	expect(Math.abs(slide.leftEdgePx - slide.bounce.x + slide.bounce.fromX - left), "the ease begins where the page stood, px").toBeLessThanOrEqual(0.5);
+	expect(way.size, "different places on the way home: it eases, it does not jump").toBeGreaterThanOrEqual(2);
+	expect(home?.ms ?? Infinity, `ms from the lift until the painted edge is at the page's edge (last row ${JSON.stringify(rows.at(-1))})`).toBeLessThanOrEqual(5000);
+	return slide;
+}
 
 const call = (p: Page, method: string, ...args: unknown[]) => p.evaluate(([m, a]) => (window as any).penProbe[m](...a), [method, args] as const);
 
@@ -221,36 +215,23 @@ for (const arm of ARMS) {
 			cancelLogs = logs;
 			record.push({ arm, rows, cancelLogs: logs, rest, penup });
 		});
-		// THE EASE IS BACK UNDER THE CANVAS, so this premise is the original one again. A later ruling had it pinned
-		// the other way - nothing played, so nothing could be cancelled - because the true-travel capture ran
-		// canvas-off only. With the ruling's capture the lift eases under the canvas too and a contact cancels it,
-		// which is what this cell has always been about.
 		expect(cancelLogs.length, "premise: the pen contact really did cancel a playing ease").toBeGreaterThan(0);
-		// THE EASE ITSELF, not just where it ends up: two endpoints, right after the lift and at
-		// rest - a mere park (the page silently placed at its bound with no ease) would pass a rest-only check.
-		// The ruling's own clause, back with the ease: two endpoints, right after the lift and at rest, so a silent
-		// park cannot pass a rest-only check.
-		expect(Math.abs(penup.bounce.x), "the resume actually started an ease: offset non-zero right after the lift").toBeGreaterThan(0.5);
+		const slide = standsThenEasesHome(rows, penup);
 		expect(rest.bounce.active, "the ease finished by the time the page is read at rest").toBe(false);
 		expect(Math.abs(rest.bounce.x), "the offset decayed to 0, not left standing").toBeLessThanOrEqual(0.5);
 		expect(Math.abs(rest.panX), `pan resumed to its bound instead of freezing where the pen landed (rest ${JSON.stringify(rest)})`).toBeLessThanOrEqual(0.5);
 		expect(Math.abs(rest.leftEdgePx), `the painted edge reached 0, not stuck mid-glide`).toBeLessThanOrEqual(0.5);
 		expect(rest.reserve, "premise: a stroke on the page holds no left reserve").toBe(0);
-		// Cross-check of the margin cell's measure: here too only the ease moves the page after pen-up.
 		const place = (r: any) => r.leftEdgePx - (r.bounce?.x ?? 0);
-		const after = rows.slice(rows.indexOf(penup) + 1).filter(r => r.phase.startsWith("p-post-"));
-		const worst = after.reduce((w, r) => (Math.abs(place(r) - place(penup)) > Math.abs(place(w) - place(penup)) ? r : w), after[0]);
-		expect(Math.abs(place(worst) - place(penup)), `page stroke: no frame after pen-up moves the page beyond the ease (worst ${JSON.stringify(worst)})`).toBeLessThanOrEqual(0.5);
-		// A page with no scroll to its left: the ease reveals nothing the band lacks, so the lift moves no band.
+		const after = rows.slice(rows.indexOf(slide)).filter(r => r.phase.startsWith("p-post-"));
+		const worst = after.reduce((w, r) => (Math.abs(place(r) - place(slide)) > Math.abs(place(w) - place(slide)) ? r : w), after[0]);
+		expect(Math.abs(place(worst) - place(slide)), `page stroke: no frame of the ease moves the page beyond it (worst ${JSON.stringify(worst)})`).toBeLessThanOrEqual(0.5);
 		const penmove = rows.find(r => r.phase.endsWith("-penmove"));
 		const moved = rows.slice(rows.indexOf(penmove)).filter((r, i, a) => i > 0 && JSON.stringify(r.band) !== JSON.stringify(a[i - 1].band));
 		expect(moved.length, `page stroke: the band does not move from pen-up to rest (moves ${JSON.stringify(moved.map(r => [r.phase, r.band]))})`).toBe(0);
 		expect(rest.bounceSyncs - penmove.bounceSyncs, "page stroke: no band sync moves the band while the ease plays").toBe(0);
 	}, 60_000);
 
-	// MARGIN INK DURING THE GLIDE. The same pinch and pen timing, but the pen lands left of the page. The page is bounded
-	// by its left edge, so ink left of it buys no room: nothing is held at pen-up, and the page moves only by the resumed
-	// ease, from pen-up through the frame that re-measures the column and on to rest, which is the page's normal edge.
 	it(`${arm}: margin ink landing during the glide holds no room, the page moves only by the ease through rest`, async () => {
 		let rows: any[] = [];
 		await withPage(arm, async p => {
@@ -262,40 +243,44 @@ for (const arm of ARMS) {
 		const penmove = at("m-penmove"), penup = at("m-penup"), rest = rows.at(-1);
 		expect(penup.reserve, `the margin stroke holds no room left of the page at pen-up (pen-up ${JSON.stringify(penup)})`).toBe(0);
 		expect(Math.abs(penup.leftEdgePx - penmove.leftEdgePx), "the pen-up frame holds the screen still").toBeLessThanOrEqual(0.5);
-		// The page's own place is the painted edge less the ease's offset; only the ease may move the painted edge.
 		const place = (r: any) => r.leftEdgePx - (r.bounce?.x ?? 0);
-		const after = rows.slice(rows.indexOf(penup) + 1).filter(r => r.phase.startsWith("m-post-"));
-		const worst = after.reduce((w, r) => (Math.abs(place(r) - place(penup)) > Math.abs(place(w) - place(penup)) ? r : w), after[0]);
-		expect(Math.abs(place(worst) - place(penup)), `no frame after pen-up moves the page beyond the ease (worst ${JSON.stringify(worst)})`).toBeLessThanOrEqual(0.5);
+		const slide = standsThenEasesHome(rows, penup), after = rows.slice(rows.indexOf(slide)).filter(r => r.phase.startsWith("m-post-"));
+		const worst = after.reduce((w, r) => (Math.abs(place(r) - place(slide)) > Math.abs(place(w) - place(slide)) ? r : w), after[0]);
+		expect(Math.abs(place(worst) - place(slide)), `no frame of the ease moves the page beyond it (worst ${JSON.stringify(worst)})`).toBeLessThanOrEqual(0.5);
 		expect(rest.bounce.active, "the ease finished by the time the page is read at rest").toBe(false);
-		// No room left of the page: the ease reveals nothing the band lacks, so the lift moves no band, as for the page stroke.
 		const easing = rows.slice(rows.indexOf(penmove)).filter(r => r === penmove || r.bounce?.active);
 		const moves = easing.filter((r, i) => i > 0 && JSON.stringify(r.band) !== JSON.stringify(easing[i - 1].band));
 		expect(moves.length, `the band does not move while the ease plays (moves ${JSON.stringify(moves.map(r => [r.phase, r.band]))})`).toBe(0);
 		expect(rest.bounceSyncs - penmove.bounceSyncs, "no band sync moves the band while the ease plays").toBe(0);
-		// The rest is the page's normal edge, the same rest as the page stroke above: the page slides back to its edge and
-		// the margin stroke rests off-screen left of the pane.
 		expect(rest.reserve, "no room is held left of the page at rest").toBe(0);
 		expect(Math.abs(rest.leftEdgePx), "at rest the painted edge is back at the page's normal edge, 0").toBeLessThanOrEqual(0.5);
-		// The pen-up reading: the first row from pen-up on whose committed canvas holds the stroke (committed, not wet).
 		const upRow = rows.slice(rows.indexOf(penup)).find(r => r.ink?.n > 0), ink = rest.ink;
 		expect(upRow, "premise: the stroke reaches the committed canvas after pen-up").toBeTruthy();
-		// While it slides: the stroke is not painted on any frame of the ease. The band holds nothing left of scroll zero
-		// and no room is held left of the page, so from the first frame read after pen-up the stroke's place is outside
-		// the band. This is the accepted behaviour for a margin stroke written during the glide; a later change that
-		// paints it while it slides flips this line on purpose.
 		const sliding = rows.slice(rows.indexOf(upRow) + 1).filter(r => r.bounce?.active && r.ink && r.phase.startsWith("m-post-"));
 		expect(sliding.length, "premise: the ease was read two frames in").toBeGreaterThan(0);
-		const painted = sliding.filter(r => r.ink.n > 0);
-		expect(painted.map(r => r.phase), `accepted: the margin stroke is not painted while the page slides back (${JSON.stringify(painted.map(r => r.ink))})`).toEqual([]);
-		// At rest it is off the pane to the left, and nothing of it shows: off the committed canvas, or wholly left of the pane.
+		const goes = sliding.map(r => ({ phase: r.phase, right: r.ink.right ?? null, wanted: r2(upRow.ink.right + r.leftEdgePx - upRow.leftEdgePx), pane: r.ink.pane.left }));
+		console.log(`GLIDE margin ink's right end while it slides ${JSON.stringify(goes)}, at the lift ${upRow.ink.right}`);
+		expect(goes.filter(g => g.wanted > g.pane && !(g.right !== null && Math.abs(g.right - g.wanted) <= 1)), "the margin stroke is painted at its place on the page as it slides, until that place is out of the pane").toEqual([]);
+		expect(Math.max(...penmove.others), "premise: those canvases show a stroke while it is written, px").toBeGreaterThan(0);
+		expect(sliding.map(r => r.others), "px of the wet, the wet tile's and the tail canvas as it slides").toEqual(sliding.map(() => [0, 0, 0]));
 		expect(ink.n === 0 || ink.right <= ink.pane.left, `the margin stroke rests off-screen, wholly left of the pane (${JSON.stringify(ink)})`).toBe(true);
 	}, 60_000);
 
-	// WHAT A MARGIN LIFT COSTS IN REPAINTS, against a page lift in the same run. Three of each, paired, on fresh pages;
-	// the median of the pairwise difference. At pen-up the margin lift may repaint twice more than the page lift (the
-	// committed layer following the new room, and the band widened for the ease); by rest at most once more again (the
-	// band narrowed when the ease ends).
+	it(`${arm}: a second stroke a second and a half after the first one's lift: the page stands three seconds from its lift on, and goes home then`, async () => {
+		let rows: any[] = [];
+		await withPage(arm, async p => {
+			await call(p, "mount", "a");
+			rows = await call(p, "pinchOutThenPenStroke", 0.10, 0.6, "a", "page", 1500) as any[];
+			record.push({ arm, again: rows });
+		});
+		const at = (phase: string) => rows.find(r => r.phase === phase), first = at("a-penup"), down = at("a-pendown-again"), second = at("a-penup-again");
+		expect(down?.ms ?? Infinity, "premise: the second stroke comes while the page stands, ms after the first one's lift").toBeLessThan(2500);
+		const meanwhile = rows.slice(rows.indexOf(first), rows.indexOf(second) + 1);
+		expect(Math.max(...meanwhile.map(r => Math.abs(r.leftEdgePx - first.leftEdgePx))), "from the first lift to the second the page stands, px").toBeLessThanOrEqual(0.5);
+		standsThenEasesHome(rows, second);
+		expect(Math.abs(rows.at(-1).leftEdgePx), "at rest the painted edge is at the page's edge, px").toBeLessThanOrEqual(0.5);
+	}, 60_000);
+
 	it(`${arm}: a margin lift repaints at most twice more than a page lift at pen-up, and at most once more by rest`, async () => {
 		const runs: { page: any; margin: any }[] = [];
 		const counts = (rows: any[]) => {

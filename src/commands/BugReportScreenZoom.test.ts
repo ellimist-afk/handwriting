@@ -1,4 +1,3 @@
-/** The bug report carries the device's screen size and each open note's scale and zoom, at send and on each pen trace row. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ captured: [] as Record<string, unknown>[] }));
@@ -37,7 +36,6 @@ function pen(target: unknown): PointerEvent {
 	return { pointerId: 1, pointerType: "pen", buttons: 1, button: 0, pressure: 0.5, clientX: 10, clientY: 20, tiltX: 0, tiltY: 0, timeStamp: 5, target } as unknown as PointerEvent;
 }
 
-/** The plugin with its diagnostics commands registered, as main.ts registers them. */
 function registered(): Map<string, Command> {
 	const plugin = Object.create(HandwritingPlugin.prototype) as Record<string, unknown> & {
 		registerDiagCommands(deps: unknown): void;

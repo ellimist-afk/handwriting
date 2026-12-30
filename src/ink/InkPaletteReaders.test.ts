@@ -18,10 +18,6 @@ import { StrokeBuilder } from "./StrokeBuilder";
 import { inkToSvg } from "./SvgExport";
 import { INK_SIZE_STEPS } from "./InkSize";
 
-// Every reader of a palette slot, with slots edited (1.5.0). Hotkeys keep
-// their ids; labels, swatches and names read the live slot; saved ink and its
-// exports never change.
-
 afterEach(() => {
 	setInkPalette("pen", PEN_COLORS.map((c) => c.hex));
 	setInkPalette("highlighter", HIGHLIGHTER_COLORS.map((c) => c.hex));

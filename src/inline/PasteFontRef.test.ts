@@ -1,14 +1,3 @@
-/**
- * Pasting ink between notes keeps its size and place against each note's font
- * reference.
- *
- * A stroke's coordinates are in the frame of the note's reference font size.
- * Ink copied from a note whose reference is 16px and pasted unchanged into one
- * whose reference is 20px is painted at 80% of its size and 80% of its
- * distance from the top left. The paste scales each stroke by target over
- * source when both references are known and differ; an unknown size on either
- * side means no scaling.
- */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { InkStroke } from "../ink/Stroke";
 import { clearInkClipboard } from "./InkClipboard";
@@ -47,11 +36,6 @@ type PasteRig = {
 	scroll: { left: number; top: number };
 };
 
-/**
- * A real pasteInkHere with just its host chrome replaced. The scroll setters
- * model the browser's clamp on a blank note: an attempted scroll is zero until
- * the extent spacer has synchronously made that axis reachable.
- */
 function pasteRig(path: string): PasteRig {
 	const noop = (): void => undefined;
 	let fileReady = false;
@@ -120,7 +104,6 @@ function pasteRig(path: string): PasteRig {
 
 let serial = 0;
 
-/** Copy one stroke out of a note whose reference font is `sourceRef` (null: none stored). */
 async function copyFrom(sourceRef: number | null): Promise<void> {
 	const path = `paste-font-ref-source-${++serial}.md`;
 	await inlineInk.ensureLoaded(path);
@@ -132,7 +115,6 @@ async function copyFrom(sourceRef: number | null): Promise<void> {
 	expect(rig.overlay.copySelectedInk(), "premise: the stroke was copied").toBe(1);
 }
 
-/** Paste into a note whose reference font is `targetRef`; the stroke that landed. */
 async function pasteInto(targetRef: number | null): Promise<InkStroke> {
 	const path = `paste-font-ref-target-${++serial}.md`;
 	await inlineInk.ensureLoaded(path);

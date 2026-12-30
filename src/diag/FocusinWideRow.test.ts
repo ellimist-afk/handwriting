@@ -3,7 +3,6 @@ import { setDiagnosticsEnabled } from "./DiagSwitch";
 import { holdKeyboardForEveryPen } from "../inline/InlineFocus";
 import { clearInlinePenTrace, formatInlinePenTrace } from "../inline/InlinePenRouterTrace";
 
-/** Issue 66: the focusin row after a pen-down also carries the caret read at the pen-down and scrollTop at 3 frames and 500 ms. */
 function rig(withWindow: boolean) {
 	const frames: Array<() => void> = [];
 	const win = {

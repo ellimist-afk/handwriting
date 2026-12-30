@@ -11,7 +11,6 @@ export function notePaperChoice(raw: unknown): NotePaperChoice {
 	return PAPER_STYLES.includes(raw as PaperStyle) ? raw as PaperStyle : "default";
 }
 
-/** Per-note overrides of the existing editing background; never touches ink. */
 export class NotePaper {
 	private ready = false;
 	private stopped = false;
@@ -25,9 +24,6 @@ export class NotePaper {
 	private readonly stopChoices: (() => void) | null;
 
 	constructor(private app: App, private notify: (message: string) => void) {
-		// The ink file is read after the note shows: when it arrives, or
-		// another device's file is adopted, the paper follows it and so does
-		// this device's hint.
 		const store = noteChoiceSource();
 		this.stopChoices = store
 			? store.onNoteChoicesChanged((path) => {
@@ -66,11 +62,6 @@ export class NotePaper {
 		});
 	}
 
-	/**
-	 * The note's paper: its ink file's choice once the file is read, this
-	 * device's hint before that, else the old property line (still read, so a
-	 * note that has one keeps its look), else the global setting.
-	 */
 	choice(file: TFile): NotePaperChoice {
 		const saved = this.saved.get(file);
 		if (saved !== undefined) return saved;
@@ -112,9 +103,6 @@ export class NotePaper {
 		this.revisions.set(file, revision);
 		const choice = notePaperChoice(cache.frontmatter?.[NOTE_PAPER_KEY]);
 		if (this.saved.has(file) && this.saved.get(file) !== choice) {
-			// A queued pre-save cache event must not undo the immediate saved
-			// choice. A newer external edit may supersede it: verify that event
-			// against the file only while waiting for our own cache to catch up.
 			try {
 				if (await this.app.vault.read(file) !== data) {
 					if (this.revisions.get(file) === revision) this.revisions.delete(file);
@@ -131,12 +119,6 @@ export class NotePaper {
 		this.refresh();
 	}
 
-	/**
-	 * The choice goes to the note's ink file. The old property line, when
-	 * the note has one, is removed in the same action; a note without one is
-	 * not edited. With no ink store (a suite that never loads the overlay)
-	 * the property is written as before.
-	 */
 	async save(file: TFile, choice: NotePaperChoice): Promise<void> {
 		const previous = this.writes.get(file) ?? Promise.resolve();
 		const write = previous.catch(() => {}).then(async () => {

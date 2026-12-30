@@ -1,40 +1,9 @@
-/**
- * AN EMBEDDED NOTE'S INK PRINTS ON ITS WORDS IN AN EXPORT, DESKTOP AND PHONE OR TABLET; ON SCREEN NOTHING MOVES.
- *
- * In an export Obsidian draws an embed as its static embed (app.js 1.15.1: the PDF export @2684038 renders with
- * displayMode set, the registry @2328651 picks _5): span > .markdown-embed-content > .markdown-preview-view with the note's
- * blocks straight in the view, no sizer. The view carries the embed padding (`.inline-embed > .markdown-embed-content >
- * .markdown-preview-view { padding: var(--embed-padding) }`, 24 px left). The ink layer's left is the text column's inset
- * in the content box (columnInset, EmbedInk.ts): read from the content box's children, the view alone, it was 0, and the
- * ink printed about 24 px left of its words. In an export div the view's own children are read, so it is 24.
- *
- * Export cells (D desktop, M phone and tablet; one embed of an inked note in a host note, the page and readers of
- * ExportMobilePdf.test.ts): each marked word's cross less its word's centre, paired by order down the page, in css px
- * (page px over the print's zoom). Three shapes: real (anchored ink, the shipped shape), legacy (ink saved before
- * anchors), sizer (the same blocks in a sizer: the control, whose column read was always right).
- *   D1, D2, M1, M2: each word's x within 0.1 px of the control's; its y as at base within 0.01 (the fix moves no ink up or
- *   down). Red at base by about 24 in x.
- *   D3, M3: the control's words as at base within 0.01 in x and y (a fix that moved the control would pass D1 and D2).
- *   Every case: the host's words as at base within 0.01.
- * Screen cells (S1 to S4): the same embed on screen, in a reading view and in Live Preview, as Obsidian draws it there
- * (dr: with a sizer) and as a static embed (_5: no sizer, drawn by slides, other plugins' MarkdownRenderer.render and
- * Live Preview code blocks). Each word's cross less its word as at base within 0.01. The static embed stays about 24 px
- * left on screen (this fix leaves it); its look in the running app is a separate job.
- *
- * Base pins are the reads of the red-first run at e4a19340 with no source change.
- *
- * Env: HW_OBSIDIAN_ASAR (required; every cell skips with a loud line without it, so CI skips them; the unit cells in
- * src/inline/EmbedInkColumn.test.ts are the CI guard), HW_EMP_OUT (a directory that keeps each PDF).
- *
- * Run: npm run test:render -- ExportEmbedInkDesktop.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 
-/** The asar is read as bytes; test/render/node-builtins.d.ts declares only the utf8 read. */
 declare module "node:fs" { export function readFileSync(path: string): Uint8Array; }
 declare const process: { env: Record<string, string | undefined> };
 type Bytes = Awaited<ReturnType<Page["pdf"]>>;
@@ -53,7 +22,6 @@ const itA = (HAVE_ASAR ? it : it.skip) as typeof it;
 const itShape = (HAVE_SHAPE ? it : it.skip) as typeof it;
 const T = 180_000;
 
-/** One file out of an asar archive: header length at 4, JSON length at 12, JSON at 16, files after 8 + header length. */
 function asarFile(asar: Uint8Array, path: string): Uint8Array {
 	const dv = new DataView(asar.buffer, asar.byteOffset, asar.byteLength);
 	const jsonLen = dv.getUint32(12, true);
@@ -65,12 +33,9 @@ function asarFile(asar: Uint8Array, path: string): Uint8Array {
 	return asar.subarray(base + off, base + off + node.size!);
 }
 
-/** Test instrument, not Obsidian's: the marked words print a green box the reader finds. */
 const INSTRUMENT_CSS = ".mark-word{background:#00ff00}";
 
-/** ExportPrintAnchor.test.ts's page CSS, verbatim (app.css 1.13.7 slices): the desktop export shape C9 calibrates on. */
 const OBSIDIAN_PRINT_CSS = `
-/* app.css:2240-2244 */
 body {
   --file-line-width: 700px;
   --file-folding-offset: 24px;
@@ -78,9 +43,7 @@ body {
   --file-margins-x: var(--size-4-8);
   --file-margins-y: var(--size-4-8);
 }
-/* app.css:2577, 2321, 2421, 2002, 2662, 3122, 2327 (custom properties the rules below read) */
 body { --p-spacing: 1rem; --h1-line-height: 1.2; --line-height-normal: 1.5; --h1-weight: 700; --size-4-8: 32px; --font-text-size: 16px; --h1-size: 1.618em; }
-/* app.css:4464-4478 */
 .markdown-preview-view {
   font-size: var(--font-text-size);
   font-family: var(--font-text);
@@ -96,14 +59,12 @@ body { --p-spacing: 1rem; --h1-line-height: 1.2; --line-height-normal: 1.5; --h1
   -webkit-user-select: text;
   scrollbar-gutter: stable;
 }
-/* app.css:4495-4500 */
 .markdown-rendered > :first-child {
   margin-top: 0;
 }
 .markdown-rendered > :last-child {
   margin-bottom: 0;
 }
-/* app.css:12762-12782 */
 h1,
 h2,
 h3,
@@ -125,13 +86,11 @@ h1,
   font-style: var(--h1-style);
   font-family: var(--h1-font);
 }
-/* app.css:14167-14171 */
 .markdown-rendered p {
   margin-block-start: var(--p-spacing);
   margin-block-end: var(--p-spacing);
   unicode-bidi: plaintext;
 }
-/* app.css:3126-3132, inside @media print at 3125 (applied as plain rules: the export prints this window) */
 html,
 body {
   padding-top: 0 !important;
@@ -139,7 +98,6 @@ body {
   height: auto !important;
   contain: initial !important;
 }
-/* app.css:3146-3150, same @media print block */
 .print .markdown-preview-view {
   -webkit-print-color-adjust: exact;
   color: initial;
@@ -147,7 +105,6 @@ body {
 }
 `;
 
-/** Counts the MutationObservers watching body, before the plugin loads (C5d). */
 const OBSERVER_COUNT = `(() => {
 	const live = new Set();
 	const observe = MutationObserver.prototype.observe, disconnect = MutationObserver.prototype.disconnect;
@@ -159,12 +116,13 @@ const OBSERVER_COUNT = `(() => {
 const PAGE = `
 import { Platform } from "obsidian";
 import { attachEmbedInkOnceReady, embedInkChanged, initEmbedInkColumnWidth, initEmbedInkRefresh, teardownEmbedInk } from "../../src/inline/EmbedInk";
-import { disarmPrintSwaps, embedInkPrintSwaps, initEmbedInkPrintCanvas, initEmbedInkPrintPaper, releasePrintStrips } from "../../src/inline/EmbedInkPrint";
+import { disarmPrintSwaps, embedInkPrintSwaps, initEmbedInkPrintCanvas, initEmbedInkPrintPaper, releasePrintStrips, setPrintPageSetting, armPrintSwap } from "../../src/inline/EmbedInkPrint";
 import { aboveOf, lineKey, newAboveRun } from "../../src/inline/LineAnchor";
 import { installObsidianDom } from "./obsidianDom";
 
 installObsidianDom();
 const proto = HTMLElement.prototype;
+proto.setCssProps ??= function (s) { for (const k of Object.keys(s)) this.style.setProperty(k, s[k]); };
 proto.setCssStyles ??= function (s) { for (const k of Object.keys(s)) this.style[k] = s[k]; };
 window.createDiv ??= () => document.createElement("div");
 
@@ -183,7 +141,6 @@ function stroke(id, pts, o) {
 }
 const line = (id, x0, y0, x1, y1, o = {}) => stroke(id, Array.from({ length: 12 }, (_, j) => [x0 + (x1 - x0) * j / 11, y0 + (y1 - y0) * j / 11]), o);
 
-/** One block's paragraph; each marked word wrapped in a green span m<k>. */
 function blockHtml(text, i, marks) {
 	const words = text.split(" ");
 	marks.forEach((m, k) => { if (m.block === i) words[m.word] = '<span class="mark-word" id="m' + k + '">' + words[m.word] + '</span>'; });
@@ -194,17 +151,12 @@ function fillRoot(root, o) {
 	return o.blocks.map((t, i) => { const d = root.appendChild(document.createElement("div")); d.innerHTML = blockHtml(t, i, o.marks); return d; });
 }
 
-/** Mark centres in a host whose first p is note space's origin (x 0 the column's left, y 0 the first line's top). */
 function readMarks(host, marks) {
 	const p0 = host.querySelector("p").getBoundingClientRect();
 	return marks.map((m, k) => { const w = host.querySelector("#m" + k).getBoundingClientRect();
 		return { x: r2(w.left + w.width / 2 - p0.left), y: r2(w.top + w.height / 2 - p0.top), h: r2(w.height) }; });
 }
 
-/**
- * Note space is the editor's: a view of the note at the column width stands in for the editor. Each mark's centre and
- * each block's top are read there, then again with the print font on the same column: how far a re-wrap moves each mark.
- */
 async function noteSpace(o) {
 	const probe = document.body.appendChild(document.createElement("div"));
 	probe.className = "markdown-preview-view markdown-rendered";
@@ -225,7 +177,6 @@ async function noteSpace(o) {
 		printMove: centres.map((c, k) => ({ dx: r2(printed[k].x - c.x), dy: r2(printed[k].y - c.y) })) };
 }
 
-/** The crosses (magenta, 32 x 14), the highlighter on mark 0's next line, the stroke across the block 0/1 break, the far-left stroke. */
 function buildStrokes(o, space) {
 	const source = [];
 	o.blocks.forEach((b, i) => { if (i > 0) source.push(""); source.push(b); });
@@ -263,10 +214,6 @@ function attachAll(root, sections, o, provide) {
 	} else attachEmbedInkOnceReady(root, root, PATH, provide);
 }
 
-/**
- * A note embedded at the foot of the export root (EMBED_PATH), as ExportEmbedInkClip builds Obsidian's embed: one wrapped
- * paragraph, its first and last words marked (me0, me1). The last word sits where every line break above it counts.
- */
 const EMBED_PATH = "Embedded note.md";
 const EMBED_WORDS = ("Embedfirst " + "words that wrap at the column width and push the next block down the page. ".repeat(8).trim() + " Embedlate").split(" ");
 function embedRoot(root) {
@@ -285,7 +232,6 @@ function embedRoot(root) {
 	d.innerHTML = "<p>" + words.join(" ") + "</p>";
 	return inner;
 }
-/** The embed's ink: a cross on each marked word, in its own note space (x 0 its first line's left, y 0 its top), read on screen. */
 let embedLive = [];
 function embedCrosses(inner) {
 	const p0 = inner.querySelector("p").getBoundingClientRect();
@@ -296,7 +242,6 @@ function embedCrosses(inner) {
 	});
 }
 
-/** A reading view on screen, outside the export div, with ink: the print must leave its font alone. */
 function outsidePane(provide) {
 	const pane = document.body.insertBefore(document.createElement("div"), document.body.firstChild);
 	pane.className = "markdown-preview-view markdown-rendered";
@@ -305,25 +250,11 @@ function outsidePane(provide) {
 	return pane;
 }
 
-/** Inline --font-text on each node the fix may write (the export div, its root, an embed's root, a pane outside). */
 const inlineFonts = (n) => Object.fromEntries(Object.entries(n).map(([k, el]) => [k, el ? el.style.getPropertyValue("--font-text").trim() : null]));
 const paraFonts = (div) => [...div.querySelectorAll("p")].map(p => getComputedStyle(p).fontFamily);
 
 const zoomOf = el => parseFloat(getComputedStyle(el).zoom) || 1;
 
-/**
- * An inked note embedded in the export (o.emb), as Obsidian 1.15.1 renders a markdown embed in a rendered note (app.js:
- * the embed registry @2328651 picks the _5 class when displayMode is set, as the static renderer's embed load @1823845
- * sets it). The span.internal-embed.markdown-embed.inline-embed sits in its line's paragraph, in the host's block for
- * that line (block 2 here). In the span: div.embed-title.markdown-embed-title, then markdown-embed-content >
- * markdown-preview-view with the note's blocks straight in it, no sizer. The plugin's post-processor attaches with
- * el = container = that view and the note's cached sections (PluginOnloadReload.ts). shape "sizer": the same embed with
- * its blocks in a reading view's sizer, each attached as a section. wrap: a fourth paragraph that wraps on screen, its
- * marked word (Embedwrap) the first word of its second line. nested: the inked embed sits inside an embed of a note with
- * no ink (Outer look), on that note's second line. plain: a second embed, of a note with no ink, holding an embed of
- * another (Plain inner, with no ink by the time the export builds), on host block 4. data-probe marks the views and
- * data-probe-line the inked embed's line, for the reads (a test instrument, as the green words are).
- */
 const EMB_PATH = "Embed look.md";
 const EMB_OUTER_PATH = "Outer look.md";
 const EMB_PLAIN_PATH = "Plain look.md";
@@ -333,19 +264,11 @@ const EMB_SHORT_MARKS = [{ block: 0, word: 0 }, { block: 1, word: 4 }, { block: 
 const EMB_OUTER_BLOCKS = ["An outer embedded note with no ink holds the next note"];
 const EMB_PLAIN_BLOCKS = ["A plain embedded note with no ink of its own"];
 const EMB_PLAIN_INNER_BLOCKS = ["A plain inner note with no ink by the time it prints"];
-/**
- * The wrapped paragraph: its first line's width in css px on screen, and its marked word. The first line is wider than
- * the column the native parse leaves the embed at base and narrower than the live one, with room both ways: 621 and
- * 660 px for an embed in the note, and for one inside another embed 582 (only its own view pinned) and 620. With the
- * marked word after it, the line is wider than the editor's 700 px, so the editor, the desktop print and the live page
- * all wrap it before that word.
- */
 const EMB_WRAPS = { top: { lo: 634, hi: 646, word: "Embedwrap" }, nested: { lo: 594, hi: 608, word: "Embedwrapnested" } };
 let embBlocks = EMB_SHORT, embMarks = EMB_SHORT_MARKS, embSource = [], embText = "", embWrap = null;
 let embInk = [];
 let embS = null;
 let embNodes = null, embOuterNodes = null, embPlainNodes = null, embPlainInnerNodes = null;
-/** Plain words whose one-line width on screen falls between lo and hi, found by measuring. */
 function wrapWords(lo, hi) {
 	const probe = document.body.appendChild(document.createElement("div"));
 	probe.className = "markdown-preview-view markdown-rendered";
@@ -367,7 +290,6 @@ function wrapWords(lo, hi) {
 	probe.remove();
 	return { words: out, width };
 }
-/** One of the embedded note's paragraphs; each marked word wrapped in a green span e<k>, the wrapped line's last word in #ew-last. */
 function embP(text, i) {
 	const words = text.split(" ");
 	embMarks.forEach((m, k) => { if (m.block === i) words[m.word] = '<span class="mark-word" id="e' + k + '">' + words[m.word] + "</span>"; });
@@ -380,11 +302,6 @@ function embP(text, i) {
 	p.innerHTML = words.join(" ");
 	return p;
 }
-/**
- * The embedded note's own editor, stood in for. x: a view of the note at the editor's column width, x 0 the column's
- * left. y: the editor's own law, y 0 the first line's top and each source line one line height below the last, blank
- * lines too, so line n's top is (n - 1) x the line height; a word sits in its line as it sits in its paragraph.
- */
 async function embSpace(o) {
 	const wrap = o.emb.nested ? EMB_WRAPS.nested : EMB_WRAPS.top;
 	embWrap = o.emb.wrap ? wrapWords(wrap.lo, wrap.hi) : null;
@@ -413,7 +330,6 @@ async function embSpace(o) {
 	probe.remove();
 	return { lineH, words, wrap: embWrap };
 }
-/** A cross (32 x 14, magenta) on each marked word in editor space; anchored: each stroke carries its line's anchor, as the editor takes it for free ink. */
 function embStrokes(o, space) {
 	const out = [];
 	space.words.forEach((w, k) => {
@@ -423,10 +339,6 @@ function embStrokes(o, space) {
 	});
 	return out;
 }
-/**
- * One embed on its own line: in a host block (the block's paragraph holds the span), or in another embed's view (a new
- * paragraph after its blocks). The note's blocks go in the view (in a sizer for "sizer").
- */
 function embBuild(into, name, key, blocks, marked, shape) {
 	const para = document.createElement("p");
 	para.setAttribute("data-probe-line", key);
@@ -468,13 +380,11 @@ function embMount(sections, o) {
 	embPlainNodes = o.emb.plain ? embBuild(sections[4], "Plain look", "emb-plain", EMB_PLAIN_BLOCKS, false, "obsidian") : null;
 	embPlainInnerNodes = embPlainNodes ? embBuild(embPlainNodes.view, "Plain inner", "emb-plain-inner", EMB_PLAIN_INNER_BLOCKS, false, "obsidian") : null;
 }
-/** A no-ink embed's attach: its view, its note's cached sections (its blocks, then the line of an embed it holds). */
 function embAttachPlain(nodes, path, lines, provide) {
 	const v = nodes.view;
 	attachEmbedInkOnceReady(v, v, path, () => provide(path), undefined, false, {
 		section: () => null, cached: () => ({ sections: Array.from({ length: lines }, (_, i) => ({ type: "paragraph", lineStart: 2 * i, lineEnd: 2 * i })), text: "" }) });
 }
-/** The embeds' attach, after the host's, as the plugin's post-processor makes it for each: an outer embed before the one it holds. */
 function embAttach(o, provide) {
 	embInk = embStrokes(o, embS);
 	if (embOuterNodes) embAttachPlain(embOuterNodes, EMB_OUTER_PATH, EMB_OUTER_BLOCKS.length + 1, provide);
@@ -493,16 +403,9 @@ function embAttach(o, provide) {
 	}
 }
 
-/**
- * Replay of printToPdfMobile (app.js 1.15.1 @2682211) with the plugin live. Hooks: childStyleBeforeZoom (C5a),
- * throwOnBuild (C5c: the strokes provider throws once, only while the div's zoom is written and differs from the scale),
- * dropAfterBuild (C4), persistAfterBuild (C1, a persist after the build), farLeft (C6), late, zoomTwice, plantBoxShown
- * (C10's plant), rawStrokes (C8).
- */
 window.mobileExport = async (o) => {
 	teardownEmbedInk();
 	document.body.replaceChildren();
-	// The app's body before the export: mobile, dark; the clone turns it light.
 	document.body.className = (o.mobile ? "is-mobile " + (o.column < 500 ? "is-phone " : "is-tablet ") : "") + "theme-dark";
 	Platform.isMobileApp = o.mobile;
 	Platform.isMobile = o.mobile;
@@ -519,8 +422,6 @@ window.mobileExport = async (o) => {
 		if (p === EMBED_PATH) return embedLive;
 		if (p === EMB_PATH) return embInk;
 		if (p === EMB_OUTER_PATH || p === EMB_PLAIN_PATH) return [];
-		// The no-ink inner embed: one stroke while it attaches (so its root registers and its canvas stands), none by the
-		// time the export builds, as a note whose ink was all erased.
 		if (p === EMB_PLAIN_INNER_PATH) return zoomWritten ? [] : [line("plain", 40, 12, 72, 12)];
 		if (o.throwOnBuild && zoomWritten && !throwFired && div.style.zoom !== String(scale)) {
 			throwFired = true;
@@ -531,39 +432,30 @@ window.mobileExport = async (o) => {
 	};
 	initEmbedInkRefresh(provide);
 	const swaps0 = embedInkPrintSwaps();
-	// printToPdfMobile: body.createDiv("print theme-light"), aria-hidden.
 	div = document.body.appendChild(document.createElement("div"));
 	div.className = "print theme-light";
 	div.setAttribute("aria-hidden", "true");
-	// print(): a fresh view, the file name when the dialog says so, the sections in the tree, then the post-processors.
 	const root = div.appendChild(document.createElement("div"));
 	root.className = "markdown-preview-view markdown-rendered";
 	const sections = fillRoot(root, { ...o, includeName: o.settings.includeName });
 	const inner = o.embed ? embedRoot(root) : null;
 	if (o.emb) embMount(sections, o);
 	if (o.priorFont) root.style.setProperty("--font-text", o.priorFont);
-	// The font the note shows on screen, read before any build.
 	const screenPara = getComputedStyle(root.querySelector("p")).fontFamily, screenVar = getComputedStyle(root).getPropertyValue("--font-text").trim();
 	if (inner) { await frame(); embedLive = o.embed === "ink" ? embedCrosses(inner) : []; attachEmbedInkOnceReady(inner, inner, EMBED_PATH, () => provide(EMBED_PATH)); }
 	if (!o.late) attachAll(root, sections, o, provide);
 	if (o.emb) embAttach(o, provide);
-	// print() resolves.
 	await Promise.resolve();
 	if (o.childStyleBeforeZoom) { sections[0].style.color = "black"; root.style.color = "black"; await frame(); await frame(); }
 	const svgBeforeZoom = div.querySelectorAll("svg.handwriting-embed-ink").length;
 	let pads = null;
 	if (o.farLeft) { await frame(); await frame(); const cs = getComputedStyle(root); pads = { left: cs.paddingLeft, top: cs.paddingTop }; }
-	// The zoom, then the app's 200 ms (app.js @2682548). The plugin's whole answer to the zoom (and to a canvas added
-	// after it) is built inside its MutationObservers' callbacks, which run before the next frame; the replay waits two
-	// frames in place of the 200 ms, so a watch that reacts later than that fails here.
 	div.style.zoom = scale.toString();
 	zoomWritten = true;
 	const observersArmed = window.__bodyObservers?.() ?? null;
 	if (o.zoomTwice) { await frame(); div.style.zoom = scale.toString(); }
 	if (o.late) { await frame(); attachAll(root, sections, o, provide); }
 	if (o.farLeft) { await frame(); await frame(); live = live.filter(s => s.id !== "far"); embedInkChanged(PATH); }
-	// A persist of the exported note's ink between the zoom's build and the clone (a sync landing, another pane writing):
-	// embedInkChanged repaints the root and asks for its print vector again, with no cut.
 	let persisted = null;
 	if (o.persistAfterBuild) {
 		await frame();
@@ -583,12 +475,10 @@ window.mobileExport = async (o) => {
 	await frame(); await frame();
 	const box = root.querySelector(":scope > svg.handwriting-embed-ink");
 	if (o.plantBoxShown && box) { box.classList.remove("is-stripped"); box.style.removeProperty("display"); }
-	// The embeds as the page holds them when the string is taken (the build done), for the print's reads.
 	const embLive = o.emb && window.embGeom ? window.embGeom() : null;
 	const embPlainCanvas = embPlainInnerNodes && o.emb?.plain ? embPlainInnerNodes.content.querySelectorAll(":scope > canvas.handwriting-embed-ink").length : null;
 	const zoomAtClone = div.style.zoom;
 	const zf = zoomOf(div) * zoomOf(root);
-	// The clone (app.js @2682591, @2682815, @2682963).
 	const s = document.documentElement.cloneNode(false);
 	const head = document.head.cloneNode(true);
 	head.querySelectorAll("script").forEach(h => h.remove());
@@ -622,18 +512,13 @@ window.mobileExport = async (o) => {
 	return held;
 };
 
-/** C5d, on a page of its own: arming cannot come back in a page once disarmed. */
 window.disarmNow = () => { disarmPrintSwaps(); return window.__bodyObservers?.() ?? null; };
 
-/**
- * The desktop export: body theme-light, not the mobile app, the plugin attached, beforeprint. The test then emulates print,
- * prints with the downscale as page scale, and calls desktopEnd. exportShape: note space is the export root itself and
- * no column provider is set (ExportPrintAnchor's page).
- */
 window.desktopMount = async (o) => {
+	if (o.paper) setPrintPageSetting(() => o.paper.startsWith("match") ? "theme" : o.paper);
 	teardownEmbedInk();
 	document.body.replaceChildren();
-	document.body.className = "theme-light";
+	if (!o.reuse) document.body.className = o.paper === "matchDark" ? "theme-dark" : "theme-light";
 	Platform.isMobileApp = false;
 	Platform.isMobile = false;
 	if (!o.exportShape) initEmbedInkColumnWidth(() => o.column);
@@ -646,6 +531,7 @@ window.desktopMount = async (o) => {
 	const root = div.appendChild(document.createElement("div"));
 	root.className = "markdown-preview-view markdown-rendered";
 	const sections = fillRoot(root, { ...o, includeName: o.settings.includeName });
+	if (o.paper) armPrintSwap(window);
 	if (o.emb) embMount(sections, o);
 	await frame();
 	if (o.exportShape) {
@@ -674,8 +560,7 @@ window.desktopMount = async (o) => {
 		screenPara, screenVar, before, atBeforeprint: inlineFonts(nodes) };
 };
 window.twoFrames = async () => { await frame(); await frame(); };
-/** In the print media: each paragraph's font in the export, and the inline font on each node. */
-window.deskRead = () => ({ paras: paraFonts(window.__desk.nodes.div), inline: inlineFonts(window.__desk.nodes) });
+window.deskRead = () => ({ theme: getComputedStyle(document.body).getPropertyValue("--background-primary"), paras: paraFonts(window.__desk.nodes.div), inline: inlineFonts(window.__desk.nodes) });
 window.desktopEnd = async () => {
 	window.dispatchEvent(new Event("afterprint"));
 	await frame();
@@ -687,7 +572,6 @@ window.desktopEnd = async () => {
 	return { swaps, after, space: { centres: space.centres, printMove: space.printMove } };
 };
 
-/** C8: the largest array of stroke-shaped objects in a sidecar, wherever it sits. */
 window.sidecarStrokes = (text) => {
 	let best = [];
 	const walk = v => {
@@ -700,25 +584,6 @@ window.sidecarStrokes = (text) => {
 	return best;
 };
 
-// ---- The same embed on screen. ----
-/**
- * Two embed shapes, read from app.js 1.15.1 (sha256 31c39502):
- * "dr": the on-screen markdown embed. The registry @2328651 picks dr (= vx, extends _n) when displayMode is not set. A
- *   reading view section post-processes with no displayMode (@1820670, containerEl the renderer's sizer); a Live
- *   Preview embed widget loads with displayMode false (@2623438). _n makes .markdown-embed-content twice (preview, then
- *   editor); ON's renderer (nu @1789472) builds .markdown-preview-view.markdown-rendered >
- *   .markdown-preview-sizer.markdown-preview-section with the pusher; vx prepends the title and appends
- *   .markdown-embed-link; in preview the renderer's header (.mod-header) holds the inline title. Each section of the
- *   embedded note post-processes with el = that section and containerEl = the embed's sizer.
- * "_5": the static embed (displayMode set): the PDF export @2684038, MarkdownRenderer.render with an app @1822733, a Live
- *   Preview plugin code block @2625668, an embed nested in a _5. No sizer: the blocks straight in the view; one
- *   post-process with el = container = the view (E3's "obsidian" shape).
- * Hosts: "reading": a reading view, its sizer's section > p > span embed; "editor": Live Preview, the embed a block
- * widget div in .cm-content. A _5 sits in a plugin's rendered block in either host.
- * v2 (05:3xZ): the editor host carries CodeMirror's base theme (app.js 1.15.1 @299265, the rules for the editor, scroller,
- * content, lineWrapping and line, scoped to one class as CM scopes them). app.css sets .cm-content width 0 and leaves its
- * growth to that theme (flex-grow 2); v1 had no theme, so its editor column was 0 px wide and its editor rows were void.
- */
 const SCR_CM_BASE = ".scr-cm-base{position:relative !important;box-sizing:border-box;display:flex !important;flex-direction:column}" +
 	".scr-cm-base .cm-scroller{display:flex !important;align-items:flex-start !important;font-family:monospace;line-height:1.4;height:100%;overflow-x:auto;position:relative;z-index:0;overflow-anchor:none}" +
 	".scr-cm-base .cm-content{margin:0;flex-grow:2;flex-shrink:0;display:block;white-space:pre;word-wrap:normal;box-sizing:border-box;min-height:100%;padding:4px 0;outline:none}" +
@@ -787,7 +652,6 @@ function scrEmbed(embed, shape) {
 	} else blocks = embBlocks.map((t, i) => view.appendChild(embP(t, i)));
 	return { embed, content, view, sizer, blocks };
 }
-/** Magenta pixels of the embed's canvas, 8-connected blobs; each blob's box centre in css px of the page. */
 function scrBlobs(c) {
 	const W = c.width, H = c.height;
 	if (!W || !H) return [];
@@ -868,13 +732,6 @@ window.screenEmbed = async (o) => {
 };
 `;
 
-/**
- * The reader, in its own page: pdf.js as Obsidian ships it. Each page rasterised at R canvas px per page px; pixels
- * classed by hue (chroma >= 30; ink 300, mark 120, hl 50, span 240, +-28 degrees); 8-connected blobs with their box and
- * core centroid (chroma >= 120). Per green word: a window of centre +- (width / 2 + height + 4) across and
- * +- (height + 4) down, page px, rendered at
- * R = clamp(ceil(8 / (height / 18)), 6, 48). Page px are CSS px of the page: PDF points / 0.75.
- */
 const READER_JS = `
 import * as pdfjs from "/pdf.min.mjs";
 pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
@@ -889,7 +746,7 @@ function classOf(r, g, b) {
 	for (let k = 0; k < 4; k++) { let d = Math.abs(h - HUES[k]); if (d > 180) d = 360 - d; if (d <= 28) return k; }
 	return -1;
 }
-async function raster(page, R, win) {
+async function raster(page, R, win, paper) {
 	const view = page.view;
 	const W = (view[2] - view[0]) / 0.75, H = (view[3] - view[1]) / 0.75;
 	const w = win ? { x0: Math.max(0, win.x0), y0: Math.max(0, win.y0), x1: Math.min(W, win.x1), y1: Math.min(H, win.y1) } : { x0: 0, y0: 0, x1: W, y1: H };
@@ -900,6 +757,28 @@ async function raster(page, R, win) {
 	g.fillStyle = "#ffffff"; g.fillRect(0, 0, cw, ch);
 	await page.render({ canvasContext: g, viewport: vp }).promise;
 	const d = g.getImageData(0, 0, cw, ch).data;
+	if (paper) {
+		const band = Math.max(1, Math.floor((paper.margin * 96 - 2) * R));
+		const width = Math.floor(W * R), height = Math.floor(H * R);
+		let off = 0, hash = 2166136261;
+		for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+			const i = 4 * (y * cw + x);
+			if (paper.dark && (x < band || x >= width - band || y < band || y >= height - band)) {
+				if (d[i] !== 28 || d[i + 1] !== 28 || d[i + 2] !== 28 || d[i + 3] !== 255) off++;
+			}
+			for (let j = 0; j < 4; j++) hash = Math.imul(hash ^ d[i + j], 16777619);
+		}
+		const joins = [];
+		if (paper.checkJoins) {
+			const edge = Math.round(paper.margin * 96 * R);
+			const across = Math.floor(width * 0.8), down = Math.floor(height / 2);
+			const colour = (x, y) => new DataView(d.buffer).getUint32(4 * (y * cw + x));
+			for (let k = edge - 6 * R; k <= edge + 6 * R; k++) {
+				joins.push(colour(k, down), colour(width - 1 - k, down), colour(across, k), colour(across, height - 1 - k));
+			}
+		}
+		paper.sheets.push({ off, pixels: (hash >>> 0).toString(16), width, height, joins: [...new Set(joins)] });
+	}
 	const n = cw * ch, cls = new Int8Array(n), chroma = new Uint8Array(n);
 	for (let i = 0; i < n; i++) { const r = d[4 * i], gg = d[4 * i + 1], b = d[4 * i + 2]; cls[i] = classOf(r, gg, b); chroma[i] = Math.max(r, gg, b) - Math.min(r, gg, b); }
 	const seen = new Uint8Array(n), stack = new Int32Array(n), blobs = [];
@@ -928,7 +807,6 @@ async function raster(page, R, win) {
 }
 const r2 = v => v === null ? null : Math.round(v * 100) / 100;
 const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
-/** Green blobs split by a cross's bar merged back into one word box. */
 function words(greens, gap) {
 	const groups = [];
 	for (const b of greens) {
@@ -942,27 +820,24 @@ function words(greens, gap) {
 	}
 	return groups;
 }
-window.readPdf = async (url, tokens, zf) => {
+window.readPdf = async (url, tokens, zf, paper) => {
 	const doc = await pdfjs.getDocument({ url }).promise;
-	const out = { pages: doc.numPages, words: [], strays: [], hl: 0, spans: [], inks: [] };
+	const out = { pages: doc.numPages, words: [], strays: [], hl: 0, spans: [], inks: [], sheets: [] };
+	if (paper) paper.sheets = out.sheets;
 	const gap = 3 * zf + 1;
 	for (let p = 1; p <= doc.numPages; p++) {
 		const page = await doc.getPage(p);
 		const view = page.view;
-		const { blobs } = await raster(page, 2, null);
+		const { blobs } = await raster(page, 2, null, paper);
 		const tc = await page.getTextContent();
 		const items = tc.items.filter(it => it.str && it.str.trim()).map(it => {
 			const t = it.transform, fh = Math.hypot(t[2], t[3]) || it.height;
 			const yb = (view[3] - t[5]) / 0.75;
-			// The font the PDF holds for the run: its embedded name (subset prefix and all), loaded by the raster above.
 			const font = it.fontName && page.commonObjs.has(it.fontName) ? (page.commonObjs.get(it.fontName)?.name ?? it.fontName) : (tc.styles?.[it.fontName]?.fontFamily ?? null);
 			return { str: it.str, font, x0: (t[4] - view[0]) / 0.75, x1: (t[4] - view[0] + it.width) / 0.75, y0: yb - fh * 0.8 / 0.75, y1: yb + fh * 0.2 / 0.75 };
 		});
 		const windows = [];
 		for (const gw of words(blobs.filter(b => b.cls === "mark" && b.count >= 2), gap)) {
-			// The window: the word's line only (a height above and below), and a height beyond each end, so the next
-			// line's word and its cross stay out.
-			// The pad is 4 css px of the note, so at a 10 % downscale the next line's word and its cross stay out too.
 			const h = gw.y1 - gw.y0, ww = gw.x1 - gw.x0, hx = ww / 2 + h + 4 * zf, hy = h + 4 * zf;
 			const cx = (gw.x0 + gw.x1) / 2, cy = (gw.y0 + gw.y1) / 2;
 			const win = { x0: cx - hx, y0: cy - hy, x1: cx + hx, y1: cy + hy };
@@ -978,9 +853,6 @@ window.readPdf = async (url, tokens, zf) => {
 			const cross = big ? { x: big.cx ?? (big.x0 + big.x1) / 2, y: big.cy ?? (big.y0 + big.y1) / 2 } : null;
 			let best = null, bestArea = 0;
 			for (const it of items) { const a = overlap(it, gw); if (a > bestArea) { bestArea = a; best = it; } }
-			// A word can come in more than one text run: Chromium embeds a variable font (Bahnschrift) as Type3 fonts, and
-			// pdf.js gives "Block00" as "Block" and "00". The best run first, as before; else the runs over the word on the
-			// best run's line, joined left to right.
 			const mid = it => (it.y0 + it.y1) / 2;
 			const joined = best ? items.filter(it => overlap(it, gw) > 0 && Math.abs(mid(it) - mid(best)) < (best.y1 - best.y0) / 2)
 				.sort((a, b) => a.x0 - b.x0).map(it => it.str).join("") : "";
@@ -992,7 +864,6 @@ window.readPdf = async (url, tokens, zf) => {
 		}
 		for (const b of blobs) {
 			if (b.cls === "ink" && b.count >= 2 && !windows.some(w => overlap(w, b) > 0)) out.strays.push({ page: p - 1, x0: r2(b.x0), y0: r2(b.y0), x1: r2(b.x1), y1: r2(b.y1), count: b.count });
-			// Every ink blob on the page with its core centroid, in the window or not: the embed cells pair them by order.
 			if (b.cls === "ink" && b.count >= 40) out.inks.push({ page: p - 1, cx: r2(b.cx ?? (b.x0 + b.x1) / 2), cy: r2(b.cy ?? (b.y0 + b.y1) / 2), count: b.count });
 			if (b.cls === "hl" && b.count >= 4) out.hl++;
 			if (b.cls === "span" && b.count >= 4) out.spans.push({ page: p - 1, h: r2(b.y1 - b.y0), x: r2((b.x0 + b.x1) / 2) });
@@ -1004,22 +875,20 @@ window.readPdf = async (url, tokens, zf) => {
 window.ready = true;
 `;
 
-/** The dialog's saved settings, as app.js writes them (@2680737). */
 interface Settings { includeName: boolean; pageSize: string; landscape: boolean; margin: string; downscalePercent: number }
 const BASE: Settings = { includeName: true, pageSize: "Letter", landscape: false, margin: "0", downscalePercent: 100 };
-/** The desktop table's inches per margin code (EmbedInkPrint.ts MARGIN_INCHES). */
 const MARGIN_IN: Record<string, number> = { "0": 0.4, "2": 0.16, "1": 0 };
 const TABLET = { width: 800, height: 1280, column: 700 };
 const PHONE = { width: 360, height: 780, column: 312 };
 
 interface Mark { block: number; word: number }
 interface Opts {
+	paper?: "dark" | "white" | "matchDark" | "matchLight";
+	reuse?: boolean;
 	blocks: string[]; marks: Mark[]; settings: Settings; mobile?: boolean; column?: number; canvasNote?: boolean; attached?: boolean;
 	late?: boolean; zoomTwice?: boolean; highlighter?: boolean; span?: boolean; childStyleBeforeZoom?: boolean; throwOnBuild?: boolean;
 	dropAfterBuild?: boolean; persistAfterBuild?: boolean; farLeft?: boolean; shiftLine?: boolean; exportShape?: boolean; rawStrokes?: unknown[];
-	/** A note embedded in the export root, with ink or without; a font set inline on the root before the export; a pane outside it. */
 	embed?: "ink" | "plain"; priorFont?: string; outside?: boolean;
-	/** An inked note embedded on host block 2 as Obsidian 1.15.1 renders it (the page's embBuild); plain: an embed with no ink on block 4. */
 	emb?: Emb;
 }
 interface Emb { shape: "obsidian" | "sizer"; anchored: boolean; wrap?: boolean; nested?: boolean; plain?: boolean }
@@ -1035,11 +904,11 @@ interface Held {
 	font: { screenPara: string; screenVar: string; inline: Inline };
 	embLive: EmbGeom | null; embPlainCanvas: number | null; embWrap: { words: string[]; width: number } | null;
 }
-/** Inline --font-text per node ("" none, null no such node). */
 interface Inline { div: string | null; root: string | null; inner: string | null; pane?: string | null }
 interface DeskMounted { svg: number; strips: number; screenPara: string; screenVar: string; before: Inline; atBeforeprint: Inline }
 interface Word { page: number; token: string | null; text: string | null; font: string | null; R: number; word: { x: number; y: number; w: number; h: number }; cross: { x: number; y: number } | null; dx: number | null; dy: number | null; ink: number }
-interface Read { pages: number; words: Word[]; strays: Array<{ page: number; x0: number; y0: number; x1: number; y1: number; count: number }>; hl: number; spans: Array<{ page: number; h: number; x: number }>; inks: Array<{ page: number; cx: number; cy: number; count: number }> }
+interface Paper { margin: number; dark: boolean; checkJoins?: boolean }
+interface Read { sheets: Array<{ off: number; pixels: string; joins: number[] }>; pages: number; words: Word[]; strays: Array<{ page: number; x0: number; y0: number; x1: number; y1: number; count: number }>; hl: number; spans: Array<{ page: number; h: number; x: number }>; inks: Array<{ page: number; cx: number; cy: number; count: number }> }
 
 let browser: Browser;
 let bundle = "";
@@ -1051,8 +920,7 @@ const pdfs = new Map<string, Bytes>();
 let pdfSeq = 0;
 const errors: string[] = [];
 
-/** A page with the app's head (full app.css 1.15.1, styles.css, the instrument), or the C9 slices head. */
-async function pageFor(kind: "tablet" | "phone" | "disarm" | "slices" | "screen", font: keyof typeof NF_FONTS = "default-16"): Promise<Page> {
+async function pageFor(kind: "tablet" | "phone" | "disarm" | "slices" | "screen" | "paper", font: keyof typeof NF_FONTS = "default-16"): Promise<Page> {
 	const key = font === "default-16" ? kind : `${kind}|${font}`;
 	const have = pages.get(key);
 	if (have) return have;
@@ -1063,7 +931,6 @@ async function pageFor(kind: "tablet" | "phone" | "disarm" | "slices" | "screen"
 	await p.addStyleTag({ content: kind === "slices" ? OBSIDIAN_PRINT_CSS : appCss });
 	await p.addStyleTag({ content: stylesCss });
 	await p.addStyleTag({ content: INSTRUMENT_CSS });
-	// After app.css, as Obsidian's appearance settings and a user's snippet sit (the clone copies head, so they ride).
 	if (NF_FONTS[font]) await p.addStyleTag({ content: NF_FONTS[font] });
 	await p.addScriptTag({ content: OBSERVER_COUNT });
 	await p.addScriptTag({ content: `window.embGeom = () => ${EMB_GEOM};` });
@@ -1072,12 +939,6 @@ async function pageFor(kind: "tablet" | "phone" | "disarm" | "slices" | "screen"
 	return p;
 }
 
-/**
- * Fonts for the note-font cells. The appearance settings as app.js 1.15.1 updateFontFamily / updateFontSize write them
- * (PF_FONTS): a chosen text font goes to body --font-text-override AND --font-print-override; the size to body
- * --font-text-size and html font-size. georgia-print: a user's snippet that sets only the print font, the text on the
- * default chain.
- */
 const NF_FONTS = {
 	"default-16": "",
 	"default-26": "body{--font-text-size:26px} html{font-size:26px}",
@@ -1118,12 +979,12 @@ afterAll(async () => { await browser?.close(); });
 const tokenOf = (blocks: string[], m: Mark) => blocks[m.block]!.split(" ")[m.word]!;
 const label = (s: string) => s.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 60);
 
-async function readPdf(pdf: Bytes, tokens: string[], zf: number, name: string): Promise<Read> {
+async function readPdf(pdf: Bytes, tokens: string[], zf: number, name: string, paper?: Paper): Promise<Read> {
 	const path = `/pdf/${++pdfSeq}.pdf`;
 	pdfs.set(path, pdf);
 	if (OUT) writeFileSync(`${OUT}/${pdfSeq}-${label(name)}.pdf`, pdf);
 	try {
-		return await reader.evaluate(([u, t, z]) => (window as unknown as { readPdf(u: string, t: string[], z: number): Promise<Read> }).readPdf(u, t, z), [`http://reader.test${path}`, tokens, zf] as const);
+		return await reader.evaluate(([u, t, z, edge]) => (window as unknown as { readPdf(u: string, t: string[], z: number, edge?: Paper): Promise<Read> }).readPdf(u, t, z, edge), [`http://reader.test${path}`, tokens, zf, paper] as const);
 	} finally {
 		pdfs.delete(path);
 	}
@@ -1134,17 +995,12 @@ async function replay(p: Page, o: Opts): Promise<Held> {
 		{ mobile: true, column: TABLET.column, ...o, plantBoxShown: PLANT === "box-shown" });
 }
 
-/**
- * The native side's print, scripts off: the dialog's page size, orientation and margin, scale 1 (app.js @2682963-@2683128).
- * media "screen" is the reference print: the same page in the font the note shows on screen.
- */
 async function printNative(html: string, s: Settings, media: "print" | "screen" = "print") {
 	const ctx = await browser.newContext({ javaScriptEnabled: false });
 	try {
 		const p = await ctx.newPage();
 		let h = html;
 		if (PLANT === "unstyled") h = h.replace(/<style[\s\S]*?<\/style>/gi, "");
-		// The reference print only: the app parks a mobile export div off screen in screen media (left -100000px); bring it on.
 		if (media === "screen") h = h.replace("</head>", "<style>body>.print{position:static!important;left:auto!important}</style></head>");
 		await p.setContent(h);
 		await p.emulateMedia({ media });
@@ -1161,12 +1017,6 @@ async function printNative(html: string, s: Settings, media: "print" | "screen" 
 	}
 }
 
-/**
- * The desktop export on a page: mount, beforeprint, print media, page.pdf at the downscale, afterprint. screenRef: a page.pdf
- * in screen media after the print, the reference for the font the note shows. After, not before: page.pdf runs a print of
- * its own (beforeprint, afterprint), so a reference taken between the export's beforeprint and its print ended the
- * export's print before it was printed, and the print that followed had only the media change.
- */
 async function desktopPrint(p: Page, o: Opts, screenRef = false, geomExpr: string | null = null) {
 	const mounted = await p.evaluate((x) => (window as unknown as { desktopMount(o: unknown): Promise<DeskMounted> }).desktopMount(x), { column: TABLET.column, ...o });
 	const m = `${MARGIN_IN[o.settings.margin]}in`;
@@ -1175,8 +1025,7 @@ async function desktopPrint(p: Page, o: Opts, screenRef = false, geomExpr: strin
 	let screenPdf: Bytes | null = null;
 	await p.emulateMedia({ media: "print" });
 	await p.evaluate(() => (window as unknown as { twoFrames(): Promise<void> }).twoFrames());
-	const during = await p.evaluate(() => (window as unknown as { deskRead(): { paras: string[]; inline: Inline } }).deskRead());
-	// The embed cells' read of the page in print media, as it prints.
+	const during = await p.evaluate(() => (window as unknown as { deskRead(): { theme: string; paras: string[]; inline: Inline } }).deskRead());
 	const geom = geomExpr ? ((await p.evaluate(geomExpr)) as EmbGeom) : null;
 	const pdf = await p.pdf(options);
 	await p.emulateMedia({ media: "screen" });
@@ -1187,33 +1036,19 @@ async function desktopPrint(p: Page, o: Opts, screenRef = false, geomExpr: strin
 
 const near1 = (v: number | null | undefined) => v !== null && v !== undefined && Math.abs(v) <= 1;
 
-/**
- * N4: page 2 is styled before page.pdf; N5: page.pdf got scale 1, so the downscale is counted once (as the div's zoom).
- * An inked note on the default font prints its text in the font the note shows
- * (the paragraph's font on screen, read on page 1 before the build), not the app's print chain.
- */
 function expectStyled(n: { styled: { printShown: boolean; font: string }; scale: number }, name: string, screen: string) {
 	expect({ printShown: n.styled.printShown, printFont: n.styled.font, scale: n.scale },
 		`${name}: page 2 styled (.print shown, paragraph font "${n.styled.font}", the note's screen font "${screen}") and page.pdf scale 1`).toEqual({ printShown: true, printFont: screen, scale: 1 });
 }
-/** A PDF font name without its subset tag ("ABCDEF+"). */
 const fontName = (f: string | null | undefined) => (f ?? "").replace(/^[A-Z]{6}\+/, "");
-/** The print font in the PDF itself: the font pdf.js gives each marked word's text run. */
 function expectPdfFont(r: Read, tokens: string[], want: string, name: string) {
 	const got = tokens.map(t => fontName(r.words.find(w => w.token === t)?.font));
 	expect(got, `${name}: the PDF's font per marked word (${tokens.join(", ")}), want "${want}"`).toEqual(tokens.map(() => want));
 }
 
 type Move = { dx: number; dy: number };
-/** Each mark's print-font move from noteSpace (the probe holds the note's text alone, no ink), keyed by its token, and the zf. */
 const movesOf = (held: Held, tokens: string[]) => ({ zf: held.zf, by: new Map(tokens.map((t, k) => [t, held.space.printMove[k]] as const)) });
 
-/**
- * The bar: each marked word found with its token, one ink blob in its window, no
- * ink outside, and the cross minus the word centre within 1 page px across and down, raw, on every marked word, the late
- * word too. The print font's own move of that word (probe) is printed beside it, not taken off: it is the cell's premise
- * (the app's print chain would move the word), no longer part of the bar.
- */
 function expectOnWords(r: Read, tokens: string[], name: string, o: { highlighter?: boolean; spanZf?: number; move?: { zf: number; by: Map<string, Move | undefined> } } = {}) {
 	for (const t of tokens) {
 		const w = r.words.find(x => x.token === t);
@@ -1240,22 +1075,15 @@ const EMB_HOST_TOKENS = ["Hostfirst", "Hostlast", "Hostafter"];
 const EMB_TOKENS_SHORT = ["Embedfirst", "Embedmid", "Embedlate"];
 const embTokens = (emb: Emb) => (emb.wrap ? [...EMB_TOKENS_SHORT, emb.nested ? "Embedwrapnested" : "Embedwrap"] : EMB_TOKENS_SHORT);
 const EMB_BAR = 1.5;
-/** The no-ink embed's view in print at base: out of its span after the parse, the print's --file-margins (cause3 as-is). */
 const EMB_PLAIN_BASE_PAD = "32px 32px 32px 32px";
 const embOpts = (emb: Emb): Opts => ({ blocks: emb.plain ? EMB_HOST_PLAIN : EMB_HOST, marks: EMB_HOST_MARKS, settings: { ...BASE }, attached: true, emb });
 
 interface EmbView {
-	/** zf: the view's zoom as printed (its box over its css width), for page px to css px. */
 	style: string | null; pad: string; width: string; zf: number; inSpan: boolean;
 	view: { x: number; y: number; w: number; h: number }; blocks: Array<{ x: number; y: number; w: number; h: number }>;
 	wrap?: { lh: number; lastLine: number; lastRight: number; column: number; wordLine: number; wordLeft: number };
 }
 interface EmbGeom { ink: EmbView | null; outer: EmbView | null; plain: EmbView | null; plainInner: EmbView | null }
-/**
- * The embeds' views as laid out now, px from each one's content box (the ink layer's box): padding, inline style, the
- * view's and each paragraph's box, and for the wrapped paragraph the line its line-1 word and Embedwrap sit on. A string
- * expression, so it runs in the app page, in the clone loaded with scripts off, and in the desktop print alike.
- */
 const EMB_GEOM = `(() => {
 	const r2 = v => Math.round(v * 100) / 100;
 	const pad = s => [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft].join(" ");
@@ -1280,10 +1108,8 @@ const EMB_GEOM = `(() => {
 	return { ink: read("emb-ink"), outer: read("emb-outer"), plain: read("emb-plain"), plainInner: read("emb-plain-inner") };
 })()`;
 
-/** The wrapped paragraph lays out as on screen: line 1's last word on line 1 and inside the column, Embedwrap first on line 2. */
 const wrapHolds = (w: EmbView["wrap"] | undefined) => !!w && w.lastLine === 1 && w.lastRight <= w.column + 0.5 && w.wordLine === 2 && w.wordLeft <= 1;
 
-/** A test-only stand-in at base for the other fix shape, and a strip of the fix's width pin (HW_EMP_PLANT). */
 const EMB_SHIFT_CSS = "<style>@media print{.print .markdown-embed-content>svg.handwriting-embed-ink{translate:8px 32px}}</style>";
 function embPlantHtml(html: string): { html: string; planted: boolean } {
 	if (PLANT === "embed-shift") return { html: html.replace("</head>", `${EMB_SHIFT_CSS}</head>`), planted: html.includes("</head>") };
@@ -1293,7 +1119,6 @@ function embPlantHtml(html: string): { html: string; planted: boolean } {
 	}
 	return { html, planted: false };
 }
-/** Cause plant A as a string: the inked embed's line written as a div, so the parse keeps its content box in the span. */
 function embDivLine(html: string): string | null {
 	const open = '<p data-probe-line="emb-ink">', close = "</div></span></p>";
 	const i = html.indexOf(open);
@@ -1301,7 +1126,6 @@ function embDivLine(html: string): string | null {
 	if (i < 0 || j < 0 || html.indexOf(open, i + 1) >= 0) return null;
 	return html.slice(0, i) + '<div data-probe-line="emb-ink">' + html.slice(i + open.length, j) + "</div></span></div>" + html.slice(j + close.length);
 }
-/** The clone loaded as the native side loads it (scripts off), read in print media. */
 async function cloneGeom(html: string): Promise<EmbGeom> {
 	const ctx = await browser.newContext({ javaScriptEnabled: false });
 	try {
@@ -1315,7 +1139,6 @@ async function cloneGeom(html: string): Promise<EmbGeom> {
 }
 
 interface Paired { rows: Map<string, { page: number; dx: number; dy: number }>; same: boolean; words: number; inks: number }
-/** Each marked word paired with an ink blob by order down the page: the k-th word from the top takes the k-th blob. */
 function pairByOrder(r: Read, tokens: string[]): Paired {
 	const words = r.words.filter(w => w.token !== null && tokens.includes(w.token)).sort((a, b) => a.page - b.page || a.word.y - b.word.y);
 	const inks = r.inks.slice().sort((a, b) => a.page - b.page || a.cy - b.cy);
@@ -1339,11 +1162,8 @@ async function embDesktop(p: Page, o: Opts, name: string, tokens: string[]) {
 	const r = await readPdf(d.pdf, tokens, 1, `${name}-desktop`);
 	return { d, r, paired: pairByOrder(r, tokens), geom: d.geom! };
 }
-/** The host's words: the harness's own bar, each cross within 1 page px of its word, one blob in its window. */
 const hostRows = (r: Read) => EMB_HOST_TOKENS.map(t => { const w = r.words.find(x => x.token === t); return { t, ok: !!w && w.ink === 1 && near1(w.dx) && near1(w.dy), dx: w?.dx ?? null, dy: w?.dy ?? null, ink: w?.ink ?? 0 }; });
 const embLog = (tag: string, name: string, extra: Record<string, unknown>) => console.log("EXPORT-EMBED-INK-DESKTOP", tag, name, JSON.stringify(extra));
-
-// ---- Export cells: D desktop, M phone and tablet. ----
 
 type DeskPath = "desktop" | "mobile";
 type DeskCase = "real" | "legacy" | "sizer";
@@ -1356,11 +1176,6 @@ const DESK_CASES: Record<DeskCase, Emb> = {
 };
 const DESK_TOKENS = [...EMB_HOST_TOKENS, ...EMB_TOKENS_SHORT];
 
-/**
- * Base reads at e4a19340, no source change (the red-first run): each word's cross less its word, x and y. Embedded words in
- * css px (page px over the print's zoom), host words in page px as read. null: no pin yet, the cell prints the read and
- * fails.
- */
 const DESK_PINS: Record<DeskPath, Record<DeskCase, { words: Record<string, Pin | null>; host: Record<string, Pin | null> }>> = {
 	desktop: {
 		real: { words: { Embedfirst: [-23.73, -0.42], Embedmid: [-23.94, -0.69], Embedlate: [-23.94, 0] }, host: { Hostfirst: [-0.22, 0.53], Hostlast: [0.1, -0.42], Hostafter: [0.41, -0.44] } },
@@ -1373,19 +1188,8 @@ const DESK_PINS: Record<DeskPath, Record<DeskCase, { words: Record<string, Pin |
 		sizer: { words: { Embedfirst: [0.08, -0.11], Embedmid: [-0.08, -0.59], Embedlate: [-0.92, -0.06] }, host: { Hostfirst: [-0.2, -0.14], Hostlast: [0.2, -0.11], Hostafter: [0.23, -0.13] } },
 	},
 };
-/**
- * The bars, css px. The reader takes each cross's centre from the printed page's pixels. Moving a whole embed's ink by the
- * column's inset puts it on a new sub-pixel grid, so two reads of one place part by up to about 0.2 px from word to word.
- * So an exported embed word is held across within half a px of the sizer control's, and down within a quarter px of base
- * (the fix moves nothing up or down; a one px step still shows). The control, the host's words and the screen do not move
- * and keep a hundredth.
- */
 const EXPORT_X_BAR = 0.5, EXPORT_Y_BAR = 0.25, PIN_BAR = 0.01;
 
-/**
- * One case's export on both paths, read once and kept for the cells that need it. The phone and tablet export runs first: a
- * page arms its export triggers once, at its first embed, and a desktop print first would arm none.
- */
 const deskReads = new Map<DeskCase, Promise<Record<DeskPath, DeskRead>>>();
 function deskCase(c: DeskCase): Promise<Record<DeskPath, DeskRead>> {
 	let got = deskReads.get(c);
@@ -1415,11 +1219,9 @@ const nearPin = (v: number | null | undefined, pin: number | null | undefined, b
 	v !== null && v !== undefined && pin !== null && pin !== undefined && Math.abs(v - pin) <= bar + 1e-9;
 const fmt = (v: Pin | null | undefined) => (v ? `${v[0]}, ${v[1]}` : "none");
 
-/** Premise: every marked word found once and paired with one ink blob, on the same page. */
 function expectPaired(read: DeskRead, name: string) {
 	expect(read.same, `premise: ${name}: every marked word found once, one ink blob per word, same pages (${read.counts[0]} words, ${read.counts[1]} blobs)`).toBe(true);
 }
-/** The host's words as at base, within 0.01, x and y. */
 function expectHostAsBase(read: DeskRead, path: DeskPath, c: DeskCase, name: string) {
 	const pins = DESK_PINS[path][c].host;
 	const off = EMB_HOST_TOKENS.filter(t => !nearPin(read.host[t]?.[0], pins[t]?.[0], PIN_BAR) || !nearPin(read.host[t]?.[1], pins[t]?.[1], PIN_BAR))
@@ -1461,19 +1263,12 @@ itA.each(DESK_CONTROL)("%s, the sizer control: its words and the host's as at ba
 	noErrors();
 }, T);
 
-// ---- Screen cells: the same embed on screen. ----
-// Each case mounts one host (a reading view or Live Preview) with the embed in one shape (dr: the on-screen embed, with its
-// sizer; _5: the static embed, no sizer), attaches as the plugin's post-processor does, and reads the embed's own canvas:
-// magenta blobs, paired with the marked words by order (one cross per line). Rows: cross centre less word centre, css px.
-// Its own page ("screen"), so no export arming reaches it.
-
 const SCR_CASES: Array<[string, "reading" | "editor", "dr" | "_5"]> = [
 	["S1 reading view, dr (sizer)", "reading", "dr"],
 	["S2 Live Preview, dr (sizer)", "editor", "dr"],
 	["S3 reading view, _5 (static, no sizer)", "reading", "_5"],
 	["S4 Live Preview, _5 (static, no sizer)", "editor", "_5"],
 ];
-/** Base reads at e4a19340 (the red-first run). _5 sits about 24 px left on screen, which this fix leaves. */
 const SCR_PINS: Record<string, Record<string, Pin | null>> = {
 	"S1 reading view, dr (sizer)": { Embedfirst: [0.13, -0.1], Embedmid: [0, -0.1], Embedlate: [0.23, -0.1] },
 	"S2 Live Preview, dr (sizer)": { Embedfirst: [0.13, -0.09], Embedmid: [0, -0.09], Embedlate: [0.23, -0.09] },
@@ -1493,4 +1288,117 @@ itA.each(SCR_CASES)("%s: on screen each embedded word's ink as at base, x and y"
 		.map(w => `${w.token}: read ${w.dx}, ${w.dy}, base ${fmt(pins[w.token])}`);
 	expect(off, `${name}: each embedded word's cross as at base within ${PIN_BAR} css px (on screen nothing moves)`).toEqual([]);
 	noErrors();
+}, T);
+
+const PAPER_SIZES = [
+	["Letter", false], ["A4", false], ["Letter", true], ["A4", true],
+] as const;
+const PAPER_PINS: Record<string, string[]> = {
+	"dark-Letter-portrait-0": ["172d98bb", "b4ce62fb"],
+	"white-Letter-portrait-0": ["6e8dbb4b", "7514efc9"],
+	"dark-Letter-portrait-1": ["f800685c", "d51f4242"],
+	"white-Letter-portrait-1": ["9e037fe4", "f439bb48"],
+	"dark-Letter-portrait-2": ["55b916bf", "f7fc3bad"],
+	"white-Letter-portrait-2": ["8cf2ac1d", "1a7792a1"],
+	"dark-A4-portrait-0": ["875c4e1b", "7b08c5f6"],
+	"white-A4-portrait-0": ["b1d6a3ed", "34f30188"],
+	"dark-A4-portrait-1": ["cc246ddf", "290bca85"],
+	"white-A4-portrait-1": ["6a28ca13", "d60998af"],
+	"dark-A4-portrait-2": ["a57894d6", "af1aa5fb"],
+	"white-A4-portrait-2": ["703d77d0", "7c70846c"],
+	"dark-Letter-landscape-0": ["9c722a61", "542e84f4", "db27ec0e"],
+	"white-Letter-landscape-0": ["62321a4c", "c6220760", "c05dbd7d"],
+	"dark-Letter-landscape-1": ["6d3e7c9d", "1c710a9f"],
+	"white-Letter-landscape-1": ["9a673537", "5596f2ab"],
+	"dark-Letter-landscape-2": ["d20aa28e", "9ea32160"],
+	"white-Letter-landscape-2": ["9341decc", "383c5780"],
+	"dark-A4-landscape-0": ["8dff3be0", "408fd745", "5c158ad3"],
+	"white-A4-landscape-0": ["e0154958", "77d437f4", "397e18b1"],
+	"dark-A4-landscape-1": ["530bc5a4", "b509373a"],
+	"white-A4-landscape-1": ["4d75c743", "817e741f"],
+	"dark-A4-landscape-2": ["134b844b", "9c602b61"],
+	"white-A4-landscape-2": ["92da1238", "1dac6ed4"],
+};
+
+type PaperChoice = NonNullable<Opts["paper"]>;
+const PAPER_CASES = PAPER_SIZES.flatMap(([pageSize, landscape]) => Object.keys(MARGIN_IN).flatMap(margin =>
+	(["dark", "white", "matchDark", "matchLight"] as const).map(paper => ({ pageSize, landscape, margin, paper }))));
+
+function paperNote(paper: PaperChoice, pageSize: Settings["pageSize"], landscape: boolean, margin: string) {
+	const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="teal"/></svg>';
+	const picture = `<img width="20" height="10" src="data:image/svg+xml,${encodeURIComponent(svg)}">`;
+	const blocks = Array.from({ length: 36 }, (_, i) => `Line${i} writing beside a picture ${picture}`);
+	const marks = blocks.map((_, block) => ({ block, word: 1 })).filter(m => m.block % 4 === 0 || m.block === blocks.length - 1);
+	const settings = { ...BASE, pageSize, landscape, margin, includeName: false };
+	return { blocks, marks, settings, paper };
+}
+
+async function freshPaper() {
+	await pages.get("paper")?.close();
+	pages.delete("paper");
+	return pageFor("paper");
+}
+
+async function checkPaper(p: Page, note: ReturnType<typeof paperNote>, label: string, reuse = false, checkJoins = false) {
+	const { paper, marks, settings: { pageSize, landscape, margin } } = note;
+	const dark = paper === "dark" || paper === "matchDark";
+	const key = [pageSize, landscape ? "landscape" : "portrait", margin].join("-");
+	const name = label + paper + "-" + key;
+	const pins = PAPER_PINS[(dark ? "dark-" : "white-") + key]!;
+	const { pdf, during } = await desktopPrint(p, { ...note, reuse });
+	if (checkJoins) expect(during.theme.trim()).toBe("#334455");
+	const r = await readPdf(pdf, ["writing"], 1, name, { margin: MARGIN_IN[margin]!, dark, checkJoins });
+	const record = JSON.stringify({ name, pages: r.pages, sheets: r.sheets, words: r.words, inks: r.inks });
+	console.log("DESKTOP PAPER", record);
+	if (OUT) writeFileSync(`${OUT}/${name}.json`, record);
+	expect(r.pages).toBe(pins.length);
+	expect(r.words).toHaveLength(marks.length);
+	expect(r.inks).toHaveLength(marks.length);
+	for (let i = 0; i < r.pages; ++i) {
+		expect(r.words.some(w => w.page === i && w.token === "writing")).toBe(true);
+		expect(r.inks.some(b => b.page === i)).toBe(true);
+	}
+	if (dark) expect(r.sheets.map(s => s.off), "pixels unlike the page colour in all four margins").toEqual(Array(r.pages).fill(0));
+	if (checkJoins) expect(r.sheets.map(s => s.joins), "paper across all four joins on every sheet").toEqual(r.sheets.map(() => [0x1c1c1cff]));
+	expect(r.sheets.map(s => s.pixels)).toEqual(pins);
+	expect.soft(await p.evaluate(() => ({
+		classes: document.querySelectorAll(".handwriting-dark-export").length,
+		paper: document.documentElement.style.getPropertyValue("--handwriting-export-paper"),
+		blend: document.body.style.getPropertyValue("--handwriting-export-blend"),
+		code: document.body.style.getPropertyValue("--handwriting-export-code"),
+		ink: document.body.getAttribute("data-handwriting-ink-page"),
+	}))).toEqual({ classes: 0, paper: "", blend: "", code: "", ink: null });
+	if (label) expect.soft(await p.evaluate(() => document.body.className)).toBe(paper === "matchDark" ? "theme-dark" : "theme-light");
+	noErrors();
+}
+
+itA.each(PAPER_CASES)("desktop paper $paper $pageSize landscape=$landscape margin=$margin", async ({ pageSize, landscape, margin, paper }) => {
+	const p = await pageFor("paper");
+	await checkPaper(p, paperNote(paper, pageSize, landscape, margin), "");
+	await p.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+}, T);
+
+itA.each(["dark", "matchDark"] as const)("a print-only theme keeps the same paper across every margin with %s", async paper => {
+	const p = await freshPaper();
+	const style = await p.addStyleTag({ content: "@media print { body.theme-dark.handwriting-dark-export { --background-primary: #334455 !important; } }" });
+	try {
+		await checkPaper(p, paperNote(paper, "Letter", false, "0"), "print-theme-", false, true);
+	} finally {
+		await style.evaluate(s => { s.parentNode?.removeChild(s); });
+	}
+}, T);
+
+itA.each(["dark", "white"] as const)("a second PDF in the same window matches a fresh print after %s", async first => {
+	const p = await freshPaper();
+	await checkPaper(p, paperNote(first, "Letter", false, "0"), "first-");
+	const second = first === "dark" ? "white" : "dark";
+	await checkPaper(p, paperNote(second, "A4", true, "2"), "second-", true);
+}, T);
+
+itA("White clears an unfinished dark export before printing in the same window", async () => {
+	const p = await freshPaper();
+	await p.evaluate(o => (window as unknown as { desktopMount(o: unknown): Promise<DeskMounted> }).desktopMount(o),
+		{ column: TABLET.column, ...paperNote("dark", "Letter", false, "0") });
+	expect(await p.locator("body.handwriting-dark-export").count()).toBe(1);
+	await checkPaper(p, paperNote("white", "Letter", false, "0"), "unfinished-", true);
 }, T);

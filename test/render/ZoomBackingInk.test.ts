@@ -1,21 +1,3 @@
-/**
- * Backing store sized from real device px, and ink density/colour on
- * screen for one stroke, on the zoomed host and on the transform host.
- *
- * Two independent reads, both from outside the source so this file works
- * whether or not the source's own reallocation-path record exists or
- * fires:
- *  - BACKING: each ink canvas's backing store (`canvas.width`/`height`)
- *    against `Math.round(rect.width * dpr)` - the source's own claimed
- *    invariant, checked independently (`runTearBacking`, added to this
- *    file's copy of scrollColumnAnchorPage.ts beside `runTearRead`).
- *  - INK: one real pen stroke (`cdpPen.ts`, the same driver InkTileAcceptance
- *    uses), screenshotted and decoded (`pngInk.ts`, the same decoder), non-
- *    background pixel count and darkest sampled colour. Written to a report
- *    keyed by pane+scale; the two builds are compared by diffing their
- *    reports (paired cells, one report each), because this file has no
- *    access to a second tree's build from inside one vitest run.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -33,7 +15,7 @@ beforeAll(async () => {
 	browser = await chromium.launch({ headless: true });
 	bundle = (await build({
 		entryPoints: [root + "test/render/scrollColumnAnchorPage.ts"], bundle: true, write: false, format: "iife", platform: "browser",
-		alias: { obsidian: root + "test/render/iphoneObsidianStub.ts" },
+		alias: { obsidian: root + "test/render/androidObsidianStub.ts" },
 	})).outputFiles[0]!.text;
 }, 180_000);
 
@@ -50,11 +32,6 @@ const SCALES = [0.1, 0.3] as const;
 
 type Backing = { name: string; backing: { w: number; h: number }; expectedBacking: { w: number; h: number }; released?: boolean };
 const HIGHLIGHT_PAIR = new Set(["highlightCanvas", "highlightWetCanvas"]);
-/**
- * Live canvases within 1 device px of rect*dpr; the highlight pair exactly 0x0 while "deferred", full like the rest once
- * "lifted"; the wet canvas exactly 0x0 while the overlay holds it released (a scroll or a zoom moved the page with no
- * stroke on it), and like the rest otherwise.
- */
 function expectBacking(backing: Backing[], pair: "deferred" | "lifted") {
 	expect(backing.map(c => c.name).sort(), "the five ink canvases").toEqual(["committedCanvas", "highlightCanvas", "highlightWetCanvas", "tailCanvas", "wetCanvas"]);
 	for (const c of backing) {
@@ -78,21 +55,10 @@ for (const pane of PANES) for (const scale of SCALES) it(`backing store and stro
 		const read = await page.evaluate(([s, pane_]) => (window as any).scrollColumnAnchor.runTearMount(s, 0, pane_, true, { fx: 0.5, fy: 0.5 }), [scale, { w: pane.w, h: pane.h }]);
 		const backing = await page.evaluate(() => (window as any).scrollColumnAnchor.runTearBacking());
 
-		// Z4a folded in here rather than a separate file (time-boxed; see
-		// handback): cssScale (ownedEffectiveScale, rect/offset) must read the
-		// requested k regardless of which write path (zoom or transform) is
-		// live - this is the one claim Z4's "unit" arm makes that a real
-		// browser can answer and jsdom cannot (jsdom does no CSS zoom layout).
 		expect(read.cssScale, "cssScale reads the requested scale").toBeCloseTo(scale, 3);
 
-		// BACKING claim: the three live ink canvases within 1 device px on both
-		// axes; the highlight pair holds no backing at all until the highlighter
-		// is first needed (the cell below covers the pair once it is).
 		expectBacking(backing as Backing[], "deferred");
 
-		// INK claim: one real pen stroke across the pane centre, sampled from
-		// the compositor's own screenshot output (pngInk decodes what the
-		// browser actually painted, not what a canvas's backing store holds).
 		const cdp = await page.context().newCDPSession(page);
 		const cx = pane.w / 2, cy = pane.h / 2, half = Math.min(pane.w, pane.h) / 4;
 		const points = linePoints({ x: cx - half, y: cy }, { x: cx + half, y: cy }, 12);
@@ -121,10 +87,6 @@ for (const pane of PANES) for (const scale of SCALES) it(`backing store and stro
 	}
 }, 120_000);
 
-// The highlight pair once the highlighter is needed: a real pen-down with the
-// highlighter selected (the pointer path that lifts the deferral), then the
-// pair must carry the same backing as the live three, within 1 device px of
-// rect*dpr, and the whole-layer read must see the stroke on the pair.
 for (const pane of PANES) for (const scale of SCALES) it(`highlight pair backing after a highlighter stroke at scale=${scale}, ${pane.name} pane`, async () => {
 	const page = await browser.newPage({ viewport: { width: pane.w, height: pane.h }, deviceScaleFactor: pane.dpr });
 	try {
@@ -135,14 +97,8 @@ for (const pane of PANES) for (const scale of SCALES) it(`highlight pair backing
 
 		const tool = await page.evaluate(() => (window as any).scrollColumnAnchor.runTearSetTool("highlighter"));
 		expect(tool, "the next stroke draws with the highlighter").toBe("highlighter");
-		// From the pane centre rightward: on the device pane the point a quarter
-		// pane left of centre is outside the note (the pen-down lands on the
-		// page body and never reaches the overlay), so the stroke starts where
-		// the scroller is.
 		const cdp = await page.context().newCDPSession(page);
 		const cx = pane.w / 2, cy = pane.h / 2, half = Math.min(pane.w, pane.h) / 4;
-		// Read once with the pen still down (the backing the pen-down gave the
-		// pair, before any later resize can size it again), and once after.
 		let penDown: Backing[] | null = null;
 		await penStroke(cdp, linePoints({ x: cx, y: cy }, { x: cx + half, y: cy }, 12), {
 			pressure: 0.6,
@@ -155,9 +111,6 @@ for (const pane of PANES) for (const scale of SCALES) it(`highlight pair backing
 		const after = await page.evaluate(() => (window as any).scrollColumnAnchor.runTearBacking()) as Backing[];
 		expectBacking(after, "lifted");
 
-		// The pair is read, not skipped: the whole-layer read gives the
-		// committed highlight layer a real hash, and not the one a blank
-		// canvas of its size gives.
 		const hashes = await page.evaluate(() => (window as any).scrollColumnAnchor.runTileHash()) as string[];
 		const probe = await page.evaluate(() => (window as any).scrollColumnAnchor.runTearHighlightProbe()) as { name: string; index: number; blankHash: string }[];
 		const committed = probe.find(p => p.name === "highlightCanvas")!;

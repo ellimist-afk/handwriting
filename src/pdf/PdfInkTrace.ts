@@ -1,8 +1,3 @@
-/**
- * The pdf surface's instruments: the pen-trace lines written at pen-down, pen-raw and pen-up and the reticle-outcome tally behind them, the pen-down
- * debug record and the controller's text report, and the stroke frame ticker and the end of a gesture's measurement. They are methods of
- * PdfInkController, installed on its prototype when PdfInkController.ts loads.
- */
 import { StrokeMetrics } from "../ink/StrokeMetrics";
 import { ribbonCacheStats } from "../ink/StrokeRenderer";
 import { getInlineTool, penReticleEnabled } from "../inline/InkOverlay";
@@ -31,26 +26,11 @@ declare module "./PdfInkController" {
 	}
 }
 
-/**
- * A `penRaw` batch is traced once for the first 5 of a gesture, then every
- * 25th - a long drag can run into the hundreds of batches, and a report
- * with one line per batch is not one anybody reads. `penUp` forces one more
- * line for whichever batch this rate limit last skipped, so the gesture's
- * final state always reaches the report even when its index was not a
- * multiple of 25.
- */
 function pdfRawShouldEmitBatch(index: number): boolean {
 	return index <= 5 || index % 25 === 0;
 }
 
 
-	/**
-	 * Every term of one pointer-to-page conversion, and the round trip back
-	 * through the OVERLAY's real screen rectangle. The delta on the last line
-	 * is the offset the person is seeing, decomposed: if it is zero here and
-	 * visible on screen, the drawing is elsewhere than the overlay; if it is
-	 * nonzero, one of these numbers names the term that put it there.
-	 */
 	function recordDown(this: PdfInkController,
 		ev: PointerEvent | undefined,
 		sample: PenSample,
@@ -59,8 +39,6 @@ function pdfRawShouldEmitBatch(index: number): boolean {
 		scroller: HTMLElement,
 		content: { x: number; y: number }
 	): void {
-		// A diagnostic must never take the gesture down with it: the test
-		// harness has no layout, and a real pane can be mid-teardown.
 		try {
 			this.recordDownUnsafe(ev, sample, box, scale, scroller, content);
 		} catch {
@@ -91,21 +69,8 @@ function pdfRawShouldEmitBatch(index: number): boolean {
 				`  page point (${p ? r(p.x) : "?"}, ${p ? r(p.y) : "?"})`,
 		];
 		if (overlay && p) {
-			// Where the ink will actually be painted, measured off the live
-			// overlay element rather than believed from the box numbers.
 			let sx = overlay.left + p.x * (overlay.width / box.widthPx) * scale;
 			let sy = overlay.top + p.y * (overlay.height / box.heightPx) * scale;
-			// At high zoom the overlay covers only a BAND of its page
-			// (`placeBanded`), so its rectangle is the band's: its left and top
-			// already hold the band's offset and its size is the band's share of
-			// the page. Read as the whole page, that put a false DELTA on a page
-			// with the ink under the nib. On a banded page the point is placed
-			// inside the band instead: its css position on the page (the same
-			// share of the page div the box gives it), less the band's offset,
-			// at the overlay's own screen px per css px. The band was cut against
-			// the page div's own size (`backingFor`), read here live; the two
-			// agree once a sync has caught up. A page the band covers whole
-			// keeps the two lines above, as it always printed them.
 			const band = attached?.paintedBand ?? null;
 			const pageW = attached?.canvas.parentElement?.clientWidth ?? 0;
 			const pageH = attached?.canvas.parentElement?.clientHeight ?? 0;
@@ -131,17 +96,7 @@ function pdfRawShouldEmitBatch(index: number): boolean {
 		this.lastDownDebug = lines.join("\n");
 	}
 
-	/**
-	 * Diagnostics: what the last sync actually decided, per page.
-	 *
-	 * "The marks did not appear" has several possible causes that look
-	 * identical on screen - the page never went live, it went live and we
-	 * asked for no strokes, or we painted and something covered it - and this
-	 * separates them without another build.
-	 */
 	function describe(this: PdfInkController): string {
-		// Uncached: a diagnostic that reports a cached reading is reporting on
-		// itself.
 		const probed = probeViewer(this.root, this.win);
 		if (!probed) return "  controller: viewer not recognized";
 		const live = probed.pages.filter((p) => p.hasCanvas).map((p) => p.pageNumber);
@@ -195,15 +150,6 @@ function pdfRawShouldEmitBatch(index: number): boolean {
 		].join("\n");
 	}
 
-	/**
-	 * `pdf-pendown`: one line, at the point in `penDown` where every field
-	 * below is already in scope and decided - `probed` has already been
-	 * checked non-null with a real `scaleFactor` (the early returns above
-	 * this call site cover "no viewer"/"no id"/"no box"/"rotated page" with
-	 * their own user-facing notices, so this line does not chase them; see
-	 * the report's "Unfinished" section for that gap, named rather than
-	 * silently dropped). Caller already gated on `diagnosticsEnabled()`.
-	 */
 	function tracePenDown(this: PdfInkController,
 		ev: PointerEvent | undefined,
 		box: PageBox,
@@ -222,13 +168,6 @@ function pdfRawShouldEmitBatch(index: number): boolean {
 		traceSurface("pdf-pendown", ev ?? null, note);
 	}
 
-	/**
-	 * `pdf-raw`: one line for a `penRaw` batch, rate-limited by
-	 * `pdfRawShouldEmitBatch` so a long drag does not flood the report.
-	 * Every batch still updates `pdfTrace.lastNote`/`lastEv` regardless of
-	 * the rate limit, so `penUp` can force out whichever batch this limit
-	 * last skipped - the gesture's final state always reaches the report.
-	 */
 	function traceRawBatch(this: PdfInkController, branch: string, sampleCount: number, ev: PointerEvent | undefined, reticleNote: string): void {
 		const index = this.pdfTrace.batchIndex;
 		const note = `batch=${index} n=${sampleCount} branch=${branch} ${reticleNote}`;
@@ -240,33 +179,23 @@ function pdfRawShouldEmitBatch(index: number): boolean {
 		}
 	}
 
-	/**
-	 * The human half of a `ReticleOutcome`: `wrote` reads back
-	 * `lastCursorTransform` (never recomputes it), everything else names
-	 * the reason. `null` means the branch never asked the reticle for
-	 * anything this batch - a pen draw, which hides its dot by design - and
-	 * that is reported as a fact, not folded into "skipped".
-	 */
 	function describeReticleOutcome(this: PdfInkController, outcome: ReticleOutcome | null): string {
 		if (outcome === null) return "reticle=not-attempted";
 		if (outcome === "wrote") return `reticle=wrote transform=${this.lastCursorTransform ?? "?"}`;
 		return `reticle=skipped reason=${outcome}`;
 	}
 
-	/** Tallies this gesture's erase/draw reticle outcomes for `pdf-penup`'s "dominant reason". */
 	function recordReticleOutcome(this: PdfInkController, outcome: ReticleOutcome | null): void {
 		this.pdfTrace.reticleAttempts++;
 		const key = outcome ?? "not-attempted";
 		this.pdfTrace.reticleOutcomeCounts[key] = (this.pdfTrace.reticleOutcomeCounts[key] ?? 0) + 1;
 	}
 
-	/** Feed recordFrame while a gesture is live; see the note surface's twin. */
 	function startFrameTicker(this: PdfInkController): void {
 		if (this.frameTicking) return;
 		this.frameTicking = true;
 		const tick = (ts: number): void => {
 			if (!this.frameTicking) return;
-			// A change that would alter the held shape takes it off at the next frame, pen moving or not, as on a note.
 			this.snapPreview?.check();
 			this.metrics.recordFrame(ts);
 			this.win.requestAnimationFrame(tick);
@@ -278,7 +207,6 @@ function pdfRawShouldEmitBatch(index: number): boolean {
 		this.frameTicking = false;
 	}
 
-	/** Close the live gesture's measurement, if one is open. */
 	function endMetrics(this: PdfInkController): void {
 		this.stopFrameTicker();
 		if (!this.metricsLive) return;
@@ -286,13 +214,6 @@ function pdfRawShouldEmitBatch(index: number): boolean {
 		this.metrics.end(performance.now());
 	}
 
-	/**
-	 * `pdf-penup`, plus the forced `pdf-raw` line for whichever batch the
-	 * rate limit in `traceRawBatch` last skipped - so the gesture's final
-	 * batch always reaches the report even when its index was not one of
-	 * the first 5 or a multiple of 25. Caller already gated on
-	 * `diagnosticsEnabled()`.
-	 */
 	function tracePenUp(this: PdfInkController, ev: PointerEvent | undefined): void {
 		if (this.pdfTrace.batchIndex > 0 && this.pdfTrace.lastEmittedIndex !== this.pdfTrace.batchIndex) {
 			traceSurface(
@@ -302,10 +223,6 @@ function pdfRawShouldEmitBatch(index: number): boolean {
 			);
 		}
 		const wasErasing = this.erasing;
-		// Mirrors the GUARD each branch below already checks, not its body:
-		// every one of these branches calls its own hide*Cursor before it
-		// can return, and the plain draw/ink path (none of them) is the one
-		// case with no unconditional hide.
 		const cursorHidden =
 			wasErasing ||
 			this.panLast !== null ||

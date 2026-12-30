@@ -1,4 +1,3 @@
-// Two panes on one page: pane A's save held then failing as the page is deleted, pane B's batch waiting behind it, then restored.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { newPageWriter, PageStore } from "./PageStore";
 import { installFakeWindow } from "../../test/routerHarness";
@@ -6,6 +5,7 @@ import { ListingAdapter, pageOf, pageText, paths } from "../../test/recover/find
 
 const F = ".handwriting";
 const LIVE = `${F}/X.json`;
+const SAVE_TMP = `${F}/X+save-local.json.tmp`;
 const OLDER_COPY = `${F}/trash/X-1000.json`;
 const CLOCK = 5000;
 
@@ -31,7 +31,6 @@ function strokeIds(text: string | undefined): string {
 	}
 }
 
-// The page's live ink file, and an older plain copy of its id in the trash; each failed write is logged with its strokes.
 function disk(): { d: ListingAdapter; failed: string[] } {
 	const d = new ListingAdapter();
 	d.dirs.add(F);
@@ -50,7 +49,6 @@ function disk(): { d: ListingAdapter; failed: string[] } {
 	return { d, failed };
 }
 
-// The real store on that disk; faked: the disk (a held then failing write) and the clock.
 const storeOn = (d: ListingAdapter) => new PageStore({ vault: { adapter: d } }, F, () => CLOCK);
 
 async function settle(): Promise<void> {
@@ -63,8 +61,6 @@ function trash(d: ListingAdapter): string[] {
 		.map((p) => `${p} ${strokeIds(d.files.get(p))}`);
 }
 
-// Pane A saved ["s1"]; pane A draws "sA", its save of ["s1","sA"] held at the disk; pane B, which never saw "sA",
-// draws "sB", and its batch ["s1","sB"] is consumed into the page chain; the page deleted; A's held save fails.
 async function twoPanesFailThenDelete(d: ListingAdapter, failed: string[]): Promise<void> {
 	const store = storeOn(d);
 	const inside = store as unknown as { pending: Map<string, unknown>; inFlight: Map<string, unknown[]> };
@@ -91,10 +87,9 @@ async function twoPanesFailThenDelete(d: ListingAdapter, failed: string[]): Prom
 	await removal;
 	await settle();
 	expect(d.failWriteTimes, "precondition: the held save failed").toBe(0);
-	expect(failed, "precondition: the failure was pane A's held save of sA").toEqual([`${LIVE}.tmp ["s1","sA"]`]);
+	expect(failed, "precondition: the failure was pane A's held save of sA").toEqual([`${SAVE_TMP} ["s1","sA"]`]);
 }
 
-// That road run out, the page's ink out of its live name and the older copy untouched.
 async function twoPanesDeleted(cell: string): Promise<ListingAdapter> {
 	const { d, failed } = disk();
 	await twoPanesFailThenDelete(d, failed);
@@ -113,7 +108,6 @@ it("two panes on one page, the waiting batch the other pane's: after the delete 
 	expect([...new Set(held)].sort(), "the trash copies hold pane A's and pane B's strokes").toEqual(["s1", "sA", "sB"]);
 });
 
-// Known limit, at the base and at this fix: the restore opens one pane's copy; the other pane's stroke stays in the trash.
 it.fails("known limit: two panes on one page, the waiting batch the other pane's: after the restore both panes' strokes show", async () => {
 	const d = await twoPanesDeleted("two panes, restore");
 	const back = await storeOn(d).load("X");

@@ -1,27 +1,3 @@
-/**
- * The slides surface's load and persistence methods live in SlidesPersistence.ts
- * and are installed on SlidesDeck.prototype when SlidesInkSurface.ts loads. Four
- * things a type check cannot see are held here, as the install tests of the other
- * split files hold them for theirs.
- *
- * LOAD ORDER. SlidesInkSurface.ts imports the install function, and the
- * persistence file imports a value back (the logger), so the two modules form a
- * cycle. Every other test imports SlidesInkSurface.ts first. This file imports the
- * persistence file first, so a cycle that only works in the usual order fails
- * here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the
- * descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when that
- * load or save path ran on a device.
- *
- * NO BODY LEFT BEHIND. The surface file holds no declaration of a moved name, and
- * the persistence file holds exactly one of each, so a half-finished move cannot
- * pass with the old copy still shadowing the new one.
- *
- * ONE DOOR. The persistence file names nothing of the surface but the deck type
- * and the logger.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { installSlidesPersistence } from "./SlidesPersistence";
@@ -51,7 +27,6 @@ const MOVED = [
 const surfaceSrc = surfaceRaw.replace(/\r\n/g, "\n");
 const persistenceSrc = persistenceRaw.replace(/\r\n/g, "\n");
 
-/** A deck with no DOM, as the other install tests build one: the prototype and the fields a method reads. */
 function bareDeck(): SlidesDeck {
 	return Object.create(SlidesDeck.prototype) as SlidesDeck;
 }
@@ -111,7 +86,7 @@ describe("load and persistence methods on the slides deck prototype", () => {
 		expect(surfaceSrc.split(call).length - 1).toBe(1);
 		const classEnd = surfaceSrc.indexOf("\n}\n", surfaceSrc.indexOf("export class SlidesDeck"));
 		expect(surfaceSrc.indexOf(call)).toBeGreaterThan(classEnd);
-		expect(surfaceSrc.indexOf(call)).toBeLessThan(surfaceSrc.indexOf("// ---- module-level controller"));
+		expect(surfaceSrc.indexOf(call)).toBeLessThan(surfaceSrc.lastIndexOf("\nexport {", surfaceSrc.lastIndexOf('} from "./SlidesController";')));
 	});
 
 	it("the transient notice constants live in the persistence file only", () => {

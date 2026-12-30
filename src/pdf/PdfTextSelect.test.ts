@@ -1,14 +1,3 @@
-/**
- * Copy and Highlight on a PDF text pick.
- *
- * The highlight: one highlighter stroke per visual line, per page, as tall as its line, in the store's page units,
- * written as one undo step, and read back with the same fields. The bar: under the last line, above the first at the
- * page bottom, stepping aside for anything that is not the page or the bar, never while ink takes the pointer, and
- * closed by Escape as one layer. The command: the bar's Highlight, listed on every PDF.
- *
- * The pane is a real controller on a stand-in page: elements with boxes, a document that answers elementsFromPoint
- * from those boxes, and a window whose timers run when the cell says so. The pick's client rects are handed in.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const seen = vi.hoisted(() => ({ notices: [] as string[] }));
@@ -49,7 +38,6 @@ type Listener = { type: string; fn: (ev: unknown) => void; capture: boolean };
 const captureOf = (opts?: boolean | { capture?: boolean }): boolean =>
 	typeof opts === "boolean" ? opts : opts?.capture === true;
 
-/** An element with a box, a parent chain, listeners and the one selector the bar asks about. */
 class El {
 	readonly nodeType = 1;
 	parentElement: El | null = null;
@@ -143,7 +131,6 @@ class El {
 	}
 }
 
-/** A document whose elementsFromPoint answers from the boxes, last painted first. */
 class Doc {
 	listeners: Listener[] = [];
 	html: El;
@@ -183,7 +170,6 @@ class Doc {
 	}
 }
 
-/** Timers that run when the cell advances the clock. */
 function clock() {
 	let now = 0;
 	let seq = 0;
@@ -207,10 +193,8 @@ function clock() {
 	};
 }
 
-/** The page in client px. */
 const PAGE: Box = { left: 200, top: 50, width: 600, height: 800 };
 
-/** The viewer as the controller's probe reads it: page 1 at PAGE, page 2 under it, 2 px per page unit, no scroll. */
 const PROBED = {
 	scroller: { getBoundingClientRect: () => ({ left: 0, top: 0 }), scrollLeft: 0, scrollTop: 0 },
 	scaleFactor: 2,
@@ -223,7 +207,6 @@ const PROBED = {
 
 const rect = (left: number, top: number, right: number, bottom: number): TextRect => ({ left, top, right, bottom });
 
-/** Two lines in client px: three word rects on the first, two on the second. */
 const TWO_LINES: TextRect[] = [
 	rect(260, 100, 400, 120),
 	rect(404, 100, 560, 120),
@@ -232,19 +215,14 @@ const TWO_LINES: TextRect[] = [
 	rect(384, 124, 520, 144),
 ];
 
-/** A pick across a column break: two lines at the foot of the left column... and the first of the right, level with the first. */
 const COLUMN_BREAK: TextRect[] = [rect(220, 100, 480, 120), rect(220, 124, 470, 144), rect(520, 100, 780, 120)];
 
-/** The last line of page 1 and the first of page 2. */
 const TWO_PAGES: TextRect[] = [rect(260, 820, 700, 840), rect(260, 900, 500, 920)];
 
-/** The same text near the foot of page 1. */
 const AT_PAGE_FOOT: TextRect[] = [rect(260, 790, 700, 810), rect(260, 814, 520, 834)];
 
-/** Two lines at the foot of a 700 px tall window, the page running on below it. */
 const AT_WINDOW_FOOT: TextRect[] = [rect(260, 640, 700, 660), rect(260, 664, 520, 684)];
 
-/** A pane on the stand-in page: a live pick of `rects`, its ink, its notices, its clock; `view` sizes the window. */
 function textPane(rects: TextRect[] = TWO_LINES, view?: { width: number; height: number }) {
 	const doc = new Doc();
 	const root = doc.body.add(new El(doc, "DIV", "workspace-leaf-content"));
@@ -312,7 +290,6 @@ type Pane = ReturnType<typeof textPane>;
 
 const pointer = (pointerType: string, target: unknown) => ({ pointerType, target, button: 0, buttons: 1 });
 
-/** A pick made by `pointerType`: down and up on the text layer, then the frame after the lift. */
 function pickBy(p: Pane, pointerType = "mouse"): PdfTextBar {
 	p.doc.fire("pointerdown", pointer(pointerType, p.layer));
 	p.doc.fire("pointerup", pointer(pointerType, p.layer));
@@ -328,14 +305,12 @@ const shownAt = (bar: PdfTextBar) => ({
 	top: bar.el?.style.top,
 });
 
-/** Someone else's UI over the given client box. */
 function foreignAt(p: Pane, box: Box): El {
 	const el = p.doc.body.add(new El(p.doc, "DIV", "menu"));
 	el.box = box;
 	return el;
 }
 
-/** What a stroke looks like, without its id and time. */
 const look = (s: InkStroke) => ({
 	tool: s.tool,
 	color: s.color,
@@ -456,7 +431,6 @@ describe("Highlight writes one highlighter stroke per selected line", () => {
 	});
 
 	it("cell 10: with the page's pdf.js text, the band runs from the font's ascent to its descent, not the item's height", async () => {
-		// Client rects 36..54 page units tall; the font box from ascent 0.9 and descent -0.2 at 14 pt is 37.4..52.8.
 		const p = textPane([rect(260, 122, 660, 158)]);
 		const item = { str: "L01 text", transform: [14, 0, 0, 14, 30, 350], width: 200, height: 14, fontName: "f1" };
 		const toView = (x: number, y: number): number[] => [x, 400 - y];
@@ -467,7 +441,6 @@ describe("Highlight writes one highlighter stroke per selected line", () => {
 		expect(s!.width).toBeCloseTo(15.4, 6);
 		expect(s!.points[0]!.y).toBeCloseTo(45.1, 6);
 		expect(s!.points[0]!.x - s!.width / 2, "the ends stay the picked characters'").toBeCloseTo(30, 6);
-		// A font with no ascent or descent: the client rects as they are.
 		const q = textPane([rect(260, 122, 660, 158)]);
 		setPdfTextSource(q.controller, async () => ({ items: [item], styles: {}, toView, width: 300 }));
 		await q.controller.highlightTextSelection();

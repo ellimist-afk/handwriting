@@ -1,9 +1,3 @@
-/**
- * A desktop PDF export where the print lays a block out taller than the screen call did (a print font unlike the
- * screen's) and another block follows it. A stroke anchored on the block's last line is placed lower at print, below
- * the next block's held top. The cell: is that stroke drawn by any strip? The control: the same, with no block below.
- * The rig is EmbedInkPrintLeadRoom.test.ts's print container, each block holding source lines as one paragraph.
- */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachEmbedInk, disarmPrintSwaps, initEmbedInkColumnWidth, initEmbedInkRefresh, teardownEmbedInk } from "./EmbedInk";
 import { recordLines } from "./EmbedInkMeasure";
@@ -178,7 +172,6 @@ afterEach(() => {
 	teardownEmbedInk();
 });
 
-/** One block: its source lines, and how many 24 px rows it lays out on at the screen call and at print. */
 interface Span {
 	start: number;
 	end: number;
@@ -186,7 +179,6 @@ interface Span {
 	printRows: number;
 }
 
-/** Blocks stacked as a browser stacks them, the 16 px paragraph margins between two blocks collapsed. */
 function column(note: readonly string[], spans: readonly Span[]): { root: FEl; blocks: FEl[] } {
 	const root = new FEl("div", doc);
 	root.attrs.set("class", "markdown-preview-view markdown-rendered");
@@ -216,8 +208,6 @@ function column(note: readonly string[], spans: readonly Span[]): { root: FEl; b
 			const top = tops()[k]!, tall = height(k);
 			return { left: 0, top, width: 700, height: tall, bottom: top + tall } as ReturnType<FEl["getBoundingClientRect"]>;
 		};
-		// A block of several source lines holds a div, not a p: its rows are not read (rowsOf null), so its lines take an
-		// even share of its height, as a paragraph whose source lines join without hard breaks does (rowTopIn null).
 		const p = block.appendChild(new FEl(s.end > s.start ? "div" : "p", doc));
 		blocks.push(block);
 		ps.push(p);
@@ -229,7 +219,6 @@ function column(note: readonly string[], spans: readonly Span[]): { root: FEl; b
 	return { root, blocks };
 }
 
-/** A stroke anchored on 0-based line i of `lines`, whose top is `top` at the screen call, drawn 4 px under it, 8 px down. */
 function onLine(lines: readonly string[], i: number, top: number): InkStroke {
 	const y = top + 4;
 	const above = aboveOf(newAboveRun(), i + 1, (k) => lineKey(lines[k - 1]!));
@@ -251,7 +240,6 @@ function onLine(lines: readonly string[], i: number, top: number): InkStroke {
 const viewBoxOf = (el: FEl): number[] => (el.getAttribute("viewBox") ?? "").split(" ").map(Number);
 const hasPath = (el: FEl): boolean => el.children.some((ch) => ch.tag === "path" || ch.children.some((g) => g.tag === "path"));
 
-/** The layer's ink, top to foot in its frame, px. */
 function layerSpan(root: FEl): [number, number] {
 	const layer = root.querySelector(":scope > svg.handwriting-embed-ink");
 	expect(layer, "premise: the layer is there").not.toBeNull();
@@ -259,7 +247,6 @@ function layerSpan(root: FEl): [number, number] {
 	return [y!, y! + h!];
 }
 
-/** Every strip or room box that draws a path, as [top, foot) of the layer's frame, with its block. */
 function drawnSpans(blocks: readonly FEl[]): Array<{ block: number; from: number; to: number }> {
 	const out: Array<{ block: number; from: number; to: number }> = [];
 	blocks.forEach((b, k) => {
@@ -274,7 +261,6 @@ function drawnSpans(blocks: readonly FEl[]): Array<{ block: number; from: number
 	return out.sort((a, b) => a.from - b.from);
 }
 
-/** How much of [from, to) no drawn span covers, px. */
 function uncovered(span: [number, number], drawn: ReadonlyArray<{ from: number; to: number }>): number {
 	let at = span[0], gap = 0;
 	for (const d of drawn) {
@@ -286,11 +272,6 @@ function uncovered(span: [number, number], drawn: ReadonlyArray<{ from: number; 
 	return Math.max(0, gap);
 }
 
-/**
- * "alpha" (line 0), then a paragraph of three source lines (2-4) on 3 rows at the screen call and 6 at print, then,
- * in the cell, "gamma" (line 6). Ink on alpha and on the paragraph's last line (line 4). At the screen call the
- * paragraph's top is 40 under alpha's and line 4's top is 2 rows under it.
- */
 const NOTE = ["alpha", "", "b one", "b two", "b three", "", "gamma"];
 const ALPHA: Span = { start: 0, end: 0, screenRows: 1, printRows: 1 };
 const GROWN: Span = { start: 2, end: 4, screenRows: 3, printRows: 6 };
@@ -301,7 +282,6 @@ function exportOf(spans: readonly Span[]): { screen: [number, number]; print: [n
 	const c = column(NOTE, spans);
 	doc.printMedia = false;
 	attachEmbedInk(c.root as unknown as HTMLElement, "a.md", ink);
-	// The screen call, then the print-media call, as Chromium makes them for one export.
 	doc.fire("beforeprint");
 	const screen = layerSpan(c.root);
 	doc.printMedia = true;

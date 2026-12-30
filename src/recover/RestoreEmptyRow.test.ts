@@ -1,4 +1,3 @@
-// Recover ink after Restore: a copy that holds nothing is no row, and Restore's own copy is not named as a Delete all copy.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetForks } from "../persistence/ForkResolution";
 import { listed, lookups, pageText, runFind } from "../../test/recover/findHarness";
@@ -9,13 +8,11 @@ const T = `${F}/trash`;
 const FOLDERS = [F, "handwriting"];
 const NOTE = "Water cycle.md";
 
-// The README take of 2026-12-02 (driver.log line 67): one note's page id, its live file and its three trash files.
 const ID = "6330f0c9-0b27-4f1c-8d01-23b6eebddd3c";
 const LIVE = `${F}/${ID}.json`;
 const FIRST = `${T}/${ID}-1796252214485-wipe.json.put-back`;
 const SECOND = `${T}/${ID}-1796252229587-wipe.json`;
 const THIRD = `${T}/${ID}-1796252241861-wipe.json`;
-/** The second file's bytes as the take left them: Restore's copy of the page it wrote over, an empty page. */
 const SECOND_BYTES = `{"schemaVersion":1,"pageId":"${ID}","surface":"inline","fontRefPx":16,"columnRefPx":1171,"textBoxes":[],"images":[],"strokes":[]}`;
 const SIXTEEN = Array.from({ length: 16 }, (_, i) => `s${i + 1}`);
 const inline = { surface: "inline" as const };
@@ -42,7 +39,6 @@ function disk(files: Record<string, string>): ReplaceDisk {
 	return d;
 }
 
-/** The take's disk at line 67: the live page holds the two strokes drawn after the second Delete all. */
 function takeDisk(live = pageText(ID, ["g1", "g2"], inline)): ReplaceDisk {
 	return disk({
 		[LIVE]: live,

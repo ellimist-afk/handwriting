@@ -11,12 +11,6 @@ import type { InkPoint, InkStroke } from "./Stroke";
 import { computeBBox } from "./Stroke";
 import { COARSE_GRID_RUN, CoarseGrid, coarseGridFor, StrokeBuilder } from "./StrokeBuilder";
 
-/**
- * A pen that reports whole device pixels, on a screen at 100 percent scale:
- * a smooth handwriting-like curve sampled every 4 ms and rounded to the pixel
- * grid. Deterministic. `fine` keeps the unrounded positions, which is what a
- * pen with sub-pixel reports gives.
- */
 interface Sample { x: number; y: number; pressure: number; t: number }
 function curve(v: number, a: number, b: number, ms: number, worldPerPx = 1, fine = false): Sample[] {
 	const w = (2 * Math.PI) / 220;
@@ -34,14 +28,8 @@ function curve(v: number, a: number, b: number, ms: number, worldPerPx = 1, fine
 	return out;
 }
 const COARSE = [curve(0.12, 9, 10, 600), curve(0.2, 8, 10, 600), curve(0.1, 12, 12, 800)];
-/** The same curve on a note whose font scale makes one CSS px 28/26 world units. */
 const COARSE_SCALED = curve(0.12, 9, 10, 600, 28 / 26);
 
-/**
- * Writes `samples` as one stroke, lifting as the note's pen path does: flushRaw()
- * just before finishReleaseFiltered(), builder only. Returns what add() handed
- * the wet layer, what the flush stored, and what was committed.
- */
 function write(samples: Sample[], grid?: ReturnType<typeof coarseGridFor>) {
 	const builder = new StrokeBuilder("pen", "#2f6de0", 5);
 	builder.start(samples[0]!.t, grid);
@@ -55,7 +43,6 @@ function write(samples: Sample[], grid?: ReturnType<typeof coarseGridFor>) {
 	return { wet, flushed, strokes, points: strokes.flatMap((stroke) => stroke.points) };
 }
 
-/** One pixel across, then one down: the stroke ends on a step, so its last stored point is a mean. */
 const STAIRCASE: Sample[] = Array.from({ length: 40 }, (_, i) => ({
 	x: 10 + Math.ceil(i / 2),
 	y: 20 + Math.floor(i / 2),
@@ -63,12 +50,6 @@ const STAIRCASE: Sample[] = Array.from({ length: 40 }, (_, i) => ({
 	t: 1000 + 4 * i,
 }));
 
-/**
- * A bare overlay that reaches the builder's start() in penDown, in the shape
- * InlineTapFloor.test.ts uses: Object.create gives the real pen path with no
- * field initialisers, and only what penDown reads is assigned. The editor view
- * has no dom, so the device pixel ratio reads 1.
- */
 function penDownGrid(pointerType: string, zoom: number): CoarseGrid | undefined {
 	const view = Object.create(InkOverlayPlugin.prototype) as Record<string, unknown>;
 	const wet = {
@@ -81,7 +62,6 @@ function penDownGrid(pointerType: string, zoom: number): CoarseGrid | undefined 
 		liveWidthPx: () => 1,
 	};
 	view.mode = "ink";
-	// No host zoom (cssScale 1): the visual scale is the font zoom the camera carries.
 	view.scale = zoom;
 	view.penCursorEl = null;
 	view.router = null;
@@ -92,7 +72,6 @@ function penDownGrid(pointerType: string, zoom: number): CoarseGrid | undefined 
 	view.highlightWet = wet;
 	view.predReal = [];
 	view.predLastTail = [];
-	// focusClaimedPenEditor's whole contract: already focused. No dom, so dpr reads 1.
 	view.view = { hasFocus: true, focus: () => undefined };
 	view.frame = { locked: false, begin: () => undefined, end: () => undefined, cancel: () => undefined };
 	view.camera = { zoom, snapshot: { x: 0, y: 0, zoom }, screenToWorld: (x: number, y: number) => ({ x, y }) };
@@ -117,7 +96,6 @@ function penDownGrid(pointerType: string, zoom: number): CoarseGrid | undefined 
 	return builder!.grid;
 }
 
-/** Heading flips: consecutive turns over 20 degrees each, opposite in sign (a zigzag). */
 function flips(points: readonly { x: number; y: number }[]): number {
 	const headings: number[] = [];
 	for (let i = 1; i < points.length; i++) {
@@ -163,15 +141,11 @@ describe("coarse-grid smoothing at intake", () => {
 		] as const) {
 			const { wet, flushed, strokes, points } = write(samples, coarseGridFor(key, "pen", 1, scale));
 			expect(strokes).toHaveLength(1);
-			// The commit is the wet points plus, on a proven grid, the lift point
-			// the flush stored: drawn underneath before the wet layer clears, so
-			// the stroke gains the last half step and nothing drawn moves.
 			expect(points).toEqual(flushed ? [...wet, flushed] : wet);
 			if (flushed) {
 				const last = samples[samples.length - 1]!;
 				expect([flushed.x, flushed.y], key).toEqual([last.x, last.y]);
 			}
-			// The wet layer's settled segments are the committed segments.
 			const smoother = new IncrementalSmoother();
 			smoother.reset(wet[0]);
 			const settled = wet.slice(1).map((point) => smoother.push(point));
@@ -202,8 +176,6 @@ describe("coarse-grid smoothing at intake", () => {
 		const grid = coarseGridFor("cells-fine", "pen", 1, 1)!;
 		const first = curve(0.12, 9, 10, 600, 1, true);
 		const firstOut = write(first, grid).points;
-		// Only the deltas before the release are averaged: from the sample that
-		// completes COARSE_GRID_RUN off-grid deltas on, the stroke is as given.
 		expect(firstOut.slice(COARSE_GRID_RUN + 1)).toEqual(write(first).points.slice(COARSE_GRID_RUN + 1));
 		expect(grid.engaged).toBe(false);
 		const second = curve(0.2, 8, 10, 600, 1, true);
@@ -248,11 +220,6 @@ describe("coarse-grid smoothing at intake", () => {
 	});
 
 	it("keeps every point within half its own step of the pen: half a pixel on a one-pixel step", () => {
-		// The live head is drawn to the newest point add() returns, so this is
-		// the lag at the nib: each point is the mean of its raw sample and the
-		// one before, half that sample's own step behind the pen (half a sample
-		// interval of travel), never more. On a one-pixel step that is half a
-		// device pixel; at two pixels per sample it is one.
 		const straight = (step: number): Sample[] =>
 			Array.from({ length: 40 }, (_, i) => ({ x: 10 + step * i, y: 20 + step * i, pressure: 0.5, t: 1000 + 4 * i }));
 		const staircase: Sample[] = Array.from({ length: 40 }, (_, i) => ({
@@ -296,7 +263,6 @@ describe("coarse-grid smoothing at intake", () => {
 	it("ends the stored stroke where the pen lifted: the flush stores the last raw sample as given", () => {
 		const { wet, flushed, points } = write(STAIRCASE, coarseGridFor("cells-flush-staircase", "pen", 1, 1));
 		const last = STAIRCASE[STAIRCASE.length - 1]!;
-		// The wet ribbon ends at the mean, half the last step short.
 		const wetEnd = wet[wet.length - 1]!;
 		expect(Math.max(Math.abs(wetEnd.x - last.x), Math.abs(wetEnd.y - last.y))).toBe(0.5);
 		expect(flushed).toBeDefined();
@@ -317,8 +283,6 @@ describe("coarse-grid smoothing at intake", () => {
 		builder.add(2, 1, 0.5, 4, 12, -7);
 		expect(builder.flushRaw()).toMatchObject({ x: 2, y: 1, pressure: 0.5, t: 4, tiltX: 12, tiltY: -7 });
 		expect(builder.flushRaw()).toBeUndefined();
-		// The guard is the flag, not the dedupe: with no dedupe distance, a
-		// stroke whose last sample was stored as given still flushes nothing.
 		const undeduped = new StrokeBuilder("pen", "#2f6de0", 5, 0);
 		const released = coarseGridFor("cells-flush-released", "pen", 1, 1)!;
 		undeduped.start(0, released);

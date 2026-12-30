@@ -1,22 +1,3 @@
-/**
- * AUDIT PROBE PageStore-1 (read-only audit of 1.4.21, tag 1a05f62c).
- *
- * Claim: resolvePdfId (main.ts:1410-1411) calls PageStore.load on every
- * family sidecar just to read pdfPaths. load stamps knownMtime/knownHash with
- * the file on disk (PageStore.ts:1005-1007). The PdfInkStore record from an
- * earlier open in the same session is never forgotten, so ensureLoaded
- * returns early (PdfInkStore.ts:249). The screen keeps the old ink, the poll
- * answers "unchanged", and the next stroke replaces the other device's
- * sidecar with no conflict copy.
- *
- * Production code driven: PageStore, PdfInkStore (host wired as
- * main.ts:5464-5471), applyOp as the stroke sink (main.ts:1272-1280),
- * resolvePdfId and the pane sweep (main.ts:1364-1370) sliced verbatim out of
- * main.ts and executed, and the real live-reload poll (LiveReloadTestHarness,
- * which slices main.ts the same way).
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformSync } from "esbuild";
 import mainSource from "../main.ts?raw";
@@ -35,20 +16,20 @@ import { installLiveReloadPoll } from "../testUtils/LiveReloadTestHarness";
 const DEBOUNCE_MS = 700;
 const PDF_PATH = "lecture.pdf";
 
-// ---- production code sliced out of main.ts ---------------------------------
 const source = mainSource.replace(/\r\n/g, "\n");
 const settingsSource = pluginSettingsSource.replace(/\r\n/g, "\n");
 const claims = claimsSource.replace(/\r\n/g, "\n");
 
 const resolveStart =
 	"\tasync function resolvePdfId(this: HandwritingPlugin,\n\t\tleaf: WorkspaceLeaf,\n\t\troot: HTMLElement,\n\t\tcontroller: PdfInkController,\n\t\tcarryOld = true,\n\t\tmark?: Identifying\n\t): Promise<void> {\n";
-const resolveEnd = "\n\t}\n\n\t/**\n\t * Where this PDF's head can be read from";
+const resolveNext = "\n\tfunction pdfHeadSource(this: HandwritingPlugin, file: TFile): HeadSource {";
 expect(claims.split(resolveStart)).toHaveLength(2);
-expect(claims.split(resolveEnd)).toHaveLength(2);
+expect(claims.split(resolveNext)).toHaveLength(2);
 const rStart = claims.indexOf(resolveStart) + resolveStart.length;
-const rEnd = claims.indexOf(resolveEnd, rStart);
+const rEnd = claims.lastIndexOf("\n\t}\n", claims.indexOf(resolveNext));
+expect(rEnd, "resolvePdfId does not close before pdfHeadSource").toBeGreaterThan(rStart);
+expect(claims.slice(rEnd + "\n\t}\n".length, claims.indexOf(resolveNext)).split("\n").filter((line) => line.trim() !== "" && !/^[/*]/.test(line.trim())), "code stands between resolvePdfId and pdfHeadSource").toEqual([]);
 const resolveBody = claims.slice(rStart, rEnd);
-// The cited lines are in the slice being executed.
 expect(resolveBody).toContain("(await this.store.readPdfPaths(cid))");
 expect(resolveBody).toContain("await this.pdfStore.ensureLoaded(choice.id);");
 expect(resolveBody).toContain("this.pdfStore.claimPath(choice.id, file.path, freedOld);");
@@ -60,7 +41,6 @@ const makeResolve = new Function(
 	).code
 );
 
-// Pane sweep: what runs when a PDF tab closes or switches file.
 const sweepStart =
 	"\t\tfor (const [root, controller] of [...this.pdfInk]) {\n\t\t\tif (seen.has(root) && root.isConnected) continue;\n";
 expect(claims.split(sweepStart)).toHaveLength(2);
@@ -70,7 +50,6 @@ const sweepCode = claims.slice(sStart, sEnd + 4);
 expect(sweepCode).toContain("controller.unmount();");
 const runSweep = new Function("seen", transformSync(sweepCode, { loader: "ts", target: "es2022" }).code);
 
-// Wiring preconditions.
 expect(settingsSource).toContain(
 	"\t\tthis.pdfStore.attachHost({\n" +
 		"\t\t\tload: (id, options) => this.store.load(id, options),\n" +
@@ -79,7 +58,6 @@ expect(settingsSource).toContain(
 expect(claims).toContain("const next = applyOp(this.pdfStore.strokes(id), op);");
 expect(claims).toContain("this.pdfStore.replaceAll(id, next);");
 
-// ---- fixtures -------------------------------------------------------------
 function stroke(id: string, x: number): InkStroke {
 	return {
 		id, page: 1, tool: "pen", color: "#000000", width: 2, createdAt: 0,
@@ -114,7 +92,6 @@ function liveIds(): string[] {
 	return parsePage(fake.files.get(LIVE())!, ID).data.strokes.map((s) => s.id);
 }
 
-/** Every file in the ink folder (live or conflict copy) holding stroke `sid`. */
 function filesHolding(sid: string): string[] {
 	const out: string[] = [];
 	for (const [p, text] of fake.files) {
@@ -123,7 +100,6 @@ function filesHolding(sid: string): string[] {
 			const parsed = JSON.parse(text) as { strokes?: { id: string }[] };
 			if (parsed.strokes?.some((s) => s.id === sid)) out.push(p);
 		} catch {
-			/* not a page */
 		}
 	}
 	return out;
@@ -153,9 +129,6 @@ function desktop() {
 		pdfInk: new Map<Root, Ctl>(),
 		pdfIds: new Map<Root, string>(),
 		pdfFiles: new Map<Root, string>(),
-		// The sweep hands a closed pane's id to releasePdfId, which forgets the record once its write lands. This
-		// probe is the case where the record stays - another pane still shows the PDF, or it is reopened before the
-		// write settles - so the release keeps it; the forget path has its own cell (PdfReopenReload.test.ts).
 		releasePdfId: () => {},
 		pdfHeadSource: () => ({ whole: async () => PDF_BYTES.slice().buffer }),
 		pollStats: { ticks: 0, hidden: 0, spaced: 0, checks: 0 },
@@ -242,14 +215,12 @@ describe("PageStore-1: reopening a PDF must not acknowledge an unread revision",
 		fake.mtimes.set(LIVE(), ++fake.clock);
 		const d = desktop();
 
-		// Desktop opens X and draws D; it is saved.
 		const first = await d.open();
 		expect(d.host.pdfIds.get(first)).toBe(ID);
 		d.draw(stroke("D", 30));
 		await drain();
 		expect(liveIds()).toEqual(["A", "D"]);
 
-		// Desktop closes the tab. PRECONDITION: pane maps cleared, record kept.
 		d.close(first);
 		expect(d.host.pdfInk.size).toBe(0);
 		expect(d.host.pdfIds.size).toBe(0);
@@ -258,14 +229,11 @@ describe("PageStore-1: reopening a PDF must not acknowledge an unread revision",
 		expect(settingsSource.includes("pdfStore.forget(")).toBe(false);
 		expect(d.pdfStore.strokes(ID).map((s) => s.id)).toEqual(["A", "D"]);
 
-		// iPad annotates; sync delivers its sidecar (A, D, B).
 		fake.externalWrite(LIVE(), sidecar(ID, [stroke("A", 10), stroke("D", 30), stroke("B", 50)]));
 		const ipadMtime = fake.mtimes.get(LIVE())!;
-		// PRECONDITION: before reopen the store's baseline is still the desktop's own write.
 		const knownBefore = (d.store as unknown as { knownMtime: Map<string, number> }).knownMtime.get(ID);
 		expect(knownBefore).not.toBe(ipadMtime);
 
-		// Desktop reopens X in the same session.
 		const second = await d.open();
 		expect(d.host.pdfIds.get(second)).toBe(ID);
 		const knownAfter = (d.store as unknown as { knownMtime: Map<string, number> }).knownMtime.get(ID);
@@ -273,7 +241,6 @@ describe("PageStore-1: reopening a PDF must not acknowledge an unread revision",
 		await d.poll(8);
 		const shownAfterPoll = d.pdfStore.strokes(ID).map((s) => s.id);
 
-		// One stroke.
 		d.draw(stroke("C", 90));
 		await drain();
 		const live = liveIds();
@@ -285,14 +252,10 @@ describe("PageStore-1: reopening a PDF must not acknowledge an unread revision",
 		}));
 
 		expect.soft(shownAfterPoll, "iPad stroke B shown after reopen + poll").toContain("B");
-		// CORRECT: the iPad's stroke is never destroyed by the desktop's save.
 		expect(holdingB, "stroke B must survive on disk (live or conflict copy)").not.toEqual([]);
 	});
 
 	it("DISCRIMINATOR: same stale record, no reopen scan: the write guard keeps B as a conflict copy", async () => {
-		// Same state as the trigger, but the stroke lands without resolvePdfId's
-		// load() having moved the baseline. If B survives here, the reopen scan's
-		// restamp is the step that loses it.
 		fake.files.set(LIVE(), sidecar(ID, [stroke("A", 10)]));
 		fake.mtimes.set(LIVE(), ++fake.clock);
 		const d = desktop();
@@ -309,7 +272,6 @@ describe("PageStore-1: reopening a PDF must not acknowledge an unread revision",
 	});
 
 	it("wider: desktop never drew, PDF opened once, iPad writes the first ink, reopen, draw", async () => {
-		// No sidecar at session start.
 		const d = desktop();
 		const first = await d.open();
 		expect(d.host.pdfIds.get(first)).toBe(ID);

@@ -1,31 +1,3 @@
-/**
- * THE JOIN, as an acceptance test.
- *
- * Two halves used to meet here and lose ink:
- *   - `InlineInkStore.reloadExternal` discards locally drawn strokes the disk
- *     copy does not have (it clears localStrokeIds before the merge), and
- *   - `PageStore.hasQueuedWrite` / `busy` were both FALSE while a write was in
- *     flight, because `writePending` drops the pending entry and clears the
- *     timers before awaiting.
- * So the poll adopted another device's copy, the local stroke vanished, and the
- * stalled write then landed carrying its PRE-reload snapshot - over the other
- * device's ink, with no conflict copy, because the reload had refreshed the
- * known mtime and the write-path guard no longer saw a reason to preserve
- * anything.
- *
- * The QUEUED case never had that problem: the poll refuses while a write is
- * queued, and the write's own conflict guard preserves the external revision.
- * This file runs the two cases through the SAME assertions - an in-flight write
- * must behave exactly as a queued one - using the REAL live-reload poll
- * extracted from main.ts by LiveReloadTestHarness, the REAL PageStore over a
- * fake adapter, and the REAL InlineInkStore wired to that store exactly the way
- * main.ts wires it (loadSidecar -> store.load, scheduleSidecar ->
- * store.schedule).
- *
- * Nothing here injects a state the product could not reach: the only things
- * faked are the disk (FakeAdapter, the house fixture) and the note-side page
- * id, which stands for a note whose frontmatter already carries one.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -73,42 +45,16 @@ let fireTick!: () => void;
 let pending: Promise<void> = Promise.resolve();
 let pollErrors: unknown[][] = [];
 let conflicts: Array<[string, string]> = [];
-/**
- * What was true AT the moment `onConflict` fired, not afterwards.
- *
- * The report is only honest if both files are already on disk when it is
- * made: the preserved external copy AND our own live sidecar. Asserting that
- * after the run would not distinguish "announced too early" from "announced
- * correctly", because by then both exist either way.
- */
 let conflictAtCallback: Array<{ copyExact: boolean; liveExists: boolean }> = [];
 let writeErrors: unknown[][] = [];
-/** The page's live sidecar, captured before any conflict copy exists. */
 let livePath!: string;
 
-/** Another device replaces the sidecar behind our back. */
 function otherDeviceWrites(...ids: string[]): void {
 	fake.externalWrite(livePath, serializePage(pageWith(...ids)));
 }
 
-/**
- * The exact bytes the other device last wrote, for the preservation cases.
- *
- * A conflict copy is made by RENAMING the live file, so the bytes must come
- * back out untouched - not re-serialised, not normalised, not reordered. A
- * `toContain('"s3"')` check cannot tell those apart: it passes just as happily
- * on a copy that silently dropped the other device's unknown fields or
- * rewrote its whitespace. So the external revision below carries three things
- * a canonical `serializePage` would erase, and the assertion is equality of
- * the whole string rather than presence of a substring.
- */
 let externalExact = "";
 
-/**
- * An external revision with distinctive geometry, UNKNOWN NESTED METADATA and
- * NONCANONICAL WHITESPACE. Still valid JSON, so the codec can read it where a
- * case means it to; the point is that none of it survives a re-serialise.
- */
 function otherDeviceWritesDistinctive(): void {
 	externalExact =
 		'{\n  "version": 1,\n    "pageId": "' +
@@ -117,15 +63,6 @@ function otherDeviceWritesDistinctive(): void {
 	fake.externalWrite(livePath, externalExact);
 }
 
-/**
- * Session strokes as content, with the DERIVED bbox left out.
- *
- * `PageData` recomputes `bbox` from the points on every load rather than
- * trusting the file, so comparing it would fail an equality that is otherwise
- * exact - the same overstrict comparison the independent acceptance hit and
- * corrected. Everything a user would notice losing is here: identity, style,
- * and every point's position, pressure and time.
- */
 function contentWithoutBBox(strokes: readonly InkStroke[]): string {
 	return JSON.stringify(
 		strokes.map((s) => ({
@@ -143,7 +80,6 @@ function idsInSession(): string[] {
 	return inlineInk.strokes(PATH).map((s) => s.id);
 }
 
-/** Every non-tmp file for this page that is not the live sidecar. */
 function conflictCopies(): string[] {
 	return [...fake.files.keys()].filter(
 		(k) => k !== livePath && k.includes(PAGE_ID) && !k.endsWith(".tmp")
@@ -182,7 +118,6 @@ beforeEach(async () => {
 		notify: () => {},
 	} as never);
 
-	// The real poll, extracted from main.ts and executed.
 	const host = {
 		store,
 		pdfInk: new Map(),
@@ -213,11 +148,9 @@ beforeEach(async () => {
 		() => null,
 		async () => false,
 		{ error: (...args: unknown[]) => pollErrors.push(args) },
-		() => () => true, // Explicit quiet binding in this reduced host.
+		() => () => true,
 	);
 
-	// Seed: a sidecar already on disk, so the store knows its mtime, and the
-	// session has loaded it.
 	store.schedule(PAGE_ID, pageWith("s1"));
 	await vi.runAllTimersAsync();
 	livePath = [...fake.files.keys()].find(
@@ -236,12 +169,6 @@ async function tick(): Promise<void> {
 
 type Stage = "queued" | "in flight";
 
-/**
- * Draw a stroke and leave its write either QUEUED (the debounce has not fired)
- * or IN FLIGHT (the debounce fired and the write is stalled inside the
- * adapter). Either way the session holds ink the disk does not have. Returns
- * the release for the in-flight case; a no-op for the queued one.
- */
 async function drawAndHoldWrite(stage: Stage): Promise<() => void> {
 	inlineInk.commit(PATH, stroke("s2"));
 	expect(idsInSession()).toEqual(["s1", "s2"]);
@@ -251,7 +178,6 @@ async function drawAndHoldWrite(stage: Stage): Promise<() => void> {
 	const g = gate();
 	fake.writeGate = g.promise;
 	await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 1);
-	// The write really did leave the queue and reach the adapter.
 	expect(fake.writeAttempts).toBeGreaterThan(1);
 	return () => {
 		fake.writeGate = null;
@@ -277,57 +203,32 @@ describe("in-flight write + external sidecar + the real poll", () => {
 		"%s: the poll refuses, our stroke survives, and the external revision is preserved",
 		async (stage) => {
 			const release = await drawAndHoldWrite(stage);
-			// What the session holds BEFORE the poll can touch it, so the
-			// after-comparison is against a captured fact rather than against
-			// the same object read twice.
 			const localBefore = contentWithoutBBox(inlineInk.strokes(PATH));
-			// The other device does not know about s2, and writes bytes a
-			// re-serialise would not reproduce.
 			otherDeviceWritesDistinctive();
 
 			await tick();
 
-			// The poll ran and declined to adopt: s2 is still here, and s3 -
-			// which could only have arrived by adopting the other copy - is not.
 			expect(pollErrors).toEqual([]);
 			expect(idsInSession()).toEqual(["s1", "s2"]);
 
-			// Now let our write land. Its own conflict guard is still intact,
-			// because no reload refreshed the known mtime.
 			release();
 			await vi.runAllTimersAsync();
 
-			// Our ink is on disk...
 			const live = fake.files.get(livePath) ?? "";
 			expect(live).toContain('"s2"');
 
-			// ...and the other device's revision was RETAINED VERBATIM beside
-			// it. EXACT BYTES, not a substring: the copy is made by renaming
-			// the file, so anything less than equality would also pass on a
-			// copy that dropped `futureField`, reordered `deviceNote` or
-			// rewrote the whitespace - the silent normalisation that loses an
-			// unknown field a future version put there.
 			const copies = conflictCopies();
 			expect(copies).toHaveLength(1);
 			expect(fake.files.get(copies[0]!)).toBe(externalExact);
-			// The same claim by content identity, using the store's own stamp.
 			expect(contentStamp(fake.files.get(copies[0]!) ?? "")).toBe(contentStamp(externalExact));
 
-			// ...and the user was told, once the write had actually landed -
-			// with BOTH files already on disk at the moment of the report.
 			expect(conflicts).toEqual([[PAGE_ID, copies[0]!]]);
 			expect(conflictAtCallback).toEqual([{ copyExact: true, liveExists: true }]);
 			expect(writeErrors).toEqual([]);
 			expect(pollErrors).toEqual([]);
 
-			// LOCAL FULL CONTENT: not just that s2's id survived, but that
-			// every point, pressure, time and style value is what it was
-			// before the poll ran. The derived bbox is excluded because the
-			// codec recomputes it rather than trusting the file.
 			expect(contentWithoutBBox(inlineInk.strokes(PATH))).toBe(localBefore);
 
-			// REOPEN: and the same is true of what a cold read gets back, so
-			// this is durability rather than a live in-memory artefact.
 			const reopened = new PageStore(
 				{ vault: { adapter: fake } } as never,
 				".handwriting",
@@ -337,8 +238,6 @@ describe("in-flight write + external sidecar + the real poll", () => {
 			expect(back?.damaged ?? false).toBe(false);
 			expect(contentWithoutBBox(back?.data.strokes ?? [])).toBe(localBefore);
 
-			// The session still holds the stroke, so a selection holding it
-			// still matches something. (Destructive: last assertion.)
 			expect(inlineInk.applyRemove(PATH, ["s2"]).map((r) => r.stroke.id)).toEqual(["s2"]);
 		}
 	);
@@ -351,8 +250,6 @@ describe("in-flight write + external sidecar + the real poll", () => {
 			await vi.runAllTimersAsync();
 			expect(store.hasQueuedWrite(PAGE_ID)).toBe(false);
 
-			// Nothing is owed now, so an external revision IS adopted: the
-			// refusal above is the queue guard, not a poll that never reloads.
 			otherDeviceWrites("s1", "s2", "s3");
 			await tick();
 

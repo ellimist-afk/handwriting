@@ -1,20 +1,3 @@
-/**
- * ISSUE 51: ON LINUX, TOUCH IS DEAD FOR A MOMENT AFTER A PAN ON A PDF STOPS.
- *
- * 1.4.24 (365e6412) builds the PDF router's guard without the native touch window, which fixed it on Windows. The guard is
- * platform-blind, so Linux must reach the dead state another way. Three suspects, named from reading the code
- * only; each arm below replays one suspect's event order through the PDF surface's own router (built the way
- * PdfInkController builds it: guard value "pinch-zoom", no native window) and asks the one thing the reporter lost: the
- * next finger pan moves the page.
- *
- *   S1, a lost lift: the pan's pointerup and pointercancel never arrive. The guard keeps counting the finger, stays in
- *       armed-assist, and gives the next finger no assist under touch-action none.
- *   S2, the lift comes another way: a pointercancel instead of a pointerup, after the pan or before the assist engaged.
- *   S3, the pen: proximity events arrive after the lift and feed the palm gate.
- *
- * A fourth surface, a PDF embedded in a note, rides the note's router and keeps the native window; whether a finger
- * handed to the browser there moves the embed is the browser's answer, read on the rig, not here.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
@@ -41,7 +24,6 @@ afterEach(() => {
 	clearInlinePenTrace();
 });
 
-/** The PDF surface's router over a scroller in the middle of a page that scrolls both ways. */
 function pdfRig() {
 	resetPenToolsForTest();
 	const el: ReturnType<typeof fakeEl> & { scrollWidth: number; clientWidth: number; scrollHeight: number; clientHeight: number; scrollTo(o: { left?: number; top?: number }): void } =
@@ -67,14 +49,12 @@ function pdfRig() {
 		handler(ev);
 	}
 
-	/** One finger down and dragged up the page in six 20 px steps; `end` names its lift, or "none" for a lift that never comes. */
 	function pan(id: number, end: "pointerup" | "pointercancel" | "none" = "pointerup"): void {
 		send("pointerdown", 400, 300, { id });
 		for (let i = 1; i <= 6; i++) send("pointermove", 400, 300 - i * 20, { id });
 		if (end !== "none") send(end, 400, 180, { id });
 	}
 
-	/** The browser's touch event on the window, as the router's native bookkeeping listens for it. */
 	function native(type: "touchstart" | "touchend", id: number, left: number[]): void {
 		const h = winHandlers.get(type);
 		if (!h) throw new Error(`router registered no window handler for ${type}`);
@@ -115,9 +95,7 @@ describe("issue 51 arms: the next finger pan on a PDF after the first one stops"
 		h.pan(31, "none");
 		const after1 = h.el.scrollTop;
 		expect(after1, "premise: the first pan moved the page").not.toBe(1500);
-		// The browser's own word that no other touch is down: the next contact is the primary pointer.
 		h.pan(32);
-		// The page moving is the reporter's loss; the trace notes are logged as the mechanism, never asserted.
 		console.log(`S1b READ guard=${h.guard()} downs=${JSON.stringify(h.downs())} scroll ${after1} -> ${h.el.scrollTop}`);
 		expect(h.el.scrollTop, "the second pan moved the page").not.toBe(after1);
 	});
@@ -147,20 +125,16 @@ describe("issue 51 arms: the next finger pan on a PDF after the first one stops"
 	});
 
 	it("S3, the pen's proximity after the lift: a finger after the pen has gone quiet past the palm tail pans", () => {
-		// The router reads performance.now(), so the clock is faked before the router is built.
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
 		const h = pdfRig();
 		h.pan(31);
 		const after1 = h.el.scrollTop;
 		h.send("pointermove", 300, 300, { id: 77, pointerType: "pen", buttons: 0, pressure: 0 });
-		// The palm gate's hover tail is 300 ms (PalmGate.ts HOVER_TAIL_MS): move the fake clock past it with no pen event.
 		vi.advanceTimersByTime(360);
 		h.pan(32);
 		expect(h.el.scrollTop, "the pan after the pen went quiet moved the page").not.toBe(after1);
 	});
 
-	// A readout, asserted in neither direction: the first run (b9dc5957, 2026-10-29T17:04Z) read the finger inside the tail
-	// panning (1620 -> 1740), against the reading that the palm gate takes it as a palm. Either answer is no dead touch.
 	it("S3 READOUT: a finger inside the pen's hover tail, logged only", () => {
 		const h = pdfRig();
 		h.pan(31);

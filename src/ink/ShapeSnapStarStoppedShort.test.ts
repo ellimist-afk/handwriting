@@ -2,24 +2,6 @@ import { describe, expect, it } from "vitest";
 import { DWELL_MS, snapKindOf, snapStroke, type SnappedKind } from "./ShapeSnap";
 import { InkPoint, InkStroke, computeBBox } from "./Stroke";
 
-/**
- * A FIVE-POINT STAR DRAWN AS A PENTAGRAM AND STOPPED SHORT NEVER SNAPS TO A RECTANGLE.
- *
- * A pentagram drawn from one of its points, with the pen held a little before it gets back there, used to snap to a
- * four-corner box. The gap's own stretch is left out of the corner count, and the point the pen started on sits in it,
- * so four of the five points were left; three of the pentagram's five lines run along that four-corner outline, so it
- * passed the fit. A stopped-short star now snaps to a star or stays as drawn. Rectangles, closed or stopped short, snap
- * as before, and so does one whose closing line crosses its first where the two ends meet. Rectangles and triangles
- * from 60 to 400 wide with a looped corner snap as they did before the crossing check.
- *
- * The last cells pin three limits of the arrow and the star that nothing else holds: barbs past 70 degrees, a bowed
- * shaft, and a star outline stopped short with a point in its gap all stay as drawn.
- *
- * Strokes are built as in ShapeSnapStar.test.ts: a seeded hand's wobble along the path, one sample every 5 units, then a
- * held end.
- */
-
-/** A seeded hand: the same wobble every run, so the cells never flake. */
 function hand(seed: number): (amp: number) => number {
 	let s = seed | 0;
 	return (amp) => {
@@ -51,7 +33,6 @@ function drawn(path: readonly Q[], amp: number, seed: number): InkPoint[] {
 	return out;
 }
 
-/** As drawn() with a wobble of 1 and then the path's last point, so the stroke ends where the path ends. */
 function drawnToEnd(path: readonly Q[], seed: number): InkPoint[] {
 	const jit = hand(seed);
 	const out: InkPoint[] = [];
@@ -85,12 +66,10 @@ function snapsTo(points: InkPoint[]): SnappedKind | null {
 
 const at = (r: number, a: number): Q => ({ x: 300 + r * Math.cos(a), y: 300 + r * Math.sin(a) });
 
-/** Five lines from point to point, starting and ending on the first point. */
 function pentagram(r: number, turn: number): Q[] {
 	return [0, 2, 4, 1, 3, 0].map((i) => at(r, turn + (i * 2 * Math.PI) / 5));
 }
 
-/** A w by h rectangle about (300, 300), turned by `turn`, from one corner round to it again. */
 function rectangle(w: number, h: number, turn: number): Q[] {
 	const cos = Math.cos(turn), sin = Math.sin(turn);
 	return [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([sx, sy]) => {
@@ -99,7 +78,6 @@ function rectangle(w: number, h: number, turn: number): Q[] {
 	});
 }
 
-/** A shaft of `len` from (300, 300) along x, a barb of `barb` times it each side at `deg` off the shaft, leaning back. */
 function arrow(len: number, barb: number, deg: number, bow = 0): Q[] {
 	const l = len * barb;
 	const r = (deg * Math.PI) / 180;
@@ -108,12 +86,10 @@ function arrow(len: number, barb: number, deg: number, bow = 0): Q[] {
 	return [...shaft, { x: tip.x - l * Math.cos(r), y: 300 + l * Math.sin(r) }, tip, { x: tip.x - l * Math.cos(r), y: 300 - l * Math.sin(r) }];
 }
 
-/** A star's outline, ten corners from a point round to it again, inner corners at the regular star's share. */
 function starOutline(r: number, turn: number): Q[] {
 	return Array.from({ length: 11 }, (_, i) => at(i % 2 ? r * 0.382 : r, turn + (i * Math.PI) / 5));
 }
 
-/** Cut a closed path short: keep the first `keep` share of its length, so the pen stops that far before its start. */
 function cutShort(path: readonly Q[], keep: number): Q[] {
 	let total = 0;
 	for (let i = 1; i < path.length; i++) total += Math.hypot(path[i]!.x - path[i - 1]!.x, path[i]!.y - path[i - 1]!.y);
@@ -163,7 +139,6 @@ describe("control: rectangles still snap to rectangles", () => {
 
 describe("control: closing a shape and crossing a shape", () => {
 	it("a rectangle whose closing line runs past its start and crosses the first line still snaps to a rectangle", () => {
-		// Begins 6 left of the top-left corner, ends 8 above it: the last line crosses the first where the two ends meet.
 		const path = [{ x: 214, y: 250 }, { x: 380, y: 250 }, { x: 380, y: 350 }, { x: 220, y: 350 }, { x: 220, y: 242 }];
 		expect(snapsTo(drawn(path, 1, 11))).toBe("rectangle");
 	});
@@ -181,7 +156,6 @@ describe("a corner drawn with a small loop is no crossing", () => {
 	const loops = [4, 8, 12].flatMap((r) => [34, 35, 36].map((seed) => [r, seed] as const));
 
 	it.each(loops)("a 200 by 120 rectangle, its top-right corner looped %s, hand %s, snaps to a rectangle", (r, seed) => {
-		// Past the corner, up, back left, down across the top line, then on down the right side.
 		const path = [
 			{ x: 200, y: 200 }, { x: 400 + r, y: 200 }, { x: 400 + r, y: 200 - r }, { x: 400 - r / 2, y: 200 - r },
 			{ x: 400 - r / 2, y: 200 + r }, { x: 400, y: 200 + 2 * r }, { x: 400, y: 320 }, { x: 200, y: 320 }, { x: 200, y: 200 },
@@ -197,11 +171,6 @@ describe("a corner drawn with a small loop is no crossing", () => {
 		expect(snapsTo(drawnToEnd(path, seed))).toBe("triangle");
 	});
 
-	// The same loops on rectangles and triangles from small to large. A loop is a larger share of a small shape's outline,
-	// so it crosses further apart along the ring there. Every size and loop that snapped all three hands to its kind on
-	// 1.5.0 before the crossing check is here; the nine left out did not (the loop is too much of the shape): the 60 by 40
-	// rectangle looped 16 and 20, the 100 by 60 looped 20, the 60 by 42 triangle looped 8 to 20, the 100 by 70 looped 16
-	// and 20.
 	const loopsBySize = [0, 3, 4, 6, 8, 12, 16, 20];
 	const leftOut = new Set(["rectangle 60 40 16", "rectangle 60 40 20", "rectangle 100 60 20", "triangle 60 42 8", "triangle 60 42 12",
 		"triangle 60 42 16", "triangle 60 42 20", "triangle 100 70 16", "triangle 100 70 20"]);
@@ -237,11 +206,7 @@ describe("a corner drawn with a small loop is no crossing", () => {
 describe("a closing line that runs on past the start", () => {
 	const sizes: Array<[number, number]> = [[60, 40], [200, 120], [400, 240]];
 
-	// Each of the next two holds one of the crossing check's two allowances alone: with the other taken out it still
-	// snaps, with its own taken out it stays as drawn.
 	it.each(sizes)("a %s by %s rectangle whose closing line runs back over its top edge and down across it snaps to a rectangle", (w, h) => {
-		// Round from the top-left corner, up past it by 0.03 of the outline, back along above the top edge for 0.3 of it,
-		// then down across the top edge by 0.03. The crossing sits where the pen's two ends meet.
 		const P = 2 * (w + h);
 		const path = [
 			{ x: 200, y: 200 }, { x: 200 + w, y: 200 }, { x: 200 + w, y: 200 + h }, { x: 200, y: 200 + h }, { x: 200, y: 200 - 0.03 * P },
@@ -252,9 +217,6 @@ describe("a closing line that runs on past the start", () => {
 	});
 
 	it.each(sizes)("a %s by %s rectangle stopped short and closed by a slash up across its top edge snaps to a rectangle", (w, h) => {
-		// Round from the top-left corner, stopped 0.12 of the outline below it on the left side, then a line at 60 degrees up
-		// and to the right across the top edge, on past it by 0.1 of the outline. The two lines that cross lie either side
-		// of the start, close together going round one way and far apart going round the other.
 		const P = 2 * (w + h);
 		const ey = 0.12 * P, r = Math.PI / 3, t = ey / Math.sin(r) + 0.1 * P;
 		const path = [

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** Notices captured through the real `obsidian` binding, as RecoveredAnnouncesTrashRestore.test.ts does. */
 const notices = vi.hoisted(() => ({ messages: [] as string[] }));
 vi.mock("obsidian", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
@@ -22,25 +21,8 @@ import { PageStore, contentStamp } from "./PageStore";
 import { PageData, READ_SCHEMA_VERSION, emptyPage, parsePage, serializePage } from "../model/PageData";
 import { bindRecoveryNotices } from "../main";
 
-/**
- * After a freeze, a flush carrier built on older live bytes is neither lost nor
- * hidden.
- *
- * The race (as CarrierGeneration.test.ts): normal save A is in flight; the
- * user draws on; backgrounding writes carrier B, built on the bytes before A;
- * A lands; the app freezes before B's own save. On restart the live file is A
- * and the carrier's base is not A's stamp.
- *
- * (a) B holds every stroke of A, or (b) B lacks one (erased, then more drawn):
- * either way B names A's stamp among its saves in flight, so it is promoted,
- * the newest strokes show, and A is kept beside it.
- *
- * The real PageStore over the fake adapter, the real bindRecoveryNotices from
- * main.ts, and a fresh store over the frozen files for the restart.
- */
-
 const LIVE = ".handwriting/p1.json";
-const TMP = `${LIVE}.tmp`;
+const TMP = ".handwriting/p1+save-local.json.tmp";
 
 function pageWith(...ids: string[]): PageData {
 	const p = emptyPage("p1");
@@ -70,11 +52,12 @@ let held: Array<() => void>;
 
 function holdTmpWrites(): void {
 	const write = fake.write.bind(fake);
+	const into = held;
 	fake.write = (path: string, data: string) => {
 		if (path !== TMP) return write(path, data);
 		let release!: () => void;
 		const gate = new Promise<void>((r) => (release = r));
-		held.push(release);
+		into.push(release);
 		return gate.then(() => write(path, data));
 	};
 }
@@ -83,7 +66,10 @@ async function settle(): Promise<void> {
 	for (let i = 0; i < 50; i++) await Promise.resolve();
 }
 
-/** Run the race, freeze after A lands, and restart on the frozen files. */
+async function untilHeld(n: number, message: string): Promise<void> {
+	await vi.waitFor(() => expect(held, message).toHaveLength(n), { timeout: 10_000, interval: 1 });
+}
+
 async function raceFreezeRestart(a: PageData, b: PageData) {
 	fake.files.set(LIVE, serializePage(pageWith("a0")));
 	fake.mtimes.set(LIVE, ++fake.clock);
@@ -91,7 +77,7 @@ async function raceFreezeRestart(a: PageData, b: PageData) {
 	await store.load("p1");
 	holdTmpWrites();
 	const saveA = store.saveNow("p1", a);
-	await settle();
+	await untilHeld(1, "precondition: A's write is held");
 	store.schedule("p1", b);
 	store.flushDispatch();
 	await settle();
@@ -180,11 +166,6 @@ describe("a flush carrier built on older bytes is promoted or announced after a 
 });
 
 describe("a carrier never replaces a live page written by a newer format", () => {
-	// The live page declares a schema newer than this build reads. Its strokes
-	// a0 and a1 still decode, and the carrier (built on older bytes) holds
-	// a0, a1 and b1. A partial read of a newer format proves no containment:
-	// the live bytes and their read-only flag stay, and the carrier's ink is
-	// kept aside and named.
 	it("live page from a newer format, carrier holding every stroke it can read: live bytes unchanged, still read-only, carrier kept aside", async () => {
 		const future = { ...JSON.parse(serializePage(pageWith("a0", "a1"))), schemaVersion: READ_SCHEMA_VERSION + 1 };
 		const liveText = JSON.stringify(future);

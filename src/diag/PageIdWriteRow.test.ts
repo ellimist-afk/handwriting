@@ -7,7 +7,6 @@ vi.mock("obsidian", async (importOriginal) => {
 		normalizePath: (p: string) => p.replace(/\\/g, "/").replace(/\/+/g, "/"),
 		Notice: class {
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -21,7 +20,6 @@ import type { PageData } from "../model/PageData";
 import { setDiagnosticsEnabled } from "./DiagSwitch";
 import { clearInlinePenTrace, formatInlinePenTrace } from "../inline/InlinePenRouterTrace";
 
-/** Issue 66 row: each page-id write the plugin makes to a note's text, the first claim and the duplicate's new id. */
 const note = (id: string): string => `---\nhandwriting-page-id: ${id}\n---\nbody text\n`;
 const ID = "a1b2c3d4-0000-4000-8000-0000000000c1";
 
@@ -100,7 +98,10 @@ function rig(opts: { active?: string | null; lastOpen?: string[] } = {}) {
 		repairs,
 		claim: (path: string, proposed: string, guard?: unknown) => proto.claimNotePageId.call(self, path, proposed, guard),
 		resolve: (copy: string, id: string, owner: string) => proto.resolveDuplicate.call(self, copy, id, owner),
-		collide: (copy: string, id: string, owner: string) => proto.resolveIdentityCollision.call(self, copy, id, { kind: "duplicate", ownerPath: owner }),
+		collide: (copy: string, id: string, owner: string) => {
+			inlineInk.record(copy);
+			proto.resolveIdentityCollision.call(self, copy, id, { kind: "duplicate", ownerPath: owner });
+		},
 		put: (path: string, text: string) => {
 			notes.set(path, text);
 			indexed.set(path, /handwriting-page-id:\s*(\S+)/.exec(text)?.[1] ?? null);
@@ -163,7 +164,6 @@ describe("issue 66 page-id-write row", () => {
 	});
 });
 
-/** The duplicate repair's rows and the page-id write between them, as `type | note`. */
 const repairRows = () =>
 	formatInlinePenTrace()
 		.split("\n")
@@ -323,7 +323,6 @@ describe("issue 66 duplicate-repair row", () => {
 });
 
 const ID2 = "a1b2c3d4-0000-4000-8000-0000000000c2";
-/** The duplicate sighting rows, as their note. */
 const seenRows = () =>
 	formatInlinePenTrace()
 		.split("\n")

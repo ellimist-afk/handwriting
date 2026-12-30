@@ -1,7 +1,3 @@
-/**
- * The automatic svg copy, driven through AutoSvgCopy over a vault, a note store and a pen held in memory. The copy's
- * text is checked against inkToSvg, the text "Export ink as SVG" writes.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoSvgCopy, COPY_EVERY_MS, SVG_COPY_OWED_KEY, type AutoSvgCopyHost } from "./AutoSvgCopy";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
@@ -27,12 +23,10 @@ function stroke(id: string, tool: "pen" | "highlighter" = "pen", xs: number[] = 
 interface Rig {
 	host: AutoSvgCopyHost;
 	files: Map<string, string>;
-	/** Every create and modify, in order: [kind, path]. */
 	writes: Array<[string, string]>;
 	notes: Map<string, string>;
 	ink: Map<string, InkStroke[]>;
 	unread: Set<string>;
-	/** Notes the store still holds whose file is gone. */
 	gone: Set<string>;
 	stamps: Map<string, string>;
 	queued: Set<string>;
@@ -112,7 +106,6 @@ function rig(seed?: { storage?: unknown; files?: Map<string, string> }): Rig {
 	return { host, files, writes, notes, ink, unread, gone, stamps, queued, pens, lift, storage, on, failCreate, clock };
 }
 
-/** Lets every timer due within `ms` fire, and the work they start run. */
 async function run(ms = 0): Promise<void> {
 	await vi.advanceTimersByTimeAsync(ms);
 	for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(0);
@@ -155,7 +148,7 @@ describe("the copy's text", () => {
 			stroke(`s${i}`, i % 5 === 0 ? "highlighter" : "pen", i % 7 === 0 ? [i] : [i, i + 10, i + 20], i * 3, i % 3 === 0 ? "#e03131" : undefined)
 		);
 		r.ink.set(NOTE, many);
-		r.clock.step = 5; // every stroke goes past the slice
+		r.clock.step = 5;
 		const copier = new AutoSvgCopy(r.host);
 		copier.markOwed(ID);
 		copier.activeChanged(NOTE);
@@ -165,12 +158,9 @@ describe("the copy's text", () => {
 		const atDown = r.clock.t;
 		await run();
 		expect(r.writes).toEqual([]);
-		// With the pen held, every slice's timer turn comes, yet the build stops: the slice in flight and the one that
-		// sees the pen read the clock (two reads each at most), not the rest of the strokes.
 		await run(1000);
 		expect(r.clock.t - atDown).toBeLessThanOrEqual(4 * r.clock.step);
 		r.lift();
-		// One timer turn per slice: the clock moves so each slice's turn comes.
 		await run(1000);
 		expect(r.writes).toEqual([["create", COPY]]);
 		expect(r.files.get(COPY)).toBe(expectedCopy(many, "stamp-1"));
@@ -233,7 +223,6 @@ describe("the copy's text", () => {
 		first.activeChanged(null);
 		await run();
 		expect(one.writes).toEqual([["create", COPY]]);
-		// The second device: the same vault files, its own copier and store, the same save landed.
 		const two = rig({ files });
 		const second = new AutoSvgCopy(two.host);
 		second.opened(NOTE);
@@ -258,7 +247,6 @@ describe("the copy's text", () => {
 		copier.activeChanged(null);
 		await run();
 		const old = r.files.get(COPY);
-		// Renamed: the note holds the page under its new name.
 		r.notes.delete(NOTE);
 		r.notes.set("Notes/Talk.md", ID);
 		r.ink.set("Notes/Talk.md", r.ink.get(NOTE)!);
@@ -284,7 +272,6 @@ describe("the copy's text", () => {
 		const old = r.files.get(COPY);
 		r.notes.delete(NOTE);
 		r.notes.set("Archive/Lecture.md", ID);
-		// Moved, then a stroke added: a save of the same ink owes no copy.
 		r.ink.set("Archive/Lecture.md", [...r.ink.get(NOTE)!, stroke("c", "pen", [1, 2, 3], 200)]);
 		copier.markOwed(ID);
 		copier.activeChanged("Archive/Lecture.md");
@@ -292,7 +279,6 @@ describe("the copy's text", () => {
 		await run();
 		expect(r.writes).toEqual([["create", COPY], ["create", "Archive/Lecture.ink.svg"]]);
 		expect(r.files.get(COPY)).toBe(old);
-		// Drawn on, then deleted while owed: the note is gone, nothing is written, and the debt goes with it.
 		const moved = r.files.get("Archive/Lecture.ink.svg");
 		r.ink.set("Archive/Lecture.md", [...r.ink.get("Archive/Lecture.md")!, stroke("d", "pen", [4, 5, 6], 220)]);
 		copier.markOwed(ID);
@@ -316,7 +302,6 @@ describe("the copy's text", () => {
 		await run();
 		expect(r.writes).toEqual([["create", COPY]]);
 		expect(r.files.get("Notes/Copy of Lecture.ink.svg")).toBe(theirs);
-		// The second note at its opening, with a stale stamp: its own name only.
 		copier.opened("Notes/Copy of Lecture.md");
 		await run();
 		expect(r.writes).toEqual([["create", COPY], ["modify", "Notes/Copy of Lecture.ink.svg"]]);
@@ -383,7 +368,6 @@ describe("when", () => {
 		expect(r.writes).toEqual([]);
 		await run(COPY_EVERY_MS - 290_000);
 		expect(r.writes).toEqual([["create", COPY]]);
-		// Marks after that copy, for a stroke added, arm a new five minutes.
 		r.ink.set(NOTE, [...r.ink.get(NOTE)!, stroke("c", "pen", [50, 60])]);
 		copier.markOwed(ID);
 		await run(COPY_EVERY_MS - 1000);
@@ -622,7 +606,6 @@ describe("a save of the same ink", () => {
 		const cx = ell.bbox.x + ell.bbox.width / 2;
 		const cy = ell.bbox.y + ell.bbox.height / 2;
 		const turned = shaped(ell.points.map((p): [number, number] => [2 * cx - p.x, 2 * cy - p.y]));
-		// First, middle and last points sit on y = 50, so the flip leaves them where they were.
 		const wave = shaped([[10, 50], [15, 40], [20, 50], [25, 60], [30, 50]]);
 		const flipped = shaped(wave.points.map((p): [number, number] => [p.x, 100 - p.y]));
 		const cases: Array<[string, InkStroke, InkStroke]> = [
@@ -630,7 +613,6 @@ describe("a save of the same ink", () => {
 			["flipped", wave, flipped],
 		];
 		for (const [name, before, after] of cases) {
-			// Same id, same box, same point count; a different drawing.
 			expect(after.bbox, name).toEqual(before.bbox);
 			expect(after.points.length, name).toBe(before.points.length);
 			expect(inkToSvg([after]), name).not.toBe(inkToSvg([before]));
@@ -749,13 +731,11 @@ describe("the stamp at opening", () => {
 	it("a failed data save leaves the old stamp: the copy carries it, and the next opening writes again", async () => {
 		const r = rig();
 		const copier = new AutoSvgCopy(r.host);
-		// A stroke drawn; its save fails, so the landed stamp stays stamp-1.
 		r.ink.get(NOTE)!.push(stroke("unsaved", "pen", [3, 4, 5], 400));
 		copier.markOwed(ID);
 		copier.hidden();
 		await run();
 		expect(readSvgCopyMarker(r.files.get(COPY)!)?.stamp).toBe("stamp-1");
-		// The save lands later (a retry); at the next opening the stamps differ.
 		r.stamps.set(ID, "stamp-2");
 		const fresh = new AutoSvgCopy(r.host);
 		fresh.opened(NOTE);
@@ -849,7 +829,6 @@ describe("what the copy draws", () => {
 		await run(1000);
 		const copy = r.files.get(COPY)!;
 		expect(copy).toBe(expectedCopy(strokes, "stamp-1"));
-		// Each multi-point stroke opens one outline with "M x y L".
 		expect(copy.match(/M [-\d.]+ [-\d.]+ L /g)).toHaveLength(25);
 	});
 });

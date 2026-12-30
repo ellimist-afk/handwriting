@@ -1,4 +1,3 @@
-/** Pen only in a note's reading view: a finger does nothing, the pen is the browser's, and the edge strips scroll by a pen drag. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { penInkEnabled, setPenInk } from "./PenInk";
@@ -9,7 +8,6 @@ type Mod = typeof import("./PenOnlyTouch");
 let m: Partial<Mod> = {};
 const noop = (..._args: unknown[]): void => {};
 
-/** The module's reading view calls; a build without them gets ones that do nothing, so each claim fails on its own line. */
 const api = () => ({
 	mount: m.mountPenOnlyReading ?? noop,
 	unmount: m.unmountPenOnlyReading ?? noop,
@@ -21,10 +19,7 @@ const api = () => ({
 	marginPan: m.penOnlyMarginPan ?? ((..._args: unknown[]): boolean => false),
 });
 
-/** The test clock: performance.now() reads it, and a frame moves it on. */
 let clock = 1000;
-
-// ---- a browser's window and the workspace DOM, enough for the gate --------------------------------------------------
 
 class El {
 	private cls = new Set<string>();
@@ -58,7 +53,6 @@ class El {
 	createDiv(o: { cls?: string }): El {
 		return this.div(o.cls ?? "");
 	}
-	/** Moves `child` from where it is to the end of this element. */
 	append(child: El): void {
 		child.remove();
 		child.parentElement = this;
@@ -95,7 +89,6 @@ class Win {
 	readonly document = { getElementsByClassName: (c: string): El[] => this.root.all().filter((e) => e.classList.contains(c)) };
 	closed = false;
 	listeners: Listener[] = [];
-	/** The frames asked for and not yet run or cancelled. */
 	frames = new Map<number, (t: number) => void>();
 	private lastFrame = 0;
 	requestAnimationFrame(cb: (t: number) => void): number {
@@ -140,7 +133,6 @@ function fakeEvent(type: string, target: unknown, fields: Record<string, unknown
 	};
 }
 
-/** Runs the window's capture listeners; true when the event was kept from the browser and the page. */
 function send(win: Win, ev: FakeEvent): boolean {
 	for (const l of win.listeners.filter((x) => x.type === ev.type && x.capture)) l.fn(ev as unknown as Event);
 	expect(ev.defaultPrevented, `premise: ${ev.type} prevented without being stopped, or the reverse`).toBe(ev.stopped);
@@ -156,13 +148,13 @@ interface T {
 	clientY: number;
 	target: El;
 	touchType?: string;
+	radiusX?: number;
+	radiusY?: number;
 }
 
-/** A touch event with `changed` contacts while `held` are on the glass after it. */
 const touch = (win: Win, type: string, changed: T[], held: T[]): boolean =>
 	send(win, fakeEvent(type, changed[0]?.target ?? null, { changedTouches: changed, touches: held }));
 
-/** One finger or pen contact on both streams: down, a move, up. True for each step kept from the browser. */
 function pointerStroke(win: Win, target: El, pointerType: string, id: number, x: number, y0: number, y1: number): boolean[] {
 	return [ptr(win, "pointerdown", target, pointerType, id, x, y0), ptr(win, "pointermove", target, pointerType, id, x, y1), ptr(win, "pointerup", target, pointerType, id, x, y1)];
 }
@@ -172,7 +164,6 @@ function touchStroke(win: Win, t: T, y1: number): boolean[] {
 	return [touch(win, "touchstart", [t], [t]), touch(win, "touchmove", [moved], [moved]), touch(win, "touchend", [moved], [])];
 }
 
-/** A markdown tab: header, editor and reading view, the reading view 800 px wide from x 0. */
 function note(win: Win, parent: El = win.root, type = "markdown", withReading = true) {
 	const leaf = parent.div("workspace-leaf-content", { "data-type": type });
 	const header = leaf.div("view-header");
@@ -189,19 +180,16 @@ function note(win: Win, parent: El = win.root, type = "markdown", withReading = 
 const stripsOf = (host: El | null): El[] => (host ? host.children.filter((c) => c.classList.contains("handwriting-pen-only-strip")) : []);
 const penOff = (): boolean => !penInkEnabled();
 
-/** Gives a scroller 800 px wide a `track` px scrollbar track on its right, as a desktop lays it out. */
 function withTrack(el: El, track: number): void {
 	Object.assign(el, { offsetWidth: 800, clientWidth: 800 - track, clientLeft: 0 });
 }
 
-/** The left and right edge strips under `host`. */
 function sides(host: El | null): { left: El | undefined; right: El | undefined } {
 	const s = stripsOf(host);
 	expect(s.length, "premise: not two strips").toBe(2);
 	return { left: s.find((x) => x.classList.contains("is-left")), right: s.find((x) => x.classList.contains("is-right")) };
 }
 
-/** Puts a ResizeObserver on `win` that the test fires by hand; each one built lands in the list. */
 function stubResizeObservers(win: object): Array<{ targets: unknown[]; off: boolean; fire(): void }> {
 	const out: Array<{ targets: unknown[]; off: boolean; fire(): void }> = [];
 	Object.assign(win, {
@@ -223,7 +211,6 @@ function stubResizeObservers(win: object): Array<{ targets: unknown[]; off: bool
 	return out;
 }
 
-/** Moves the clock on `ms` and runs the frames the window was waiting on. */
 function frame(win: Win, ms = 16): void {
 	clock += ms;
 	const due = [...win.frames.values()];
@@ -231,7 +218,6 @@ function frame(win: Win, ms = 16): void {
 	for (const cb of due) cb(clock);
 }
 
-/** Runs frames until the window waits on none, at most `cap`; returns how many ran. */
 function framesToRest(win: Win, cap = 200): number {
 	let n = 0;
 	while (win.frames.size > 0 && n < cap) {
@@ -241,12 +227,10 @@ function framesToRest(win: Win, cap = 200): number {
 	return n;
 }
 
-/** Gives a scroller a page `height` px tall in a 600 px box, so a glide has room and ends. */
 function withPage(el: El, height: number): void {
 	Object.assign(el, { scrollHeight: height, clientHeight: 600 });
 }
 
-/** A pen lands at (x, y0), moves `dy` in `steps` moves `ms` apart, and lifts where it stopped. */
 function penFlick(win: Win, target: El, id: number, x: number, y0: number, dy: number, steps: number, ms: number): boolean[] {
 	const out = [ptr(win, "pointerdown", target, "pen", id, x, y0)];
 	for (let i = 1; i <= steps; i++) {
@@ -282,7 +266,7 @@ describe("pen only, a note's reading view", () => {
 		api().mount(win as unknown as Window, penOff);
 		expect(pointerStroke(win, n.para!, "touch", 11, 400, 300, 200), "claim: a finger's pointer stream reached the reading view").toEqual([true, true, true]);
 		expect(touchStroke(win, { identifier: 1, clientX: 400, clientY: 300, target: n.para! }, 200), "claim: a finger's touch stream reached the reading view").toEqual([true, true, true]);
-		expect(pointerStroke(win, n.preview!, "touch", 12, 790, 300, 200), "claim: a finger on the scroller itself reached it").toEqual([true, true, true]);
+		expect(pointerStroke(win, n.preview!, "touch", 12, 400, 300, 200), "claim: a finger on the scroller itself reached it").toEqual([true, true, true]);
 	});
 
 	it("B22 a finger anywhere but a note's reading view in a tab passes: header, editor, hover preview, canvas card, PDF", () => {
@@ -316,7 +300,6 @@ describe("pen only, a note's reading view", () => {
 		expect(touch(win, "touchstart", [palm], [palm]), "claim: the palm's touch down reached the note").toBe(true);
 		n.preview!.scrollTop = 1000;
 		expect(pointerStroke(win, n.para!, "pen", 40, 300, 300, 100), "claim: the pen's pointer stream was taken").toEqual([false, false, false]);
-		// The pen's touch twin, untagged (matched to its pointer down) and tagged stylus.
 		ptr(win, "pointerdown", n.para!, "pen", 41, 300, 300);
 		const twin: T = { identifier: 2, clientX: 300, clientY: 300, target: n.para! };
 		expect(touch(win, "touchstart", [twin], [palm, twin]), "claim: the pen's untagged touch down was taken").toBe(false);
@@ -387,7 +370,6 @@ describe("pen only, a note's reading view", () => {
 		expect(Math.abs(n.preview!.scrollTop - 1200), "claim: a 200 px pen drag on the left strip did not scroll about 200").toBeLessThanOrEqual(2);
 		expect(ptr(win, "pointermove", n.para!, "pen", 50, 8, 100), "claim: a move after the lift was taken").toBe(false);
 		expect(n.preview!.scrollTop, "claim: the scroll glided on after the lift").toBe(1200);
-		// The right strip, with the pen's touch twin untagged (matched to its pointer down) and then tagged.
 		expect(ptr(win, "pointerdown", n.para!, "pen", 51, 792, 300), "claim: a pen on the right strip reached the browser").toBe(true);
 		const twin: T = { identifier: 4, clientX: 792, clientY: 300, target: n.para! };
 		expect(touchStroke(win, twin, 500), "claim: the pen's untagged touch stream on the strip reached the browser").toEqual([true, true, true]);
@@ -537,7 +519,6 @@ describe("pen only, a note's reading view", () => {
 		expect(stripsOf(n.reading).length, "claim: pen only off, strips stayed").toBe(0);
 		api().setPenOnly(true);
 		expect(stripsOf(n.reading).length, "claim: pen only back on, not two strips").toBe(2);
-		// The real flip: the host main.ts hands its commands at onload.
 		const { HandwritingPlugin } = await import("../main");
 		const bare = Object.create(HandwritingPlugin.prototype) as Record<string, unknown> & { onload(): Promise<void> };
 		const got: { host: PenCommandHost | null } = { host: null };
@@ -601,22 +582,21 @@ describe("pen only, a note's reading view", () => {
 			onLayoutChange: noop,
 			leafWindows: () => [main as unknown as Window],
 		});
-		expect(main.listeners.length, "claim: the main window has no gate").toBe(8);
+		expect(main.listeners.length, "claim: the main window has no gate").toBe(10);
 		open(pop as unknown as Window);
 		expect(stripsOf(n.reading).length, "claim: the pop-out's reading view has not two strips").toBe(2);
 		expect(pointerStroke(pop, n.para!, "touch", 3, 400, 300, 200), "claim: a finger in the pop-out reached its reading view").toEqual([true, true, true]);
 		close(pop as unknown as Window);
 		expect(pop.listeners.length, "claim: listeners left on the closed pop-out").toBe(0);
 		expect(stripsOf(n.reading).length, "claim: strips left in the closed pop-out").toBe(0);
-		expect(main.listeners.length, "claim: the main window lost its gate with the pop-out").toBe(8);
-		// A pop-out already open when the plugin loads: found through its leaves.
+		expect(main.listeners.length, "claim: the main window lost its gate with the pop-out").toBe(10);
 		const early = new Win();
 		const e = note(early);
 		const mainAgain = new Win();
 		api().unmountAll();
 		api().wire(mainAgain as unknown as Window, penOff, { onWindowOpen: noop, onWindowClose: noop, onLayoutChange: noop, leafWindows: () => [mainAgain as unknown as Window, early as unknown as Window] });
 		expect(stripsOf(e.reading).length, "claim: a pop-out open at load has not two strips").toBe(2);
-		expect(early.listeners.length, "claim: a pop-out open at load has no gate").toBe(8);
+		expect(early.listeners.length, "claim: a pop-out open at load has no gate").toBe(10);
 	});
 
 	it("B32 unload leaves no listener, no strip and no host class on any window", () => {
@@ -627,7 +607,7 @@ describe("pen only, a note's reading view", () => {
 		api().setPenOnly(true);
 		api().mount(main as unknown as Window, penOff);
 		api().mount(pop as unknown as Window, penOff);
-		expect(main.listeners.length + pop.listeners.length, "claim: the two gates are not up").toBe(16);
+		expect(main.listeners.length + pop.listeners.length, "claim: the two gates are not up").toBe(20);
 		api().unmountAll();
 		expect(main.listeners.length + pop.listeners.length, "claim: listeners left after unload").toBe(0);
 		expect(stripsOf(a.reading).length + stripsOf(b.reading).length, "claim: strips left after unload").toBe(0);
@@ -643,14 +623,12 @@ describe("pen only, a note's reading view", () => {
 		api().setPenOnly(true);
 		api().mountEditor({}, n.sourceScroller as unknown as HTMLElement, win as unknown as Window, penOff);
 		api().mount(win as unknown as Window, penOff);
-		// Down in the editor, then the note flips: the move and lift land on the reading view.
 		expect(ptr(win, "pointerdown", n.line, "touch", 80, 400, 300), "premise: the editor gate did not take the finger").toBe(true);
 		const t: T = { identifier: 8, clientX: 400, clientY: 300, target: n.line };
 		expect(touch(win, "touchstart", [t], [t]), "premise: the editor gate did not take the touch").toBe(true);
 		expect(ptr(win, "pointermove", n.para!, "touch", 80, 400, 200), "claim: the held finger's move reached the reading view").toBe(true);
 		expect(ptr(win, "pointerup", n.para!, "touch", 80, 400, 200), "claim: the held finger's lift reached the reading view").toBe(true);
 		expect(touch(win, "touchend", [{ ...t, clientY: 200 }], []), "claim: the held touch's lift reached the page").toBe(true);
-		// Down on the reading view, then back to the editor.
 		expect(ptr(win, "pointerdown", n.para!, "touch", 81, 400, 300), "claim: a finger down on the reading view reached it").toBe(true);
 		expect(ptr(win, "pointermove", n.line, "touch", 81, 400, 200), "claim: its move over the editor reached the editor").toBe(true);
 		expect(ptr(win, "pointerup", n.line, "touch", 81, 400, 200), "claim: its lift over the editor reached the editor").toBe(true);
@@ -659,7 +637,6 @@ describe("pen only, a note's reading view", () => {
 
 	it("B35 a reading view moved to another window keeps its host class and two strips, whichever gate refreshes first", () => {
 		const HOST = "handwriting-pen-only-reading";
-		// Gates refresh in mount order, main first: one move puts the losing gate first, the other puts it last.
 		for (const [from, to] of [["main", "pop-out"], ["pop-out", "main"]] as const) {
 			api().unmountAll();
 			const wins = { main: new Win(), "pop-out": new Win() };
@@ -695,7 +672,6 @@ describe("pen only, the reading view's strips: a glide", () => {
 		withPage(sc, 20000);
 		api().setPenOnly(true);
 		api().mount(win as unknown as Window, penOff);
-		// 160 px up the left strip in 80 ms: 2 px/ms.
 		sc.scrollTop = 1000;
 		expect(penFlick(win, n.para!, 90, 8, 500, -160, 5, 16), "claim: a step of the flick on the strip reached the browser").toEqual([true, true, true, true, true, true, true]);
 		expect(sc.scrollTop, "premise: the drag did not scroll 160").toBe(1160);
@@ -710,7 +686,6 @@ describe("pen only, the reading view's strips: a glide", () => {
 		expect(steps[0], "claim: the scroll did not carry on after a fast lift").toBeGreaterThan(0);
 		expect(steps[1]! < steps[0]! && steps[2]! < steps[1]! && steps[2]! > 0, `claim: the glide did not slow frame by frame (${steps.join(", ")})`).toBe(true);
 		framesToRest(win);
-		// 2 px/ms runs down to the stop speed in 200 ms x ln(100), about 921 ms, over about 2 x 200 = 400 px.
 		expect(win.frames.size, "claim: the glide never ended").toBe(0);
 		expect(clock - lift, "claim: the glide ran past the curve's time").toBeLessThanOrEqual(940);
 		const travel = sc.scrollTop - 1160;
@@ -720,7 +695,6 @@ describe("pen only, the reading view's strips: a glide", () => {
 		frame(win);
 		expect(sc.scrollTop, "claim: the scroll moved after the glide ended").toBe(rest);
 
-		// Each new contact mid-glide stops it where it stands.
 		const stops: Array<[string, () => boolean, boolean]> = [
 			["a pen down off the strips", () => ptr(win, "pointerdown", n.para!, "pen", 92, 400, 300), false],
 			["a finger down", () => ptr(win, "pointerdown", n.para!, "touch", 93, 400, 300), true],
@@ -742,7 +716,6 @@ describe("pen only, the reading view's strips: a glide", () => {
 			ptr(win, "pointerup", n.para!, "touch", 93, 400, 300);
 		}
 
-		// A slow lift, and a fast drag held still before its lift: neither glides.
 		sc.scrollTop = 1000;
 		penFlick(win, n.para!, 94, 8, 500, -160, 20, 50);
 		expect(sc.scrollTop, "premise: the slow drag did not scroll 160").toBe(1160);
@@ -832,6 +805,323 @@ describe("pen only, the reading view's strips: a glide", () => {
 			expect(sc.scrollTop, `claim: near the ${where}, the scroll moved after it stopped`).toBe(rest);
 			api().unmountAll();
 		}
+	});
+});
+
+interface Marks {
+	prevented: boolean;
+	stopped: boolean;
+}
+
+function sendBoth(win: Win, ev: FakeEvent): Marks {
+	for (const l of win.listeners.filter((x) => x.type === ev.type && x.capture)) l.fn(ev as unknown as Event);
+	return { prevented: ev.defaultPrevented, stopped: ev.stopped };
+}
+
+const PASSED: Marks = { prevented: false, stopped: false };
+const EATEN: Marks = { prevented: true, stopped: true };
+const NO_CARET: Marks = { prevented: true, stopped: false };
+
+function both(win: Win, target: El, kind: "down" | "move" | "up" | "cancel", c: T, others: T[] = [], touchFirst = false): [Marks, Marks] {
+	const ptype = kind === "down" ? "pointerdown" : kind === "move" ? "pointermove" : kind === "up" ? "pointerup" : "pointercancel";
+	const ttype = kind === "down" ? "touchstart" : kind === "move" ? "touchmove" : kind === "up" ? "touchend" : "touchcancel";
+	const size = { width: (c.radiusX ?? 0) * 2, height: (c.radiusY ?? 0) * 2 };
+	const pointer = (): Marks => sendBoth(win, fakeEvent(ptype, target, { pointerType: "touch", pointerId: c.identifier, clientX: c.clientX, clientY: c.clientY, ...size }));
+	const held = kind === "up" || kind === "cancel" ? others : [c, ...others];
+	const touchMarks = (): Marks => sendBoth(win, fakeEvent(ttype, target, { changedTouches: [c], touches: held }));
+	if (touchFirst) {
+		const t = touchMarks();
+		return [pointer(), t];
+	}
+	const p = pointer();
+	return [p, touchMarks()];
+}
+
+function fingerDrag(win: Win, target: El, id: number, x0: number, y0: number, x1: number, y1: number): Marks[] {
+	const a: T = { identifier: id, clientX: x0, clientY: y0, target };
+	const b: T = { identifier: id, clientX: x1, clientY: y1, target };
+	return [...both(win, target, "down", a), ...both(win, target, "move", b), ...both(win, target, "up", b)];
+}
+
+function pinchMarks(win: Win, target: El, a: T, b: T): Marks[] {
+	const a2 = { ...a, clientY: a.clientY - 50 };
+	const b2 = { ...b, clientY: b.clientY + 50 };
+	return [
+		...both(win, target, "down", a),
+		...both(win, target, "down", b, [a]),
+		...both(win, target, "move", a2, [b]),
+		...both(win, target, "move", b2, [a2]),
+		...both(win, target, "up", b2, [a2]),
+		...both(win, target, "up", a2),
+	];
+}
+
+describe("pen only, fingers on a reading view's edge strips", () => {
+	function setup() {
+		const win = new Win();
+		const n = note(win);
+		api().setPenOnly(true);
+		api().mount(win as unknown as Window, penOff);
+		expect(stripsOf(n.reading).length, "premise: the reading view has no two strips").toBe(2);
+		return { win, n };
+	}
+
+	const lateLift = (win: Win, target: El, type: "pointerup" | "pointercancel", c: T): Marks =>
+		sendBoth(win, fakeEvent(type, target, { pointerType: "touch", pointerId: c.identifier, clientX: c.clientX, clientY: c.clientY }));
+
+	it("RP5 row 5: a finger drag that starts on a strip is the browser's, and its touchend places nothing", () => {
+		const { win, n } = setup();
+		for (const [i, x] of [20, 780].entries()) {
+			expect(fingerDrag(win, n.para!, 30 + i, x, 400, x, 200), `claim: a strip drag at x ${x} was kept from the browser`).toEqual([
+				PASSED, PASSED, PASSED, PASSED, PASSED, NO_CARET,
+			]);
+		}
+	});
+
+	it("RP11 row 11: a drag that starts on a strip and runs into the body is the browser's to its lift", () => {
+		const { win, n } = setup();
+		expect(fingerDrag(win, n.para!, 32, 20, 400, 400, 200), "claim: a strip drag into the body was kept from the browser").toEqual([
+			PASSED, PASSED, PASSED, PASSED, PASSED, NO_CARET,
+		]);
+	});
+
+	it("RP9 row 9: a pinch whose first finger lands on a strip is the browser's, its second finger in the body too", () => {
+		const { win, n } = setup();
+		const marks = pinchMarks(win, n.para!, { identifier: 33, clientX: 20, clientY: 300, target: n.para! }, { identifier: 34, clientX: 400, clientY: 300, target: n.para! });
+		expect(marks, "claim: a strip-first pinch was kept from the browser").toEqual([
+			PASSED, PASSED, PASSED, PASSED, PASSED, PASSED, PASSED, PASSED, PASSED, NO_CARET, PASSED, NO_CARET,
+		]);
+	});
+
+	it("RP9b row 9 limit: a pinch whose first finger lands in the body stays eaten, its second finger on a strip too", () => {
+		const { win, n } = setup();
+		const marks = pinchMarks(win, n.para!, { identifier: 35, clientX: 400, clientY: 300, target: n.para! }, { identifier: 36, clientX: 20, clientY: 300, target: n.para! });
+		expect(marks, "claim: a body-first pinch was not eaten whole").toEqual(Array.from({ length: 12 }, () => EATEN));
+	});
+
+	it("RP10 row 10: a tap on a strip is the browser's except its touchend, so nothing is placed or opened", () => {
+		const off = new Win();
+		const o = note(off);
+		api().mount(off as unknown as Window, penOff);
+		const t: T = { identifier: 37, clientX: 20, clientY: 300, target: o.para! };
+		expect([...both(off, o.para!, "down", t), ...both(off, o.para!, "up", t)], "premise: pen only off, a strip tap was not the browser's").toEqual([PASSED, PASSED, PASSED, PASSED]);
+		api().unmountAll();
+		const { win, n } = setup();
+		const u: T = { identifier: 38, clientX: 20, clientY: 300, target: n.para! };
+		expect([...both(win, n.para!, "down", u), ...both(win, n.para!, "up", u)], "claim: a strip tap was eaten, or its touchend left to the browser").toEqual([PASSED, PASSED, PASSED, NO_CARET]);
+	});
+
+	it("RP10L row 10: a long press on a strip opens no menu and selects nothing; with no strip finger down, a menu is left alone", () => {
+		const { win, n } = setup();
+		const menu = (): Marks => sendBoth(win, fakeEvent("contextmenu", n.para!, { clientX: 20, clientY: 300, button: 0, pointerType: "touch" }));
+		const none = menu();
+		const f: T = { identifier: 50, clientX: 20, clientY: 300, target: n.para! };
+		const down = both(win, n.para!, "down", f);
+		const held = [menu(), sendBoth(win, fakeEvent("selectstart", n.para!, {}))];
+		const up = both(win, n.para!, "up", f);
+		expect(none, "claim: with no strip finger down, the gate ate a menu").toEqual(PASSED);
+		expect(down, "premise: a strip finger's down was not the browser's").toEqual([PASSED, PASSED]);
+		expect(held, "claim: a long press on a strip opened the menu or began a selection").toEqual([EATEN, EATEN]);
+		expect(up, "claim: a long press's lift on a strip was eaten, or its touchend left to the browser").toEqual([PASSED, NO_CARET]);
+	});
+
+	it("RP10Lw row 10: a long press's menu that comes after the strip finger lifts, as Windows sends it, opens nothing; after a short tail menus are left alone", () => {
+		const { win, n } = setup();
+		const menu = (pointerType: string): Marks => sendBoth(win, fakeEvent("contextmenu", n.para!, { clientX: 20, clientY: 300, button: 0, pointerType }));
+		const select = (): Marks => sendBoth(win, fakeEvent("selectstart", n.para!, {}));
+		for (const [touchFirst, id] of [[false, 51], [true, 52]] as const) {
+			const f: T = { identifier: id, clientX: 20, clientY: 300, target: n.para! };
+			both(win, n.para!, "down", f, [], touchFirst);
+			clock += 800;
+			both(win, n.para!, "up", f, [], touchFirst);
+			const after = [menu("touch"), select()];
+			clock += 1000;
+			const later = [menu("touch"), select()];
+			const order = touchFirst ? "touch" : "pointer";
+			expect(after, `claim: ${order} first, a menu or a selection just after a long press's lift on a strip happened`).toEqual([EATEN, EATEN]);
+			expect(later, `claim: ${order} first, a menu or a selection a second after the lift was stopped`).toEqual([PASSED, PASSED]);
+		}
+		const g: T = { identifier: 53, clientX: 20, clientY: 300, target: n.para! };
+		both(win, n.para!, "down", g);
+		both(win, n.para!, "up", g);
+		expect(menu("mouse"), "claim: a mouse's right click just after a strip finger's lift was stopped").toEqual(PASSED);
+	});
+
+	it("RP12 row 12: a palm first on a strip is eaten like a body touch, and a centre finger after it stays eaten, either stream first", () => {
+		for (const touchFirst of [false, true]) {
+			const { win, n } = setup();
+			const order = touchFirst ? "touch first" : "pointer first";
+			const k = touchFirst ? 10 : 0;
+			const palm: T = { identifier: 51 + k, clientX: 20, clientY: 400, target: n.para!, radiusX: 45, radiusY: 45 };
+			const body: T = { identifier: 52 + k, clientX: 400, clientY: 300, target: n.para! };
+			const moved = { ...body, clientY: 200 };
+			const down = both(win, n.para!, "down", palm, [], touchFirst);
+			const later = [
+				...both(win, n.para!, "down", body, [palm], touchFirst),
+				...both(win, n.para!, "move", moved, [palm], touchFirst),
+				...both(win, n.para!, "up", moved, [palm], touchFirst),
+			];
+			const lift = both(win, n.para!, "up", palm, [], touchFirst);
+			api().unmountAll();
+			expect(down, `claim: ${order}, a palm on a strip was the browser's`).toEqual([EATEN, EATEN]);
+			expect(later, `claim: ${order}, a centre finger after a palm on a strip was the browser's`).toEqual(Array.from({ length: 6 }, () => EATEN));
+			expect(lift, `claim: ${order}, the lift of a palm on a strip was the browser's`).toEqual([EATEN, EATEN]);
+		}
+	});
+
+	it("RP12g row 12: a palm first on a strip is eaten whole on both streams to its lift or its cancel, either stream first; a strip drag after it is the browser's", () => {
+		let id = 100;
+		for (const touchFirst of [false, true]) {
+			for (const x of [20, 780]) {
+				for (const end of ["up", "cancel"] as const) {
+					const { win, n } = setup();
+					id += 2;
+					const palm: T = { identifier: id, clientX: x, clientY: 400, target: n.para!, radiusX: 45, radiusY: 45 };
+					const moved = [{ ...palm, clientY: 350 }, { ...palm, clientY: 300 }];
+					const steps = [
+						...both(win, n.para!, "down", palm, [], touchFirst),
+						...moved.flatMap((p) => both(win, n.para!, "move", p, [], touchFirst)),
+						...both(win, n.para!, end, moved[1]!, [], touchFirst),
+					];
+					const after = fingerDrag(win, n.para!, id + 1, x, 400, x, 200);
+					api().unmountAll();
+					const at = `${touchFirst ? "touch" : "pointer"} first, a palm at x ${x} to its ${end}`;
+					expect(steps, `claim: ${at} had an event left to the browser or the page`).toEqual(Array.from({ length: 8 }, () => EATEN));
+					expect(after, `claim: after ${at}, a strip drag there was kept from the browser`).toEqual([PASSED, PASSED, PASSED, PASSED, PASSED, NO_CARET]);
+				}
+			}
+		}
+	});
+
+	it("RP12h: an eaten finger's lift still due is eaten once, and does not outlast the next contact or pen only going off", () => {
+		const lateUp = (win: Win, target: El, id: number): Marks => sendBoth(win, fakeEvent("pointerup", target, { pointerType: "touch", pointerId: id, clientX: 20, clientY: 400 }));
+		const palmLiftDue = (id: number): { win: Win; n: ReturnType<typeof note> } => {
+			const { win, n } = setup();
+			const palm: T = { identifier: id, clientX: 20, clientY: 400, target: n.para!, radiusX: 45, radiusY: 45 };
+			both(win, n.para!, "down", palm, [], true);
+			sendBoth(win, fakeEvent("touchend", n.para!, { changedTouches: [palm], touches: [] }));
+			return { win, n };
+		};
+		const once = palmLiftDue(120);
+		const twice = [lateUp(once.win, once.n.para!, 120), lateUp(once.win, once.n.para!, 120)];
+		api().unmountAll();
+		const reuse = palmLiftDue(121);
+		const f: T = { identifier: 121, clientX: 20, clientY: 300, target: reuse.n.para! };
+		const again = [...both(reuse.win, reuse.n.para!, "down", f, [], true), ...both(reuse.win, reuse.n.para!, "up", f, [], true)];
+		api().unmountAll();
+		const off = palmLiftDue(122);
+		api().setPenOnly(false);
+		api().setPenOnly(true);
+		const afterOff = lateUp(off.win, off.n.para!, 122);
+		api().unmountAll();
+		expect(twice, "claim: a due lift was not eaten, or a second lift with its id was eaten too").toEqual([EATEN, PASSED]);
+		expect(again, "claim: a strip finger with a lost palm lift's id was kept from the browser").toEqual([PASSED, PASSED, PASSED, NO_CARET]);
+		expect(afterOff, "claim: a due lift outlasted pen only going off and on").toEqual(PASSED);
+	});
+
+	it("RP12i: touch stream first, a palm on a strip and a centre finger that end in one touchend or touchcancel both have their late pointer lift eaten; a strip drag after is the browser's", () => {
+		const seen: Record<string, unknown> = {};
+		const want: Record<string, unknown> = {};
+		let id = 400;
+		for (const x of [20, 780]) {
+			for (const end of ["touchend", "touchcancel"] as const) {
+				const { win, n } = setup();
+				id += 3;
+				const palm: T = { identifier: id, clientX: x, clientY: 400, target: n.para!, radiusX: 45, radiusY: 45 };
+				const body: T = { identifier: id + 1, clientX: 400, clientY: 300, target: n.para! };
+				const downs = [...both(win, n.para!, "down", palm, [], true), ...both(win, n.para!, "down", body, [palm], true)];
+				sendBoth(win, fakeEvent(end, n.para!, { changedTouches: [palm, body], touches: [] }));
+				const ptype = end === "touchend" ? "pointerup" : "pointercancel";
+				const lifts = [lateLift(win, n.para!, ptype, body), lateLift(win, n.para!, ptype, palm)];
+				const after = fingerDrag(win, n.para!, id + 2, x, 400, x, 200);
+				api().unmountAll();
+				const key = `x ${x}, ${end}`;
+				seen[key] = { downs, lifts, after };
+				want[key] = { downs: [EATEN, EATEN, EATEN, EATEN], lifts: [EATEN, EATEN], after: [PASSED, PASSED, PASSED, PASSED, PASSED, NO_CARET] };
+			}
+		}
+		expect(seen, "claim: per strip and end, the downs, the two late pointer lifts (centre finger, palm), and a strip drag after").toEqual(want);
+	});
+
+	it("RP12j: a strip pan's finger and a palm that joined it end in one touchend before either pointer lift; the pan's late lift stays the browser's, the palm's is eaten", () => {
+		const seen: Record<string, unknown> = {};
+		const want: Record<string, unknown> = {};
+		let id = 440;
+		for (const x of [20, 780]) {
+			const { win, n } = setup();
+			id += 3;
+			const pan: T = { identifier: id, clientX: x, clientY: 400, target: n.para! };
+			const palm: T = { identifier: id + 1, clientX: x === 20 ? 60 : 740, clientY: 500, target: n.para!, radiusX: 45, radiusY: 45 };
+			const downs = [...both(win, n.para!, "down", pan), ...both(win, n.para!, "down", palm, [pan])];
+			sendBoth(win, fakeEvent("touchend", n.para!, { changedTouches: [pan, palm], touches: [] }));
+			const lifts = [lateLift(win, n.para!, "pointerup", pan), lateLift(win, n.para!, "pointerup", palm)];
+			const after = fingerDrag(win, n.para!, id + 2, x, 400, x, 200);
+			api().unmountAll();
+			const key = `x ${x}`;
+			seen[key] = { downs, lifts, after };
+			want[key] = { downs: [PASSED, PASSED, EATEN, EATEN], lifts: [PASSED, EATEN], after: [PASSED, PASSED, PASSED, PASSED, PASSED, NO_CARET] };
+		}
+		expect(seen, "claim: per strip, the downs (pan, palm), the two late pointer lifts (pan, palm), and a strip drag after").toEqual(want);
+	});
+
+	it("RP12b row 12: a palm joining a strip pan is eaten; the pan's finger stays the browser's to its lift and no new finger joins", () => {
+		const { win, n } = setup();
+		const pan: T = { identifier: 70, clientX: 20, clientY: 400, target: n.para! };
+		const palm: T = { identifier: 71, clientX: 60, clientY: 500, target: n.para!, radiusX: 45, radiusY: 45 };
+		const late: T = { identifier: 72, clientX: 400, clientY: 300, target: n.para! };
+		const pan2 = { ...pan, clientY: 300 };
+		const panDown = both(win, n.para!, "down", pan);
+		const palmDown = both(win, n.para!, "down", palm, [pan]);
+		const panMove = both(win, n.para!, "move", pan2, [palm]);
+		const lateDown = both(win, n.para!, "down", late, [pan2, palm]);
+		const panUp = both(win, n.para!, "up", pan2, [palm, late]);
+		both(win, n.para!, "up", late, [palm]);
+		both(win, n.para!, "up", palm);
+		expect(panDown, "premise: a strip finger was not the browser's").toEqual([PASSED, PASSED]);
+		expect(palmDown, "claim: a palm joining a strip pan was the browser's").toEqual([EATEN, EATEN]);
+		expect([...panMove, ...panUp], "claim: the pan's own finger was taken from the browser when a palm joined").toEqual([PASSED, PASSED, PASSED, NO_CARET]);
+		expect(lateDown, "claim: a finger joined a strip pan after a palm did").toEqual([EATEN, EATEN]);
+	});
+
+	it("RP12d row 12: a strip finger that spreads to a palm closes its pan to new fingers", () => {
+		const { win, n } = setup();
+		const pan: T = { identifier: 73, clientX: 20, clientY: 400, target: n.para! };
+		const flat: T = { ...pan, clientY: 350, radiusX: 45, radiusY: 45 };
+		const late: T = { identifier: 74, clientX: 400, clientY: 300, target: n.para! };
+		both(win, n.para!, "down", pan);
+		both(win, n.para!, "move", flat);
+		const lateDown = both(win, n.para!, "down", late, [flat]);
+		both(win, n.para!, "up", late, [flat]);
+		both(win, n.para!, "up", flat);
+		expect(lateDown, "claim: a finger joined a strip pan whose finger had spread to a palm").toEqual([EATEN, EATEN]);
+	});
+
+	it("RP12e: after a palm closed a pan and every finger lifted, a fresh strip-first pinch is the browser's", () => {
+		const { win, n } = setup();
+		const pan: T = { identifier: 75, clientX: 20, clientY: 400, target: n.para! };
+		const palm: T = { identifier: 76, clientX: 60, clientY: 500, target: n.para!, radiusX: 45, radiusY: 45 };
+		both(win, n.para!, "down", pan);
+		both(win, n.para!, "down", palm, [pan]);
+		both(win, n.para!, "up", pan, [palm]);
+		both(win, n.para!, "up", palm);
+		const marks = pinchMarks(win, n.para!, { identifier: 77, clientX: 20, clientY: 300, target: n.para! }, { identifier: 78, clientX: 400, clientY: 300, target: n.para! });
+		expect(marks, "claim: a strip-first pinch after a closed pan was kept from the browser").toEqual([
+			PASSED, PASSED, PASSED, PASSED, PASSED, PASSED, PASSED, PASSED, PASSED, NO_CARET, PASSED, NO_CARET,
+		]);
+	});
+
+	it("RP12f row 12: once a palm that joined a strip pan lifts, the pan's finger still down takes a new finger again", () => {
+		const { win, n } = setup();
+		const pan: T = { identifier: 79, clientX: 20, clientY: 400, target: n.para! };
+		const palm: T = { identifier: 80, clientX: 60, clientY: 500, target: n.para!, radiusX: 45, radiusY: 45 };
+		const late: T = { identifier: 81, clientX: 400, clientY: 300, target: n.para! };
+		both(win, n.para!, "down", pan);
+		both(win, n.para!, "down", palm, [pan]);
+		both(win, n.para!, "up", palm, [pan]);
+		const lateDown = both(win, n.para!, "down", late, [pan]);
+		both(win, n.para!, "up", late, [pan]);
+		both(win, n.para!, "up", pan);
+		expect(lateDown, "claim: a finger was kept from a strip pan after the palm in it had lifted").toEqual([PASSED, PASSED]);
 	});
 });
 

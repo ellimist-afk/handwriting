@@ -1,16 +1,3 @@
-/**
- * A note switch releases the five ink canvases' backing memory.
- *
- * CodeMirror runs the plugin's destroy() on every same-tab note switch
- * (Obsidian's setViewData rebuilds every ViewPlugin), and unmount() used to
- * remove the container without sizing the canvases to 0x0 first, so their
- * full backings stayed allocated until the collector freed the dead overlay.
- * On an iPad that is five full-size backings per switch.
- *
- * What runs for real: the constructor, handleResize -> syncBand -> the
- * backing allocation, and destroy() -> unmount(). The container measures
- * what syncBand writes; the canvases record every size assignment.
- */
 import { describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -46,11 +33,9 @@ function makeRig(dpr: number) {
 	const frames: Array<() => void> = [];
 	const win = {
 		devicePixelRatio: dpr,
-		// A page that places canvases with CSS translate (the compact tail needs it); zoom stays unsupported.
 		CSS: { supports: (property: string) => property === "translate" },
 		getComputedStyle: () => ({ fontSize: "16px", paddingTop: undefined, position: "relative" }),
 		cancelAnimationFrame: noop,
-		// Inert: the idle index rebuild never fires here, so a paint that leaves the index dirty has it rebuilt at the next read.
 		setTimeout: () => 0,
 		clearTimeout: noop,
 		requestAnimationFrame: (fn: () => void) => {
@@ -81,7 +66,6 @@ function makeRig(dpr: number) {
 		scaleX: 1,
 		scaleY: 1,
 		documentTop: 0,
-		// `mount()` stays inert on undefined (the constructor's mount bails here).
 		state: { field: () => undefined },
 	};
 
@@ -164,8 +148,6 @@ function makeRig(dpr: number) {
 	o.mobileTools = null;
 	o.router = null;
 
-	// Shadowed exactly as FirstPaintEmptyBand.test.ts does: editor state,
-	// DOM class toggles, the spacer, other panes. None of them sizes a canvas.
 	o.filePath = () => "probe.md";
 	o.updateHandwritingPageClass = noop;
 	o.updateExtent = noop;
@@ -188,13 +170,10 @@ function makeRig(dpr: number) {
 
 describe("destroy() on a note switch releases the five ink canvases", () => {
 	it("every canvas sized by the real handleResize is 0x0 after the real destroy()", () => {
-		// A 12.9-inch iPad pane in CSS px, at dpr 2.
 		const rig = makeRig(2);
 		rig.layout(1024, 1366);
 		rig.hostResized();
 
-		// PRECONDITION: the four non-tail canvases have full backings.
-		// An idle tail keeps its compact tile, smaller than the band.
 		const idle = NAMES.map((n) => ({ n, w: rig.canvases[n].width as number, h: rig.canvases[n].height as number }));
 		for (const c of idle.filter((c) => c.n !== "tail")) {
 			expect(c.w, `precondition: ${c.n} allocated`).toBeGreaterThan(300);
@@ -214,10 +193,8 @@ describe("destroy() on a note switch releases the five ink canvases", () => {
 		const bytesBefore = before.reduce((s, c) => s + c.w * c.h * 4, 0);
 		const logBeforeDestroy = rig.sizeLog.length;
 
-		// TRIGGER: the plugin destroy CodeMirror runs when setState rebuilds plugins.
 		(rig.overlay.destroy as () => void)();
 
-		// destroy() really ran unmount(): the container is gone.
 		expect(rig.overlay.container, "unmount ran").toBeNull();
 
 		const after = rig.sizes();
@@ -240,7 +217,6 @@ describe("destroy() on a note switch releases the five ink canvases", () => {
 			`size writes during destroy: [${writesDuringDestroy.join(", ")}]; ` +
 			`fields still pointing at the canvases: [${stillReferenced.join(", ")}]`;
 
-		// CORRECT behaviour: every backing released before the overlay is dropped.
 		for (const n of NAMES) {
 			expect(`${n} ${rig.canvases[n].width as number}x${rig.canvases[n].height as number}`, detail).toBe(`${n} 0x0`);
 		}

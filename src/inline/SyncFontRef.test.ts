@@ -1,17 +1,3 @@
-/**
- * A note's ink file taken from another device keeps the overlay's font
- * reference in step with the file's.
- *
- * A phone (20px editor font) opens a note whose ink file has no stored font
- * reference yet and latches 20. The desktop (16px) saves first and stamps 16
- * into the ink file. The phone takes that file through the sync poll. The
- * file's strokes are drawn in the 16px frame, so the phone has to paint them
- * at 20/16 and label what it draws next as 16-frame ink too. If the overlay
- * keeps its old 20, the other device's ink shows at 80% size, pulled toward
- * the top left, and what the phone draws next is saved under the 16px label
- * while drawn in the 20px frame: it grows by a quarter, in place, when the
- * note is opened anywhere.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
 import type { InlineInkHost } from "./InlineInkStore";
@@ -56,7 +42,6 @@ function inlinePage(id: string, strokes: InkStroke[], fontRefPx?: number): PageD
 	return p;
 }
 
-/** A phone-sized editor (20px font) over a note whose stored page has no font reference. */
 async function phoneOpens() {
 	const path = `sync-font-ref-${++serial}.md`;
 	paths.add(path);
@@ -94,7 +79,6 @@ async function phoneOpens() {
 		path,
 		pageId,
 		overlay,
-		/** From here the host's next read of the ink file answers when `answer` is called. */
 		holdNextRead() {
 			let answer!: (page: PageData) => void;
 			const pending = new Promise<PageData>((resolve) => (answer = resolve));
@@ -140,7 +124,6 @@ describe("a note's ink file taken from another device (font reference)", () => {
 	it("a stroke drawn after the adoption keeps its points when the record is read again", async () => {
 		const r = await phoneOpens();
 		await r.otherDeviceWrote(inlinePage(r.pageId, [stroke("old", 0), stroke("theirs", 50)], 16));
-		// The sync poll reads the file again; a stroke is drawn while the read is out.
 		const answer = r.holdNextRead();
 		const reading = inlineInk.reloadExternal(r.path);
 		inlineInk.commit(r.path, stroke("mine", 100));

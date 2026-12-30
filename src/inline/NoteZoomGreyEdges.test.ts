@@ -1,9 +1,3 @@
-/**
- * The zoom bar's + and − are live only where a tap would move the note. At the
- * floor and the ceiling, and where Fit is unavailable, the step does nothing,
- * so the button is greyed. Read off the bar's own buttons, at the zoom values
- * where the old check let a dead button stay live.
- */
 import { describe, expect, it } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -103,7 +97,6 @@ describe("zoom bar + and - are greyed where a tap does nothing", () => {
 	});
 
 	it("a third of a percent under the ceiling, plus is greyed and minus is live", () => {
-		// 5.98 when the ceiling was 6: inside the step grid's tolerance, so + would not move.
 		const b = bar({ zoom: MAX_PINCH_SCALE * (5.98 / 6), busy: false, fitAvailable: true });
 		expect(b.plus()).toBe(true);
 		expect(b.minus()).toBe(false);

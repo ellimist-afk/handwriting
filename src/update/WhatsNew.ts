@@ -1,11 +1,4 @@
 import { tl } from "../i18n/tl";
-/**
- * The notes each version shows once, on the first launch after the update.
- *
- * Kept in the build rather than fetched: the popup must work on an iPad in
- * a plane, and a changelog that needs the network is a changelog that fails
- * exactly when someone is wondering what just changed under their pen.
- */
 export const RELEASE_NOTES: Record<string, string[]> = {
 	"1.3.10": ["undo works", "ink prediction v2", "toolbar ui fixes", "bug fixes"],
 	"1.3.11": [
@@ -25,8 +18,6 @@ export const RELEASE_NOTES: Record<string, string[]> = {
 		"palm rejection fix",
 		"bug fixes",
 	],
-	// Most vaults update to this straight from 1.3.x, so the pdf headline
-	// rides here too - notes only show for the version landed on.
 	"1.4.2": [
 		"write on pdfs",
 		"flatten a pdf with the ink in it",
@@ -92,31 +83,6 @@ export const RELEASE_NOTES: Record<string, string[]> = {
 		"dotted paper",
 		"bug fixes",
 	],
-	// Opened ahead of the cut, which is safe: `notesSince` only ever looks at
-	// versions at or below the one being LANDED on, so this says nothing to
-	// anyone until manifest.json reaches it.
-	// One line per thing a reader would notice, in one voice, each true on its
-	// own: the toolbar lines used to say the same thing twice and the palette
-	// lines split one change across two entries. "pressure moved to settings"
-	// was half true and is now specific - the switch was always a setting; what
-	// moved is the Recalibrate button, and three commands left the palette.
-	//
-	// IN FLIGHT, sentences that belong here when their slices merge:
-	//  - mouse-toast-ink: turning mouse drawing on says "Handwriting: ink".
-	//  - pen-hardware-local-store: the Keyboard latch is per device and does
-	//    not travel with a synced vault.
-	//  - pen-button-is-the-truth: the mouse acts as the lit tool on a pen-less
-	//    device, and the first pen contact lights the pen.
-	//  - ipad-ink-purge-repaint: ink repaints when the app comes back.
-	//  - ink-theme-adapt: the black and the white swatch stay told apart on the
-	//    dark theme while ink adapts to it. NOT WRITTEN HERE YET, and the
-	//    reason is that the defect cannot happen on this branch: it needs the
-	//    `inkAdaptsToTheme` setting and the `previewColor` hook that paints a
-	//    swatch with the DISPLAYED colour rather than the stored one, and
-	//    neither exists here - `paintSwatches` in MobileTools.ts fills every
-	//    swatch straight from `paletteFor`, so black (#1c1f26) and white
-	//    (#f4f4f2) are two colours on every theme. The sentence, and the fix
-	//    it describes, belong on the branch that carries the adaptation.
 	"1.4.12": [
 		"bug fixes galore",
 		"keyboard button on the toolbar",
@@ -127,24 +93,9 @@ export const RELEASE_NOTES: Record<string, string[]> = {
 		"bug fixes",
 		"data safety fixes",
 	],
-	// Opened ahead of the cut, safe for the reason the 1.4.12 comment above
-	// gives: `notesSince` filters on `compareVersions(v, current) <= 0`, so
-	// nothing here reaches a reader until manifest.json says 1.4.13. The key
-	// order in this literal is cosmetic - `notesSince` sorts by version - so
-	// it sits after 1.4.12 to keep the file ascending the way it reads.
 	"1.4.13": [
 		"slides added!!",
 		"data safety 2.0",
-		// A SIGNED LINE, KEPT WORD FOR WORD AS TYPED (2026-09-09 23:32,
-		// recorded at source). It is a direct
-		// message to readers asking for a reply, and the
-		// informality is the point: lowercase throughout, no trailing period,
-		// the sign-off with no space after the hyphen. Do not capitalise it, do not
-		// punctuate it, do not expand "changes" into a description.
-		//
-		// NO PERIOD HERE IS NOT AN OVERSIGHT. Trailing periods were ruled back
-		// ON for the delete-all refusal sentences the same day; that ruling was
-		// about those strings, and this one was typed bare.
 		"ink pressure changes (let me know how it feels -alan)",
 		"pdf ink color setting added",
 		"cursor fixes",
@@ -277,21 +228,25 @@ export const RELEASE_NOTES: Record<string, string[]> = {
 		"exports match their theme",
 		"pen on / off command renamed to keyboard on / off",
 	],
+	"1.6.0": [
+		"integration with Obsidian .canvas boards :)",
+		"handwriting blocks",
+		"image module in notes",
+		"automatic ink attach mode",
+		"pen only mode (touch off)",
+		"link to note in pdfs and notes",
+		"vertical toolbar option",
+		'zoom on regular notes, off by default (removal of "basic" infinite canvas)',
+		"many bug fixes",
+	],
 };
 
-/** One release's own notes, kept apart so the toast can label them honestly. */
 export type NotesGroup = {
 	version: string;
 	notes: string[];
-	/**
-	 * Set only on the synthetic marker `collapseOlderGroups` stands in for
-	 * every group older than the two most recent - never on a real release's
-	 * group. Its `notes` holds the one summary line to show; `version` is "".
-	 */
 	collapsedCount?: number;
 };
 
-/** Show the notes, or don't - and either way, the version to remember. */
 export type NotesDecision =
 	| { show: false; record: string }
 	| {
@@ -302,48 +257,22 @@ export type NotesDecision =
 			groups: NotesGroup[];
 	  };
 
-/**
- * Whether this launch has earned a what's-new notice.
- *
- * The whole difficulty is one case. A vault updating from 1.3.9 has never
- * stored a seen-version, because no build before this one wrote the key -
- * so "the key is missing" describes the updating user and the brand new
- * one identically, and the obvious rule (missing means new, stay quiet)
- * would hide the notes from precisely the people the notes are for.
- *
- * `fresh` is the honest discriminator: it comes from loadData() returning
- * null, meaning the vault holds no settings file at all. Someone updating
- * always has one. Someone installing for the first time never does, and is
- * left alone - a plugin whose first act is a popup is a plugin that starts
- * by talking about itself.
- */
 export function decideWhatsNew(
 	current: string,
 	seen: string | null,
 	fresh: boolean,
 	notes: Record<string, string[]> = RELEASE_NOTES
 ): NotesDecision {
-	// Record even when silent, so the NEXT update speaks instead of showing
-	// this version's notes late.
 	if (fresh) return { show: false, record: current };
 	if (seen === current) return { show: false, record: current };
-	// A build older than the one that last showed its notes: keep the newer
-	// record, or the newer build's notes show again when it comes back.
 	if (seen !== null && compareVersions(seen, current) > 0) return { show: false, record: seen };
 	const rawGroups = notesSince(current, seen, notes);
 	if (rawGroups.every((g) => g.notes.length === 0)) return { show: false, record: current };
-	// The two most recent groups render in full; anything older collapses to
-	// a count, so a vault back after a long absence is told how much it
-	// missed instead of being shown all of it ("they shouldn't get spammed,
-	// ever"). `lines` is read off the COLLAPSED groups, not the raw ones, so
-	// whatsNewDurationMs - fed from this same array's length by the caller -
-	// scales to what actually renders, not to everything that would have.
 	const groups = collapseOlderGroups(rawGroups);
 	const lines = groups.flatMap((g) => g.notes);
 	return { show: true, record: current, version: current, notes: lines, groups };
 }
 
-/** Ascending order for dotted versions; a non-numeric part sorts as 0. */
 function compareVersions(a: string, b: string): number {
 	const pa = a.split(".");
 	const pb = b.split(".");
@@ -354,31 +283,6 @@ function compareVersions(a: string, b: string): number {
 	return 0;
 }
 
-/**
- * Everything worth saying about landing on `current`.
- *
- * Notes used to be looked up under the landed version and nowhere else, so a
- * release with no entry of its own said nothing at all - and a vault jumping
- * several versions heard only about the last one. 1.4.3 has no entry, so
- * everyone arriving there from 1.3.x was told nothing about the PDF release
- * they had just installed. The standing workaround was to copy a headline
- * forward into the next version's list by hand, which is a note that has to
- * be remembered every time.
- *
- * With a known `seen`, this is every version's notes in (seen, current].
- * With none - a build older than the key itself - it is the most recent
- * version at or below current that has any, rather than the whole changelog
- * at someone who has been away one release.
- *
- * Returned GROUPED, oldest first, one entry per version, so a caller that
- * skipped several releases can label each release's notes instead of
- * presenting them as one undifferentiated list under the version just
- * installed (1.4.6, §5c). Deduplicated across the whole set, because that
- * copy-forward workaround is still in the data and nobody wants the pdf
- * headline twice - a repeated line keeps its FIRST (oldest) occurrence, so
- * the repeat is dropped from the newer group, where the user would already
- * have seen it had they been on that release.
- */
 function notesSince(
 	current: string,
 	seen: string | null,
@@ -394,7 +298,6 @@ function notesSince(
 	for (const v of chosen) {
 		const lines: string[] = [];
 		for (const line of notes[v] ?? []) {
-			// The landed release's own list is shown as written: a line an older list also holds stays in it.
 			if (v !== current && seenLines.has(line)) continue;
 			seenLines.add(line);
 			lines.push(line);
@@ -404,18 +307,10 @@ function notesSince(
 	return groups;
 }
 
-/** The one true wording for how many older groups got folded away. */
 function collapsedNoticeText(count: number): string {
 	return tl("and {count} earlier update{value}", { count, value: count === 1 ? "" : "s" });
 }
 
-/**
- * Keep the two most recent groups exactly as `notesSince` returned them;
- * fold every older one into a single synthetic marker naming a count, never
- * the version numbers themselves (the point is fewer lines, not a shorter
- * list of version numbers). Two groups or fewer already fits on screen, so
- * nothing changes for them - no marker, no empty element left behind.
- */
 function collapseOlderGroups(groups: NotesGroup[]): NotesGroup[] {
 	if (groups.length <= 2) return groups;
 	const collapsedCount = groups.length - 2;
@@ -427,33 +322,6 @@ function collapseOlderGroups(groups: NotesGroup[]): NotesGroup[] {
 	return [notice, ...groups.slice(-2)];
 }
 
-/**
- * The notice's contents: a heading and the lines the release went out with.
- *
- * A corner toast, not a modal. A changelog is an aside - it should catch the
- * eye of someone who wants it and cost nothing to anyone who doesn't, and a
- * dialog in the middle of the screen demanding dismissal is neither.
- *
- * With `groups` (more than one release's worth), each group after the first
- * gets its own version label ahead of its list, so a vault that skipped
- * several releases reads five short honestly-labelled lists instead of one
- * flat list that reads as if it all shipped in the version just installed
- * (1.4.6, §5c). The first group carries no label of its own when it is the
- * heading's own version - the heading above already names it. A group of any
- * other version is labelled, first or only, so older notes never read as the
- * current release's. With zero groups, or one group of the heading's version
- * (or no `groups` argument at all, for older callers), the output is exactly
- * what this function always produced: one title, one list.
- *
- * A group with `collapsedCount` set (see `collapseOlderGroups`) stands for
- * every release older than the two most recent: it renders as its one
- * summary line, with no version label and no list of its own.
- *
- * A blank line ("") in a release's notes renders as an empty gap row
- * (`handwriting-whats-new-gap`: no bullet, one line tall, styles.css), so a
- * list can be split in two the way it was typed; every other line is a
- * normal bulleted row.
- */
 export function whatsNewFragment(
 	version: string,
 	notes: string[],
@@ -470,8 +338,6 @@ export function whatsNewFragment(
 				});
 				return;
 			}
-			// Notes of a release other than the heading's carry their own
-			// version, so they are not read as this release's.
 			if (i > 0 || group.version !== version) {
 				frag.createDiv({
 					cls: "handwriting-whats-new-version",
@@ -488,37 +354,19 @@ export function whatsNewFragment(
 	return frag;
 }
 
-/** One row of a notes list: a blank line is a bullet-less gap row with no text, any other line a normal row. */
 function noteRow(list: HTMLElement, line: string): void {
 	if (line === "") list.createEl("li", { cls: "handwriting-whats-new-gap" });
 	else list.createEl("li", { text: line });
 }
 
-/** Long enough to read four short lines; a click dismisses it sooner. */
 export const WHATS_NEW_MS = 15000;
 
-/**
- * The one release whose notes stay up until tapped: no timeout, closed by a tap or click, and the version is recorded
- * on that tap, not at launch, so they come back every launch until someone taps them. Every other release keeps the
- * timed toast.
- */
 export const WHATS_NEW_UNTIL_TAPPED = "1.5.0";
 
 export function whatsNewStaysUntilTapped(version: string): boolean {
 	return version === WHATS_NEW_UNTIL_TAPPED;
 }
 
-/**
- * How long the toast stays up, scaled to how much there is to read.
- *
- * `WHATS_NEW_MS` covers up to four short lines. Past that - a vault that
- * skipped several releases can carry 20+ lines (measured against the
- * shipped notes: 1.3.10 -> 1.4.5 is 23 lines across five versions, §5c) -
- * a fixed 15s left the earliest release's lines scrolled off the
- * bottom-anchored toast before anyone could read them. 1.5s per line past
- * the base, capped at 45s so a very long history doesn't sit on screen
- * indefinitely.
- */
 export function whatsNewDurationMs(lineCount: number): number {
 	if (lineCount <= 4) return WHATS_NEW_MS;
 	return Math.min(45000, WHATS_NEW_MS + (lineCount - 4) * 1500);

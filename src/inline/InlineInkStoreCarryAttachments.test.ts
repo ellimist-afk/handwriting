@@ -1,11 +1,3 @@
-/**
- * Two notes share an id with no owner on record, so the copy is locked and its ink is held in memory. Ink
- * drawn on the copy and attached to a word there keeps its group when the copy's id line is fixed: handleDeclaimed
- * carries the copy's own strokes to a fresh record under the note's new id, and with them each attached group pruned to
- * those strokes. A group of the shared file's ink only is the other note's and stays behind. The carried groups survive
- * the read of the new id's file, beside any group that file holds, and are written there. Store level: the text the group
- * follows is not typed here; a kept group with its target and shown move is what the open note follows it by.
- */
 import { describe, expect, it } from "vitest";
 import { InlineInkStore, type InlineInkHost } from "./InlineInkStore";
 import { targetAt, type AttachmentData, type AttachmentRecord } from "./InkAttachments";
@@ -45,7 +37,6 @@ async function settle(): Promise<void> {
 	for (let i = 0; i < 200; i++) await Promise.resolve();
 }
 
-/** A copy locked on the shared id, holding the file's stroke and group, plus its own stroke attached at shown {0, 20}. */
 async function lockedCopyWithOwnGroup(newIdFile: PageData | null) {
 	const ids = new Map([[COPY, SHARED]]);
 	const disk = new Map<string, PageData>([[SHARED, page(SHARED, [stroke("theirs", 20)], [group("g-theirs", ["theirs"])])]]);
@@ -66,16 +57,27 @@ async function lockedCopyWithOwnGroup(newIdFile: PageData | null) {
 	} as unknown as InlineInkHost;
 	const store = new InlineInkStore();
 	store.attachHost(host);
-	await store.ensureLoaded(COPY);
-	store.markDuplicateLocked(COPY, "original.md");
+	const loading = store.ensureLoaded(COPY);
+	expect(store.isDuplicateLocked(COPY)).toBe(false);
 	store.commit(COPY, stroke("own", 60));
 	store.setAttachments(COPY, [...store.attachments(COPY), group("g-own", ["own"], { dx: 0, dy: 20 })], true);
+	expect(store.strokes(COPY).map(s => s.id)).toEqual(["own"]);
+	const rec = store.byPath.get(COPY)!;
+	const history = rec.historyIdentity, generation = rec.mutationGeneration;
+	const before = structuredClone({ disk, strokes: rec.strokes, groups: rec.attachments, writes });
+	store.markDuplicateLocked(COPY, "original.md");
+	expect(store.isDuplicateLocked(COPY)).toBe(true);
+	store.commit(COPY, stroke("refused", 95));
+	store.setAttachments(COPY, [], true);
+	expect({ disk, strokes: rec.strokes, groups: rec.attachments, writes }).toEqual(before);
+	expect(rec.historyIdentity).toBe(history);
+	expect(rec.mutationGeneration).toBe(generation);
+	await loading;
 	await settle();
 	expect(writes.length, "precondition: the lock refused every write").toBe(0);
 	expect(store.attachments(COPY).map((a) => a.id), "precondition: the copy holds the file's group and its own").toEqual(["g-theirs", "g-own"]);
 	let release = (): void => undefined;
 	hold = new Promise<void>((r) => (release = r));
-	// The user fixes the copy's id line; the identity check declaims it.
 	ids.set(COPY, NEW);
 	store.handleDeclaimed(COPY);
 	return { store, writes, release };
@@ -86,8 +88,6 @@ const shownOf = (list: readonly AttachmentData[], id: string) => (list.find((a) 
 
 describe("a locked copy's attached ink keeps its group when the id line is fixed", () => {
 	it("the own group is carried, pruned to the own stroke, through the new id's read and into its file", async () => {
-		// Defect: carryOwnInk carries the strokes only, so the group and its shown move are gone: the ink stops following
-		// its word and jumps back by the move, and is saved that way under the new id.
 		const { store, writes, release } = await lockedCopyWithOwnGroup(null);
 		expect(groupIds(store.attachments(COPY)), "the group left the copy while the new id is read").toEqual(["g-own"]);
 		release();
@@ -102,7 +102,6 @@ describe("a locked copy's attached ink keeps its group when the id line is fixed
 	});
 
 	it("a group the new id's file already holds stays beside the carried one", async () => {
-		// Defect: the carried list hides the file's own groups, or the file's list drops the carried one.
 		const { store, writes, release } = await lockedCopyWithOwnGroup(page(NEW, [stroke("there", 100)], [group("g-there", ["there"])]));
 		release();
 		await settle();
@@ -113,8 +112,6 @@ describe("a locked copy's attached ink keeps its group when the id line is fixed
 	});
 
 	it("the new id's file holds the carried group's id placed elsewhere: the file's group stands, the own stroke keeps its own follow", async () => {
-		// Defect: the carried list stands over the file's whole, so the file's version of the group is gone: its stroke stops
-		// following its word, and the file is written without it.
 		const theirs: AttachmentRecord = { ...group("g-own", ["there"]), ref: { x: 0, y: 50 }, probe: { id: "there", x: 10, y: 100 } };
 		const { store, writes, release } = await lockedCopyWithOwnGroup(page(NEW, [stroke("there", 100)], [theirs]));
 		release();

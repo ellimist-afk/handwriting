@@ -2,18 +2,14 @@ import { diagnosticsEnabled } from "./DiagSwitch";
 import { focusStackNote } from "../inline/InlineFocus";
 import { tr } from "../inline/InlinePenRouterTrace";
 
-/** The slice of a window the scroll-writer hook patches: its Element prototype. */
 export interface ScrollWriterWindow {
 	Element?: { prototype: object };
 }
 
-/** The pen-trace row type for a script write that moved a note's scroller. */
 export const SCROLL_WRITE_ROW = "scroll-write";
 
 const NOTE_SCROLLER = "cm-scroller";
-// Methods that scroll the element they are called on.
 const OWN_SCROLLS = ["scrollTo", "scroll", "scrollBy"];
-// Methods that scroll the note scroller holding the element they are called on.
 const REVEALS = ["scrollIntoView", "scrollIntoViewIfNeeded"];
 
 interface Patch {
@@ -37,7 +33,6 @@ type ScrollEl = {
 const installed = new Map<object, Installed>();
 const lastWrite = new WeakMap<object, number>();
 
-/** Where the last script write that moved this note scroller left it, taken once; null when none since the last take. */
 export function takeScrollWrite(scroller: object): number | null {
 	const top = lastWrite.get(scroller);
 	if (top === undefined) return null;
@@ -45,7 +40,6 @@ export function takeScrollWrite(scroller: object): number | null {
 	return top;
 }
 
-/** Starts (on) or stops (off) recording script scroll writes on note scrollers into the pen trace. */
 export function scrollWriterTrace(on: boolean, win: ScrollWriterWindow | null = mainWindow()): void {
 	if (!on) {
 		uninstallAll();
@@ -79,7 +73,7 @@ function patch(entry: Installed, proto: object, key: string, original: PropertyD
 		Object.defineProperty(proto, key, next);
 		entry.patches.push({ proto, key, original, installed: next });
 	} catch {
-		// A prototype that refuses the patch keeps its own writer; nothing is recorded for it.
+		/* empty */
 	}
 }
 
@@ -89,12 +83,11 @@ function uninstallAll(): void {
 		for (const p of entry.patches) {
 			const now = Object.getOwnPropertyDescriptor(p.proto, p.key);
 			const ours = p.key === "scrollTop" ? now?.set === p.installed.set : now?.value === p.installed.value;
-			// A writer patched on top of ours keeps its place; ours under it now only passes through.
 			if (!ours) continue;
 			try {
 				Object.defineProperty(p.proto, p.key, p.original);
 			} catch {
-				// A prototype frozen since keeps ours, which is off and only passes through.
+				/* empty */
 			}
 		}
 	}
@@ -168,6 +161,6 @@ function writeRow(before: number, after: number, via: string, stack: string): vo
 	try {
 		tr(SCROLL_WRITE_ROW, null, `scrollTop ${round(before)} -> ${round(after)} via ${via}, stack: ${focusStackNote(stack) || "(none)"}`);
 	} catch {
-		// A failed row never reaches the writer.
+		/* empty */
 	}
 }

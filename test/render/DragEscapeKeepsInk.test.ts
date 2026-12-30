@@ -1,21 +1,3 @@
-/**
- * ESCAPE OR A TOOL CHANGE IN THE MIDDLE OF A LASSO DRAG OR TURN: THE DRAGGED INK STAYS ON SCREEN.
- *
- * Defect (TF-8, C2-06): while a lassoed selection is dragged or turned, the committed layer paints the note without the
- * selected ink and the tail carries it as the grab's picture. Escape, or a tool change, clears the selection with the pen
- * still down. The selection layer then draws no chrome, its tail is shrunk, and the picture goes with it; the samples after
- * that draw nothing. The ink is gone from the screen until the lift puts it back.
- *
- * The bar, either of: the picture is still drawn (the ink where it was let go), or the gesture ended cleanly with the ink
- * shown at its start place (no picture, the store at pen-down, the committed layer painting it). Read after the key, after
- * the queued tail shrink has had its frame and task, and again after more samples, all before the lift.
- *
- * The page is TransformPreviewRedraws.test.ts's: a plain editor, dark, one magenta stroke drawn by real pen events through
- * the router, selected by a real lasso loop, device scale 2. The grab is a real pen-down inside the box (drag) or on the
- * turn knob (turn). Escape is a keydown dispatched on the editor's content, which reaches the overlay's own handler; the
- * tool change is setInlineTool, as the toolbar and hotkeys call it. Ink is read as magenta pixels on the tail and the
- * committed canvas, the two layers that can show it.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -53,7 +35,6 @@ let rig = null;
 const ptr = (type, px, py, buttons) => document.elementFromPoint(px, py)?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true,
 	pointerType: "pen", pointerId: 902, isPrimary: true, clientX: px, clientY: py, buttons, button: type === "pointerdown" || type === "pointerup" ? 0 : -1, pressure: buttons ? 0.5 : 0 }));
 const toClient = (p) => { const s = rig.overlay.camera.worldToScreen(p.x, p.y); return { x: s.x + rig.off.x, y: s.y + rig.off.y }; };
-/** Magenta pixels on a canvas (the stroke's colour, any alpha above a quarter). */
 const magenta = (c) => {
 	if (!c || !c.width || !c.height) return 0;
 	const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
@@ -101,7 +82,6 @@ window.tf8 = {
 		await settle(6);
 		return rig.overlay.selection.size;
 	},
-	/** Grab, move, let go of the selection by o.how ("escape" | "tool") with the pen down, read, move more, read, lift. */
 	async run(o) {
 		const { overlay } = rig, box = overlay.selectionBounds(), cam = overlay.camera.snapshot;
 		const at = o.gesture === "drag" ? toClient({ x: box.x + box.width / 2, y: box.y + box.height / 2 }) : toClient(handlePoints(box, cam.zoom).rotate);
@@ -119,7 +99,6 @@ window.tf8 = {
 		if (o.how === "escape") rig.view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
 		else setInlineTool("highlighter");
 		const cleared = overlay.selection.isEmpty;
-		// The queued tail shrink runs a frame and then a task after the key.
 		await settle(2); await task(); await settle(2);
 		const read = () => ({ tail: magenta(overlay.tailCanvas), committed: magenta(overlay.committedCanvas),
 			picture: !!(overlay.spaceSnapshot && overlay.spaceSnapshot.kind === "lasso"), atStart: JSON.stringify(points()) === JSON.stringify(start) });
@@ -163,7 +142,6 @@ async function openPage(): Promise<{ page: Page; errors: string[] }> {
 const call = (p: Page, method: string, ...args: unknown[]) => p.evaluate(([n, a]) => (window as any).tf8[n](...a), [method, args] as const) as Promise<any>;
 
 type Seen = { tail: number; committed: number; picture: boolean; atStart: boolean };
-/** The bar: the picture still drawn, or the gesture ended with the ink back at its start and painted. */
 const verdict = (s: Seen) =>
 	s.picture ? (s.tail > 0 ? "picture drawn" : "picture live, nothing on the tail")
 		: s.atStart ? (s.committed > 0 ? "ended at the start, painted" : "ended at the start, not painted")

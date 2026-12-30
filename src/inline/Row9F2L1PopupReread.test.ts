@@ -1,22 +1,3 @@
-/**
- * What an outside reread does to an overlay the plugin never mounted (a section pop-up's editor; one unit cell, one
- * try): a note's ink file read again under its open session (onInkReread) reaches every overlay naming the note, one the
- * plugin never mounted too (InkOverlayRegistry.ts:410-418). noteExternallyReloaded (InkOverlayReload.ts:657-668) has no
- * mount check and calls resolveAttachedText (InkOverlayLineAnchors.ts:308-322), which resolves the note's group records
- * against that overlay's own text and puts the result in the session's list (setAttachments, :318).
- *
- * Premises: the overlay never mounted (container null), names the note, and its text is the section alone; the note has two
- * groups, one on a word inside the section (its whole context inside it too), one on a word outside.
- * Arm: onInkReread(path), then the session's list equals the file's; after the next ordinary save the groups written
- * equal the file's.
- * Control: the same reread with a mounted pane on the whole text: the list unchanged, the save writes the file's groups.
- *
- * Real: InkOverlayPlugin by its real constructor (the real mount refuses the pop-up), the reread fan-out
- * (notifyInkReread, the registry's listener), noteExternallyReloaded, resolveAttachedText, resolveAttachments, the store
- * and its save. Mirrored: the pop-up's element tree as PopupAnchorsUnowned.test.ts builds it (Obsidian 1.13.7),
- * and the control's mount: a container set on the same overlay, as overlayRig.testutil.ts does, with the note's font
- * reference already adopted as a mount's loadInk adopts it. The follow measure the reread asks is not run, in either case.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Text } from "@codemirror/state";
 import { editorInfoField } from "obsidian";
@@ -42,7 +23,6 @@ const FONT_REF = 16;
 const LINE_PX = 24;
 const noop = (): void => undefined;
 
-/** The whole note. The section [[Note#Heading]] is the three lines under "## Heading"; a section pop-up drops the heading. */
 const NOTE_TEXT = [
 	"# Top",
 	"The outside word sits on this line, well above the section heading.",
@@ -74,10 +54,8 @@ function group(id: string, strokeIds: string[], word: string, y: number): Attach
 	};
 }
 
-/** The groups as the file holds them: one on "inside" (in the section), one on "outside" (above it). */
 const fileGroups = (): AttachmentRecord[] => [group("g-in", ["in-a"], "inside", 96), group("g-out", ["out-a"], "outside", 24)];
 
-/** A small element tree with a real ancestor walk and class list, so the ownership gate decides for itself. */
 class Node {
 	readonly classes: Set<string>;
 	readonly children: Node[] = [];
@@ -127,10 +105,6 @@ class Node {
 
 const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v));
 
-/**
- * The note's ink (two group members and a free stroke) and its groups in the store, and an overlay on an editor inside a
- * hover pop-up holding `text`. `mounted`: a container is set on it after the real mount refused it.
- */
 async function rig(text: Text, mounted: boolean) {
 	const written: PageData[] = [];
 	inlineInk.attachHost({
@@ -198,7 +172,6 @@ async function rig(text: Text, mounted: boolean) {
 	return { ov, written, refusedAtMount, measuresAsked: () => measuresAsked };
 }
 
-/** The reread, then one ordinary save; the reads on the way. */
 async function reread(text: Text, mounted: boolean, label: string) {
 	const r = await rig(text, mounted);
 	const file = plain(fileGroups());

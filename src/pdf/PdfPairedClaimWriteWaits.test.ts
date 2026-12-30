@@ -1,4 +1,3 @@
-/** A PDF's ink paired to its new name by a delete then a create: the pairing holds, unsaved ink writes, an unsynced folder writes once. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -24,7 +23,6 @@ const OLD = "Old.pdf";
 const NEW = "New.pdf";
 const COPY = "Copy.pdf";
 
-// The production host registration, run as written.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -49,7 +47,6 @@ function stroke(x: number, id: string): InkStroke {
 	};
 }
 
-/** The bytes of one small document. */
 function doc(tag: string): Uint8Array {
 	return new TextEncoder().encode(`%PDF-1.4\n% ${tag}\n1 0 obj << /Type /Catalog >> endobj\n` + "x".repeat(5000) + "\n%%EOF\n");
 }
@@ -69,7 +66,6 @@ afterEach(() => {
 
 type Vault = ReturnType<typeof vault>;
 
-/** One device's vault: its PDFs, its ink folder `ink` and its local storage. */
 function vault(ink: string) {
 	const adapter = new FakeAdapter() as FakeAdapter & {
 		list(folder: string): Promise<{ files: string[]; folders: string[] }>;
@@ -88,7 +84,6 @@ function vault(ink: string) {
 	const files = new Map<string, Uint8Array>();
 	const local = new Map<string, unknown>();
 	const stat = (path: string) => ({ size: files.get(path)?.length ?? 0, mtime: 1, ctime: 0 });
-	/** Every file in the ink folder, trash and recovery copies too, that holds `strokeId`. */
 	function holding(strokeId: string): string[] {
 		const out: string[] = [];
 		for (const [p, text] of adapter.files) {
@@ -98,14 +93,12 @@ function vault(ink: string) {
 		}
 		return out.sort();
 	}
-	/** The strokes and the names one ink file holds. */
 	function page(file: string): string {
 		const text = adapter.files.get(file);
 		if (text === undefined) return "no file";
 		const data = parsePage(text, file).data;
 		return `[${data.strokes.map((s) => s.id).join(",")}] claims ${[...(data.pdfPaths ?? [])].sort().join(" + ") || "no name"}`;
 	}
-	/** Writes that put bytes at `file`, straight or by a rename onto it, from log entry `from` on. */
 	function writesTo(file: string, from: number): string[] {
 		return adapter.log.slice(from).filter((l) => l === `write ${file}` || l.endsWith(`-> ${file}`));
 	}
@@ -122,13 +115,11 @@ function pdfFile(v: Vault, path: string) {
 	});
 }
 
-/** A turn of the event loop, on the fake clock while it runs. */
 async function tick() {
 	if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
 	else await new Promise((r) => setTimeout(r, 0));
 }
 
-/** One plugin session over a device's vault, with the plugin's own vault events, opens and closes. */
 function session(v: Vault) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never, v.ink);
 	const workspace = { layoutReady: true, onLayoutReady: (f: () => void) => f() };
@@ -167,7 +158,6 @@ function session(v: Vault) {
 		registerEvent: () => {},
 		register: () => {},
 	});
-	// The claim move the rename handler starts in the background, run unchanged and kept so a rename can await it.
 	const moves: Promise<void>[] = [];
 	const moveClaim = HandwritingPlugin.prototype.movePdfClaimOnRename;
 	plugin.movePdfClaimOnRename = (file: TFile, oldPath: string) => {
@@ -179,7 +169,6 @@ function session(v: Vault) {
 	plugin.onloadVaultEvents();
 	plugin.attachPdfPendingDeletes();
 	workspace.onLayoutReady(() => plugin.notePdfPathsListed());
-	/** Background saves and let-goes run to their end. */
 	async function drain() {
 		for (let i = 0; i < 5; i++) {
 			await tick();
@@ -200,7 +189,6 @@ function session(v: Vault) {
 		await store.flush();
 		return { root, id: plugin.pdfIds.get(root) as string | undefined, failed };
 	}
-	/** The pane closes as main.ts closes one; `wait` false leaves its save and let-go running. */
 	async function close(root: HTMLElement, wait = true) {
 		(root as unknown as { isConnected: boolean }).isConnected = false;
 		const id = plugin.pdfIds.get(root) as string | undefined;
@@ -221,7 +209,6 @@ function session(v: Vault) {
 		v.files.set(path, bytes);
 		for (const handler of vaultOn.get("create") ?? []) await handler(pdfFile(v, path));
 	}
-	/** The vault moves the file and its bytes, then every rename handler runs, and the claim move it starts. */
 	async function renameFile(from: string, to: string) {
 		const bytes = v.files.get(from);
 		expect(bytes, `precondition: ${from} exists before the rename`).toBeDefined();
@@ -231,14 +218,12 @@ function session(v: Vault) {
 		await awaitWork(Promise.all(moves.splice(0)));
 		await drain();
 	}
-	/** Open `path`, read the ink it shows, close it. */
 	async function inkAt(path: string): Promise<string> {
 		const o = await open(path);
 		const strokes = o.id === undefined ? [] : pdfStore.strokes(o.id).map((x) => x.id);
 		await close(o.root);
 		return o.failed ? "open failed" : strokes.length ? `ink [${strokes.join(",")}]` : "blank";
 	}
-	/** Quit, as the plugin's unload does for PDF ink: the timers stop, the saved deletions stay. */
 	function unload() {
 		plugin.unloaded = true;
 		pdfStore.cancelPendingDeletes();
@@ -246,7 +231,6 @@ function session(v: Vault) {
 	return { store, pdfStore, plugin, open, close, draw, deleteFile, createFile, renameFile, inkAt, drain, unload };
 }
 
-/** What the host says at a delete of the old name: a leave owed off it, or a claim move of an older name waiting. */
 function atOldDelete(s: { plugin: any }, said: Pick<PdfDeleteContext, "leavesOff" | "renamedFrom">) {
 	const wired = s.plugin.pdfDeleteContext.bind(s.plugin) as () => PdfDeleteContext;
 	s.plugin.pdfDeleteContext = (): PdfDeleteContext => {
@@ -261,7 +245,6 @@ function atOldDelete(s: { plugin: any }, said: Pick<PdfDeleteContext, "leavesOff
 
 type Session = ReturnType<typeof session>;
 
-/** The fake clock runs `ms` on; each retirement it started is waited for, and the store flushed unless `flush` is false. */
 async function clock(s: Session, ms: number, flush = true) {
 	const seen = retirements.mock.results.length;
 	await vi.advanceTimersByTimeAsync(ms);
@@ -274,7 +257,6 @@ async function clock(s: Session, ms: number, flush = true) {
 	}
 }
 
-/** One device's PDF with ink-0 saved on it; `copy` adds a same-bytes file that was never opened. */
 async function inked(ink: string, copy = false) {
 	const v = vault(ink);
 	v.files.set(OLD, doc("notes"));
@@ -289,7 +271,6 @@ async function inked(ink: string, copy = false) {
 	return { v, s, id, file, root: o.root };
 }
 
-/** The rename as a sync delivers it: a delete of the old name, a create of the new one 2 s later, then `ms` more. */
 async function renamedBySync(v: Vault, s: Session, ms: number, flush = true) {
 	await s.deleteFile(OLD);
 	await clock(s, 2_000, flush);
@@ -349,7 +330,6 @@ describe("ink paired to a PDF's new name by a delete then a create", () => {
 		expect(v.page(file), "precondition: the ink file after the stroke").toBe(`[ink-0] claims ${OLD}`);
 		const from = v.adapter.log.length;
 		vi.useFakeTimers();
-		// The retirement ends with the clock run its grace ends in; the wait's end falls in the next one.
 		await renamedBySync(v, s, 8_000);
 		await clock(s, 140_000);
 		vi.useRealTimers();
@@ -436,7 +416,6 @@ describe("a later change inside the wait of a paired ink", () => {
 		await renamedBySync(v, s, 97_000);
 		const held = gate();
 		v.adapter.readGate = held.promise;
-		// The read, called straight on the store.
 		const reading = s.pdfStore.reloadExternal(id);
 		await clock(s, 5_000, false);
 		v.adapter.readGate = null;
@@ -503,7 +482,6 @@ describe("a later change inside the wait of a paired ink", () => {
 		expect(v.page(file), "precondition: the ink file still claims the old name in the wait").toBe(`[ink-0] claims ${OLD}`);
 		await s.createFile(OLD, doc("other"));
 		await clock(s, 2_000);
-		// 32 s after the delete: the wait has most of its 90 s to run.
 		const atOnce = v.page(file);
 		await clock(s, 150_000);
 		vi.useRealTimers();
@@ -548,7 +526,6 @@ describe("a later change inside the wait of a paired ink", () => {
 			await clock(after, 5_000);
 			v.adapter.externalWrite(file, bytes);
 			const shown = opened ? await after.inkAt(NEW) : "not opened";
-			// The open writes nothing: the ink file is the other device's bytes back, claiming the old name.
 			await after.store.flush();
 			const atOpen = v.page(file);
 			await clock(after, 145_000);
@@ -597,7 +574,6 @@ describe("a later change inside the wait of a paired ink", () => {
 		await s.close(root);
 		vi.useFakeTimers();
 		await renamedBySync(v, s, 28_000);
-		// The digests held from the rename to the quit: the claim move lands only because the rename awaits it.
 		const held = holdDigests();
 		await s.renameFile(NEW, NEWER);
 		await clock(s, 2_000);
@@ -639,7 +615,6 @@ describe("the other claim moves of a pairing wait with it", () => {
 		vi.useFakeTimers();
 		await renamedBySync(v, b, 28_000);
 		expect(moves, "precondition: the pairing moved both inks' claims to the new name").toEqual([`kept ${OLD} -> ${NEW}`, `found ${OLD} -> ${NEW}`]);
-		// The other device's file of the found ink: one more stroke, the new name. The sync keeps a file changed here since.
 		const theirs = serializePage({ ...base, pageId: found, strokes: [stroke(60, "f-0"), stroke(80, "f-1")], pdfPaths: [NEW] });
 		const here = v.adapter.files.get(foundFile);
 		const landed = here === mine ? "sender's taken" : "receiver's kept, sent back";
@@ -673,7 +648,6 @@ describe("the other claim moves of a pairing wait with it", () => {
 			await renamedBySync(v, b, 28_000);
 			expect(moves, "precondition: the pairing moved both inks' claims to the new name").toEqual([`kept ${OLD} -> ${NEW}`, `found ${OLD} -> ${NEW}`]);
 			b.unload();
-			// The leave as the app keeps it across the quit: moved with the pairing onto the new name (leaveFollowedOnto).
 			v.local.set("handwriting-pdf-owed-leaves", JSON.stringify([{ id: found, path: NEW, from: id, had: ["f-0"], was: [OLD] }]));
 			const c = session(v);
 			const list = c.store.listIds.bind(c.store);
@@ -684,7 +658,6 @@ describe("the other claim moves of a pairing wait with it", () => {
 			await clock(c, 150_000);
 			vi.useRealTimers();
 			await c.drain();
-			// After the wait the leave may run: the found ink then goes to the trash whole.
 			const held = v.holding("f-0");
 			const gone = v.page(foundFile) === "no file" && held.length > 0 && held.every((p) => p.includes("trash"));
 			const end = { renamed, kept: v.page(file), found: gone ? "in the trash whole" : v.page(foundFile) };

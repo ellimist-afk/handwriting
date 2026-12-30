@@ -35,16 +35,6 @@ describe("exp7 pressure profile", () => {
 		}
 	});
 
-	/**
-	 * The frozen arrays are the PRE-1.4.20 TIP TAPER LAW: recovered before the
-	 * rollback, when exp7 pressure ink still eased each end to a floor. Since
-	 * 1.4.20 pressure ink has no geometric tip taper (PressureTipTaper.test.ts),
-	 * so the pressure-on cases are asserted through the `exp7TipTaper` plant that
-	 * restores that law: every frozen byte is still checked. The export array is
-	 * what ribbonOf computed for these shaped strokes, flattenStrokeShaped at the
-	 * export resolution, and ribbonOf itself is tied to the law in force.
-	 * Pressure-off, raw, mouse-smoothed and highlighter arrays are unchanged.
-	 */
 	it("matches every frozen committed/export/wet/highlighter oracle array (pressure-on cases under the pre-1.4.20 tip taper law)", () => {
 		const preTipTaper = { ...PEN_SHAPE, exp7TipTaper: true } as ShapeParams;
 		const closeRibbon = (actual: Array<{ x: number; y: number; hw: number }>, expected: typeof actual) => {
@@ -74,12 +64,6 @@ describe("exp7 pressure profile", () => {
 		}
 	});
 
-	/**
-	 * The 1.4.20 law's own oracle: the same pressure-on strokes, frozen once from
-	 * the commit that took the geometric tip taper off pressure ink (provenance
-	 * ref), asserted on default params. The before-rollback oracle above keeps the
-	 * pre-1.4.20 law through the plant; this one keeps the law in force.
-	 */
 	it("matches the frozen 1.4.20 tip-off oracle arrays on the law in force", () => {
 		const close = (actual: Array<{ x: number; y: number; hw: number }>, expected: typeof actual) => {
 			expect(actual).toHaveLength(expected.length);

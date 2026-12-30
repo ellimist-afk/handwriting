@@ -35,7 +35,6 @@ describe("resolveInkColor, dark theme", () => {
 	});
 
 	it("adapts on the dark side of the luminance threshold and not past it", () => {
-		// 0.10 relative luminance sits between these two greys.
 		expect(relativeLuminance(0x55, 0x55, 0x55)).toBeLessThan(0.1);
 		expect(relativeLuminance(0x5a, 0x5a, 0x5a)).toBeGreaterThan(0.1);
 		expect(resolveInkColor("#555555", true)).toBe(LIGHT_INK);
@@ -43,9 +42,6 @@ describe("resolveInkColor, dark theme", () => {
 	});
 
 	it("keeps graphite and black apart: only one of the two neutral pens moves", () => {
-		// Both are neutral greys, so the spread test cannot separate them and
-		// the threshold is the only thing that can. At 0.18 they both landed
-		// on #E6E6E6 and the palette lost a pen (review, 2026-09-04).
 		expect(relativeLuminance(0x5f, 0x66, 0x73)).toBeGreaterThan(0.1);
 		expect(resolveInkColor("#5f6673", true)).toBe("#5f6673");
 		expect(resolveInkColor("#1c1f26", true)).toBe(LIGHT_INK);
@@ -58,8 +54,6 @@ describe("resolveInkColor, dark theme", () => {
 	});
 
 	it("leaves hues alone, however dark they are", () => {
-		// The whole reason the rule is not luminance alone: navy is darker
-		// than the threshold and must still read as navy.
 		expect(relativeLuminance(0, 0x4f, 0x8b)).toBeLessThan(0.1);
 		for (const c of ["#004F8B", "#E71225", "#008C3A", "#2f6de0", "#cf3040", "#ffd60a"]) {
 			expect(resolveInkColor(c, true)).toBe(c);
@@ -73,11 +67,6 @@ describe("resolveInkColor, dark theme", () => {
 });
 
 describe("resolveInkColor, light theme", () => {
-	// There is no light-theme rule. The mirror of the dark one was written
-	// for symmetry and removed on the review of 2026-09-04: the palette's
-	// "white" pen is chosen to write on dark FIGURES, not because the page
-	// is dark, so darkening it on the light theme destroyed the annotation
-	// the writer had just made.
 	it("leaves the white pen white, whatever the page under it is", () => {
 		expect(resolveInkColor("#f4f4f2", false)).toBe("#f4f4f2");
 		expect(resolveInkColor("#f4f4f2", true)).toBe("#f4f4f2");
@@ -125,7 +114,6 @@ describe("colour forms", () => {
 	it("carries an rgba alpha across into the adapted colour", () => {
 		expect(resolveInkColor("rgba(0, 0, 0, 0.5)", true)).toBe("rgba(230, 230, 230, 0.5)");
 		expect(resolveInkColor("rgba(0 0 0 / 50%)", true)).toBe("rgba(230, 230, 230, 0.5)");
-		// Fully opaque is not an alpha worth spelling out.
 		expect(resolveInkColor("rgba(0, 0, 0, 1)", true)).toBe(LIGHT_INK);
 	});
 
@@ -146,29 +134,18 @@ describe("memoisation", () => {
 			expect(resolveInkColor("#000000", true)).toBe(first);
 		}
 		expect(inkThemeCacheSize()).toEqual({ dark: 1, light: 0 });
-		// The two themes answer differently, so they memo separately.
 		resolveInkColor("#000000", false);
 		expect(inkThemeCacheSize()).toEqual({ dark: 1, light: 1 });
 	});
 
 	it("stops growing at the cap instead of emptying itself", () => {
-		// 600 distinct colours through a 512-entry memo. Strings are
-		// primitives, so `toBe` cannot tell a memo hit from a recompute -
-		// the map's own size is the observable, and it separates the two
-		// policies completely: never-clear ends at 512, clear-at-cap ends at
-		// 88 (the 513th empties it, and the last 88 refill it).
 		const colors = Array.from({ length: 600 }, (_, i) => `rgba(0, 0, 0, ${(i + 1) / 1000})`);
 		const first = colors.map((c) => resolveInkColor(c, true));
 		expect(inkThemeCacheSize()).toEqual({ dark: 512, light: 0 });
 
-		// The first colour is still IN the memo, which is the whole point:
-		// under clear-at-cap it was evicted by colour 513 and re-reading it
-		// would put the map back to a handful of entries. Here nothing moves.
 		expect(resolveInkColor(colors[0]!, true)).toBe(first[0]);
 		expect(inkThemeCacheSize()).toEqual({ dark: 512, light: 0 });
 
-		// And every colour past the cap still resolves correctly - not
-		// storing an answer is not the same as not having one.
 		for (let i = 512; i < 600; i++) {
 			expect(resolveInkColor(colors[i]!, true)).toBe(first[i]);
 		}
@@ -178,8 +155,6 @@ describe("memoisation", () => {
 	});
 
 	it("memoises the pass-through answer too, so a hue is parsed once as well", () => {
-		// A note of blue annotations must not re-parse per stroke per frame
-		// just because the answer is "leave it alone".
 		const navy = ["#004", "F8B"].join("");
 		expect(resolveInkColor(navy, true)).toBe(navy);
 		expect(inkThemeCacheSize()).toEqual({ dark: 1, light: 0 });
@@ -223,8 +198,6 @@ describe("inkColorFor", () => {
 		const seen = withRawInk(() => {
 			const outer = inkColorFor({ color: "#000000" });
 			const inner = withRawInk(() => inkColorFor({ color: "#000000" }));
-			// The inner scope's exit must not re-arm adaptation for the rest
-			// of the outer one.
 			const after = inkColorFor({ color: "#000000" });
 			return [outer, inner, after];
 		});
@@ -250,14 +223,6 @@ describe("inkColorFor", () => {
 	});
 });
 
-/**
- * The override, for a surface painting on a background that is not the body's.
- *
- * The case it exists for: Obsidian's presenter chooses its deck stylesheet
- * from the Appearance CONFIG value, so "adapt to system" on a light-mode OS
- * puts a BLACK deck under a body with no `theme-dark` class. Every assertion
- * here is therefore written with the body saying light.
- */
 describe("setInkThemeOverride", () => {
 	it("records a deck override without recolouring live ink", () => {
 		refreshInkTheme(docWith("theme-light"));
@@ -289,12 +254,9 @@ describe("setInkThemeOverride", () => {
 
 	it("survives a css-change: refreshInkTheme re-reads the body and leaves it standing", () => {
 		setInkThemeOverride(true);
-		// A theme switch mid-presentation is the event that used to be the only
-		// way the flag moved. It must not cancel the deck's reading.
 		refreshInkTheme(docWith("theme-light"));
 		expect(inkThemeOverride()).toBe(true);
 		expect(inkColorFor({ color: "#000000" })).toBe("#000000");
-		// And the refresh really did happen underneath, for when the deck goes.
 		setInkThemeOverride(null);
 		expect(inkColorFor({ color: "#000000" })).toBe("#000000");
 	});
@@ -320,8 +282,6 @@ describe("setInkThemeOverride", () => {
 
 describe("DARK_MAX_LUMINANCE, as the slides surface reads it", () => {
 	it("separates the presenter's two decks with room on both sides", () => {
-		// black.css paints #191919 and white.css #fff; the slides surface asks
-		// this exact question of the deck's measured background.
 		expect(relativeLuminance(0x19, 0x19, 0x19)).toBeLessThan(DARK_MAX_LUMINANCE);
 		expect(relativeLuminance(0xff, 0xff, 0xff)).toBeGreaterThan(DARK_MAX_LUMINANCE);
 	});

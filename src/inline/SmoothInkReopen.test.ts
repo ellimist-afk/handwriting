@@ -1,7 +1,3 @@
-/**
- * Old ink is never settled again: a note saved before smooth ink, opened and saved, keeps its pen strokes byte for
- * byte. Driven through the real InlineInkStore and PageStore over the fake adapter, as InlinePersistence.test.ts is.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -18,10 +14,8 @@ const NOTE = "n.md";
 const PID = "pid";
 const FINAL = ".handwriting/pid.json";
 
-/** Two decimals, as every saved build writes x and y (PageData.ts packPoints / packPointsV2). */
 const r2 = (v: number): number => Math.round(v * 100) / 100;
 
-/** A freehand pen stroke as an older build saved it: a wave with a tremor the fit would take out. */
 function freehand(id: string): InkStroke {
 	const points = Array.from({ length: 60 }, (_, i) => ({
 		x: r2(20 + i * 3), y: r2(100 + 10 * Math.sin(i / 10) + 0.6 * Math.sin(i * 2.7)), pressure: 0.5, t: i * 8,
@@ -56,12 +50,10 @@ describe("a note saved before smooth ink", () => {
 		ink.attachHost(host);
 		const file = JSON.stringify({ schemaVersion: 1, pageId: PID, surface: "inline", textBoxes: [], images: [], strokes: [freehand("A")] });
 		fake.externalWrite(FINAL, file);
-		/** Stroke A as the file holds it, read by the same reader the save is read back with. */
 		const want = JSON.stringify(parsePage(file, PID).data.strokes[0]);
 
 		await ink.ensureLoaded(NOTE);
 		expect(JSON.stringify(ink.strokes(NOTE).find((s) => s.id === "A")), "the open changed the stroke").toBe(want);
-		// A later stroke makes the note save.
 		ink.commit(NOTE, dot("B"));
 		for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(2000);
 

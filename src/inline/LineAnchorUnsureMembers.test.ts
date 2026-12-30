@@ -1,8 +1,3 @@
-/**
- * Regression guard: a group member in the unsure set, as the shown-list build reads it. A member never enters the
- * corrected set by its own anchor; it is shown as its group's copy. Green at the base it was written against; it names
- * the defect that must turn it red.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -29,7 +24,6 @@ const record = (): AttachmentRecord => {
 
 type Inside = { unsure: Set<InkStroke>; corrected: Set<InkStroke>; dys: Map<InkStroke, unknown>; wholeAt: number; epoch: number };
 
-/** Two members of a read group and one free stroke, every list read once, so the next build takes the unsure path. */
 function setup() {
 	const state = { shift: 0 };
 	const layout = (): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => (n - 1) * 40 + state.shift, pxPerWorld: 1 });
@@ -48,7 +42,6 @@ function setup() {
 
 describe("a member in the unsure set, as the shown-list build reads it", () => {
 	it("a member with a stale own anchor stays out of the corrected set, its memo untouched, shown as its group's copy", () => {
-		// Defect: the build reads a member by its own anchor, so it enters the corrected set and is patched apart from its group.
 		const { anchors, list, state, inside } = setup();
 		const s1 = list[0]!;
 		state.shift = 80;

@@ -1,16 +1,3 @@
-/**
- * The type of what the strip takes from its host lives in MobileToolsHost.ts, and MobileTools.ts re-exports it, so
- * every importer keeps its import line. A type leaves no code, so the things held here are about the files, not
- * about a value.
- *
- * LOAD. The host file must import no value from MobileTools.ts (or from anything that imports it back): it is
- * loaded by files that MobileTools.ts itself loads, and a value import added back would make a cycle that only
- * fails on a device. It names the strip only as a type.
- *
- * THE DOOR. MobileTools.ts must keep exporting the type under its old name. A test that imports
- * `type MobileToolsHost` from "./MobileTools" still compiles only while the re-export is there; the compile
- * check below fails the type check, not the run, when it goes.
- */
 import { describe, expect, it } from "vitest";
 
 import type { MobileToolsHost as FromHostFile } from "./MobileToolsHost";
@@ -21,7 +8,6 @@ import stripRaw from "./MobileTools.ts?raw";
 const hostSrc = hostRaw.replace(/\r\n/g, "\n");
 const stripSrc = stripRaw.replace(/\r\n/g, "\n");
 
-/** Fails the type check if the two names stop being the one type. */
 type SameType = [FromHostFile] extends [FromStrip] ? ([FromStrip] extends [FromHostFile] ? true : never) : never;
 const sameType: SameType = true;
 

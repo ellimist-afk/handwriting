@@ -1,11 +1,3 @@
-/**
- * A stroke erased, a line break typed inside its own line, and the erase undone, the change re-taken at once (the eager
- * path) rather than logged.
- *
- * The eager path re-takes the anchors of the list's strokes on the changed lines from where they are shown. The erased
- * stroke is not in the list, so its anchor still names its line as it was before the break: back in the list, it no longer
- * matches that line's text and shows at its page position, 30 px off where it was. The control keeps it in the list.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -27,10 +19,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 
 const lines = (n: number) => Text.of(Array.from({ length: n }, (_, i) => `line ${i + 1} words`));
 
-/**
- * The erased stroke sits on the changed line, and the change takes the eager path. Ink on line 5 and line 15; line 1 measured 30 px taller, so both show 30 lower; line 5 is erased (or kept); a line
- * break is typed INSIDE line 5, so line 5's own text changes; then undo. Returns the correction line 5's stroke shows.
- */
 function run(erased: boolean): { dy: number; eager: number } {
 	const heights = Array.from({ length: 20 }, () => 40);
 	const before = lines(20);

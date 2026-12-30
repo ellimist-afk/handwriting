@@ -1,22 +1,3 @@
-/**
- * A GIVE BACK AT ZERO BEFORE THE LIFT leaves the preview paper up (releaseOverscrollGive returns early on x === y === 0).
- *
- * Infinite Canvas on, page at its top-left. A finger pulls the page past its origin edge (holdOverscrollGive puts the
- * preview paper up), the give then returns to exactly zero, and the finger lifts. The paper must be down after the lift,
- * as it is for a pull released while still held out.
- *
- * Drives:
- *   "direct"   the router's two callbacks in order: pull (0, 40), pull (0, 0), release.
- *   "fast:y" / "fast:x"  the router's own pointer handlers: pull 60 px past the top (left), come back, then drag the
- *              other way 600 (400) px per frame. The scroller's far end refuses a step before Infinite Canvas grows the
- *              room, the router's pull flips to -96, holdOverscrollGive clamps the give to exactly 0 (origin side only),
- *              and the lift calls releaseOverscrollGive with a non-zero router pull and a zero give.
- *   "normal:y" / "normal:x"  control: pull 60 px and lift while held out; the paper must ride the spring and come down
- *              at bounce-end.
- *
- * Run:   npx vitest run --config vitest.render.mts test/render/OverscrollGiveZeroLift.test.ts
- * Plant: HW_ZERO_LIFT_PLANT=1, with the fix applied, removes the fix again: the zero-lift cells go red.
- */
 import { beforeAll, afterAll, it, expect, describe } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -72,7 +53,6 @@ window.zl = {
 		rig = { pane, view, overlay };
 		view.scrollDOM.scrollTop = 0; view.scrollDOM.scrollLeft = 0;
 		await settle(8);
-		// The assist gate re-arms a second after the last lift, on a real timer.
 		await new Promise(res => setTimeout(res, 1200));
 		await settle(4);
 		const r = view.scrollDOM.getBoundingClientRect();
@@ -114,12 +94,10 @@ window.zl = {
 		return trail;
 	},
 	state,
-	/** Hide or show the preview element: the screenshot pair that says whether the paper on screen is that element. */
 	hidePreview(on) { let s = document.getElementById("zl-hide"); if (!s) { s = document.head.appendChild(document.createElement("style")); s.id = "zl-hide"; }
 		s.textContent = on ? ".handwriting-paper-preview{visibility:hidden !important}" : ""; },
 	focusEditor() { rig.view.focus(); rig.view.dispatch({ selection: { anchor: 0 } }); },
 	async setScroll(left, top) { rig.view.scrollDOM.scrollLeft = left; rig.view.scrollDOM.scrollTop = top; await settle(6); return state(); },
-	/** Take a stuck paper down the one way the product does, for a same-scroll reference frame. */
 	async endPaper() { rig.overlay.endPreviewPaper("bounce-end"); await settle(4); return state(); },
 };
 `;
@@ -157,7 +135,6 @@ async function open(paper: string, dpr: number) {
 }
 const show = (v: unknown) => JSON.stringify(v);
 type Png = Awaited<ReturnType<Page["screenshot"]>>;
-/** Screenshot pixels that differ (sum of RGB deltas > 24) between two PNGs of the same clip. */
 async function diffPixels(page: Page, a: Png, b: Png): Promise<number> {
 	return page.evaluate(async ([a, b]) => {
 		const load = async (s: string) => { const img = new Image(); img.src = "data:image/png;base64," + s; await img.decode();
@@ -181,8 +158,6 @@ for (const paper of ["lines", "grid", "dots"]) for (const dpr of [1, 2]) describ
 			expect(Math.abs(at("held").offsetX) + Math.abs(at("held").offsetY), `premise: the page was held out ${show(trail)}`).toBeGreaterThan(0);
 			expect([at("zero").offsetX, at("zero").offsetY], `premise: the give is back at exactly zero before the lift ${show(trail)}`).toEqual([0, 0]);
 			const rest = at("rest");
-			// SCREENSHOT PAIR: the pane as the user sees it, and the same with any preview element hidden. While the stuck
-			// element is up the scroller's own paper is off, so hiding the element takes the ruling off the screen.
 			const seen = await page.screenshot({ clip: clipOf(mounted) });
 			await call(page, "hidePreview", true);
 			const hidden = await page.screenshot({ clip: clipOf(mounted) });
@@ -215,7 +190,6 @@ for (const paper of ["lines", "grid", "dots"]) for (const dpr of [1, 2]) describ
 	});
 });
 
-/** The vertical shift (device px, -8..8) that best lines up column x (fraction of width) of b onto a. */
 async function colShift(page: Page, a: Png, b: Png, xFrac = 0.6): Promise<number> {
 	return page.evaluate(async ([a, b, xf]) => {
 		const col = async (s: string) => { const img = new Image(); img.src = "data:image/png;base64," + s; await img.decode();
@@ -229,12 +203,6 @@ async function colShift(page: Page, a: Png, b: Png, xFrac = 0.6): Promise<number
 	}, [a.toString("base64"), b.toString("base64"), xFrac] as const);
 }
 
-/**
- * (3) THE STUCK PAPER UNDER A SCROLL. The paper is left up ("fast:y"), then the note is scrolled by the keyboard
- * (PageUp x3, ArrowDown) and by a scrollbar-equivalent scrollLeft/scrollTop write. Each frame is compared with the same
- * scroll after the paper is taken down (the scroller's own paper). FROZEN: a ruling that did not follow the scroll lines
- * up with the reference at a different vertical shift at each scroll position. PIXELS: what is on screen differs at all.
- */
 for (const paper of ["lines", "grid", "dots"]) for (const dpr of [1, 2]) it(`${paper} dpr ${dpr}: scroll with the paper left up - ruling not frozen, and pixel-identical to the scroller's own paper`, async () => {
 	const { page, errors, mounted } = await open(paper, dpr);
 	try {

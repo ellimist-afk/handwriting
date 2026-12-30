@@ -1,4 +1,3 @@
-/** An undo of a lasso move 40 ms after one ctrl+wheel notch: after the wheel's settle s1 must show where the undo put it. */
 import { describe, expect, it } from "vitest";
 import { openMixRig, type MixRig } from "./overlayRig.testutil";
 import { inlineInk } from "./InkOverlayRegistry";
@@ -17,7 +16,6 @@ function stroke(i: number, y: number): InkStroke {
 	return { id: `s${i}`, tool: "pen", color: colourOf(i), width: DEFAULT_PEN.baseWidth, points, bbox: computeBBox(points, DEFAULT_PEN.baseWidth), createdAt: i };
 }
 
-/** The pinch and wheel fields at their initial values (InkOverlay.ts field initializers), which the rig leaves unset. */
 function wheelReady(o: Fields): void {
 	const init: Fields = {
 		wheelZoomRun: new WheelZoomRun(), wheelZoomTimer: 0, pinchPending: null, pinchScrollAt: 0, pinchPaintedValid: false, pinchPaintedX: 0,
@@ -27,10 +25,9 @@ function wheelReady(o: Fields): void {
 		rasterColumnLocal: null, previewAnchorStale: false, repaintDeferredByPinch: false, pinchDeferTimer: 0, viewportStyleDirty: null,
 		paperPanWritten: null, previewPaperEl: null, previewPaperPitch: 0, previewPaperPhaseX: 0, previewPaperPhaseY: 0, previewPaperBox: null,
 		previewPaperKd: 0, previewPaperBoxDirty: false, previewPaperInset: "", previewPaperTransform: "", previewPaperHandoff: false,
-		previewPaperSettling: false, previewPaperEnded: null, previewPaperSwaps: 0,
+		previewPaperSettling: false, previewPaperEnded: null, previewPaperSwaps: 0, paperSnapResidual: { x: 0, y: 0 },
 	};
 	for (const [k, v] of Object.entries(init)) if (o[k] === undefined) o[k] = v;
-	// DOM the rig leaves out and the wheel's first frame reads: the host's box (the scroller's) and no line under the pointer.
 	const view = o.view as Fields;
 	view.dom.getBoundingClientRect ??= () => view.scrollDOM.getBoundingClientRect();
 	if (view.dom.parentElement) view.dom.parentElement.getBoundingClientRect ??= () => view.scrollDOM.getBoundingClientRect();
@@ -47,7 +44,6 @@ const settle = (rig: MixRig): void => {
 	for (let i = 0; i < 20 && rig.mix.frame() > 0; i++);
 };
 
-/** A lasso contact as the mix test makes it: down at `from`, through `path` a frame apart, up. */
 function gesture(rig: MixRig, from: P, path: P[]): void {
 	const o = rig.overlay as Fields;
 	o.mode = "lasso";
@@ -60,7 +56,6 @@ function gesture(rig: MixRig, from: P, path: P[]): void {
 	o.lassoUp(false);
 }
 
-/** Where a stroke's colour shows on the pen layer, as one device box, or "not shown". */
 function shownBox(rig: MixRig, colour: string): string {
 	const rects = rig.canvases.committed.scene().get(colour);
 	if (!rects || rects.length === 0) return "not shown";
@@ -68,7 +63,6 @@ function shownBox(rig: MixRig, colour: string): string {
 	return `[${Math.round(r.x0)},${Math.round(r.y0)} ${Math.round(r.x1)},${Math.round(r.y1)}]`;
 }
 
-/** Where the store puts a stroke on the pen layer at the current camera and backing. */
 function storeBox(rig: MixRig, id: string): string {
 	const o = rig.overlay as Fields, cam = o.camera.snapshot as { x: number; y: number; zoom: number }, k = o.committedBacking as number;
 	const b = inlineInk.strokes(rig.path).find((s) => s.id === id)!.bbox;
@@ -76,7 +70,6 @@ function storeBox(rig: MixRig, id: string): string {
 	return `[${d(b.x, cam.x)},${d(b.y, cam.y)} ${d(b.x + b.width, cam.x)},${d(b.y + b.height, cam.y)}]`;
 }
 
-/** How far a stroke's shown centre sits from the store's on the pen layer, in device px on the larger axis, or null when not shown. */
 function offPx(rig: MixRig, colour: string, id: string): number | null {
 	const rects = rig.canvases.committed.scene().get(colour);
 	if (!rects || rects.length === 0) return null;
@@ -94,7 +87,6 @@ describe("an undo of a lasso move inside a ctrl+wheel run", () => {
 		const o = rig.overlay as Fields;
 		const path = rig.path;
 		settle(rig);
-		// Select s1 with a lasso loop, then drag it 30 px right: one history step.
 		const ring: P[] = [{ x: 340, y: 372 }, { x: 420, y: 372 }, { x: 420, y: 392 }, { x: 340, y: 392 }, { x: 340, y: 373 }];
 		gesture(rig, ring[0]!, ring.slice(1));
 		expect([...(o.selection.strokeIds as Iterable<string>)], "premise: the loop selected s1 alone").toEqual(["s1"]);
@@ -107,7 +99,6 @@ describe("an undo of a lasso move inside a ctrl+wheel run", () => {
 		const moved = inlineInk.strokes(path).find((s) => s.id === "s1")!.bbox.x;
 		expect(moved, "premise: the store moved s1 right").toBeGreaterThan(345);
 
-		// Record what the zoom commit takes and offers, and every committed paint.
 		wheelReady(o);
 		const proto = Object.getPrototypeOf(o) as Fields;
 		let paints = 0, sinceUndo = -1, undoAt = 0, settleAt = -1;
@@ -120,7 +111,6 @@ describe("an undo of a lasso move inside a ctrl+wheel run", () => {
 			if (sinceUndo >= 0) timeline.push(`paint ${paints - sinceUndo} at +${performance.now() - undoAt} ms off ${offPx(rig, colourOf(1), "s1")?.toFixed(1) ?? "not shown"}`);
 			return r;
 		};
-		// Each takeStandIn call's gate values.
 		const gates: string[] = [];
 		let restores = 0;
 		o.dropRestoredPictures = function (...a: unknown[]) {
@@ -130,7 +120,6 @@ describe("an undo of a lasso move inside a ctrl+wheel run", () => {
 		o.takeStandIn = function (...a: unknown[]) {
 			const p = o.filePath() as string;
 			gates.push(`{held ${!!o.standIn}, locked ${o.frame.locked}, dpr ${String(a[0])}/${o.dpr}, pinchHeld ${o.pinchHeld()}, paperSettling ${o.previewPaperSettling}, raster ${!!o.extentRaster}, lastPaintCam ${!!o.lastPaintCam}, paintedPath ${o.paintedPath === p}, blank ${o.committedBlank}, backing ${o.committedBacking}->${String(a[1])}, width ${o.committedCanvas.width}, painted ${o.paintedStrokeCount}/${(o.freeStrokes(p) as unknown[]).length}, scale ${o.cssScale}, paints since undo ${sinceUndo < 0 ? "-" : paints - sinceUndo}}`);
-			// A new stand-in object is a taken copy.
 			const before = o.standIn;
 			const r = proto.takeStandIn.apply(this, a);
 			if (o.standIn && o.standIn !== before) copy = { standIn: o.standIn, paintsSinceUndo: sinceUndo < 0 ? -1 : paints - sinceUndo };
@@ -142,7 +131,6 @@ describe("an undo of a lasso move inside a ctrl+wheel run", () => {
 			if (copy && r === copy.standIn) accepted++;
 			return r;
 		};
-		// Every picture copied onto the layers after the undo, by kind and by when its pixels were made.
 		const held = new Set<unknown>(), drawn = new Map<string, number>();
 		for (const name of ["copyFromExtent", "copyFromStandIn"]) {
 			o[name] = function (...a: unknown[]) {
@@ -157,7 +145,6 @@ describe("an undo of a lasso move inside a ctrl+wheel run", () => {
 			};
 		}
 
-		// One ctrl+wheel notch, zooming out, at s2.
 		const run = o.wheelZoomRun as WheelZoomRun;
 		const at = o.camera.worldToScreen(380, 420) as P;
 		o.wheelZoom({ ctrlKey: true, metaKey: false, deltaY: 100, deltaMode: 0, clientX: at.x, clientY: at.y, preventDefault: () => undefined, stopPropagation: () => undefined });
@@ -165,7 +152,6 @@ describe("an undo of a lasso move inside a ctrl+wheel run", () => {
 		await rig.mix.wait(40);
 		expect(o.pinchPreview, "premise: the preview frame is up").toBe(true);
 
-		// Ctrl+Z 40 ms after the notch: the editor's own undo of the drag.
 		const gen = inlineInk.generation(path), count = inlineInk.strokes(path).length;
 		sinceUndo = paints;
 		undoAt = performance.now();
@@ -174,7 +160,6 @@ describe("an undo of a lasso move inside a ctrl+wheel run", () => {
 		expect(inlineInk.strokes(path).find((s) => s.id === "s1")!.bbox.x, "premise: the undo put s1 back").toBeLessThan(moved);
 		expect([inlineInk.strokes(path).length, inlineInk.generation(path) !== gen], "premise: same count, generation moved").toEqual([count, true]);
 
-		// No more input; from the settle on, for 1 s, count the frame edges that show s1 more than 2 device px off the store.
 		const edges: string[] = [];
 		let stale = 0, missing = 0, settled = "";
 		for (let i = 0; i < 100; i++) {
@@ -196,7 +181,6 @@ describe("an undo of a lasso move inside a ctrl+wheel run", () => {
 		const pictures = [...drawn].map(([k, n]) => `${k} x${n}`).join("; ") || "none";
 		const seen = `frames after the settle showing s1 off the store by more than 2 device px: ${stale}, not showing s1: ${missing}; first frame edges after the settle (at +${settleAt - undoAt} ms from the undo): ${edges.join(", ")}; paints after the undo: ${timeline.slice(0, 6).join(", ")}; pictures copied after the undo: ${pictures}; layer copy ${taken ? `taken with ${taken.paintsSinceUndo} committed paints since the undo` : "not taken"}, accepted ${accepted} times; takeStandIn calls ${gates.join(" ") || "none"}; restored-layer passes ${restores}; at the first frame edge after the settle: ${settled}; 1 s later: ${later}`;
 		console.info(`SEEN ${seen}`);
-		// A frame with s1 off the pen layer is a blank, not a pass.
 		expect([stale, missing], seen).toEqual([0, 0]);
 	});
 });

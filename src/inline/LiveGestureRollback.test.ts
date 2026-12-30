@@ -1,26 +1,3 @@
-/**
- * A live erase or selection drag that never reaches its pen-up, and the keys
- * and tool changes that clear a selection with the pen still down.
- *
- * Erase and drag change the store live and save and record their undo step
- * only at pen-up. A file switch, rename, close or window blur mid-gesture
- * tears the gesture down with no pen-up: the change stayed on screen, reached
- * the disk with the next save, and no undo could take it back. Escape, Delete
- * or a tool change mid-drag cleared the selection first, so the pen-up saved
- * the part-moved ink with a move op that named no strokes, and a Delete's
- * step came before the move it followed.
- *
- * Also here: undo taking the selected ink away, and Delete all, left the
- * dashed selection box drawn around empty space.
- *
- * Rig: a REAL InkOverlayPlugin (the constructor registers it; mount stays
- * inert on an empty editor state), the REAL inlineInk store in memory mode,
- * the REAL eraseAt, lassoMove, lassoUp, resetGestureState, dissolveSelection,
- * deleteSelectedInk, applyInkOp, clearAllInk and SelectionModel. The editor
- * dispatch is recorded instead of applied (`dispatchInk` is the boundary to
- * CodeMirror's history), and the chrome redraw is counted, not drawn. The
- * gesture fields pen-down sets are set as pen-down sets them.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
 import type { InlineInkHost } from "./InlineInkStore";
@@ -41,7 +18,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	for (const o of made.splice(0)) {
-		try { (o.destroy as () => void)(); } catch { /* inert rig: teardown of unmounted parts */ }
+		try { (o.destroy as () => void)(); } catch { }
 	}
 	for (const p of paths) inlineInk.handleDelete(p);
 	paths.clear();
@@ -55,7 +32,6 @@ function stroke(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#000000", width: 2, points, bbox: { x, y, width: 40, height: 6 }, createdAt: 0 };
 }
 
-/** What the note holds, in order: id and first point. */
 const snapshot = (path: string) => inlineInk.strokes(path).map((s) => `${s.id}@${s.points[0]!.x},${s.points[0]!.y}`);
 
 function overlay(path: () => string) {
@@ -101,7 +77,6 @@ async function rig() {
 
 const sample = (x: number, y: number) => ({ x, y, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 });
 
-/** A selection drag under way: what lassoDown sets when the pen lands inside a selection. */
 function startDrag(o: Fields, path: string, ids: string[]): void {
 	(o.selection as { selectExactly(ids: readonly string[]): void }).selectExactly(ids);
 	o.mode = "lasso";
@@ -116,13 +91,11 @@ describe("a live erase or drag torn down mid-gesture puts the note back", () => 
 		const r = await rig();
 		const before = snapshot(r.path);
 		const save = vi.spyOn(inlineInk, "save");
-		// Erase pen-down, as penDown sets it (partial erase).
 		Object.assign(r.o, {
 			mode: "erase", eraseWhole: false,
 			eraseFrom: [...inlineInk.strokes(r.path)],
 			eraseHistoryIdentity: inlineInk.captureHistoryIdentity(r.path),
 		});
-		// A pass through the middle of s1 and s5: both split live.
 		for (let y = 0; y <= 46; y += 4) r.o.eraseAt(sample(80, y));
 		const during = snapshot(r.path);
 		expect(during, "precondition: the live erase changed the note").not.toEqual(before);
@@ -204,7 +177,6 @@ describe("selection chrome follows the ink it surrounds", () => {
 		(r.o.selection as { selectExactly(ids: readonly string[]): void }).selectExactly(["s0"]);
 		const s0 = inlineInk.strokes(r.path).find((s) => s.id === "s0")!;
 		const before = r.chromeRedraws();
-		// The undo of a paste: a remove op for what the paste added.
 		r.o.applyInkOp({ type: "remove", path: r.path, strokes: [s0], indices: [0] });
 		expect((r.o.selection as { isEmpty: boolean }).isEmpty, "precondition: prune emptied the selection").toBe(true);
 		expect(r.chromeRedraws() - before, "chrome redrawn once the box has nothing in it").toBeGreaterThan(0);
@@ -228,12 +200,6 @@ describe("selection chrome follows the ink it surrounds", () => {
 	});
 });
 
-/**
- * With the pen still down after Escape or a tool change let go
- * of the selection, further movement kept adding to the recorded move while the ink it named no longer moved, so
- * one undo overshot the originals by the part after the let-go. Letting go ends the move: the ink stays where it
- * was let go for the rest of the contact, and the lift records, and undo reverses, exactly what moved.
- */
 describe("movement after Escape or a tool change lets go of the selection", () => {
 	const letGo = async (clear: "escape" | "tool") => {
 		const r = await rig();
@@ -251,7 +217,6 @@ describe("movement after Escape or a tool change lets go of the selection", () =
 	for (const clear of ["escape", "tool"] as const) {
 		it(`${clear}: the lift records only the move that happened, and one undo puts the ink back exactly`, async () => {
 			const r = await letGo(clear);
-			// endPenGesture puts the mode back to ink before it calls lassoUp.
 			r.o.mode = "ink";
 			r.o.lassoUp();
 			expect(r.ops).toHaveLength(1);

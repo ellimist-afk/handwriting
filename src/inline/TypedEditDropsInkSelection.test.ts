@@ -1,21 +1,3 @@
-/**
- * A typed text edit lets go of the ink selection, so a Backspace after it is the text's.
- *
- * What it looks like: you tap a word to put the cursor there, but an underline attached to that word is within reach, so
- * the tap selects the ink group and the cursor stays where it was. You type a letter, which lands at the old cursor, and
- * press Backspace to fix it. Before: the Backspace deleted the whole ink group and the letter stayed. Now: typing lets go
- * of the ink, so the Backspace takes the letter back and the ink is untouched.
- *
- * Rule: an editor transaction that changes the text with user event input.type, input.paste or delete (each with its
- * sub-events, such as input.type.compose or delete.backward) clears the ink selection. A text change with no such user
- * event (another pane, a sync, a command) and a cursor move keep it.
- *
- * The real updateInner, the real overlay key handler (handleKeyDown, the selection's Delete and Backspace keys, the
- * delete), CodeMirror's own history and Backspace command, and the real store; host I/O in memory as in
- * UndoWhileUnmounted.test.ts. The overlay is built off the prototype. Its selectionDeleteKeys is the class field's
- * wiring, written out because Object.create runs no field initialisers (InkOverlay.ts, `selectionDeleteKeys`). The
- * group is selected as the finger tap selects it (AttachFingerSelect.test.ts covers the tap itself).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorSelection, EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -33,7 +15,6 @@ const PATH = "typed-edit-drops-selection.md";
 const PAGE = "typed-edit-drops-selection-id";
 const DOC = "first line\nthe chemist wrote benzene here\nlast line";
 const WORD = DOC.indexOf("benzene");
-/** Where the cursor was before the tap: the end of the first line. The tap did not move it. */
 const CURSOR = DOC.indexOf("\n");
 
 function stroke(id: string, y: number): InkStroke {
@@ -70,7 +51,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The editor's DOM as ownsMarkdownEditorRoot reads it: inside a Markdown source view. */
 function editorDom() {
 	const doc = {};
 	const sourceView = { ownerDocument: doc, querySelector: (sel: string) => (sel === ".cm-editor" ? dom : null) };
@@ -83,7 +63,6 @@ function editorDom() {
 	return dom;
 }
 
-/** One editor with its history and an overlay whose every update runs the real updateInner. */
 function editor() {
 	const dom = editorDom();
 	let state = EditorState.create({ doc: DOC, selection: EditorSelection.cursor(CURSOR), extensions: [history(), inkHistorySupport()] });
@@ -110,7 +89,6 @@ function editor() {
 		selectionDeleteKeys: new InlineSelectionDeleteKeys(() => !selection.isEmpty, () => overlay.deleteSelectedInk()),
 		dragTotal: null, attachPickOpen: () => false,
 		scheduleRepaint() {}, repaintPath() {}, redrawSelectionUI() {}, refreshStrip() {}, clearSpaceFeedback() {},
-		// The line anchors and the follow are not under test; the text edit's own work there is.
 		updateLineAnchors() {},
 		mount() { if (!this.container) this.container = {}; },
 		unmount() { this.container = null; },
@@ -125,15 +103,12 @@ function editor() {
 		overlay, selection,
 		run: (c: StateCommand) => c({ state, dispatch: view.dispatch }),
 		dispatch: (spec: TransactionSpec) => view.dispatch(spec),
-		/** A letter typed at the cursor, as the editor's input handling dispatches it. */
 		type(text: string, userEvent = "input.type") {
 			const at = state.selection.main.head;
 			view.dispatch({ changes: { from: at, insert: text }, selection: EditorSelection.cursor(at + text.length), userEvent });
 		},
-		/** Backspace: the overlay's key handler first, then the editor's own command if the key is not taken. */
 		backspace() {
 			const k = key("Backspace");
-			// CodeMirror's Backspace command takes a view; over one cursor and plain text it reads only state and dispatch.
 			if (!k.taken) deleteCharBackward({ state, dispatch: view.dispatch } as unknown as Parameters<typeof deleteCharBackward>[0]);
 			return k;
 		},
@@ -148,7 +123,6 @@ function editor() {
 const ids = () => inlineInk.strokes(PATH).map((s) => s.id);
 const selected = (e: ReturnType<typeof editor>) => [...e.selection.strokeIds].sort();
 
-/** The note with the attached group drawn (two strokes) and selected, as a finger tap on its underline leaves it. */
 function tapped() {
 	const e = editor();
 	e.draw(stroke("u1", 40)); e.draw(stroke("u2", 44));

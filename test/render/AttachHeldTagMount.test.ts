@@ -1,19 +1,3 @@
-/**
- * A GROUP TURNED HELD BY TYPING SHOWS ITS "NEEDS REATTACHMENT" TAG, NOTHING SELECTED.
- *
- * What it looks like: a note with one group of ink attached to a paragraph, nothing selected. The paragraph's words are
- * deleted (selected and Backspace), so the group has nothing to follow: it stays where it is and a small "Needs
- * reattachment" tag shows above its top-left corner, in the theme's error colour on the page background, without a click.
- *
- * A real EditorView with the real overlay, the note loaded from its sidecar as a saved note is. No hand call to the
- * overlay's redraw. Read back from the committed canvas: the pixels in the tag's own rect (7 css px left of the group's
- * shown box and 25 above it, the bound the committed layer damages for a tag) before and after the delete. Then the way
- * back: the editor's undo brings the words back, the tag is gone and the link icon (its own square) is painted again.
- *
- * HW_HELD_TAG_PLANT=1 adds one hand redraw after the open, one after the delete and one after the undo.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/AttachHeldTagMount.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -50,7 +34,6 @@ inlineInk.attachHost({ readPageId: p => ids.get(p) ?? null, claimId: async (p, i
 	loadSidecar: async id => (sidecars.has(id) ? parsePage(sidecars.get(id), id) : null), scheduleSidecar: () => {}, scheduleSidecarNow: async () => {}, notify: () => {} });
 const frame = () => new Promise(r => requestAnimationFrame(() => r()));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
-// One pass of the editor's own measure cycle: resolves in its write phase, after the measures queued before it.
 const measured = view => new Promise(res => view.requestMeasure({ read: () => null, write: () => res() }));
 const quiet = async view => { await settle(8); await measured(view); await settle(8); };
 const path = "Held tag mount.md";
@@ -78,14 +61,12 @@ async function openPane(text, width) {
 }
 
 const readRef = (p, pos) => new Promise(res => p.view.requestMeasure({ read: () => p.overlay.followRefAt(pos), write: res }));
-/** The group's box as this pane shows it: the union of its shown members' boxes, world units. */
 function shownBox(p, idsOf) {
 	const want = new Set(idsOf), ms = p.overlay.noteStrokes(path).filter(s => want.has(s.id));
 	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
 	for (const s of ms) { x0 = Math.min(x0, s.bbox.x); y0 = Math.min(y0, s.bbox.y); x1 = Math.max(x1, s.bbox.x + s.bbox.width); y1 = Math.max(y1, s.bbox.y + s.bbox.height); }
 	return { members: ms.length, box: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } };
 }
-/** A world rect as a device-pixel rect on the pane's committed canvas. */
 function devRect(p, r) {
 	const o = p.overlay, cam = o.camera, c = o.committedCanvas, cr = c.getBoundingClientRect(), box = o.container.getBoundingClientRect();
 	const a = cam.worldToScreen(r.x, r.y), b = cam.worldToScreen(r.x + r.width, r.y + r.height), k = c.width / cr.width;
@@ -93,7 +74,6 @@ function devRect(p, r) {
 	const p0 = dev(a.x, a.y), p1 = dev(b.x, b.y);
 	return { x: Math.floor(p0.x), y: Math.floor(p0.y), w: Math.ceil(p1.x) - Math.floor(p0.x), h: Math.ceil(p1.y) - Math.floor(p0.y) };
 }
-/** On the committed canvas inside a device rect: pixels within 24 per channel of each colour, at alpha over 200. */
 function countIn(p, d, cols) {
 	const c = p.overlay.committedCanvas, g = c.getContext("2d");
 	const x = Math.max(0, d.x), y = Math.max(0, d.y), w = Math.min(c.width - x, d.w), h = Math.min(c.height - y, d.h);
@@ -106,20 +86,17 @@ function countIn(p, d, cols) {
 	}
 	return { counts: n, rect: d };
 }
-/** The tag's rect for a box at this zoom (the committed layer's bound for a tag), and the error and background pixels in it. */
 function tagAt(p, box, cols) {
 	const o = p.overlay, k = 1 / (o.camera.snapshot.zoom * o.cssScale);
 	const r = { x: box.x - 7 * k, y: box.y - 25 * k, width: (ATTACH_STRINGS.needs.length * 9 + 16) * k, height: 20 * k };
 	const got = countIn(p, devRect(p, r), cols);
 	return { world: r, error: got.counts[0], background: got.counts[1], rect: got.rect };
 }
-/** A css colour as the canvas reads it, [r, g, b]. */
 function rgbOf(css) {
 	const g = document.createElement("canvas").getContext("2d"); g.fillStyle = "#000000"; g.fillStyle = css;
 	const m = /^#([0-9a-f]{6})$/i.exec(g.fillStyle);
 	return m ? [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16)) : null;
 }
-/** The painted pixels (alpha over 40) on the committed canvas inside a device rect (AttachLinkIconMount's reading). */
 function paintedIn(p, d) {
 	const c = p.overlay.committedCanvas, g = c.getContext("2d");
 	const x = Math.max(0, d.x), y = Math.max(0, d.y), w = Math.min(c.width - x, d.w), h = Math.min(c.height - y, d.h);
@@ -129,7 +106,6 @@ function paintedIn(p, d) {
 	for (let i = 0; i < img.length; i += 4) if (img[i + 3] > 40) n++;
 	return { pixels: n, rect: d };
 }
-/** The link icon's square for the group as shown now, and the painted pixels the committed canvas holds there. */
 function iconAt(p, box) {
 	const o = p.overlay, r = linkIconRect(box, o.camera.snapshot.zoom, o.cssScale);
 	return { world: r, ...paintedIn(p, devRect(p, r)) };
@@ -155,14 +131,12 @@ window.lim = {
 		const selected = p.overlay.selection.isEmpty === false;
 		const list0 = inlineInk.attachments(path).map(a => a.id), follows0 = follow.followsText(rec.id);
 		const open = shownBox(p, rec.strokeIds), atOpen = tagAt(p, open.box, [error, background]), iconOpen = iconAt(p, open.box);
-		// The target's words deleted, as a selection and Backspace reach the editor.
 		const text0 = p.view.state.doc.toString(), from = text0.indexOf(rec.target.text);
 		p.view.dispatch({ changes: { from, to: from + rec.target.text.length }, userEvent: "delete.backward" });
 		await quiet(p.view);
 		redraws += await handRedraw(p, plant);
 		const after = shownBox(p, rec.strokeIds), atAfter = tagAt(p, after.box, [error, background]), iconAfter = iconAt(p, after.box);
 		const follows1 = follow.followsText(rec.id);
-		// The way back: the editor's undo brings the words back, the group follows them again.
 		undo(p.view);
 		await quiet(p.view);
 		redraws += await handRedraw(p, plant);
@@ -196,7 +170,6 @@ async function openPage() {
 	return page;
 }
 
-/** Six short strokes 30 world units right of the target's first character and 8 below its top. */
 function strokesNear(ref: { x: number; y: number } | null) {
 	const at = ref ?? { x: 100, y: 100 }, out: Array<{ id: string; tool: string; color: string; width: number; createdAt: number; pts: number[] }> = [];
 	for (let k = 0; k < 6; k++) {
@@ -227,9 +200,7 @@ ${JSON.stringify(r)}`;
 		expect([r.list0, r.list1, r.selected, r.open.members, r.after.members, r.back.members, r.redraws], `premise: one group listed before and after, nothing selected, six members shown, hand redraws${brief}`).toEqual([["lim-group"], ["lim-group"], false, 6, 6, 6, PLANT ? 3 : 0]);
 		expect([r.follows0, r.follows1, r.error !== null, r.backgroundRgb !== null], `premise: the group followed its text, then not; both theme colours read${brief}`).toEqual([true, false, true, true]);
 		expect(r.atOpen.error, `premise: no tag before the delete${brief}`).toBe(0);
-		// The tag after the delete: its words in the error colour, on its page-background pill.
 		expect([r.atAfter.error > 0, r.atAfter.background > 0], `[error-colour words, background pill] in the tag's rect after the delete${brief}`).toEqual([true, true]);
-		// The way back: undo of the delete, the words back and followed again; no tag left, the link icon painted again.
 		expect([r.textBack, r.follows2, r.iconOpen.pixels > 0], `premise: undo brought the words back, the group follows them again, the icon was painted at open${brief}`).toEqual([true, true, true]);
 		expect([r.atBack.error, r.iconBack.pixels > 0], `[error-colour pixels in the tag's rect, link icon painted] after the undo${brief}`).toEqual([0, true]);
 	} finally { await page.close(); }

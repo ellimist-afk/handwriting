@@ -1,21 +1,3 @@
-/**
- * "FIX INK DE-SYNC" AND THE COPY A CUT-OFF SAVE LEAVES.
- *
- * Obsidian quits, or a phone puts it away, in the middle of a save. On the next open the save's carrier is found
- * built on other bytes than the live page, so the live page stands and the carrier's page is kept aside as
- * `<id>.flush-conflict-<mtime>.json`, and a notice names that file. The command that is the way back for every
- * other kept copy did not list it: it said there was nothing to fix, and the newest strokes were reachable only by
- * a file manager and a hand merge.
- *
- * The copy is now listed against its live page as a kept copy, with the Version A / Version B choices every kept
- * copy has. A decision renames it to a name no scan lists and that is never a live page; nothing is deleted. A copy
- * whose own write was cut off (bytes that do not parse) is not listed. A superseded copy, a damaged copy, a decided
- * copy and a sync tool's copy of the copy are never listed.
- *
- * The copies are written by the real PageStore load over an in-memory adapter, as the app writes them; the
- * decisions run the fork host the plugin builds, sliced out of RegisterCommands.ts as ForkPdfInkHeld.test.ts does,
- * over the real PageStore and PdfInkStore. No Obsidian, no sync tool.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -52,7 +34,6 @@ const KINDS = [
 ] as const;
 type Surface = "inline" | "pdf";
 
-/** The in-memory adapter, listing the direct files of a folder as the vault adapter does. */
 class ListingAdapter extends FakeAdapter {
 	async list(folder: string): Promise<{ files: string[]; folders: string[] }> {
 		const prefix = `${folder}/`;
@@ -62,8 +43,8 @@ class ListingAdapter extends FakeAdapter {
 }
 
 const live = (id: string) => `${FOLDER}/${id}.json`;
+const saveTmp = (id: string) => `${FOLDER}/${id}+save-local.json.tmp`;
 
-/** One stroke per id; `x` is where its first point sits, so a move changes the points and not the id. */
 function pageWith(id: string, surface: Surface, ...strokes: Array<[sid: string, x: number]>): PageData {
 	const p = emptyPage(id);
 	p.surface = surface;
@@ -83,7 +64,6 @@ function pageWith(id: string, surface: Surface, ...strokes: Array<[sid: string, 
 	return p;
 }
 
-/** Each stroke as `id@x`, in page order; null when the file is not there. */
 function shape(text: string | undefined, id: string): string[] | null {
 	if (text === undefined) return null;
 	return parsePage(text, id).data.strokes.map((s) => `${s.id}@${s.points[0]!.x}`);
@@ -95,18 +75,13 @@ async function settle(): Promise<void> {
 	for (let i = 0; i < 50; i++) await Promise.resolve();
 }
 
-/**
- * A store loads the live page with S at 0, then backgrounding writes a carrier holding S at 0 and L at 50 while its
- * own save is held, and the app is killed. Another device then moves S to 100 and that page syncs in. Returns the
- * files as the next start finds them, and the name the next load gives the kept copy.
- */
 async function cutOffSave(id: string, surface: Surface): Promise<{ disk: ListingAdapter; copyName: string; carrierMtime: number }> {
 	const first = new ListingAdapter();
 	first.files.set(live(id), serializePage(pageWith(id, surface, ["S", 0])));
 	first.mtimes.set(live(id), ++first.clock);
 	const store = new PageStore({ vault: { adapter: first } } as never, FOLDER);
 	await store.load(id);
-	const tmp = `${live(id)}.tmp`;
+	const tmp = saveTmp(id);
 	const write = first.write.bind(first);
 	first.write = (path: string, data: string) => {
 		if (path !== tmp) return write(path, data);
@@ -130,10 +105,9 @@ async function cutOffSave(id: string, surface: Surface): Promise<{ disk: Listing
 	return { disk, copyName: `${FOLDER}/${id}.flush-conflict-${carrierMtime}.json`, carrierMtime };
 }
 
-/** The plugin's fork host: the forkHostFor call in RegisterCommands.ts, run with `this` and the ink store stood in. */
 function pluginHost(self: unknown, ink: InlineInkStore): ForkHost {
 	const from = "const host: ForkHost = forkHostFor({";
-	const to = "// Every folder a page can be served from";
+	const to = "runDetached(\n\t\t\t\t\t(async () => {\n\t\t\t\t\t\tfor (const folder of this.store.inkFolders()) await refreshForks(host, folder);";
 	const source = commandsSource.replace(/\r\n/g, "\n");
 	expect(source.split(from), "the fork host is built once in RegisterCommands.ts").toHaveLength(2);
 	const at = source.indexOf(from);
@@ -155,7 +129,6 @@ interface Device {
 	host: ForkHost;
 }
 
-/** One device over `disk`: its PageStore, its PdfInkStore wired to it as the plugin wires it, and the plugin's fork host. */
 function device(disk: ListingAdapter): Device {
 	const store = new PageStore({ vault: { adapter: disk } } as never, FOLDER, () => 5_000_000);
 	const pdf = new PdfInkStore();
@@ -185,7 +158,6 @@ function device(disk: ListingAdapter): Device {
 	return { store, pdf, host: pluginHost(self, ink) };
 }
 
-/** The next start opens the page: a note through the store, a PDF through the PDF store, as the app does. */
 async function open(d: Device, id: string, surface: Surface): Promise<void> {
 	if (surface === "pdf") {
 		await d.pdf.ensureLoaded(id);
@@ -301,7 +273,6 @@ describe("a cut-off save's copy is listed as a kept copy", () => {
 });
 
 describe("pins: never listed", () => {
-	/** The live page, and beside it one file holding a stroke the live page lacks. */
 	function liveAnd(id: string, surface: Surface, other: string): ForkHost {
 		const disk = new ListingAdapter();
 		disk.externalWrite(live(id), serializePage(pageWith(id, surface, ["S", 0])));

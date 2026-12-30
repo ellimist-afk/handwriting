@@ -1,25 +1,3 @@
-/**
- * A Slides deck whose ink file read THROWS is not damaged.
- *
- * The inline note surface already treats a thrown sidecar read as "not read
- * yet": silent, write-locked, retried by the live-reload poll. A Slides deck
- * did not. PageStore.load hands back a damaged result with `transient` set when
- * the read throws, and the deck's first-load adoption read only `damaged`: it
- * showed "this presentation's ink file could not be read", locked the deck for
- * the rest of the presentation, and dropped out of the poll, so a file that
- * was healthy a second later never came back.
- *
- * The rule, for the deck:
- *  (a) a first read that throws is held silently: no notice, no write, the deck
- *      stays a poll candidate, and the next good read loads it as a first load;
- *  (b) a payload that was read and does not parse is still damage, with the
- *      existing notice and lock.
- *
- * A real SlidesDeck over a real PageStore over an in-memory adapter whose reads
- * of the live sidecar can be made to throw. The poll's Slides leg is replayed
- * as main.ts writes it: the candidate, externallyChanged, the candidate
- * re-check, then reloadExternal.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
@@ -40,9 +18,7 @@ const HEAL_TEXT =
 const GONE_TEXT =
 	"Handwriting: this presentation's ink file is gone. The presentation starts fresh, and saving is back on.";
 
-/** A FakeAdapter whose reads of the live sidecar throw, as a sync client or cloud placeholder can make them. */
 class FlakyAdapter extends FakeAdapter {
-	/** Reads of LIVE that will throw. */
 	failLiveReads = 0;
 	liveReads = 0;
 
@@ -74,7 +50,6 @@ function stroke(id: string): InkStroke {
 	} as InkStroke;
 }
 
-/** A healthy sidecar holding one stroke on slide 0. */
 function healthy(id: string): string {
 	const page = emptyPage(SIDECAR);
 	page.strokes = [stroke(id)];
@@ -152,7 +127,6 @@ async function mount(bytes: string, failFirstReads: number): Promise<Rig> {
 	return { fake, store, deck, hostWrites: () => writes, notices };
 }
 
-/** The Slides leg of the live-reload poll, in main.ts's order. */
 async function slidesPollTick(rig: Rig): Promise<{ candidate: string | null; reloaded: boolean }> {
 	const candidate = rig.deck.reloadCandidateSidecarId();
 	if (!candidate || !(await rig.store.externallyChanged(candidate))) return { candidate, reloaded: false };
@@ -164,7 +138,6 @@ async function slidesPollTick(rig: Rig): Promise<{ candidate: string | null; rel
 	return { candidate, reloaded };
 }
 
-/** Stroke ids the deck holds on slide 0. */
 function onSlide0(rig: Rig): string[] {
 	const map = (rig.deck as unknown as { strokes: Map<number, InkStroke[]> }).strokes;
 	return (map.get(0) ?? []).map((s) => s.id);
@@ -200,8 +173,6 @@ describe("a Slides deck whose first ink read throws", () => {
 	});
 
 	it("keeps retrying silently while the read keeps throwing, then loads", async () => {
-		// Every read throws until the file is released. The poll's own change
-		// check reads the file too, so reads are counted, not scheduled.
 		const rig = await mount(healthy("s1"), Infinity);
 		for (let i = 0; i < 3; i++) {
 			await vi.advanceTimersByTimeAsync(6000);

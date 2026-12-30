@@ -1,19 +1,3 @@
-/**
- * A capped text column (Infinite Canvas off, a pane with room for the width the note's ink was drawn at) whose
- * line-number gutter changes while it is capped, on the real stylesheet in Chromium.
- *
- * Layout as Obsidian builds it (obsidian-1.15.0.asar, read-only): the gutter and the content side by side inside
- * .cm-sizer > .cm-contentContainer, with Obsidian's own gutter rule (flex 0 0 auto, margin-inline-end
- * var(--file-folding-offset)) and its readable-width rules (obsidianReadableWidth.ts). The npm CodeMirror build inserts
- * its gutter into the scroller; the mount moves it into the container beside the content, as Obsidian's editor view
- * does. Line numbers turned on is modelled by showing a gutter that was display: none, since the npm build cannot
- * insert a gutter beside content that sits inside the container.
- *
- * The note: a short paragraph and typed lines with a stroke drawn on the blank line under each, then filler lines up
- * to line 99. Ink is drawn at content width 604 with no gutter and saved; each cell opens the saved note at a wide pane
- * with the canvas off. Readout: the text column's width (contentDOM.clientWidth) and each stroke's offset from its line
- * in note px (0 is the ink on its words), as in ZoomInkHold.test.ts.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -25,7 +9,6 @@ const FONT_CSS = `
 body { --font-text: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, "Inter", sans-serif; --font-ui-smaller: 12px; --file-folding-offset: 24px; }
 .cm-content { font-family: var(--font-text); }
 `;
-/** Obsidian's gutter rule, verbatim from obsidian-1.15.0.asar (the colour and border declarations kept as they are). */
 const OBSIDIAN_GUTTER_CSS = `
 .markdown-source-view.mod-cm6 .cm-gutters{flex:0 0 auto;background-color:transparent;color:var(--text-faint)!important;border-right:none!important;margin-inline-end:var(--file-folding-offset);font-size:var(--font-ui-smaller);z-index:1;font-variant:tabular-nums}
 `;
@@ -43,9 +26,7 @@ const HEAD = [
 	"",
 ];
 const FILLER = Array.from({ length: 99 - HEAD.length }, (_, i) => "filler " + (HEAD.length + i + 1));
-/** 99 lines: one more line takes the line-number gutter from two digits to three. */
 const TEXT = [...HEAD, ...FILLER].join("\n");
-/** The blank lines the strokes are drawn on, 1-based. */
 const INKED = [4, 6, 8, 10];
 const DRAWN = 604;
 
@@ -115,7 +96,6 @@ window.ccg = {
 			...(o.gutter === "none" ? [] : [lineNumbers()]),
 			editorInfoField.init(() => ({ app: { commands: { executeCommandById: () => false } }, file: { path: PATH }, editor: {} })), inkOverlayExtension(),
 			EditorView.theme({ "&": { width: "100%", height: "700px" }, ".cm-scroller": { overflowY: "auto", overflowX: "hidden" }, ".cm-content": { fontSize: "16px", lineHeight: "1.5" } })] }) });
-		// Obsidian's editor view: the sizer and the container, the gutter moved in beside the content.
 		const sizer = document.createElement("div"); sizer.className = "cm-sizer";
 		const container = document.createElement("div"); container.className = "cm-contentContainer";
 		view.contentDOM.parentElement.insertBefore(sizer, view.contentDOM); sizer.appendChild(container);
@@ -145,14 +125,12 @@ window.ccg = {
 		await quietAll();
 		return { ...read("drawn"), orig, sidecar: lastSaved };
 	},
-	/** Line 100: one short line typed at the end, so the line-number gutter takes a third digit. */
 	async line100(phase) {
 		const { view } = rig;
 		view.dispatch({ changes: { from: view.state.doc.length, insert: String.fromCharCode(10) + "line 100" } });
 		await quietAll();
 		return read(phase);
 	},
-	/** Line numbers turned on: the gutter that was display: none is shown beside the content. */
 	async showGutter(phase) {
 		rig.pane.querySelector(".cm-gutters").style.display = "";
 		await quietAll();

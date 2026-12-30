@@ -1,4 +1,3 @@
-/** The first save finds the note's page id already there and that id's ink file cannot be read: what the note says. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inlineInk } from "./InkOverlay";
 import type { InlineInkHost } from "./InlineInkStore";
@@ -38,7 +37,6 @@ function stroke(id: string, x = 10): InkStroke {
 
 const ids = (list: readonly { id: string }[]): string[] => list.map((s) => s.id);
 
-/** The ink file: an inline page of three strokes and a paper choice (its read tells the choice listeners). */
 function fileBytes(): string {
 	const page = emptyPage(X);
 	page.surface = "inline";
@@ -49,7 +47,6 @@ function fileBytes(): string {
 
 let unlisten = (): void => undefined;
 
-/** One note on page X whose id line the open does not see; the first save's claim finds X there. */
 function rig() {
 	const fake = new FakeAdapter();
 	const store = new PageStore({ vault: { adapter: fake } });
@@ -93,14 +90,12 @@ function rig() {
 		listenerThrown++;
 		throw new Error("planted listener throw");
 	});
-	/** The live file's stroke ids, or null with no live file or one that does not parse. */
 	const live = (): string[] | null => {
 		const t = fake.files.get(FILE);
 		if (t === undefined) return null;
 		const read = parsePage(t, X);
 		return read.damaged ? null : ids(read.data.strokes);
 	};
-	/** Lets the claim and its read run; far short of the 60 s a held read waits before it speaks on its own. */
 	const settle = async (): Promise<void> => {
 		for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(10);
 	};
@@ -120,7 +115,6 @@ function rig() {
 		claimThrows: (err: Error): void => void (claimThrow = err),
 		listenerThrowsOnce: (): void => void (listenerThrows = 1),
 		listenerThrown: (): number => listenerThrown,
-		/** The next read waits until the returned call lets it go on. */
 		readWaits: (): (() => void) => {
 			let open = (): void => undefined;
 			gate = new Promise<void>((res) => (open = res));
@@ -131,7 +125,6 @@ function rig() {
 
 beforeEach(() => {
 	vi.useFakeTimers();
-	// The store calls window's timers: the fake ones.
 	vi.stubGlobal("window", { setTimeout, clearTimeout });
 });
 
@@ -145,7 +138,6 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
-/** The open, then the first stroke, whose claim finds X and whose read of X's file throws. */
 async function firstSaveReadThrows(r: ReturnType<typeof rig>): Promise<void> {
 	r.fake.externalWrite(FILE, fileBytes());
 	await inlineInk.ensureLoaded(N);
@@ -246,7 +238,6 @@ describe("the first save finds the note's page id and that id's ink file cannot 
 });
 
 describe("another note takes the same page id while the first save reads the ink file", () => {
-	/** ensureLoaded, a rejection kept as a value. */
 	const reread = async (): Promise<string> => {
 		try {
 			await inlineInk.ensureLoaded(N);
@@ -256,7 +247,6 @@ describe("another note takes the same page id while the first save reads the ink
 		}
 	};
 
-	/** The open, then the first stroke, whose claim finds X; the other note's id is seen while that read waits. */
 	async function duplicateWhileClaimReads(r: ReturnType<typeof rig>, failRead: () => void): Promise<void> {
 		r.fake.externalWrite(FILE, fileBytes());
 		await inlineInk.ensureLoaded(N);

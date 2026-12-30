@@ -31,7 +31,6 @@ function stroke(id: string, x = 0): InkStroke {
 const ids = (strokes: readonly InkStroke[]) => strokes.map(s => s.id);
 type Mode = "claimed" | "pending" | "memory" | "locked";
 
-/** Real CM history and production overlay/store; only host I/O and overlay paint are fake. */
 async function rig(initial: InkStroke[] = [], mode: Mode = "claimed") {
 	let path = `replacement-boundary-${++serial}.md`;
 	paths.add(path);
@@ -135,10 +134,6 @@ it.each(["empty-to-ink", "ink-to-empty", "same-id"])("%s replacement publishes t
 	if (inserted.length) expect(r.strokes()[0]).toBe(inserted[0]);
 });
 
-// Revised: this used to be the "missing-removed" row above, which put the inserted stroke in although the stroke
-// it replaces was not there. A replace now applies whole or not at all: with a removed stroke missing (another device
-// erased or split it and the sync poll adopted that), inserting lays ink over what is there, so nothing changes and
-// nothing is saved or announced. ReplaceWholeOrNothing.test.ts has the user's sequence.
 it("a replacement whose removed stroke is missing changes nothing and publishes nothing", async () => {
 	const r = await rig([]);
 	r.overlay.applyInkOp({ type: "replace", path: r.path,

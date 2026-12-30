@@ -1,4 +1,3 @@
-/** Actual production postprocessor registration, with an Obsidian host sink. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installFakeWindow } from "../../test/routerHarness";
 import HandwritingPlugin from "../main";
@@ -46,11 +45,10 @@ async function registered() {
 		registerObsidianProtocolHandler: noop, register: noop, showWhatsNewIfDue: noop,
 		loadData: async () => ({}), saveData: async () => {} });
 	await plugin.onload();
-	expect(callbacks).toHaveLength(1);
+	expect(callbacks).toHaveLength(2);
 	return callbacks[0]!;
 }
 
-/** Same ancestry and detached-section fallback shape as Obsidian's table postProcess. */
 function liveBlock() {
 	const editor = { classList: { contains: (name: string) => name === "cm-editor" }, parentElement: null };
 	const block = {

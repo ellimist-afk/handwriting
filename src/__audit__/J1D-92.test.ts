@@ -97,7 +97,6 @@ describe("J1D-92 unmount during an Infinite Canvas edge give", () => {
 	});
 });
 
-/** The cloud case's rig, shared by the two cases below: an overlay in canvas mode, a router wired to its give, and the papers it puts up. */
 function rig() {
 	const frames: Array<(t: number) => void> = [];
 	const win: Fields = {
@@ -132,7 +131,6 @@ function rig() {
 	o.updateExtent = noop;
 	o.repaintPath = noop;
 	o.canvasMode = true;
-	// The bounce's last frame asks for a camera sync; this rig has no layout to sync.
 	o.syncCamera = noop;
 	const attached = new Set<Fields>();
 	o.beginPreviewPaper = function (this: Fields) {

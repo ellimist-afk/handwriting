@@ -98,16 +98,14 @@ describe("inline lasso deletion", () => {
 	});
 
 	it("a fresh press heals a stale latch instead of dying silently", () => {
-		// The keyup after a successful delete gets lost (focus moved between
-		// down and up). The latch must not eat every later Delete press.
 		let selected = true;
 		const remove = vi.fn(() => {
 			selected = false;
 		});
 		const keys = new InlineSelectionDeleteKeys(() => selected, remove);
-		expect(keys.keydown(keyEvent("Delete"))).toBe(true); // latch set, keyup never arrives
-		selected = true; // a new lasso
-		const fresh = keyEvent("Delete"); // repeat: false - a real press
+		expect(keys.keydown(keyEvent("Delete"))).toBe(true);
+		selected = true;
+		const fresh = keyEvent("Delete");
 		expect(keys.keydown(fresh)).toBe(true);
 		expect(remove).toHaveBeenCalledTimes(2);
 	});

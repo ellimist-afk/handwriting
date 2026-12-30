@@ -1,22 +1,3 @@
-/**
- * THE DESKTOP HOST FORM PER ZOOM, on the WrappedTitlePinch mount (one-line title, Readable
- * line length on and off, Obsidian's theme and Minimal 9.0.2 with Readable line length off as Alan's test vault runs it
- * (readableLineLength false, cssTheme Minimal), monospace 16/24, a pen stroke on text
- * line 6, a long line that wraps), switched to the desktop app,
- * under the real --force-device-scale-factor flag at ratio 2 and 1.8257 (never deviceScaleFactor emulation).
- *
- * Above 1 the host takes the transform form however the zoom was reached: a 30-frame pinch, a one-step pinch (its
- * first factor is the target itself), the zoom bar's one commit. Before, a pinch-in's form hung on the read-back's
- * six-digit spelling of its first factor and the other two kept the zoom form, where Blink lays the text out again at
- * the zoomed font size with whole-px glyph metrics and the glyphs move against the ink (measured: 0.303 note px,
- * 0.54 CSS px, at 1.79 on a 1.8257 display). A pinch out to 0.5 keeps the zoom form.
- *
- * Per arm: the form on the host; the text term (the text line's centre against .cm-content's rect top, over the zoom,
- * against the 100 percent reading, note px) on every presented frame and settled, which the transform form holds
- * within 0.06; and the column: the long line's wrapped line count, the content's own width and the sizer's margin
- * (host-local px), which must equal the 30-frame pinch's at the same zoom. The inset on screen, which carries the
- * scroll and the pan, is printed only. Everything is printed.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -67,7 +48,6 @@ function installSizer(view) {
 	view.contentDOM.parentElement.insertBefore(sizer, view.contentDOM); sizer.appendChild(container); container.appendChild(view.contentDOM);
 	void view.scrollDOM.clientWidth; return sizer;
 }
-/** By its text, not its index: CodeMirror drops lines above its viewport once the note scrolls, and an index then names another line. */
 const lineEl = (view, n) => { const want = n === LONG_LINE ? "word0 " : "line " + n + " "; const el = Array.from(view.contentDOM.querySelectorAll(".cm-line")).find(l => l.textContent.startsWith(want)); if (!el) throw new Error("line " + n + " is not in the DOM"); return el; };
 const textBox = view => { const range = document.createRange(); range.selectNodeContents(lineEl(view, TEXT_LINE)); const r = range.getBoundingClientRect(); return { left: r.left, cy: (r.top + r.bottom) / 2 }; };
 const wrapped = view => { if (!Array.from(view.contentDOM.querySelectorAll(".cm-line")).some(l => l.textContent.startsWith("word0 "))) return null; const range = document.createRange(); range.selectNodeContents(lineEl(view, LONG_LINE)); return new Set(Array.from(range.getClientRects()).filter(r => r.width > 0).map(r => Math.round(r.top))).size; };
@@ -128,7 +108,6 @@ window.desktopHostForm = {
 		for (let j = 1; j <= 16; j++) { await rendered(); rows.push(sample("settle-" + j)); }
 		return { rows, form: form(), column: column() };
 	},
-	/** The zoom bar's own commit: one camera commit to the target, no preview. */
 	async bar(to) {
 		const { overlay } = rig;
 		if (!overlay.zoomNoteBy(to / overlay.pinchScaleNow)) throw new Error("zoom bar refused " + to);
@@ -140,7 +119,6 @@ window.desktopHostForm = {
 `;
 
 const ODD = 1.8257418870925903;
-/** The vendored Minimal 9.0.2, the same file RllColumnFocalHold and MinimalCameraScale load. */
 const MINIMAL_CSS = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
 const SETTINGS = [
 	{ name: "Readable line length on", readable: true, minimal: false },
@@ -212,16 +190,10 @@ for (const dsf of [2, ODD]) for (const { name: setting, readable, minimal } of S
 			expect(Math.abs(x.settledText), `${x.arm.name}: the text moved against its line, settled`).toBeLessThanOrEqual(TEXT_BAR);
 		}
 	}
-	// The centring the box write asked for matches the scroller the host form actually gives: under the transform form
-	// the scrollbar is local px scaled with the note, under the zoom form it keeps its screen size (the scrollbar term,
-	// appliedColumnMargin and the box write). Readable line length on only: off, the line is not centred. Above 1 only,
-	// where this commit moved the form: the zoom form's term below 1 is unchanged and reads 1 px off at 0.5 on a
-	// 1.8257 display (an integer clientWidth inside a fractional zoom), printed above.
 	if (readable && !minimal) for (const x of results.filter(r => r.arm.to > 1)) {
 		const auto = Number.parseFloat(x.column.autoLeft), half = (x.column.scrollerClient - x.column.contentWidth) / 2;
 		if (half > 0) expect(Math.abs(auto - half), `${x.arm.name}: the auto term ${auto} against half the scroller's spare width ${half}`).toBeLessThanOrEqual(0.5);
 	}
-	// The column at 1.79 is the same however 1.79 was reached: wrapped lines, content width, inset.
 	const ref = results[0]!.column;
 	for (const x of results.slice(1, 3)) {
 		expect(x.column.wrappedLines, `${x.arm.name}: the long line wraps differently`).toBe(ref.wrappedLines);

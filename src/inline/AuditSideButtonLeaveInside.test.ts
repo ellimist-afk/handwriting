@@ -1,10 +1,3 @@
-/**
- * The one-time "click while hovering" note and a pen pointerleave that does not leave the pane.
- *
- * The pen leave handler cancels a side button press and shows the note before it reads whether the pen moved to an element
- * still inside the scroller. A leave onto a child of the pane is not the held touch Android takes, yet it spends the press
- * and the device's one note, so the first real held touch later shows nothing.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => [] as string[]);
@@ -65,7 +58,6 @@ describe("a pen leave onto an element inside the pane, with the side button held
 			(h.el as unknown as { nodeType: number }).nodeType = 1;
 			h.fire(penEvent("pointermove", 10, { buttons: 0, pressure: 0 }));
 			h.fire(penEvent("pointermove", 20, { buttons: 1, pressure: 0 }));
-			// The pen moves onto an element the pane holds: still inside.
 			h.fire({ ...penEvent("pointerleave", 30, { buttons: 1, pressure: 0 }), relatedTarget: h.el } as unknown as PointerEvent);
 			expect(notices, "a leave that stays inside the pane").toEqual([]);
 			expect(local.has(AIR_HINT_SHOWN_KEY), "the device's one note is not spent").toBe(false);

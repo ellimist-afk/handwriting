@@ -1,28 +1,3 @@
-/**
- * AUDIT PROBE EmbedFold-4 (read-only audit of 1.4.21, tag 1a05f62c).
- *
- * Claim: for `![[Note#Heading]]` and `![[Note#^block]]` Obsidian 1.13.7
- * renders only the section (QW.loadFile: `o=PD(r,i) ... o&&(a=ID(a,r,o).content)`)
- * but post-processes it with `sourcePath: n.path` - the whole file. The
- * post-processor at main.ts:2071-2120 reads only ctx.sourcePath (:2072), so it
- * attaches `inlineInk.strokes(path)` - every stroke of the note - to the
- * excerpt's `.markdown-embed-content` box. paint (EmbedInk.ts:971) draws them
- * all from the excerpt's top-left (CAM 0,0,1) and grows the box's min-height
- * to the bottom of the note's ink (:1006-1016).
- *
- * Production code driven: the post-processor lambda sliced verbatim out of
- * main.ts and executed; the real attachEmbedInkOnceReady / paint /
- * teardownEmbedInk (EmbedInk.ts); the real drawStroke/fillRibbon; the real
- * InlineInkStore, loaded through its own ensureLoaded with a fake host (as
- * the EmbedFold-1 probe and InlineInkStore.reload.test.ts do). The DOM is a
- * minimal stand-in reproducing the element shapes and the ctx object that
- * Obsidian 1.13.7 QW.loadFile builds (quoted below), with Component.addChild
- * semantics (`this._loaded && e.load()`).
- *
- * Assertions state the CORRECT behaviour (an excerpt shows no ink from other
- * parts of the note, and its box is not stretched to the whole note's ink):
- * green = no bug, red = bug.
- */
 import { afterEach, describe, expect, it } from "vitest";
 import { transformSync } from "esbuild";
 import { isMarkdownPath, stripMarkdownExtension } from "../util/MarkdownPath";
@@ -41,8 +16,6 @@ import { PageData, ParseResult, emptyPage } from "../model/PageData";
 import { InkStroke } from "../ink/Stroke";
 import { runDetached } from "../util/Detached";
 
-// ---- slice the production post-processor out of main.ts -------------------
-// The onload phases live in PluginOnload.ts and PluginOnloadReload.ts, read here with main.ts.
 const source = [mainSource, onloadSource, reloadSource].join("\n").replace(/\r\n/g, "\n");
 const ppStart = "\t\tthis.registerMarkdownPostProcessor((el, ctx) => {\n";
 const ppEnd = "\n\t\t});\n\t}";
@@ -51,8 +24,6 @@ expect(source.split(ppEnd)).toHaveLength(2);
 const ps = source.indexOf(ppStart) + ppStart.length;
 const pe = source.indexOf(ppEnd, ps);
 const ppBody = source.slice(ps, pe);
-// It is the embed-ink processor, it takes the path from ctx.sourcePath, and it
-// attaches the whole note's strokes.
 expect(ppBody).toContain("const path = ctx.sourcePath;");
 expect(ppBody).toContain("cancelRetry = attachEmbedInkOnceReady(el, container, path, () =>");
 expect(ppBody).toContain("inlineInk.strokes(path)");
@@ -73,13 +44,8 @@ const makeProcessorRaw = new Function(
 		target: "es2022",
 	}).code
 );
-// 1.4.22 lane R: the post-processor also calls embedInkIsLiveEditorBlock (issue 22 fix).
-// The post-processor also hands each rendered section's text drop to onEmbedInkLinesMoved.
-// The file text a hover preview's rendered text is compared with.
 let noteFileText = "";
 let noteReads = 0;
-// While set, a read of the note does not resolve until it does: a comparison
-// still pending when the popover renders again.
 let readGate: Promise<void> | null = null;
 const readNoteText = async (): Promise<string | null> => {
 	noteReads++;
@@ -89,7 +55,6 @@ const readNoteText = async (): Promise<string | null> => {
 const makeProcessor = (...deps: unknown[]) =>
 	makeProcessorRaw(...deps, embedInkIsLiveEditorBlock, readNoteText, new WeakMap<object, unknown>(), isMarkdownPath, () => null, onEmbedInkLinesMoved);
 
-// ---- Obsidian Component / MarkdownRenderChild semantics --------------------
 class Component {
 	_loaded = false;
 	_children: Component[] = [];
@@ -107,7 +72,6 @@ class Component {
 		for (const c of this._children) c.unload();
 		this.onunload();
 	}
-	// app.js 1.13.7: addChild=function(e){return this._children.push(e),this._loaded&&e.load(),e}
 	addChild<T extends Component>(c: T): T {
 		this._children.push(c);
 		if (this._loaded) c.load();
@@ -120,7 +84,6 @@ class MarkdownRenderChild extends Component {
 	}
 }
 
-// ---- minimal DOM with real closest / :scope > selectors --------------------
 type Call = [string, unknown[]];
 class MiniDoc {
 	readonly documentElement: MiniEl;
@@ -182,9 +145,6 @@ class MiniEl {
 	querySelector<T = MiniEl>(sel: string): T | null {
 		const scoped = /^:scope > (.+)$/.exec(sel);
 		if (scoped) return (this.children.find((k) => k.matches(scoped[1]!)) ?? null) as unknown as T | null;
-		// Any other selector is a descendant query: depth first, in document
-		// order, as the browser walks it. One these fakes cannot read still
-		// throws, in matches.
 		this.matches(sel);
 		const walk = (n: MiniEl): MiniEl | null => {
 			for (const k of n.children) {
@@ -240,14 +200,6 @@ class MiniEl {
 	}
 }
 
-// ---- the note: ink near the top (Section A) and ink under Section B -------
-//
-// inked.md:
-//   # Section A            <- editor y ~ 0
-//   notes... (sA drawn here, note-space y = 30)
-//   ... long section ...
-//   # Section B            <- editor y ~ 780
-//   One paragraph. ^blk    (sB drawn under it, note-space y = 800)
 const NOTE = "inked.md";
 const SECTION_A_Y = 30;
 const SECTION_B_Y = 800;
@@ -292,21 +244,6 @@ async function noteWithInk(): Promise<InlineInkStore> {
 	return store;
 }
 
-/**
- * The host note's reading view, holding one `![[src]]` embed, rendered the
- * way Obsidian 1.13.7 renders it. Verbatim from app.js:
- *
- *   W1.load({app, linktext: k /* = w.getAttribute("src") *\/, sourcePath: i,
- *            containerEl: w, displayMode: !0, showInline: !0, depth: m})
- *   -> QW ctor: this.containerEl = t.containerEl; addClass("markdown-embed");
- *               this.subpath = i
- *   QW.loadFile: o = PD(r, i); a = cachedRead(n); o && (a = ID(a, r, o).content)
- *     h = this.containerEl.createDiv("markdown-embed-content")
- *     p = h.createDiv("markdown-preview-view markdown-rendered"); p.appendChild(u)
- *     $W.postProcess(this.app, {docId, sourcePath: n.path, frontmatter: l,
- *       promises: f, addChild: e => m.addChild(e), getSectionInfo: () => null,
- *       replace: () => null, containerEl: p, el: p, displayMode: !0})
- */
 function renderEmbed(
 	processor: (el: unknown, ctx: unknown) => void,
 	src: string,
@@ -320,7 +257,6 @@ function renderEmbed(
 		.createDiv();
 	const w = hostSection.createEl("p").createEl("span", { cls: "internal-embed" });
 	w.setAttribute("src", src);
-	// QW: a Component the host's render context has already loaded.
 	const qw = new Component();
 	qw.load();
 	w.classList.add("markdown-embed");
@@ -330,7 +266,7 @@ function renderEmbed(
 	let childLoaded = false;
 	const ctx = {
 		docId: "x",
-		sourcePath: NOTE, // n.path: the WHOLE file, subpath or not
+		sourcePath: NOTE,
 		frontmatter: undefined,
 		promises: [],
 		addChild: (c: Component) => {
@@ -351,7 +287,6 @@ function inkCanvas(root: MiniEl): MiniEl | null {
 	return root.querySelector<MiniEl>(":scope > canvas.handwriting-embed-ink");
 }
 
-/** Every y the canvas's path calls touched, in canvas (= note, CAM 0,0,1) units. */
 function drawnYs(canvas: MiniEl): number[] {
 	const ys: number[] = [];
 	for (const [name, args] of canvas.calls) {
@@ -392,12 +327,9 @@ describe("EmbedFold-4: a section/block embed must not show the whole note's ink"
 	] as const) {
 		it(`${label}: no Section A ink over the excerpt, and the box is not stretched to the whole note's ink`, async () => {
 			const store = await noteWithInk();
-			// Precondition: the embedded note has ink in two places.
 			expect(store.isLoaded(NOTE)).toBe(true);
 			expect(store.strokes(NOTE).map((s) => s.id)).toEqual(["sA", "sB"]);
 			const processor = makeProcessor(MarkdownRenderChild, attachEmbedInkOnceReady, store, runDetached);
-			// Obsidian sliced the text to the section (ID(...).content), so the
-			// excerpt holds only Section B's content.
 			const { embed, excerptEl, ctx, childLoaded } = renderEmbed(processor, src, (p) => {
 				if (src.includes("#^")) {
 					p.createEl("p", { text: "One paragraph." });
@@ -406,9 +338,6 @@ describe("EmbedFold-4: a section/block embed must not show the whole note's ink"
 					p.createEl("p", { text: "One paragraph." });
 				}
 			});
-			// Preconditions: a subpath embed, post-processed with the whole
-			// file's path, whose DOM holds no Section A, and the production
-			// processor ran its render child's onload.
 			expect(embed.parentElement!.getAttribute("src")).toContain("#");
 			expect(ctx.sourcePath).toBe(NOTE);
 			expect(excerptEl.textContent).not.toContain("Section A");
@@ -416,16 +345,12 @@ describe("EmbedFold-4: a section/block embed must not show the whole note's ink"
 
 			const canvas = inkCanvas(embed);
 			const ys = canvas ? drawnYs(canvas) : [];
-			// CORRECT: ink drawn beside Section A (note y = 30) is not drawn
-			// over the Section B excerpt.
 			expect
 				.soft(
 					near(ys, SECTION_A_Y),
 					`Section A's stroke (note y=${SECTION_A_Y}) drawn over the excerpt; canvas css ${canvas?.style.width}x${canvas?.style.height}`
 				)
 				.toBe(false);
-			// CORRECT: a one-paragraph excerpt's box is not grown to the bottom
-			// of the WHOLE note's ink.
 			expect
 				.soft(embed.style.minHeight ?? "", "excerpt box min-height grown to the whole note's ink bottom")
 				.not.toBe(`${SECTION_B_Y}px`);
@@ -433,18 +358,6 @@ describe("EmbedFold-4: a section/block embed must not show the whole note's ink"
 	}
 });
 
-/**
- * A hover preview, in the shape Obsidian 1.13.7 builds it: the popover's embed
- * renders through the preview renderer, which post-processes the note one
- * section at a time. Each section gets its own ctx (el = the section,
- * containerEl = the renderer's sizer), and getSectionInfo answers from the
- * renderer with the text it holds: the whole file for a whole-note preview,
- * one slice of it for a heading or block preview. The popover carries no
- * `src` naming a subpath, and every ctx has the whole file's path.
- *
- * `sections` builds one section element each; `renderedText` null means the
- * renderer gives no section info.
- */
 function renderPopover(
 	processor: (el: unknown, ctx: unknown) => void,
 	sections: Array<(sec: MiniEl) => void>,
@@ -565,19 +478,6 @@ describe("EmbedFold-4: a hover preview draws ink only when it rendered the whole
 	});
 });
 
-/**
- * One popover whose renderer renders more than once into the same sizer, as
- * Obsidian 1.13.7's hover embed does when the note changes under it
- * (onFileChanged -> loadFile -> renderer.set). The renderer keeps a section
- * whose html did not change and post-processes only new ones (parseFinish
- * reuses a section by html, app.js ~1969330). By default `render` replaces
- * every section, the most a render can post-process; `only` replaces just the
- * listed sections and keeps the rest, as a small edit does.
- *
- * `sectionInfoCalls` counts calls; `sectionScan` adds what each call costs
- * Obsidian: getSectionForElement walks the sections in order until one
- * contains the element, so asking about the k-th section costs k.
- */
 function openPopover(processor: (el: unknown, ctx: unknown) => void) {
 	const doc = new MiniDoc();
 	const embed = doc.body.createDiv("popover hover-popover").createDiv("markdown-embed");
@@ -589,7 +489,6 @@ function openPopover(processor: (el: unknown, ctx: unknown) => void) {
 	let infos = 0;
 	let scan = 0;
 	let shown: MiniEl[] = [];
-	// The renderer's text, as getSectionInfo reports it for any of its sections.
 	let lastText = "";
 	return {
 		render(sections: Array<(sec: MiniEl) => void>, renderedText: string, only?: readonly number[]) {
@@ -691,11 +590,6 @@ describe("EmbedFold-4: a popover asks its render for its text once per render, a
 		(sec: MiniEl) => sec.createEl("h1", { text: "Section B" }),
 	];
 
-	/**
-	 * A heading hover is always refused. Asking its render for its text walks
-	 * the renderer's sections, so asking once per section costs about n*n/2
-	 * per render; once per render costs n at most.
-	 */
 	it("a refused 200-section heading popover rendered three times asks once per render", async () => {
 		noteFileText = SAVED;
 		noteReads = 0;

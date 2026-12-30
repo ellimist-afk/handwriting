@@ -29,8 +29,8 @@ const SERIALIZED_HALF_WIDTH_TOLERANCE = SERIALIZED_WIDTH_TOLERANCE / 2 + 1e-10;
 
 const variedPoints: InkPoint[] = [
 	{ x: 0, y: 0, pressure: 0.02, t: 0 },
-	{ x: 2, y: 1, pressure: 1, t: 80 }, // slow, hard
-	{ x: 42, y: 4, pressure: 0.08, t: 84 }, // fast, light
+	{ x: 2, y: 1, pressure: 1, t: 80 },
+	{ x: 42, y: 4, pressure: 0.08, t: 84 },
 	{ x: 46, y: 15, pressure: 0.75, t: 140 },
 	{ x: 90, y: 18, pressure: 0.15, t: 144 },
 ];
@@ -219,7 +219,6 @@ describe("uniform finger stroke width", () => {
 		] as const) {
 			grouped.add(x, 0, pressure, time);
 		}
-		// The light run in the middle recovers, so it stays in the one stroke; the light ending is trimmed.
 		const groups = grouped.finishReleaseFiltered();
 		expect(groups).toHaveLength(1);
 		expect(groups[0]!.points.map((point) => point.x)).toEqual([0, 10, 12, 24, 28, 31, 40]);
@@ -249,8 +248,6 @@ describe("uniform finger stroke width", () => {
 				for (const selectedWidth of [2.2344, 7.8914]) {
 					const line = stroke(`${tool}-${selectedWidth}-line`, selectedWidth, tool);
 					const dot = stroke(`${tool}-${selectedWidth}-dot`, selectedWidth, tool);
-					// StrokeBuilder represents a tap as a 0.01-world-unit segment so
-					// committed rendering reaches its ordinary two-point ribbon path.
 					dot.points = [
 						{ x: 10, y: 20, pressure: 0.01, t: 0 },
 						{ x: 10.01, y: 20, pressure: 0.99, t: 1 },
@@ -274,8 +271,6 @@ describe("uniform finger stroke width", () => {
 						expect(Math.abs(value.width - selectedWidth)).toBeLessThanOrEqual(
 							SERIALIZED_WIDTH_TOLERANCE
 						);
-						// Serialization rounds a full width to 0.001 world units, so
-						// selectedWidth/2 may move by at most 0.00025 after reload.
 						expectUniformWithin(
 							committedCanvasRadii(value),
 							selectedWidth / 2,

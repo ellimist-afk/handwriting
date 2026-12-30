@@ -1,20 +1,3 @@
-/**
- * A PAGE ID CHANGED ON THE OTHER DEVICE IS FOLLOWED BY THE NOTE OPEN HERE.
- *
- * Two devices can each claim an id for the same note before sync settles, and
- * the note then arrives here carrying the other device's id. The open note
- * kept writing under the id it had: this device's next stroke went to a file
- * the note no longer names, the poll watched that file, and after a restart
- * the note read the new id and the ink drawn here sat where nothing names it.
- * Only a duplicate-locked copy followed an edited id.
- *
- * The correct behaviour: once the edited id has settled, the note follows it,
- * so the next stroke is saved to the file the note names, and the file under
- * the old id, which holds this device's ink, is listed by fix ink de-sync as a
- * fork against the new page.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "./InkOverlay";
@@ -68,7 +51,6 @@ function cacheOf(text: string) {
 	return frontmatter === undefined ? { sections } : { frontmatter, sections };
 }
 
-/** The fake adapter seen through a folder listing, as the fork scan needs. */
 function listing(fake: FakeAdapter): FakeAdapter {
 	return Object.assign(Object.create(fake) as FakeAdapter, {
 		async list(dir: string): Promise<{ files: string[]; folders: string[] }> {
@@ -151,7 +133,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The note open here under OLD; the other device's id and ink file arrive by sync. */
 async function idChangedThere() {
 	const r = rig();
 	await inlineInk.ensureLoaded(NOTE);
@@ -304,7 +285,6 @@ describe("a page id changed on the other device", () => {
 		r.fake.externalWrite(`.handwriting/${NEW}.json`, serializePage(theirs));
 		r.texts.set(NOTE, `---\nhandwriting-page-id: ${NEW}\n---\nBody\n`);
 		r.plugin.checkPageIdentity(NOTE);
-		// Before the edit settles, the old id passes to another note.
 		r.plugin.pageIds.transfer(OLD, "Other note.md");
 		await pastEveryTimer();
 		await r.store.flush();

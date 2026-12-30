@@ -6,10 +6,6 @@ import { setPenInk } from "../../src/inline/PenInk";
 import { installObsidianDom } from "./obsidianDom";
 import { editorInfoField } from "./iphoneObsidianStub";
 
-// Regression instrument for the ribbon width floor (WidthFloor.ts /
-// RibbonRenderer.fillRibbon). Measures the committed canvas directly - peak
-// alpha and the count of pixels with alpha>=128 - not a blanket alpha>0
-// count, which reads a hairline as "painted".
 installObsidianDom();
 const ids = new Map<string, string>();
 inlineInk.attachHost({
@@ -20,19 +16,6 @@ inlineInk.attachHost({
 });
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise<void>(r => requestAnimationFrame(() => r())); };
 
-/**
- * The committed canvas, for PIXEL sampling.
- *
- * What this page reads is alpha out of the bitmap, which is independent of
- * where the canvas sits on screen - so it stays valid whatever transform the
- * ink layer carries. A sampler that reads POSITION does not inherit that: the
- * pinch-preview offset is written on `.handwriting-ink-layer`
- * (InkOverlay.applyPreviewInkOffset), so anything measuring where ink IS
- * during a preview must read the layer's rect, not the band's and not the
- * canvas's own CSS box. Sampling after settle sidesteps it entirely, because
- * the offset is cleared before the commit re-rasters.
- */
-/** The overlay's own committed canvas, by identity: the ink layer's DOM order changes as layers are added. */
 function committedCanvas(overlay: { committedCanvas?: HTMLCanvasElement }): HTMLCanvasElement {
 	const c = overlay.committedCanvas;
 	if (!c) throw new Error("committed canvas missing");
@@ -52,7 +35,6 @@ function alphaStats(c: HTMLCanvasElement): { peakAlpha: number; countAtLeast128:
 	return { peakAlpha, countAtLeast128, countAboveZero };
 }
 
-/** One fresh mount, zoomed to `targetZoom` via the real button path, then one pen stroke, then alpha stats. */
 async function oneStrokeAt(targetZoom: number, label: string, pressure: number) {
 	const path = `ribbon-floor-${label}.md`, pageId = `ribbon-floor-${label}`;
 	ids.set(path, pageId);
@@ -96,17 +78,6 @@ async function oneStrokeAt(targetZoom: number, label: string, pressure: number) 
 	return { label, zoomBefore, targetZoom, steps, strokeCount, pressure, backing, dpr, stats };
 }
 
-/**
- * Proves the paint sites read the STORED committedBacking, not a fresh
- * backingNow()/cssScale recomputation: mutate `overlay.cssScale` to a wildly
- * different value WITHOUT letting a reallocation run (no handleResize call),
- * then draw the same stroke as the "control" mount (which never touches
- * cssScale). If the paint used cssScale afresh, the mutated run's alpha
- * stats would look like an unfloored render at cssScale=8 (effectively no
- * floor needed, since backing would be huge); if it used the stored field,
- * the mutated run matches the control exactly, because the actual canvas
- * resolution - and the floor's own reference quantity - never changed.
- */
 async function lockedStaleBackingCheck(pressure: number) {
 	const control = await oneStrokeAt(0.125, `locked-control-${pressure}`, pressure);
 	const path = `ribbon-floor-locked-${pressure}.md`, pageId = `ribbon-floor-locked-${pressure}`;
@@ -134,13 +105,6 @@ async function lockedStaleBackingCheck(pressure: number) {
 	let steps = 0;
 	while (overlay.pinchScaleNow > 0.125 * 1.0001 && steps < 20) { overlay.zoomNoteBy(.5); await settle(); steps++; }
 	const backingBeforeMutation = overlay.committedBacking;
-	// Simulate the race: cssScale has moved but nothing reallocated (no
-	// handleResize call happens between this mutation and the paint below),
-	// so committedBacking must hold regardless. `frame.locked` is a getter
-	// (StrokeFrame manages it itself around the real pointerdown/up it
-	// wraps) - not settable here, and not needed: the contract this proves
-	// is that nothing but a reallocation writes committedBacking, which this
-	// mutation-without-reallocation already exercises directly.
 	overlay.cssScale = 8;
 	const rect = pane.getBoundingClientRect();
 	const cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
@@ -158,9 +122,6 @@ async function lockedStaleBackingCheck(pressure: number) {
 (window as any).ribbonWidthFloorLockedCheck = lockedStaleBackingCheck;
 
 async function run() {
-	// Both arms, at 100% and at 12.5% (matches the calibration probe's own
-	// tempos): default half-pressure, and the low-pressure ("hairline")
-	// pen the ruling asks be used as the RED/GREEN arm.
 	const at100Default = await oneStrokeAt(1, "100-default", 0.5);
 	const at12_5Default = await oneStrokeAt(0.125, "12.5-default", 0.5);
 	const at100Thin = await oneStrokeAt(1, "100-thin", 0.05);
@@ -169,10 +130,6 @@ async function run() {
 }
 (window as any).ribbonWidthFloorRun = run;
 
-// 100%-identity check: fillRibbon with floor=undefined vs floor={backing:1,dpr:1}
-// must paint byte-identical pixels, on the SAME points, off the DOM (no
-// overlay needed) - this is what "the floor is the identity at backing===dpr"
-// means as a pixel fact, not just an algebraic one.
 import { fillRibbon } from "../../src/ink/RibbonRenderer";
 import type { RibbonPt } from "../../src/ink/Ribbon";
 async function identityAt100() {

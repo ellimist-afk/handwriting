@@ -1,14 +1,3 @@
-/**
- * A move of the same strokes as the last entry of the note's move log, with no version kept in it, goes into that entry
- * (MoveLogJoinsRepeatedMoves.test.ts). "The same strokes" must mean every one of them: a drag over A and C after a drag
- * over A and B has as many strokes and the same first one. A drag over A and B joined into the A and C entry would leave
- * B's version short of that drag's move and give C's version a move it never had. So: drags over A and B, then A and C,
- * then A and B again, and each version read back must be its stroke before its first move.
- *
- * Real InlineInkStore (the plugin's), the host and the file as in MoveLogJoinsRepeatedMoves.test.ts: saves are handed to
- * a list and none lands; here no save is made. Each version is read once, after the last call. Its x and y are compared
- * within 1e-6; its id, createdAt, tool, colour, width and each point's pressure and time exactly.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inlineInk } from "./InkOverlay";
 import type { InlineInkHost } from "./InlineInkStore";
@@ -21,10 +10,8 @@ import type { InkPoint, InkStroke } from "../ink/Stroke";
 const N = "MoveLogJoin.md";
 const PID = "move-log-join-page";
 const FILE = `.handwriting/${PID}.json`;
-/** Within this a rebuilt x or y after many moves is the number it stood at. */
 const NEAR = 1e-6;
 
-/** A stroke of 101 samples at uneven, non-integer places. */
 function stroke(id: string, createdAt: number, x0: number, y0: number): InkStroke {
 	const points: InkPoint[] = [];
 	for (let i = 0; i <= 100; i++) points.push({ x: x0 + i * 2.07, y: y0 + (i % 5) * 0.13, pressure: 0.25 + (i % 3) * 0.25, t: i * 4 });
@@ -37,11 +24,9 @@ function copyOf(s: InkStroke): InkStroke {
 	return { ...s, points: s.points.map((p) => ({ ...p })), bbox: { ...s.bbox } };
 }
 
-/** Pen sample i's step: small, uneven, never zero. */
 const dxOf = (i: number): number => -0.73 + (i % 13) * 0.171;
 const dyOf = (i: number): number => -0.29 + (i % 7) * 0.083;
 
-/** The version is the stroke as it stood: exact in all but x and y, which are within NEAR. Returns the farthest point. */
 function expectStood(v: InkStroke | null | undefined, was: InkStroke, label: string): number {
 	expect(v, `${label}: a version is kept`).toBeTruthy();
 	const got = v!;
@@ -93,7 +78,6 @@ describe("the move log joins a move only into an entry of every one of the same 
 		expect([a, b, c], "precondition: three strokes loaded in file order").toEqual(["m0", "m1", "m2"]);
 		const was = [a, b, c].map((id) => copyOf(live(id)));
 
-		// Each drag's own sum of steps, so the live strokes can be checked against the moves they took part in.
 		const runs = [[a, b], [a, c], [a, b]];
 		const sums = runs.map(() => ({ x: 0, y: 0 }));
 		runs.forEach((ids, run) => {

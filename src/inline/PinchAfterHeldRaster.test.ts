@@ -1,13 +1,3 @@
-/**
- * A zoomed landing keeps a held raster up with the committed and highlight canvases hidden until the next whole paint. A second pinch
- * that starts inside that window, once the held picture no longer matches (here a shown move), engages the pinch composite over the
- * canvases still visible. Its first preview frame takes the old raster down (putUpHeldRaster), which shows the hidden canvases, and
- * finds nothing to hold. The pinch end must not write 'hidden' back onto them: nothing else ever shows them again, and all free ink
- * stays off screen until the note is reopened.
- *
- * Runs the real hideBlankPinchLayers, preparePinchComposite, heldRasterSource, lineAnchorsMoved, putUpHeldRaster,
- * takeDownHeldRaster and restorePinchLayers on a bare overlay; heldRasterSource is not stubbed.
- */
 import { describe, expect, it } from "vitest";
 
 import { InkOverlayPlugin, inkLookKey, inlineInk } from "./InkOverlay";
@@ -69,7 +59,6 @@ function overlay() {
 	o.highlightWetCanvas = c.highlightWet;
 	o.tailCanvas = c.tail;
 	o.wetTileCanvas = c.wetTile;
-	// Free pen and free highlight painted; attached pen and attached highlight painted; wet, highlight wet and tail blank.
 	o.committedBlank = false;
 	o.highlightBlank = false;
 	o.attachedLayer = { pen: c.attPen, hl: c.attHl, penBlank: false, hlBlank: false };
@@ -94,7 +83,6 @@ function overlay() {
 	return { o, plugin: o as unknown as InkOverlayPlugin, c };
 }
 
-/** The landing's held raster over the stand-in: the committed and highlight canvases hidden, their resting value kept. */
 function landWithHeldRaster(o: Record<string, unknown>, c: ReturnType<typeof overlay>["c"]) {
 	o.heldRaster = {
 		src: o.standIn, f: 1, path: PATH, count: inlineInk.strokes(PATH).length, generation: inlineInk.generation(PATH),
@@ -105,7 +93,6 @@ function landWithHeldRaster(o: Record<string, unknown>, c: ReturnType<typeof ove
 	c.highlight.style.visibility = "hidden";
 }
 
-/** A pinch start, its first preview frame, and its end, as the gesture runs them. */
 function quickPinch(plugin: InkOverlayPlugin) {
 	plugin.hideBlankPinchLayers();
 	const composite = (plugin as unknown as { pinchComposite: boolean }).pinchComposite;
@@ -118,7 +105,6 @@ function quickPinch(plugin: InkOverlayPlugin) {
 describe("a quick second pinch leaves the free ink shown", () => {
 	it("control: a pinch with no held raster shows the committed and highlight canvases at its end", () => {
 		const { o, plugin, c } = overlay();
-		// No landing kept: no stand-in, nothing held.
 		o.standIn = null;
 		const { composite } = quickPinch(plugin);
 		expect(composite, "premise: the composite engaged over four painted layers").toBe(true);

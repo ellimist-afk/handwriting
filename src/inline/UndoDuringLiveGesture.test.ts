@@ -1,13 +1,3 @@
-/**
- * Undo pressed with an eraser drag or an insert-space drag in flight (the pen still down). The eraser changes the
- * store live; the insert-space drag moves only its picture and moves the store at the lift. Both record their own
- * step only at the lift. The undo must meet the strokes as history recorded them, the gesture is put back and
- * ended, and the lift records nothing: the step the user just undid stays redoable, at the place it was drawn. The
- * lasso drag has the same cell in UndoDuringLassoDrag.test.ts.
- *
- * The real applyInkOp, resetGestureState and the gestures' lift methods (endPenGesture's erase branch, spaceUp),
- * with CodeMirror history over the real store; host I/O in memory. The router is a stand-in that records being let go.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import { history, redo, redoDepth, undo } from "@codemirror/commands";
@@ -64,7 +54,6 @@ async function rig() {
 		filePath: () => path, selection: new SelectionModel(),
 		scheduleRepaint: noop, repaintPath: noop, redrawSelectionUI: noop, frontierCache: { invalidate: noop },
 		mode: "ink", router, frame: { locked: true, cancel() { this.locked = false; }, end() { this.locked = false; } },
-		// The gesture state resetGestureState clears, as the class initialises it.
 		dragFrom: null, dragTotal: null, dragIds: [], dragHistoryIdentity: null, lassoActive: false, lassoPts: [],
 		erased: [], erasePieces: new Set<string>(), eraseFrom: [], eraseWhole: false, eraseHistoryIdentity: null,
 		spaceLineY: null, spaceIds: [], spaceBounds: null, spacePlan: null, spaceTotalDy: 0, spaceHistoryIdentity: null,
@@ -95,7 +84,6 @@ it("Ctrl+Z during an eraser drag: the drag is put back and ended, and the undone
 	const r = await rig();
 	r.draw(stroke("S"));
 	r.draw(stroke("T", 20));
-	// The eraser lands and takes T whole, live: the fields the erase's pen-down and eraseAt set.
 	const o = r.overlay;
 	o.mode = "erase";
 	o.eraseFrom = [...inlineInk.strokes(r.path)];
@@ -104,11 +92,10 @@ it("Ctrl+Z during an eraser drag: the drag is put back and ended, and the undone
 	o.erased.push(taken);
 	expect(r.ids(), "precondition: the eraser took T live").toEqual(["S"]);
 
-	expect(r.run(undo)).toBe(true); // undoes the draw of T
+	expect(r.run(undo)).toBe(true);
 	expect(r.ids()).toEqual(["S"]);
 	expect.soft(r.router.abandonActiveStroke, "the rest of the contact is let go").toHaveBeenCalledTimes(1);
 
-	// The lift, if it still came: the real endPenGesture.
 	(InkOverlayPlugin.prototype as unknown as { endPenGesture: (ev?: unknown) => void }).endPenGesture.call(o);
 	expect(r.ids(), "the lift recorded nothing").toEqual(["S"]);
 	expect(r.redoDepth(), "the undone draw is still redoable").toBe(1);
@@ -120,7 +107,6 @@ it("Ctrl+Z during an insert-space drag: the drag is put back and ended, and the 
 	const r = await rig();
 	r.draw(stroke("S"));
 	r.draw(stroke("T", 20));
-	// An insert-space drag in the ink gap moving T down 30: the fields spaceDown and spaceMove set.
 	const o = r.overlay;
 	o.mode = "space";
 	o.spaceHistoryIdentity = inlineInk.captureHistoryIdentity(r.path);
@@ -130,11 +116,10 @@ it("Ctrl+Z during an insert-space drag: the drag is put back and ended, and the 
 	o.spaceTotalDy = 30;
 	expect(r.at("T").y, "the drag moves only its picture: T is where it was drawn until the lift").toBe(0);
 
-	expect(r.run(undo)).toBe(true); // undoes the draw of T
+	expect(r.run(undo)).toBe(true);
 	expect(r.ids()).toEqual(["S"]);
 	expect.soft(r.router.abandonActiveStroke, "the rest of the contact is let go").toHaveBeenCalledTimes(1);
 
-	// The rest of the contact: a late sample and the lift change nothing.
 	const p = InkOverlayPlugin.prototype as unknown as Record<string, (...a: unknown[]) => void>;
 	p.spaceMove!.call(o, [{ x: 0, y: 200, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 }]);
 	p.spaceUp!.call(o);

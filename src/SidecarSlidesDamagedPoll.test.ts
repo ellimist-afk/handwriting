@@ -1,16 +1,3 @@
-/**
- * Cell 13: the Slides side of the damaged-page poll.
- *
- * PageStore now watches a page whose last load was damaged, so its
- * `externallyChanged` now answers "changed" when the bytes change. The Slides
- * leg of the live-reload poll (main.ts) then calls the deck's reloadExternal.
- * The ruling: the Slides host holds and writes nothing. If it does not hold,
- * that is a finding to report, not a Slides change.
- *
- * A real SlidesDeck over a real PageStore over an in-memory adapter. The poll's
- * Slides leg is three lines and is replayed here as main.ts writes it:
- * externallyChanged, the candidate re-check, then reloadSlidesExternal.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageStore } from "./persistence/PageStore";
 import { FakeAdapter } from "./persistence/FakeAdapter";
@@ -110,10 +97,6 @@ async function mount(bytes: string): Promise<Rig> {
 	return { fake, store, deck, hostWrites: () => writes, notices };
 }
 
-/**
- * The Slides leg of the live-reload poll, in main.ts's order: the candidate
- * first, and only a candidate is asked whether its file changed.
- */
 async function slidesPollTick(rig: Rig): Promise<{ candidate: string | null; reloaded: boolean }> {
 	const candidate = rig.deck.reloadCandidateSidecarId();
 	if (!candidate || !(await rig.store.externallyChanged(candidate))) return { candidate, reloaded: false };
@@ -140,10 +123,6 @@ afterEach(() => {
 });
 
 describe("cell 13: a damaged Slides page on the poll", () => {
-	// A damaged Slides load sets the deck's futureLocked (SlidesInkSurface.ts,
-	// adoptSidecar's damaged branch), and reloadCandidateSidecarId returns null
-	// for a future-locked deck, so the poll never asks about it. The store's
-	// new "changed" answer is therefore never reached from the Slides leg.
 	const BAD = '{"schemaVersion":1,"pageId":"' + SIDECAR + '","strokes":[';
 
 	it.each([
@@ -164,7 +143,6 @@ describe("cell 13: a damaged Slides page on the poll", () => {
 			expect(tick).toEqual({ candidate: null, reloaded: false });
 			await vi.advanceTimersByTimeAsync(1000);
 		}
-		// The store-side effect, visible: the damaged page is watched.
 		expect(await rig.store.externallyChanged(SIDECAR)).toBe(true);
 		await vi.advanceTimersByTimeAsync(10_000);
 		expect(rig.hostWrites()).toBe(0);

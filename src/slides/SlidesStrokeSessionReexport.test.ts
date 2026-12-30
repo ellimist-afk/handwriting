@@ -1,25 +1,3 @@
-/**
- * The stroke session state machine lives in SlidesStrokeSession.ts and
- * SlidesInkSurface.ts re-exports it, so every importer keeps its import line.
- * Four things a type check cannot see are held here.
- *
- * LOAD. SlidesStrokeSession.ts is imported first and alone, so a dependency that
- * only resolves once the surface file has loaded fails here, at load. The new
- * file has no import at all, and a test below holds it to that.
- *
- * ONE COPY. Each moved value must be the very same function, constant or object
- * from both files, not a second definition that happens to behave alike. The idle
- * session is compared by identity: the surface class assigns it and the reducer
- * returns it, and two copies would split those two uses.
- *
- * THE LITERALS. The surface tests compare the hold window and the silence window
- * through the constants, so changing both together would pass them. The numbers
- * are pinned here on the new module.
- *
- * NO BODY LEFT BEHIND. The surface file holds no declaration of a moved name, and
- * the new file holds exactly one of each, so a half-finished move cannot pass
- * with the old copy still shadowing the new one.
- */
 import { describe, expect, it } from "vitest";
 
 import { codeOnly } from "../CodeOnly";
@@ -38,14 +16,8 @@ const MOVED_VALUES = [
 
 const MOVED_TYPES = ["StrokeEndReason", "StrokeSession", "StrokeSessionEvent", "StrokeSessionStep"] as const;
 
-/**
- * A module specifier naming SlidesInkSurface.ts, in any import form: side-effect, named,
- * namespace, type, re-export, dynamic or require, with or without the .ts suffix.
- * Run on text with the comments blanked, so prose that mentions the file is not a hit.
- */
 const NAMES_SURFACE = /["'`](?:\.\/|\.\.\/slides\/)SlidesInkSurface(?:\.ts)?["'`]/;
 
-/** Any way the new file could pull something in: a static import, a dynamic import or a require. */
 const PULLS_IN = /^\s*import\b|\bimport\s*\(|\brequire\s*\(|\bfrom\s*["'`]/m;
 
 function declarations(source: string, name: string): number {

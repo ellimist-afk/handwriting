@@ -1,15 +1,3 @@
-/**
- * A note whose page id key Obsidian reads but the claim cannot swap (an escaped
- * key, a value in a flow list) refuses the claim. Obsidian reads that block, so
- * the notice says the id could not be written, not that the block is unreadable;
- * and a later metadata change or stroke with the same text does not try again or
- * say it again. The stroke stays in memory and nothing is written. Once the text
- * differs, the metadata change claims at once and the held stroke is saved.
- *
- * Rig copied from RefusedClaimNoBlock.test.ts (production HandwritingPlugin
- * methods on a prototype-backed object, the real inlineInk, the real PageStore
- * over FakeAdapter, the real claim), with Obsidian's read of the block given.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -27,8 +15,6 @@ const ID_LINE = /^ *(?:"handwriting-page-id"|'handwriting-page-id'|handwriting-p
 type Reads = Record<string, unknown>;
 const ESCAPED = `---\n"handwriting\\x2dpage-id": my page\n---\nBody text\n`;
 const FLOW = `---\n"handwriting-page-id": [my page]\n---\nBody text\n`;
-// Obsidian's YAML reads each block's key as the page id; the claim cannot swap it. Each form has
-// a fix the claim can swap (the escaped key's fix reads the same to Obsidian) and another form it cannot.
 const FORMS: [label: string, text: string, reads: Reads, fixed: [string, Reads], other: [string, Reads]][] = [
 	[
 		"escaped key",
@@ -80,7 +66,6 @@ function rig(noteText: string, reads: Reads): Rig {
 	const file = { path: NOTE, extension: "md", basename: "budget" };
 	const note = { text: noteText };
 	const r = { fake, note, reads: { fm: reads }, notices: [] as string[] } as Rig;
-	// The block parses: frontmatter as Obsidian reads it, first section yaml.
 	const cache = () => ({ frontmatter: r.reads.fm, sections: [{ type: "yaml" }, { type: "paragraph" }] });
 	const plugin = Object.assign(Object.create(HandwritingPlugin.prototype) as object, {
 		pageIdWatchReady: true,
@@ -134,7 +119,6 @@ async function pastEveryTimer(): Promise<void> {
 	for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(2000);
 }
 
-/** The user rewrites the block; Obsidian reads it and its metadata change follows. */
 function editBlock(r: Rig, [text, reads]: [string, Reads]): void {
 	r.note.text = text;
 	r.reads.fm = reads;

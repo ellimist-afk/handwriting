@@ -1,14 +1,3 @@
-/**
- * PR 31 reader: a stroke may carry
- * `pressureSensitivity: "on" | "off"`, the pressure setting it was written
- * under. A stroke that carries it is painted, cached and exported under that
- * value whatever the switch says now; a stroke without it (all ink saved
- * before 1.4.24, and any value this build does not know) follows the switch
- * exactly as it did in 1.4.22. Nothing in 1.4.23 writes the field.
- *
- * The 1.4.22 fixture was frozen by executing refs/tags/1.4.22, not by calling
- * today's code.
- */
 import { afterEach, describe, expect, it } from "vitest";
 import frozen from "../../test/fixtures/pressure-mark-1.4.22.json";
 import { parsePage, serializePage } from "../model/PageData";
@@ -21,7 +10,6 @@ import type { InkStroke } from "./Stroke";
 
 const CAM = { x: 0, y: 0, zoom: 1 };
 
-/** A 2D context that records every call and property write, in order. */
 function recorder(): { ctx: CanvasRenderingContext2D; log: unknown[] } {
 	const log: unknown[] = [];
 	const state: Record<string, unknown> = {};
@@ -40,7 +28,6 @@ function recorder(): { ctx: CanvasRenderingContext2D; log: unknown[] } {
 	return { ctx: ctx as unknown as CanvasRenderingContext2D, log };
 }
 
-/** What the committed layer paints for this stroke under the switch as it is now. */
 function drawn(stroke: InkStroke, cacheRibbon = false): unknown[] {
 	const { ctx, log } = recorder();
 	drawStroke(ctx, CAM, stroke, undefined, true, cacheRibbon);
@@ -56,7 +43,6 @@ function loaded(): InkStroke[] {
 	return parsed.data.strokes;
 }
 
-/** The mark as the loader left it, read without leaning on the field's type. */
 function markOf(stroke: InkStroke): unknown {
 	return (stroke as { pressureSensitivity?: unknown }).pressureSensitivity;
 }
@@ -202,7 +188,6 @@ describe("a mark of the wrong type reads as absent and is written back as found"
 });
 
 describe("a draw or an export that throws leaves the switch as it was", () => {
-	/** A 2D context whose every call throws, so the draw fails part way. */
 	function failing(): CanvasRenderingContext2D {
 		return new Proxy({}, {
 			get: (_t, p) => (typeof p === "string" ? () => { throw new Error(`draw failed at ${p}`); } : undefined),
@@ -210,7 +195,6 @@ describe("a draw or an export that throws leaves the switch as it was", () => {
 		}) as unknown as CanvasRenderingContext2D;
 	}
 
-	/** The stroke with its points made unreadable, so the flatten fails part way. */
 	function unreadable(stroke: InkStroke): InkStroke {
 		const copy = { ...stroke };
 		Object.defineProperty(copy, "points", { get: () => { throw new Error("points unreadable"); } });

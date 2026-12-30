@@ -1,18 +1,3 @@
-/**
- * A held lasso selection's box on a PDF page the viewer turns.
- *
- * The saved ink on a turned page is painted turned with it, at the scale of
- * the page's upright side (PdfTurnedPagePaint.test.ts). The box around a held
- * selection lives on the wet layer and is drawn by its own code, so it has to
- * be drawn in that same frame, or it lands where the ink was before the turn
- * and not around it. A half turn leaves the page the same size, so nothing
- * about the page's size tells the wet layer that the box must move.
- *
- * These cells drive the real paint through `sync()` with canvas fakes that
- * track the full 2D transform, then read where the box landed back in the
- * page's own css px. The selection is held as a lasso leaves it at pen-up:
- * the strokes picked, the wet layer on their page, the box drawn once.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InkStroke, computeBBox } from "../ink/Stroke";
 import { resetTipModeForTest } from "../inline/TipMode";
@@ -37,11 +22,9 @@ vi.mock("./PdfViewerProbe", () => ({
 import { PdfInkController } from "./PdfInkController";
 import { setViewTurnSource } from "./PdfInkBand";
 
-/** The upright page, in points and css px (1 css px per point). */
 const PAGE_W = 600;
 const PAGE_H = 800;
 
-/** A short stroke around upright page point (cx, cy): off every axis of symmetry. */
 function inkNear(id: string, cx: number, cy: number): InkStroke {
 	const points = [-4, 0, 4].map((d, i) => ({ x: cx + d, y: cy + d, pressure: 0.5, t: i * 8 }));
 	return { id, tool: "pen", color: "#000000", width: 2, points, bbox: computeBBox(points, 4), createdAt: 0, page: 1 };
@@ -62,7 +45,6 @@ const invert = (m: M): M => {
 	return [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det];
 };
 
-/** An axis-aligned rectangle in the page's css px. */
 interface Rect {
 	x0: number;
 	y0: number;
@@ -70,7 +52,6 @@ interface Rect {
 	y1: number;
 }
 
-/** The rectangle around some points. */
 function around(ps: Array<[number, number]>): Rect {
 	const xs = ps.map((p) => p[0]);
 	const ys = ps.map((p) => p[1]);
@@ -78,19 +59,11 @@ function around(ps: Array<[number, number]>): Rect {
 }
 
 interface Track {
-	/** Every box the canvas drew (`strokeRect`), in the page's css px, oldest first. */
 	rects: Rect[];
-	/** Every path point drawn after the newest page-frame `setTransform`, in the page's css px. */
 	points: Array<[number, number]>;
 	calls: string[];
 }
 
-/**
- * A 2D context that tracks the current transform exactly and maps every box
- * and path point through it, back into the page's css px by the inverse of the
- * last transform set with an empty save stack (the band transform, which is
- * what puts the context in page coordinates).
- */
 function trackingCtx(canvas: { width: number; height: number }): { ctx: CanvasRenderingContext2D; track: Track } {
 	const track: Track = { rects: [], points: [], calls: [] };
 	let m: M = [1, 0, 0, 1, 0, 0];
@@ -197,15 +170,10 @@ interface Priv {
 interface Rig {
 	priv: Priv;
 	sync(): void;
-	/** Turn the page as the viewer would: its box swaps for 90/270, and the viewer reports the turn. */
 	turn(deg: 0 | 90 | 180 | 270): void;
-	/** What the turn source answers apart from the box; `undefined` goes back to the box's own turn. */
 	report(deg: number | undefined): void;
-	/** Hold a selection of these strokes as a lasso leaves it at pen-up. */
 	select(ids: string[]): void;
-	/** The boxes the wet layer drew, oldest first. */
 	boxes(): Rect[];
-	/** Where the newest paint of the saved ink put the ink, in the page's css px. */
 	inkRect(): Rect;
 }
 
@@ -352,7 +320,6 @@ afterEach(() => {
 	probe.current = null;
 });
 
-/** Where the upright point (x, y) shows on the page turned clockwise by `deg`, in the turned page's css px. */
 function turned(deg: 0 | 90 | 180 | 270, x: number, y: number): [number, number] {
 	switch (deg) {
 		case 0:
@@ -366,21 +333,18 @@ function turned(deg: 0 | 90 | 180 | 270, x: number, y: number): [number, number]
 	}
 }
 
-/** Where a stroke's box shows on the page turned by `deg`. */
 function boxOn(deg: 0 | 90 | 180 | 270, s: InkStroke): Rect {
 	const { x, y, width, height } = s.bbox;
 	return around([turned(deg, x, y), turned(deg, x + width, y + height)]);
 }
 
 const TOL = 0.5;
-/** A box drawn where `want` is, each edge within TOL. */
 function expectRect(got: Rect | undefined, want: Rect, what: string): void {
 	const show = (r: Rect | undefined) => (r ? `[${r.x0.toFixed(1)}, ${r.y0.toFixed(1)} .. ${r.x1.toFixed(1)}, ${r.y1.toFixed(1)}]` : "none");
 	const near = !!got && Math.max(Math.abs(got.x0 - want.x0), Math.abs(got.y0 - want.y0), Math.abs(got.x1 - want.x1), Math.abs(got.y1 - want.y1)) <= TOL;
 	expect.soft(near, `${what}: box drawn at ${show(got)}, its ink at ${show(want)}`).toBe(true);
 }
 
-/** The ink's painted points lie inside the box (the box is around its ink as painted, not only as computed here). */
 function expectAroundInk(box: Rect | undefined, ink: Rect, what: string): void {
 	const inside = !!box && ink.x0 >= box.x0 - TOL && ink.y0 >= box.y0 - TOL && ink.x1 <= box.x1 + TOL && ink.y1 <= box.y1 + TOL;
 	expect.soft(inside, `${what}: the painted ink is not inside the box`).toBe(true);
@@ -407,7 +371,6 @@ describe("a held PDF selection's box on a page the viewer turns", () => {
 		r.turn(90);
 		expectRect(r.boxes().at(-1), boxOn(90, a), "turned 90");
 		expectAroundInk(r.boxes().at(-1), r.inkRect(), "turned 90");
-		// 90 to 270 keeps the page's size: nothing about its size says the box must move.
 		r.turn(270);
 		expectRect(r.boxes().at(-1), boxOn(270, a), "turned 270 from 90");
 		expectAroundInk(r.boxes().at(-1), r.inkRect(), "turned 270 from 90");

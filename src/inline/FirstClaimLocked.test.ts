@@ -1,14 +1,3 @@
-/**
- * A first-stroke page id claim that fails for a reason other than a refusal: vault.process rejects because another
- * program holds the note locked. The lock clears, no next stroke is drawn, and the app closes: the stroke is on disk.
- *
- * Scaffolding from RefusedClaimNoBlock.test.ts (the real claimNotePageId on a prototype-backed plugin, the real
- * inlineInk, the real PageStore over FakeAdapter, host shaped as main.ts) plus the plugin fields
- * finishPersistence reads (from UnloadFlushColdReopen.test.ts). The one fault: vault.process rejects with EBUSY
- * on the first call, then works.
- *
- * Controls: no lock (the stroke saves at close), and the lock then a second stroke (both save).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -54,7 +43,6 @@ interface Rig {
 	fake: FakeAdapter;
 	store: PageStore;
 	note: { text: string };
-	/** vault.process calls still to reject as a locked file. */
 	locks: { left: number };
 	processCalls: number;
 	plugin: {
@@ -79,7 +67,6 @@ function rig(noteText: string, locked: number): Rig {
 		declaimedPaths: new Set<string>(),
 		persistOwners: () => {},
 		store,
-		// finishPersistence and flushSettings
 		settingsTimer: null,
 		settingsDirty: false,
 		settingsWriting: null,
@@ -145,7 +132,6 @@ async function pastEveryTimer(): Promise<void> {
 	for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(2000);
 }
 
-/** The unload path: finishPersistence with the clock running, as at a real close. */
 async function closeApp(r: Rig): Promise<void> {
 	const done = r.plugin.finishPersistence();
 	await vi.advanceTimersByTimeAsync(5000);
@@ -206,13 +192,11 @@ describe("day audit row 3 (a): a claim that fails on a locked note", () => {
 		await inlineInk.ensureLoaded(NOTE);
 		inlineInk.commit(NOTE, stroke("s1", 10));
 		await pastEveryTimer();
-		// Preconditions: the claim met the lock and took the non-refusal path (InlineInkStorePersist.ts:1030, 1036).
 		expect(r.processCalls, "precondition: one claim try").toBe(1);
 		expect(idInNoteText(r), "precondition: the locked claim wrote no id").toBeNull();
 		expect(r.notices.filter((n) => n.includes(NOT_SAVING)), "precondition: told once").toHaveLength(1);
 		expect(errors.some((e) => e[0] === "[handwriting] inline claim failed"), "precondition: non-refusal catch").toBe(true);
 		expect(r.locks.left, "precondition: the lock has cleared").toBe(0);
-		// A minute with the lock gone and no stroke drawn.
 		for (let i = 0; i < 4; i++) await pastEveryTimer();
 		const parkedAtClose = inlineInk.parkedInk();
 		await closeApp(r);

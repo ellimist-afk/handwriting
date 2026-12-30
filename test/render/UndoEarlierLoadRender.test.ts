@@ -1,18 +1,3 @@
-/**
- * Undo and Redo on ink steps an earlier load of the plugin wrote, in the real overlay in headless Chromium: a press of
- * Undo (key or toolbar button) or Redo (key) while its button is lit changes the ink or the text.
- *
- * Rig: one note's own text and ink file and the plugin's settings (copies, hash-checked below), zoomed far in. Keys go
- * through the browser's keyboard, the toolbar is clicked with the mouse, and the pen is a real pen pointer through the
- * protocol (cdpPen.ts). After every step the page reads the editor's undo and redo depth, the Undo and Redo buttons, the
- * store's ink (a hash of every stroke's id and points) and the text.
- *
- * Red: a press taken while its button is lit, or with its depth above 0, after which neither the ink nor the text has
- * changed, the press that empties the history included.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/UndoEarlierLoadRender.test.ts --reporter=default
- * HW_UNDO_FIXTURES=<dir> holds the copies; without them the cell is skipped and says so.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -26,7 +11,6 @@ import { penMove, penPress, penRelease, penStroke } from "./cdpPen";
 declare const process: { env: Record<string, string | undefined> };
 
 const DIR = process.env.HW_UNDO_FIXTURES ?? "";
-/** The copies of the note, its ink file and the plugin's data file, by name and sha256. */
 const COPIES = {
 	ink: { name: "ink.json", sha: "110a9b8a" },
 	note: { name: "note.md", sha: "abdefd7a" },
@@ -44,7 +28,6 @@ function copy(c: { name: string; sha: string }): string {
 const PAGE_ID = "0355d038-737a-4875-bf38-4a618db72b11";
 const PANE = { w: 1184, h: 824 };
 const DSF = 2;
-/** The top of the zoom range (PinchScale.ts MAX_PINCH_SCALE). */
 const FAR = 8;
 const STROKES = 1115;
 
@@ -67,7 +50,6 @@ type Step = { step: string; kind: string; before: Row; after: Row; flags: string
 
 const call = <T = any>(p: Page, method: string, ...args: unknown[]) => p.evaluate(([m, a]) => (window as any).ul[m](...a), [method, args] as const) as Promise<T>;
 
-/** Whether the press's button was lit before it: shown lit, or its depth above 0 when the button is folded away. */
 function lit(kind: string, r: Row): boolean {
 	if (kind === "key-undo" || kind === "btn-undo") return r.undoBtn === "lit" || r.undo > 0;
 	if (kind === "key-redo") return r.redoBtn === "lit" || r.redo > 0;
@@ -80,7 +62,6 @@ class Cell {
 	errors: string[] = [];
 	constructor(readonly name: string, readonly page: Page, readonly cdp: CDPSession) {}
 
-	/** Read, act, read once the page is still; judge the step. */
 	async step(step: string, kind: string, act: () => Promise<unknown>): Promise<Step> {
 		const before = await call<Row>(this.page, "read", step + "~before", kind);
 		await act();
@@ -101,7 +82,6 @@ class Cell {
 		const s = await this.step("pinch-to-800", "zoom", () => call(this.page, "pinch", FAR, 30, c.x, c.y));
 		if (s.after.k < FAR - 0.01) this.errors.push(`zoom reached ${s.after.k}, not ${FAR}`);
 	}
-	/** A short pen stroke near the pane's centre, `n` rows down so strokes do not lie on each other. */
 	async stroke(n: number) {
 		const c = this.centre(), y = c.y - 120 + 34 * n;
 		const pts = Array.from({ length: 11 }, (_, i) => ({ x: c.x - 60 + 12 * i, y: y + (i % 2 ? 6 : -6) }));
@@ -117,12 +97,10 @@ class Cell {
 		if (!b || !b.shown) throw new Error("no Undo button on the strip");
 		return this.step(`toolbar-undo#${i}`, "btn-undo", () => this.page.mouse.click(b.x, b.y));
 	}
-	/** The mouse comes into the page over the note before anything is clicked: one move, no button down. */
 	async mouseIn() {
 		const c = this.centre();
 		return this.step("mouse-in", "mouse", () => this.page.mouse.move(c.x, c.y, { steps: 5 }));
 	}
-	/** Pen down, held on the glass; then a few moves; then up. Each its own step. */
 	async penDownMoveUp(tag: string) {
 		const c = this.centre(), x = c.x - 40, y = c.y + 150;
 		await this.step(`${tag}-down`, "pen", () => penPress(this.cdp, x, y, { pressure: 0.5 }));
@@ -160,11 +138,6 @@ async function finish(cell: Cell) {
 const z = (n: number) => Array.from({ length: n }, () => "Control+z");
 const y = (n: number) => Array.from({ length: n }, () => "Control+y");
 
-/**
- * Six earlier-load steps under two new strokes. The keys undo into them, redo, and undo three of them, leaving three on
- * the stack; a new stroke goes on top; the toolbar Undo then takes that stroke and the three earlier-load steps, the last
- * press emptying the history, and presses on while dim; Redo by key puts all four back and presses on while dim.
- */
 it.skipIf(!HAVE)("steps an earlier load of the plugin wrote, then new ink: every lit press of Undo or Redo changes something", async () => {
 	const cell = await open("earlier-load");
 	await cell.zoomPinch();

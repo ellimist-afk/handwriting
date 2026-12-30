@@ -1,10 +1,3 @@
-/**
- * Closing the desktop app while a presentation is held after a damaged reload, with ink drawn under the hold: the quit
- * takes one look at its ink file, as a close does. Driven through the real quit wiring (onloadFlushAndForeground's
- * "quit" handler and a double of Obsidian's task list, as QuitFlush.test.ts) with the real slides half: the
- * controller's own deck over a real PageStore and the production poll; fake adapter and DOM. Substituted: inline ink's
- * settle and parked answer, the PDF store, the settings flush.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "../persistence/PageStore";
@@ -25,7 +18,6 @@ const DAMAGE_TEXT = "Handwriting: this presentation's ink file could not be read
 const BAD = '{"schemaVersion":1,"pageId":"' + SIDECAR + '","strokes":[';
 const CAP_MS = 3000;
 
-/** How the rig's host answers "is the file there". */
 type Answer = "store" | "throws" | "none" | "hangs";
 
 function stroke(id: string): InkStroke {
@@ -60,18 +52,14 @@ type Rig = {
 	loads: string[];
 	asks: string[];
 	pollErrors: unknown[][];
-	/** Pair steps entered (the prepare half called). */
 	prepares: number;
 	pollFor(seconds: number): Promise<void>;
 };
 
-/** The controller is on for this test; afterEach turns it off. */
 let controllerOn = false;
-/** Asks the "hangs" host has not answered; afterEach answers them "there". */
 const hung: Array<() => void> = [];
 let hangsReleased = false;
 
-/** The deck the controller made; found as the live-reload poll finds it. */
 function controllerDeck(): SlidesDeck {
 	let found: SlidesDeck | null = null;
 	const spy = vi.spyOn(SlidesDeck.prototype, "reloadCandidateSidecarId").mockImplementation(function (this: SlidesDeck) {
@@ -84,7 +72,6 @@ function controllerDeck(): SlidesDeck {
 	return found;
 }
 
-/** The app's own deck: made by the controller over the rig's store, then the production poll. */
 async function mount(bytes: string, answer: Answer): Promise<Rig> {
 	const fake = new FakeAdapter();
 	fake.dirs.add(".handwriting");
@@ -191,7 +178,6 @@ async function mount(bytes: string, answer: Answer): Promise<Rig> {
 		{ error: (...args: unknown[]) => pollErrors.push(args) },
 		() => () => true
 	);
-	/** One poll tick per simulated second. */
 	async function pollFor(seconds: number): Promise<void> {
 		for (let i = 0; i < seconds; i++) {
 			await vi.advanceTimersByTimeAsync(1000);
@@ -206,7 +192,6 @@ async function mount(bytes: string, answer: Answer): Promise<Rig> {
 	};
 }
 
-/** Obsidian's Tasks: add calls the callback at once and keeps its promise; promise waits on all of them, no timeout. */
 class TasksDouble {
 	readonly list: Promise<unknown>[] = [];
 	add(callback: () => Promise<unknown>): void {
@@ -219,7 +204,6 @@ class TasksDouble {
 
 type Handler = (...args: unknown[]) => unknown;
 
-/** The plugin's real quit wiring over the rig's store; the returned call triggers "quit" as Obsidian's quit hook does. */
 function quitWiring(store: PageStore, flushSettings: () => Promise<void> = async () => {}): () => TasksDouble {
 	const handlers = new Map<string, Handler[]>();
 	const workspace = {
@@ -248,18 +232,14 @@ function quitWiring(store: PageStore, flushSettings: () => Promise<void> = async
 }
 
 type QuitEnd = {
-	/** Tasks the quit added. */
 	tasks: number;
 	ended: boolean;
 	rejected: boolean;
-	/** Simulated ms from the quit to the tasks settling (10 ms steps), or -1 when they had not by 6 s. */
 	endedAt: number;
-	/** The live file the moment the tasks settled. */
 	diskAtEnd: string[] | "damaged" | null;
 	writesAtEnd: number;
 };
 
-/** Triggers the quit, then runs time in 10 ms steps until every task settles (6 s at most); the disk is read then. */
 async function runQuit(rig: Rig, quit: () => TasksDouble): Promise<QuitEnd> {
 	const tasks = quit();
 	const state = { ended: false, rejected: false };
@@ -286,13 +266,11 @@ async function runQuit(rig: Rig, quit: () => TasksDouble): Promise<QuitEnd> {
 
 let time = 0;
 
-/** Dispatches one pen event on slide 0. */
 function pen(rig: Rig, type: "pointerdown" | "pointermove" | "pointerup", x: number, y: number): void {
 	rig.reveal.dispatch({ type, pointerId: 1, pointerType: "pen", isPrimary: true, buttons: type === "pointerup" ? 0 : 1, button: 0,
 		clientX: x, clientY: y, pressure: type === "pointerup" ? 0 : 0.5, timeStamp: (time += 20), preventDefault: () => {}, stopPropagation: () => {} });
 }
 
-/** One whole pen stroke on slide 0; returns its id. */
 function draw(rig: Rig, at = 200): string {
 	pen(rig, "pointerdown", at, at);
 	pen(rig, "pointermove", at + 30, at + 20);
@@ -315,7 +293,6 @@ function reloadDamaged(rig: Rig): boolean {
 	return (rig.deck as unknown as { reloadDamaged: boolean }).reloadDamaged;
 }
 
-/** Stroke ids in the live file, "damaged", or null with no file. */
 function diskState(rig: Rig): string[] | "damaged" | null {
 	const text = rig.fake.files.get(LIVE);
 	if (text === undefined) return null;
@@ -341,7 +318,6 @@ function counts(rig: Rig): { asks: number; loads: number; prepares: number } {
 	return { asks: rig.asks.length, loads: rig.loads.length, prepares: rig.prepares };
 }
 
-/** A sound load, then damaged bytes the poll re-reads: the deck holds and says so once. */
 async function heldOnDamagedReload(answer: Answer): Promise<Rig> {
 	const rig = await mount(sound("s1"), answer);
 	await rig.pollFor(10);
@@ -354,7 +330,6 @@ async function heldOnDamagedReload(answer: Answer): Promise<Rig> {
 	return rig;
 }
 
-/** Held, the ink file gone, a stroke drawn under the hold. */
 async function heldGoneWithInk(answer: Answer): Promise<{ rig: Rig; drawn: string }> {
 	const rig = await heldOnDamagedReload(answer);
 	await rig.fake.remove(LIVE);
@@ -377,7 +352,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-	// A hung ask is answered "there", so the close's look below ends; then the controller's deck closes and its work ends.
 	hangsReleased = true;
 	for (const release of hung.splice(0)) release();
 	if (controllerOn) {

@@ -1,7 +1,3 @@
-// Replace onto an open note through the plugin's own host: an Undo pressed after it does not bring ink from the page
-// before back onto the page Replace wrote, and a step made after Replace still undoes.
-//
-// The rig is ReplaceWholeOrNothing.test.ts's: the real store, applyInkOp and CodeMirror history, host I/O in memory.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
 import { history, undo } from "@codemirror/commands";
@@ -41,11 +37,9 @@ const inlinePage = (id: string, strokes: InkStroke[]): PageData => {
 	return p;
 };
 
-/** The members of the note's pane this rig calls or sets. */
 type Pane = { applyInkOp(op: InkOp): void; dispatchInk(op: InkOp): void; view: unknown };
 
-/** One open note with its editor history, and the plugin's Replace host over the same store. */
-async function rig() {
+async function rig(saved?: Promise<void>) {
 	const path = `replace-note-undo-${++serial}.md`;
 	paths.add(path);
 	const pageId = `replace-note-undo-id-${serial}`;
@@ -55,6 +49,7 @@ async function rig() {
 		claimId: async () => ({ pageId }),
 		loadSidecar: async (): Promise<ParseResult> => ({ data: inlinePage(pageId, []), recovered: false }),
 		scheduleSidecar(_id: string, page: PageData) { written.push(ids(page.strokes)); },
+		...(saved ? { scheduleSidecarNow(_id: string, page: PageData) { written.push(ids(page.strokes)); return saved; } } : {}),
 		prepareExternalAdoption: async () => ({ kind: "missing" }) as never,
 		acceptExternalAdoption() {},
 		notify() {},
@@ -81,7 +76,6 @@ async function rig() {
 		lastWrite: () => written[written.length - 1] ?? null,
 		undo: () => undo({ state, dispatch }),
 		draw(s: InkStroke) { inlineInk.commit(path, s); overlay.dispatchInk({ type: "add", path, strokes: [s] }); },
-		/** The eraser's lift on a stroke it took whole. */
 		wholeErase(s: InkStroke) {
 			inlineInk.takeLive(path, [s.id]);
 			inlineInk.save(path);
@@ -92,7 +86,6 @@ async function rig() {
 			inlineInk.save(path);
 			overlay.dispatchInk({ type: "remove", path, strokes: removed.map((r) => r.stroke), indices: removed.map((r) => r.index) });
 		},
-		/** The host's own hand-over of the page Replace wrote. */
 		async replaceWith(strokes: InkStroke[]) {
 			expect(await host.restoreOpen?.(pageId, inlinePage(pageId, strokes)), "the open note took the page").toBe(true);
 		},
@@ -102,7 +95,6 @@ async function rig() {
 type Rig = Awaited<ReturnType<typeof rig>>;
 const S = stroke("whole");
 const R = [stroke("r1", 40), stroke("r2", 70)];
-/** Each way one step takes a whole stroke off the note. */
 const TAKES: Record<string, (r: Rig) => void> = {
 	"a whole-stroke erase": (r) => r.wholeErase(S),
 	"a lasso delete": (r) => r.lassoDelete(S),
@@ -111,7 +103,6 @@ const TAKES: Record<string, (r: Rig) => void> = {
 describe("Replace onto an open note, through the plugin's host", () => {
 	for (const [name, take] of Object.entries(TAKES)) {
 		it(`${name} on the open note, then Replace onto it, then Undo: the stroke taken does not come back, in the note or in its write`, async () => {
-			// Control, with no Replace: this Undo is live and brings the stroke back.
 			const c = await rig();
 			c.draw(S);
 			take(c);
@@ -130,6 +121,21 @@ describe("Replace onto an open note, through the plugin's host", () => {
 			expect(r.lastWrite(), "the last write after Undo").toEqual(["r1", "r2"]);
 		});
 	}
+
+	it("an erase on the open note, then Undo while Replace still waits for its save: the erased stroke does not come back, in the note or in its write", async () => {
+		let land!: () => void;
+		const r = await rig(new Promise<void>((done) => (land = done)));
+		r.draw(S);
+		r.wholeErase(S);
+		const replacing = r.replaceWith(R);
+		expect(r.strokes(), "precondition: the note holds the page Replace wrote").toEqual(["r1", "r2"]);
+		expect(r.lastWrite(), "precondition: its save is asked for and has not landed").toEqual(["r1", "r2"]);
+		r.undo();
+		land();
+		await replacing;
+		expect(r.strokes(), "the note after Undo").toEqual(["r1", "r2"]);
+		expect(r.lastWrite(), "the last write after Undo").toEqual(["r1", "r2"]);
+	});
 
 	it("a stroke drawn after Replace still undoes, and the steps from before it change nothing", async () => {
 		const r = await rig();

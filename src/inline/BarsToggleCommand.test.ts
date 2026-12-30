@@ -1,15 +1,3 @@
-/**
- * The registered "Toolbar on / off" callback, run as main.ts registers it.
- *
- * The canvas work narrowed it: the command used to move BOTH bars, and now moves the toolbar alone. The zoom bar is
- * decided by its own settings row and by Infinite Canvas, so a command that also hid it took a decision away from
- * those two - and with the canvas off the zoom bar is not on screen for this command to restore.
- *
- * The block is sliced out of main.ts (both ends proven present and unique), compiled, and handed the real mode
- * setters; only the strip refresh, the detached save and the notice are recorded instead of run. The zoom bar's own
- * live mode is set before each run and asserted unchanged after it: a callback that kept writing it would otherwise
- * pass every cell about the toolbar.
- */
 import { describe, expect, it } from "vitest";
 import { transformSync } from "esbuild";
 import mainSource from "../main.ts?raw";
@@ -18,7 +6,6 @@ import { getPenToolsMode, penToolsVisible, setPenToolsMode } from "./PenToolsMod
 import { getNoteZoomControlsMode, setNoteZoomControlsMode } from "./NoteZoomControlsMode";
 import { tl } from "../i18n/tl";
 
-// The command registrations live in commands/RegisterCommands.ts, read here with main.ts.
 const source = [mainSource, commandsSource].join("\n").replace(/\r\n/g, "\n");
 const START = '\t\tthis.addCommand({\n\t\t\tid: "toolbar-zoom-bar-toggle",';
 const END = "\n\t\t});";
@@ -49,8 +36,6 @@ function register() {
 	const deps: Record<string, unknown> = {
 		tl,
 		setPenToolsMode, setNoteZoomControlsMode,
-		// A pen has been seen, so Auto puts the strip on screen: these cells are about a visible toolbar.
-		// The command before any pen contact is src/__audit__/R5-main-1.test.ts.
 		penToolsVisible, penSeenThisSession: (): boolean => true, Platform: { isMobileApp: false },
 		refreshPenToolsAll: (): void => { refreshes++; },
 		runDetached: (_p: Promise<void>, what: string): void => { detached.push(what); },
@@ -65,11 +50,6 @@ function register() {
 }
 
 describe("the command moves the toolbar and nothing else", () => {
-	/**
-	 * THE ZOOM BAR IS NOT ITS BUSINESS: from every starting pair whose toolbar is showing, Off hides the toolbar and
-	 * leaves the zoom bar's setting and live mode exactly as they were, and the On after it puts the toolbar back
-	 * where it was. A pair that starts hidden runs the other way round and has its own cell below.
-	 */
 	const pairs = [["auto", "auto"], ["show", "show"], ["show", "auto"], ["auto", "show"], ["show", "hide"]] as const;
 	it.each(pairs)("from %s / %s: Off hides the toolbar only, On puts it back", (pen, zoom) => {
 		setPenToolsMode(pen);
@@ -120,7 +100,6 @@ describe("the Toolbar on / off command", () => {
 		expect(r.notices.at(-1)).toBe("Handwriting: toolbar on");
 	});
 
-	/** With the toolbar already hidden by its own row and nothing remembered, the command has to be the way back. */
 	it("shows the toolbar from a stored hide with no memory", () => {
 		setPenToolsMode("hide");
 		setNoteZoomControlsMode("hide");

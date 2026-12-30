@@ -1,17 +1,3 @@
-/**
- * Sharp ink above 100%: what the band margin in the reader's px does to the settle's ease, and a printed report of
- * the pen's small canvases at the zooms the backing now follows.
- *
- * THE EASE. With Infinite Canvas on, a page the settle moves left or up from where the preview painted it eases back
- * only within one band margin of room past the far edge (travelledEaseRoom), in scroller px; past it the correction
- * lands at the lift. Above 100% that room was 320 scroller px, 2560 screen px at 800%, while at and below 100% it is
- * 320 screen px. The margin is now the reader's px at every zoom, so the room is too: at 800% a correction of 400
- * screen px (50 scroller px) against 100 scroller px of scroll left past the edge is past a room of 40 and lands.
- *
- * THE REPORT. The wet tile and the compact tail need a backing on a whole pixel grid. The backing now follows the
- * zoom, so on a band over the area cap it is trimmed to a value with no grid, and the pen strips draw into the full
- * canvas. The report prints grid and tile px at each zoom for the iPad band; it pins nothing.
- */
 import { describe, expect, it } from "vitest";
 import { InkOverlayPlugin, travelledEaseRoom } from "./InkOverlay";
 import { bandFor } from "./ScrollBand";
@@ -29,7 +15,6 @@ function settleWithRunningEase(scale: number, roomPastX: number, pinch?: number)
 	Object.defineProperty(overlay, "winRef", { value: { performance: { now: () => 1000 } } });
 	const clientWidth = Math.round(834 / scale), clientHeight = Math.round(1194 / scale);
 	overlay.view = { scrollDOM: { scrollLeft: 0, scrollTop: 0, clientWidth, clientHeight, scrollWidth: clientWidth + roomPastX, scrollHeight: clientHeight } };
-	// The settle's first ease is running; each measure attempt re-aims it by the start's own rule.
 	overlay.bounceOffset = { x: -30, y: 0 };
 	overlay.bouncedHold = hold;
 	overlay.bounceState = { hold, fromX: -30, fromY: 0, startedAt: 0, raf: 0 };
@@ -60,12 +45,6 @@ describe("the settle's leftward ease above 100%, Infinite Canvas on", () => {
 	});
 });
 
-/**
- * AN OUTER CSS SCALE OF 1.25 WITH THE PINCH AT 100%. The zoom the person set is 100%, so the ease room is the base's:
- * 320 scroller px, and a leftward settle of 330, 360 or 399 painted px (264, 288, 320 scroller px) eases back as it did
- * before the margin was divided above 100%, where that division refused it against a room of 256 and the page jumped at the lift. At a pinch of 2 the room is half
- * the 100% room of the same pane, 160 scroller px.
- */
 describe("the settle's leftward ease under an outer CSS scale of 1.25, Infinite Canvas on", () => {
 	it("at pinch 100%, eases a 330, 360 and 399 painted px correction, as the base did", () => {
 		for (const d of [330, 360, 399]) {
@@ -97,7 +76,6 @@ describe("the settle's leftward ease under an outer CSS scale of 1.25, Infinite 
 	});
 });
 
-/** syncBand's margin at outer 1.25: the base's at pinch 100%, half the 100% margin at pinch 2. */
 describe("the band syncBand places under an outer CSS scale of 1.25", () => {
 	function rig(pinch: number, scale: number, clientHeight: number) {
 		const scroller = { scrollLeft: 0, scrollTop: 2000, clientWidth: 1100, clientHeight, scrollWidth: 1100, scrollHeight: 6000 };
@@ -130,7 +108,6 @@ describe("the band syncBand places under an outer CSS scale of 1.25", () => {
 	});
 });
 
-/** A canvas the renderers can configure: a device ratio, translate support, and a context that records nothing. */
 function fakeCanvas(dpr: number): HTMLCanvasElement {
 	const ctx = new Proxy({} as CanvasRenderingContext2D, {
 		get(_t, prop) {

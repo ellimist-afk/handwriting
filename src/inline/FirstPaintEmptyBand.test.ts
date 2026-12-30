@@ -1,42 +1,5 @@
-/**
- * Headless reproduction of the first-paint report: "when i'm top left no ink
- * shows, then i have to scroll down to see ink, then scroll back up and ink
- * reappears" - traced on the REAL `handleResize`, `syncBand`, `scheduleRepaint`
- * and `repaint`, with nothing on that path replaced.
- *
- * THE HYPOTHESIS UNDER TEST. A note opened while its scroller measures 0x0
- * gets an empty band (`bandFor`, ScrollBand.ts:131). When the scroller then
- * gains size, the host `ResizeObserver` calls `handleResize`; the claim was
- * that it measures the still-0x0 container, takes its `unchanged` arm, and
- * schedules nothing - so the band stays empty until the first scroll.
- *
- * WHAT THIS RIG DOES AND DOES NOT REPLACE. `handleResize`, `syncBand`,
- * `scheduleRepaint`, `repaint` and `syncCamera` run off the prototype; the
- * instance wraps each one only to append its name to a trace and call
- * straight through. `DamageLedger`, `StrokeIndex`, `Camera`, `StrokeFrame`
- * and `bandFor` are the real classes. The container is a fake whose measured
- * rect and `offsetWidth`/`offsetHeight` FOLLOW the styles `syncBand` writes,
- * the way an absolutely positioned box follows its own width/height once
- * layout is forced by `getBoundingClientRect`. The canvases record every
- * backing-size assignment; the committed context records every `clearRect`
- * and every draw op with the canvas size at that moment - "what the committed
- * canvas holds" is read off that log. Own properties shadow only what needs
- * an editor or the file system and paints nothing: `filePath` (editor state),
- * `updateHandwritingPageClass` (DOM class toggle), `updateExtent` (the scroll
- * spacer), `repaintPath` (other panes). The load's resolution is modelled as
- * exactly what `loadInk`'s `.then` runs (InkOverlay.ts:1748-1753): the store
- * gains the strokes (`applyAdd`, which is what `adoptSidecar` does), then the
- * real `scheduleRepaint()` with its default via. `requestAnimationFrame` is a
- * queue the test flushes by hand, so the order of the load's frame against the
- * resize is the test's to choose.
- *
- * WHAT THE TRACE SHOWS is in each test's assertions, in the order it happens.
- */
-
 import { describe, expect, it } from "vitest";
 
-// The overlay reaches window through winRef; the node environment has none,
-// so mirror the other InkOverlay suites before the module graph is pulled in.
 (globalThis as { window?: unknown }).window = globalThis;
 
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
@@ -49,12 +12,9 @@ import { DEFAULT_PEN } from "../ink/PenStyle";
 import type { InkStroke } from "../ink/Stroke";
 
 const PATH = "first-paint.md";
-/** The scroller once Obsidian has laid the leaf out. */
 const SCROLLER_W = 900;
 const SCROLLER_H = 800;
-/** Where the text column sits, for the origin scan. */
 const COLUMN_LEFT = 60;
-/** A stroke near the top-left of the note, where the report was looking. */
 const STROKE_AT = { x: 100, y: 50 };
 
 type Fields = Record<string, unknown>;
@@ -89,7 +49,6 @@ function el(extra: Fields = {}): Fields {
 	};
 }
 
-/** One ordinary `.cm-line`, which is what the origin scan is looking for. */
 function cmLine(left: number): Fields {
 	return {
 		classList: { contains: (name: string) => name === "cm-line" },
@@ -106,9 +65,7 @@ function cmLine(left: number): Fields {
 }
 
 interface CanvasLog {
-	/** Every backing-size assignment on the committed canvas, in order. */
 	sizes: string[];
-	/** Every clearRect and draw op on the committed context, with the canvas size then. */
 	ops: string[];
 }
 
@@ -116,17 +73,11 @@ interface Rig {
 	overlay: Fields;
 	trace: string[];
 	canvas: CanvasLog;
-	/** The scroller as Obsidian sizes it; 0x0 until `layout()` is called. */
 	layout(w: number, h: number): void;
-	/** The host ResizeObserver's callback, verbatim: `() => this.handleResize()`. */
 	hostResized(): void;
-	/** `loadInk`'s `.then` body, after the sidecar's strokes reached the store. */
 	loadResolved(strokes: InkStroke[]): void;
-	/** Run every queued animation frame, in order, and say how many ran. */
 	flushFrames(): number;
-	/** The committed canvas's current backing size. */
 	committedSize(): { width: number; height: number };
-	/** Draw ops logged since the last clearRect, i.e. what the canvas holds now. */
 	drawnSinceClear(): number;
 	band(): { left: number; top: number; width: number; height: number } | null;
 }
@@ -137,7 +88,6 @@ function makeRig(): Rig {
 	const trace: string[] = [];
 	const canvasLog: CanvasLog = { sizes: [], ops: [] };
 
-	// ---- the scroller, 0x0 until layout
 	const scrollDOM = el({
 		scrollLeft: 0,
 		scrollTop: 0,
@@ -149,8 +99,6 @@ function makeRig(): Rig {
 		removeEventListener: () => undefined,
 	});
 
-	// ---- the band container: an absolutely positioned box whose measured
-	// size is whatever `syncBand` last wrote, and 0x0 before it writes.
 	const containerStyle = { left: 0, top: 0, width: 0, height: 0 };
 	const container = el({
 		setCssStyles: (styles: Record<string, string>) => {
@@ -168,13 +116,11 @@ function makeRig(): Rig {
 			bottom: containerStyle.top + containerStyle.height,
 		}),
 	});
-	// Accessors, defined after `el()`: a spread would copy their values once.
 	Object.defineProperties(container, {
 		offsetWidth: { get: () => containerStyle.width },
 		offsetHeight: { get: () => containerStyle.height },
 	});
 
-	// ---- canvases: a fresh <canvas> is 300x150 until something sizes it.
 	const canvas = (name: string): Fields => {
 		let w = 300;
 		let h = 150;
@@ -200,7 +146,6 @@ function makeRig(): Rig {
 	const committedCanvas = canvas("committed");
 	const sizeNow = () => `${committedCanvas.width as number}x${committedCanvas.height as number}`;
 
-	/** A 2d context that logs what lands on it. Draw ops are `stroke`/`fill`. */
 	const recordingCtx = (log: boolean): CanvasRenderingContext2D => {
 		const op = (name: string) => () => {
 			if (log) canvasLog.ops.push(`${name} @${sizeNow()}`);
@@ -236,13 +181,11 @@ function makeRig(): Rig {
 		} as unknown as CanvasRenderingContext2D;
 	};
 
-	// ---- animation frames, flushed by the test
 	const frames: Array<() => void> = [];
 	const win = {
 		devicePixelRatio: 1,
 		getComputedStyle: () => ({ fontSize: "16px", paddingTop: undefined, position: "relative" }),
 		cancelAnimationFrame: () => undefined,
-		// Inert: the idle index rebuild never fires here, so a paint that leaves the index dirty has it rebuilt at the next read.
 		setTimeout: () => 0,
 		clearTimeout: () => undefined,
 		requestAnimationFrame: (fn: () => void) => {
@@ -271,7 +214,6 @@ function makeRig(): Rig {
 		documentTop: 0,
 	};
 
-	// ---- state, as the field initializers leave it
 	o.camera = new Camera();
 	o.frame = new StrokeFrame();
 	o.container = container;
@@ -326,13 +268,11 @@ function makeRig(): Rig {
 	o.lassoActive = false;
 	o.spaceLineY = null;
 
-	// ---- shadowed: needs an editor, the DOM or the file system; paints nothing
 	o.filePath = () => PATH;
 	o.updateHandwritingPageClass = () => undefined;
 	o.updateExtent = () => undefined;
 	o.repaintPath = () => undefined;
 
-	// ---- traced, NOT replaced: each wrapper calls the prototype's method
 	const proto = InkOverlayPlugin.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
 	const through = (name: string, label?: (result: unknown, args: unknown[]) => string) => {
 		const real = proto[name];
@@ -398,8 +338,6 @@ describe("the band born empty under a 0x0 scroller", () => {
 		inlineInk.applyRemove(PATH, idsInStore());
 		const rig = makeRig();
 
-		// The constructor's own first call (InkOverlay.ts:1599), with the
-		// leaf not yet laid out.
 		rig.hostResized();
 
 		expect(rig.band()).toEqual(emptyBand());
@@ -410,8 +348,6 @@ describe("the band born empty under a 0x0 scroller", () => {
 			"container.style 0x0",
 			"  syncBand -> resized",
 		]);
-		// The zero-size arm: the 300x150 defaults are released, nothing is
-		// scheduled, and nothing is drawn.
 		expect(rig.committedSize()).toEqual({ width: 0, height: 0 });
 		expect(rig.canvas.ops).toEqual([]);
 	});
@@ -425,9 +361,6 @@ describe("the band born empty under a 0x0 scroller", () => {
 		rig.loadResolved([stroke("s1", STROKE_AT)]);
 		expect(rig.flushFrames()).toBe(1);
 
-		// The frame runs the real repaint: dpr unchanged, syncBand finds the
-		// empty band still right for the empty viewport, the world is cleared
-		// and every stroke is culled by a 0-wide camera window.
 		expect(rig.trace).toEqual([
 			"load resolved (1 strokes)",
 			"scheduleRepaint",
@@ -441,7 +374,6 @@ describe("the band born empty under a 0x0 scroller", () => {
 		expect(rig.band()).toEqual(emptyBand());
 		expect(rig.canvas.ops).toEqual(["clearRect 0x0 @0x0"]);
 		expect(rig.drawnSinceClear()).toBe(0);
-		// And the damage the load asserted is now spent.
 		expect((rig.overlay.damage as DamageLedger).isEmpty).toBe(true);
 	});
 
@@ -455,7 +387,6 @@ describe("the band born empty under a 0x0 scroller", () => {
 		rig.canvas.ops.length = 0;
 		rig.canvas.sizes.length = 0;
 
-		// Obsidian lays the leaf out; the host observer fires once.
 		rig.layout(SCROLLER_W, SCROLLER_H);
 		rig.hostResized();
 
@@ -471,11 +402,6 @@ describe("the band born empty under a 0x0 scroller", () => {
 		expect(want.width).toBe(SCROLLER_W);
 		expect(want.height).toBeGreaterThan(SCROLLER_H);
 
-		// The order that actually runs. `syncBand` is handleResize's first
-		// statement (:2301), so the container is already the real band when
-		// the rect is measured; the canvases (0x0) differ from the wanted
-		// backing, so `unchanged` is false, the backings are reallocated, and
-		// the in-task `repaint()` (:5470) paints the world.
 		expect(rig.trace).toEqual([
 			`scroller ${SCROLLER_W}x${SCROLLER_H}`,
 			"ResizeObserver(host)",
@@ -490,8 +416,6 @@ describe("the band born empty under a 0x0 scroller", () => {
 		]);
 		expect(rig.canvas.sizes).toEqual([`width=${want.width}`, `height=${want.height}`]);
 		expect(rig.committedSize()).toEqual({ width: want.width, height: want.height });
-		// What the committed canvas holds: one clear at the band size, then
-		// the stroke's draw ops on a sized canvas. No frame was queued.
 		expect(rig.canvas.ops[0]).toBe(`clearRect ${want.width}x${want.height} @${want.width}x${want.height}`);
 		expect(rig.drawnSinceClear()).toBeGreaterThan(0);
 		expect(rig.trace).not.toContain("rAF queued");
@@ -505,7 +429,6 @@ describe("the band born empty under a 0x0 scroller", () => {
 		rig.hostResized();
 		rig.layout(SCROLLER_W, SCROLLER_H);
 		rig.hostResized();
-		// Sized, painted, nothing to paint yet: the store is cold.
 		expect(rig.drawnSinceClear()).toBe(0);
 		expect(rig.committedSize().width).toBe(SCROLLER_W);
 		rig.trace.length = 0;
@@ -513,8 +436,6 @@ describe("the band born empty under a 0x0 scroller", () => {
 		rig.loadResolved([stroke("s1", STROKE_AT)]);
 		expect(rig.flushFrames()).toBe(1);
 
-		// The default via asserts `damage.addAll()`, so the frame's repaint
-		// finds "all" and draws even though the camera did not move.
 		expect(rig.trace).toEqual([
 			"load resolved (1 strokes)",
 			"scheduleRepaint",
@@ -533,15 +454,12 @@ describe("the band born empty under a 0x0 scroller", () => {
 		const rig = makeRig();
 		rig.hostResized();
 		rig.loadResolved([stroke("s1", STROKE_AT)]);
-		// The load's frame is still queued when the leaf lays out.
 		rig.layout(SCROLLER_W, SCROLLER_H);
 		rig.hostResized();
 		const painted = rig.canvas.ops.length;
 		expect(rig.drawnSinceClear()).toBeGreaterThan(0);
 
 		expect(rig.flushFrames()).toBe(1);
-		// Same camera, damage already spent by the synchronous repaint: the
-		// frame does no work, and the committed canvas is not cleared.
 		expect(rig.canvas.ops.length).toBe(painted);
 		expect(rig.drawnSinceClear()).toBeGreaterThan(0);
 	});

@@ -1,13 +1,7 @@
-/**
- * A group whose target text is lost reopens where it was last shown, not where it was first attached. The page keeps the
- * group's last correction beside its record; a reopen that cannot find the target shows the group by it. Stored stroke
- * points never change. A follow, the page writer and reader, and the text resolver; for the measure's write, a bare
- * overlay over a note in the store with a fake view: no DOM, no layout read.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
-import { AttachFollow, applyAttachOp, type FollowMeasure } from "./AttachFollow";
+import { AttachFollow, GROUP_READS_PER_MEASURE, applyAttachOp, type FollowMeasure } from "./AttachFollow";
 import { resolveAttachments, targetAt, type AttachmentData, type AttachmentRecord } from "./InkAttachments";
 import { InkOverlayPlugin } from "./InkOverlay";
 import { inlineInk } from "./InkOverlayRegistry";
@@ -16,7 +10,6 @@ import { emptyPage, parsePage, serializePage } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
 
 const DOC = "Intro line here.\nThe word benzene sits in this line.\nLast line of the note.\n";
-/** Editor px per line, and editor px per world unit: a line is 20 world units. */
 const LH = 40, PX = 2;
 const lineOf = (doc: string, pos: number) => doc.slice(0, pos).split("\n").length - 1;
 const blockTopIn = (doc: string) => (pos: number) => lineOf(doc, pos) * LH;
@@ -32,7 +25,6 @@ const stroke = (id: string, y: number): InkStroke => ({
 }) as InkStroke;
 const STROKES = [stroke("s1", 24), stroke("s2", 30)];
 
-/** The page as written with this list and read back: what a reopen finds. */
 function written(list: readonly AttachmentData[], strip = false): AttachmentData[] {
 	const json = serializePage({ ...emptyPage("pg-last-shown"), strokes: STROKES, attachments: [...list] });
 	let text = json;
@@ -46,7 +38,6 @@ function written(list: readonly AttachmentData[], strip = false): AttachmentData
 	return back.attachments ?? [];
 }
 
-/** Attach on line 1, then a line typed above: the follow shows the group one line (20 world units) lower. */
 function followedDown(): { follow: AttachFollow; doc: string; list: readonly AttachmentData[] } {
 	const follow = new AttachFollow();
 	follow.setList([record()]);
@@ -58,11 +49,6 @@ function followedDown(): { follow: AttachFollow; doc: string; list: readonly Att
 	return { follow, doc, list };
 }
 
-/**
- * followedDown on a bare overlay over a note in the store: its editor update maps the target and writes the list.
- * `measure` runs the follow's measure as the editor does, read then write, with the typed line taller than the height
- * map's guess by `taller` editor px. `writes`: the page writes so far.
- */
 function overlayFollowedDown(path: string): { overlay: InkOverlayPlugin; doc: string; measure: (taller: number) => void; writes: () => number } {
 	const rec = inlineInk.record(path);
 	rec.pageId = `page-${path}`;
@@ -71,13 +57,12 @@ function overlayFollowedDown(path: string): { overlay: InkOverlayPlugin; doc: st
 	Object.defineProperty(inlineInk, "persist", { value: () => { writes++; }, configurable: true });
 	const state = { doc: Text.of(DOC.split("\n")) };
 	let shift = 0;
-	// The typed line is the first: the lines below it start `shift` px lower than the height map guessed.
 	const top = (pos: number) => {
 		const line = lineOf(state.doc.toString(), pos);
 		return line === 0 ? 0 : line * LH + shift;
 	};
 	const view = {
-		scaleY: PX, viewport: { from: 0, to: Infinity }, lineBlockAt: (pos: number) => ({ top: top(pos) }),
+		state, scaleY: PX, viewport: { from: 0, to: Infinity }, lineBlockAt: (pos: number) => ({ top: top(pos) }),
 		requestMeasure: (req: { read: () => unknown; write: (m: unknown) => void }) => req.write(req.read()),
 	};
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
@@ -99,10 +84,60 @@ function overlayFollowedDown(path: string): { overlay: InkOverlayPlugin; doc: st
 	return { overlay, doc: state.doc.toString(), measure, writes: () => writes };
 }
 
-/** The note's text with the target's word deleted. */
+interface AfterZoom { typed(insert: string): void; measured(taller: number): void; zoomed(to: number): void; focus: { here: boolean }; overlay: InkOverlayPlugin; written: number[] }
+
+function typedAfterZoom(path: string, read: number, now: number, insert: string, { picture = 0, lineAt = undefined as number | undefined, groups = 1, then = undefined as ((pane: AfterZoom) => void) | undefined } = {}): { shown: number[]; kept: number[] } {
+	const text = "Intro\n\n\n\n\nThe word benzene sits in this line.\nLast line.\n", from = text.indexOf("benzene");
+	const rec = inlineInk.record(path), ids = Array.from({ length: groups }, (_, i) => `att-${i}`);
+	rec.pageId = `page-${path}`;
+	rec.basePage = { ...emptyPage(rec.pageId), attachments: ids.map((id) => ({ ...record(), id, strokeIds: [`${id}-s`], target: targetAt(text, from, from + 7, "range"), ref: { x: 36, y: 100 + picture } })) };
+	const written: number[] = [];
+	Object.defineProperty(inlineInk, "persist", { value: () => { written.push(answer().kept[0]!); }, configurable: true });
+	const state = { doc: Text.of(text.split("\n")) }, lines = state.doc.lines, focus = { here: true };
+	let taller = 0;
+	const top = (pos: number): number => {
+		const line = lineOf(state.doc.toString(), pos), typed = Math.min(line, state.doc.lines - lines);
+		return view.viewport.to > 0 ? (line * 20 + (line > 1 ? picture : 0)) * view.scaleY : (typed * 20 + taller) * view.scaleY + (line - typed) * 20 * (lineAt ?? view.scaleY);
+	};
+	const view = {
+		state, scaleY: read, viewport: { from: 0, to: text.length }, lineBlockAt: (pos: number) => ({ top: top(pos) }),
+		requestMeasure: (req: { read: () => unknown; write: (m: unknown) => void }) => req.write(req.read()),
+	};
+	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
+	Object.assign(overlay, {
+		view, fontZoom: 1, lineAnchorState: new LineAnchors(() => null, () => focus.here), lineAnchorsMoved: () => {}, filePath: () => path,
+		followRefAt: (pos: number) => ({ x: 36, y: top(pos) / view.scaleY }),
+	});
+	for (const pane of [overlay.lineAnchors, new LineAnchors(() => null, () => !focus.here)]) pane.tracks(path, inlineInk.strokes(path));
+	const follow = overlay.lineAnchors.follow, round = (y: number) => Math.round(y * 1e6) / 1e6;
+	const answer = () => ({ shown: ids.map((id) => round(follow.groupOffset(id)?.dy ?? NaN)), kept: inlineInk.attachments(path).map((a) => round((a as AttachmentRecord).shown?.dy ?? 0)) });
+	follow.setList(inlineInk.attachments(path));
+	for (let read = 0; read < groups; read += GROUP_READS_PER_MEASURE) overlay.requestFollowMeasure();
+	expect(answer().shown, "premise: read on its word").toEqual(ids.map(() => 0));
+	view.viewport = { from: 0, to: 0 };
+	const measured = (more: number) => {
+		taller += more;
+		follow.layoutChanged();
+		overlay.requestFollowMeasure();
+	};
+	const zoomed = (to: number) => {
+		view.scaleY = to;
+		measured(0);
+	};
+	zoomed(now);
+	expect(answer().shown, "premise: the zoom alone moves nothing").toEqual(ids.map(() => 0));
+	const typed = (insert: string) => {
+		const changes = ChangeSet.of([{ from: 0, insert }], state.doc.length);
+		state.doc = changes.apply(state.doc);
+		overlay.followDocChanged(path, { changes } as unknown as ViewUpdate);
+	};
+	typed(insert);
+	then?.({ typed, measured, zoomed, focus, overlay, written });
+	return answer();
+}
+
 const withoutTarget = (doc: string) => doc.replace("benzene ", "");
 
-/** A reopen: a new follow on the page as read, the target resolved against `doc`. */
 function reopened(list: AttachmentData[], doc: string): AttachFollow {
 	const { list: resolved, status } = resolveAttachments(list, doc);
 	const follow = new AttachFollow();
@@ -110,9 +145,53 @@ function reopened(list: AttachmentData[], doc: string): AttachFollow {
 	return follow;
 }
 
+describe("ink attached to a word out of the drawn part, typed above after a zoom, moves by the typed lines alone", () => {
+	for (const [read, now] of [[2, 1], [1, 0.5], [1, 1.5], [1, 1]] as const)
+		for (const [name, insert, dy] of [["a letter", "a", 0], ["a letter and a new line", "a\n", 20]] as const)
+			it(`read at ${read * 100} percent, typed at ${now * 100}: ${name}`, () => {
+				expect(typedAfterZoom(`after-zoom-${read}-${now}-${insert.length}.md`, read, now, insert)).toEqual({ shown: [dy], kept: [dy] });
+			});
+
+	it("a picture above the word, drawn at the read and counted as one row after the zoom", () => {
+		expect(typedAfterZoom("after-zoom-picture.md", 2, 1, "a\n", { picture: 380 })).toEqual({ shown: [20], kept: [20] });
+	});
+
+	it("more groups there than one measure reads", () => {
+		const twenty = Array.from({ length: 2 * GROUP_READS_PER_MEASURE + 1 }, () => 20);
+		expect(typedAfterZoom("after-zoom-many.md", 2, 1, "a\n", { groups: twenty.length })).toEqual({ shown: twenty, kept: twenty });
+	});
+
+	it("from 100 to 101 percent, the heights of the lines not drawn still those of 100", () => {
+		expect(typedAfterZoom("after-zoom-101.md", 1, 1.01, "a\n", { lineAt: 1 })).toEqual({ shown: [20], kept: [20] });
+	});
+
+	it("a paragraph pasted and the focus gone to another pane before its rows are measured: the next line typed here adds to all of them", () => {
+		const then = ({ typed, measured, focus, overlay }: AfterZoom) => {
+			focus.here = false;
+			expect(overlay.lineAnchors.writesAttachments, "premise: the other pane writes the list now").toBe(false);
+			measured(40);
+			measured(0);
+			focus.here = true;
+			typed("a\n");
+		};
+		expect(typedAfterZoom("after-zoom-leaves.md", 2, 1, "a long paragraph\n", { then })).toEqual({ shown: [80], kept: [80] });
+	});
+
+	it("zoomed there and back, letters typed until their line wraps: the page is written with the row at the next letter", () => {
+		const then = ({ typed, measured, zoomed, written }: AfterZoom) => {
+			zoomed(1);
+			typed("many words");
+			measured(20);
+			expect(written, "a measure writes nothing").toEqual([]);
+			typed("b");
+			expect(written, "what each page written holds").toEqual([20]);
+		};
+		expect(typedAfterZoom("after-zoom-written.md", 1, 2, "a", { then })).toEqual({ shown: [20], kept: [20] });
+	});
+});
+
 describe("a group whose target is lost reopens where it was last shown", () => {
 	it("followed one line down, written, its target deleted, reopened: shown one line down", () => {
-		// Defect: a held group's correction is 0 at reopen, so the ink jumps back up by everything it followed.
 		const { doc, list } = followedDown();
 		const back = written(list);
 		const follow = reopened(back, withoutTarget(doc));
@@ -122,7 +201,6 @@ describe("a group whose target is lost reopens where it was last shown", () => {
 	});
 
 	it("the target deleted in the session, then a write: reopened one line down, its stored points unchanged", () => {
-		// Defect: the write after the delete drops what the group showed, so the reopen shows it at its Attach-time place.
 		const { follow, doc } = followedDown();
 		const gone = withoutTarget(doc), del = ChangeSet.of([{ from: doc.indexOf("benzene "), to: doc.indexOf("benzene ") + 8 }], doc.length);
 		const after = follow.docChanged(del, blockTopIn(gone), PX);
@@ -132,8 +210,6 @@ describe("a group whose target is lost reopens where it was last shown", () => {
 	});
 
 	it("a move only the measure found, then the target deleted and the page written: reopened where last shown", () => {
-		// Defect: the page keeps the correction of the last text change that moved the group, not the one shown at the write.
-		// The typed line is taller than the height map's guess (a heading): only the measure finds the 10 world units more.
 		const { follow, doc } = followedDown();
 		const view: FollowMeasure = { inView: () => true, refAt: (pos) => ({ x: 36, y: (blockTopIn(doc)(pos) + 20) / PX }), blockTop: (pos) => blockTopIn(doc)(pos) + 20 };
 		follow.measure(view);
@@ -145,8 +221,6 @@ describe("a group whose target is lost reopens where it was last shown", () => {
 	});
 
 	it("a move only the measure found, then a page write with no text change, the target lost elsewhere: reopened where last shown", () => {
-		// Defect: the measure's move stays out of the store's list, so a page written by a stroke or an erase keeps the
-		// correction of the last text change, and the reopen shows the group half a line above where it was last seen.
 		const path = "last-shown-measure-write.md";
 		const { overlay, doc, measure, writes } = overlayFollowedDown(path);
 		const before = writes();
@@ -182,7 +256,6 @@ describe("a group whose target is lost reopens where it was last shown", () => {
 	});
 
 	it("control: a target found at reopen is read again; the kept correction is not shown first", () => {
-		// Two lines were typed above on another device: the target is found two lines further down, and the read decides.
 		const { doc, list } = followedDown();
 		const back = written(list), moved = "b\nc\n" + doc;
 		const follow = reopened(back, moved);
@@ -194,14 +267,11 @@ describe("a group whose target is lost reopens where it was last shown", () => {
 	});
 
 	it("control: an Attach step still undoes on a record that carries a kept correction", () => {
-		// Defect: the kept correction makes the record differ from the step's, so the undo is spent and nothing happens.
-		// The step's record is the one Attach made; the list's was followed one line down since (its target mapped by the typing).
 		const { list } = followedDown();
 		expect(applyAttachOp(list, { type: "attach", id: "att-1", before: record(), after: null }, true)).toEqual([]);
 	});
 
 	it("control: with no text change in the step, an Attach still undoes on a record that carries a kept correction", () => {
-		// Defect: as above, on the branch for a step that changes no text: the record matches the step's but for the kept correction.
 		const { list } = followedDown();
 		const kept = list[0] as AttachmentRecord;
 		expect(kept.shown, "premise: the list's record carries a kept correction").toEqual({ dx: 0, dy: 20 });

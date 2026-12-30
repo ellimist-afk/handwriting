@@ -1,23 +1,3 @@
-/**
- * A page clipped by a path that is not one rectangle: what its shade reads as.
- *
- * Chrome and Edge print an underlined link as a black fill one unit high, under
- * a clip of two subpaths: the page box and the link's own small box, even-odd.
- * A reader that took any clip but one rectangle as "unknown" read every such
- * page as unknown, so the flattened copy laid the plain wash over it and the
- * text under a highlight came out dulled, where the screen keeps it dark.
- *
- * The rule these cells hold: a clip that is not one rectangle is a BOUND, the
- * rectangle it sits in. A fill under a bound may only darken what it covers
- * (each sample takes the darker of what it holds and the fill), so the reading
- * can only come out darker than the page: a page read as light is light. A
- * picture, a shading or transparency under such a clip is still unknown.
- *
- * The cells read the shade straight from the reader, and where it matters the
- * flattened copy too, following names from the page's ink stream through its
- * resources. No cell renders a page.
- */
-
 import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "./Stroke";
 import { appendInkToPdf } from "./InkPdfAppend";
@@ -33,7 +13,6 @@ function stroke(id: string, tool: "pen" | "highlighter", color: string, at: read
 	return { id, tool, color, width, points, bbox: computeBBox(points, width), createdAt: 0, page: 1 };
 }
 
-/** A yellow highlight, a blue one crossing it, and a pen line over both. */
 const INK: InkStroke[] = [
 	stroke("ha", "highlighter", "#ffd60a", [[100, 200], [300, 204]]),
 	stroke("hb", "highlighter", "#4bc8ff", [[200, 120], [204, 280]]),
@@ -52,7 +31,6 @@ function read(b: Uint8Array | string): PdfDoc {
 	return doc.value;
 }
 
-/** The shade the copy asks for, of page 1. */
 function shadeOf(src: string): string {
 	const doc = read(src);
 	const pages = pdfPages(doc);
@@ -66,7 +44,6 @@ function flatten(src: string): PdfDoc {
 	return read(r.bytes);
 }
 
-/** The data of an uncompressed stream object, as written. */
 function streamData(doc: PdfDoc, num: number): string {
 	const off = doc.offsets.get(num);
 	if (off === undefined) throw new Error(`object ${num} has no offset`);
@@ -77,7 +54,6 @@ function streamData(doc: PdfDoc, num: number): string {
 	return from.slice(start + "stream\n".length, end);
 }
 
-/** Every graphics state page 1's ink names (page object 3), and every form it draws, through the page's final resources. */
 function reached(doc: PdfDoc): { states: Map<string, string>[]; forms: number } {
 	const contents = dictEntries(objectBody(doc, 3)!).get("/Contents")!;
 	const refs = contents.match(/\d+ 0 R/g) ?? [];
@@ -91,7 +67,6 @@ function reached(doc: PdfDoc): { states: Map<string, string>[]; forms: number } 
 	return { states, forms: names("Do").length };
 }
 
-/** The group as the screen lays it on a light page: one form under one state, multiplied, at the highlighter's alpha. */
 function expectMultiply(src: string): void {
 	const r = reached(flatten(src));
 	expect(r.forms, "one group drawn").toBe(1);
@@ -100,21 +75,14 @@ function expectMultiply(src: string): void {
 	expect(r.states[0]!.get("/ca")).toBe(pdfNum(HIGHLIGHTER_ALPHA));
 }
 
-/** No state the highlights reach multiplies. */
 function expectNoMultiply(src: string): void {
 	const r = reached(flatten(src));
 	expect(r.states.length, "the highlights name a state").toBeGreaterThan(0);
 	for (const s of r.states) expect(s.get("/BM"), "blend").not.toBe("/Multiply");
 }
 
-// ---------------------------------------------------------------- the page as Chrome prints it
-
 const G3 = "/Resources << /ExtGState << /G3 << /ca 1 /BM /Normal >> >> >> ";
 
-/**
- * One page in the shape of a Chrome (Skia) print with an underlined link, its numbers the shape's own: the flip, the
- * white page, a text run inside a one-rectangle clip, then the link's underline under the two-subpath clip `clip`.
- */
 const chrome = (clip: string): string =>
 	document(1, () => `${G3}/Contents 4 0 R `, "", [
 		streamObject(
@@ -153,15 +121,11 @@ describe("CHROME: a page printed from Chrome with an underlined link reads light
 	});
 });
 
-// ---------------------------------------------------------------- fills and strokes under such a clip
-
 const onePage = (content: string, pageExtra = "", after: readonly string[] = []): string =>
 	document(1, () => `/Contents 4 0 R ${pageExtra}`, "", [streamObject(content), ...after]);
 
 const BLACK = "0 g 0 0 612 792 re f";
-/** The page box and a small box, even-odd: everything but the small box. Two subpaths, so not one rectangle. */
 const CLIP2 = "0 0 m 612 0 l 612 792 l 0 792 l h 442 606 m 472 606 l 472 614 l 442 614 l h W* n";
-/** One Bezier circle, radius 200, at the page's centre. */
 const CIRCLE =
 	"506 396 m 506 506.46 416.46 596 306 596 c 195.54 596 106 506.46 106 396 c " +
 	"106 285.54 195.54 196 306 196 c 416.46 196 506 285.54 506 396 c h W n";

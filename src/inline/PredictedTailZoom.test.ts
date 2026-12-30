@@ -1,4 +1,3 @@
-/** The guessed tip draws no line back to the stroke before, and at 800% reaches no farther on the screen than at 100%. */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mountOverlay, type MountedOverlay } from "./mountRig.test.util";
 import { resetTipModeForTest } from "./TipMode";
@@ -20,13 +19,11 @@ interface Tail {
 	points: PenSample[];
 }
 
-/** The note-space origin both strokes are drawn from. */
 const ORIGIN = { x: 60, y: 60 };
 
 const penEv = (t: number) =>
 	({ pointerType: "pen", buttons: 1, button: 0, pointerId: 7, timeStamp: t, clientX: 0, clientY: 0 }) as unknown;
 
-/** One arm: a real overlay at `scale`, where every hand position is given in glass px and mapped to note space. */
 function arm(m: MountedOverlay, scale: number) {
 	const o = m.o as Pen;
 	o.cssScale = scale;
@@ -52,7 +49,6 @@ function arm(m: MountedOverlay, scale: number) {
 		tiltX: 0,
 		tiltY: 0,
 	});
-	/** A note-space distance as it is on the glass. */
 	const glass = (d: number) => d * scale;
 	return {
 		o,
@@ -64,7 +60,6 @@ function arm(m: MountedOverlay, scale: number) {
 	};
 }
 
-/** Where a tail's tip lands, and how far it reaches from the newest real point, on the glass. */
 function reach(t: Tail, glass: (d: number) => number): number {
 	const tip = t.points[t.points.length - 1]!;
 	return glass(Math.hypot(tip.x - t.fromX, tip.y - t.fromY));
@@ -72,26 +67,20 @@ function reach(t: Tail, glass: (d: number) => number): number {
 
 interface ArmResult {
 	scale: number;
-	/** Stroke one's last tail, its reach on the glass. */
 	reachGlass: number;
-	/** Tails drawn at stroke two's first moves that end nearer stroke one's end than they start. */
 	towardOldEnd: string[];
-	/** Stroke two's first moves: how many times the browser was asked, and the old end's distance from the pen, glass px. */
 	firstMovesAsked: number;
 	oldEndGlass: number;
-	/** Stroke two from its fourth real point, browser points on its own path: the drawn tail. */
 	laterTail: Tail | undefined;
 	laterOffered: PenSample[];
 }
 
-/** Stroke one runs right; stroke two goes down beside its end, the browser's points left at stroke one's end. */
 function twoStrokes(scale: number): ArmResult {
 	const m = mountOverlay(`tip-zoom/arm-${scale}.md`);
 	try {
 		const a = arm(m, scale);
 		const { o, at } = a;
 
-		// Stroke one: a quick straight run, 6 glass px every 4 ms, the browser's points on its own path.
 		o.penDown(at(0, 0, 0), penEv(0));
 		const one = Array.from({ length: 8 }, (_, i) => at((i + 1) * 6, 0, (i + 1) * 4));
 		a.offer([at(30, 0, 20), at(36, 0, 24), at(42, 0, 28)]);
@@ -103,11 +92,9 @@ function twoStrokes(scale: number): ArmResult {
 		o.penUp(penEv(40));
 		const oldEnd = one[one.length - 1]!;
 
-		// Stroke two: down 6 glass px above and 2 right of that end, moving right, 1.5 glass px every 4 ms.
 		const down = at(50, -6, 400);
 		o.penDown(down, penEv(400));
 		const two = Array.from({ length: 5 }, (_, i) => at(50 + (i + 1) * 1.5, -6, 400 + (i + 1) * 4));
-		// The browser's points still lie at stroke one's end, with this stroke's times.
 		a.offer([{ ...oldEnd, timestamp: 414 }]);
 		const askedBefore = a.asked();
 		const firstFrom = a.tails.length;
@@ -126,7 +113,6 @@ function twoStrokes(scale: number): ArmResult {
 			});
 		const firstMovesAsked = a.asked() - askedBefore;
 
-		// From its fourth real point on, the browser's points sit on the stroke's own path.
 		const laterOffered = [at(59, -6, 424), at(60.5, -6, 428)];
 		a.offer(laterOffered);
 		const laterFrom = a.tails.length;
@@ -170,20 +156,14 @@ describe("the guessed tip at 800%", () => {
 		console.log(`guessed tip cell: ${summary}`);
 
 		for (const r of [r800, r100]) {
-			// Preconditions: the browser was asked at the first moves, its points were inside the shipped 10 px reach at
-			// 100%, and stroke one drew a tail at all.
 			expect(r.firstMovesAsked, summary).toBeGreaterThan(0);
 			expect(r.oldEndGlass, summary).toBeLessThan(10);
 			expect(r.reachGlass, summary).toBeGreaterThan(0);
 		}
 
-		// The pass bound: no tail toward stroke one's end at stroke two's first moves, at 800% and at 100%.
 		expect(r800.towardOldEnd, summary).toEqual([]);
 		expect(r100.towardOldEnd, summary).toEqual([]);
-		// The cap on the glass: at 800% the tip reaches no farther than at 100% for the same hand path.
 		expect(r800.reachGlass, summary).toBeLessThanOrEqual(r100.reachGlass + 1e-9);
-		// The cost bound: from the fourth real point on, with the browser's points on the stroke's own path, the 100%
-		// tail is today's, both points drawn as handed over.
 		expect(r100.laterTail?.points.map((p) => [p.x, p.y]), summary).toEqual(r100.laterOffered.map((p) => [p.x, p.y]));
 	});
 
@@ -203,7 +183,6 @@ describe("the guessed tip at 800%", () => {
 		const got = rows();
 		expect(got, got.join("\n")).toHaveLength(2);
 		expect(got[0]).toContain("zoom 800%");
-		// Stroke two: its first event's one point at stroke one's end is dropped, its later two are taken.
 		expect(got[1]).toMatch(/points 3, dropped 1 \(farthest 8\.\d px\), taken 2 \(farthest \d+\.\d px\)/);
 	});
 });

@@ -1,16 +1,3 @@
-/**
- * A recording left on when the plugin unloads must not leave the main-thread probe running.
- *
- * The probe (ScrollProbe's gap timer and long-task observer) starts and stops with the recording. "Bug report:
- * record" is a command for every user, and nothing turns the recording off at unload, so a user who records and then
- * disables, updates or reloads the plugin would keep a 10 ms timer chain and an observer running in the unloaded
- * module until Obsidian restarts. onunload stops the probe's timer and observer, not the recording switch.
- *
- * WHAT RUNS FOR REAL: the plugin's onload and onunload, DiagSwitch and ScrollProbe. Harness from
- * NoteCameraLifecycle.test.ts. The window's 10 ms timer runs are counted; PerformanceObserver is a stand-in that
- * offers "longtask". The timer case waits 150 ms of wall clock and expects zero runs, a count load can only raise on
- * a defect, never on the fixed code.
- */
 import { afterEach, describe, expect, it } from "vitest";
 import { installFakeWindow } from "../test/routerHarness";
 
@@ -124,7 +111,6 @@ async function loadPlugin(): Promise<Plugin> {
 	return plugin;
 }
 
-/** Counts the runs of every 10 ms timer the window schedules from now on, until restored. */
 function countTenMsRuns() {
 	const host = window as unknown as { setTimeout: (fn: () => void, ms?: number) => unknown };
 	const set = host.setTimeout;
@@ -157,7 +143,7 @@ describe("a recording left on at unload", () => {
 		const plugin = await loadPlugin();
 		const timers = countTenMsRuns();
 		try {
-			setDiagnosticsEnabled(true); // Bug report: record
+			setDiagnosticsEnabled(true);
 			expect(timers.scheduled(), "the gap timer did not start with the recording").toBe(1);
 			plugin.onunload();
 			const before = timers.runs();
@@ -177,8 +163,6 @@ describe("a recording left on at unload", () => {
 		expect(observing, "the long-task observer is still connected after onunload").toBe(0);
 	});
 
-	// A guard, green before and after the fix: onunload stops the instrument, not the switch, so the changed listener
-	// (the badge and the toolbars being torn down) is not told and the recording and its epoch stay as they were.
 	it("stops the probe without flipping the recording switch", async () => {
 		const plugin = await loadPlugin();
 		setDiagnosticsEnabled(true);

@@ -1,32 +1,3 @@
-/**
- * THE LASSO'S RESIZE AND ROTATE LANDS WHERE ITS PREVIEW SHOWED IT, ON SCREEN.
- *
- * What it looks like: a lassoed stroke shows four corner squares and a knob above its box. Pulling a corner scales the ink,
- * turning the knob rotates it; while the pen is down the ink is a soft picture, and at the lift it is redrawn crisp from the
- * store. The ink must not jump at the lift (zero snap): the store's points land where the gesture's step, the one the
- * picture is drawn through, puts them, and the crisp frame the lift leaves is the product painter's own picture of them.
- *
- * The page: a plain editor, dark, 20 short lines, font 26, one magenta stroke drawn by real pen events through the router,
- * selected by a real lasso loop. Device scale forced through Chromium's --force-device-scale-factor=2. Each cell grabs a
- * handle with a real pointer and moves it in steps. After the lift, three reads:
- *  - geometry: each stored point against the step the gesture accepted applied to its point before the grab, within 0.1
- *    px (a diagnostic read found the lift exact to the point);
- *  - the frame: the committed layer the lift left against a fresh repaint of the saved strokes by the product painter
- *    (repaintAllInkOverlays), pixel-equal;
- *  - for a corner pull, the ink box's far corner where it was, within 0.1 px.
- * No ink centroid is the measure. The painter's caps and taper grow with the width, so the centroid of the same stroke at
- * points and width x 1.4 sits 1.25 device px off its points' map with no gesture at all (measured); the soft
- * picture differs from the crisp ink by design (Alan 10-21). Both centroids are still logged.
- *
- * Cells:
- *  - a pen pulls the bottom-right corner out by half again: the ink box's top-left corner stays within 0.1 px;
- *  - a mouse turns the knob with Shift held: the turn is a whole number of 15 degree steps;
- *  - a pen pulls the corner, the pane scrolls 40 css px mid-gesture, the pen pulls on: the picture is not made again, as the
- *    lasso drag's is not at the same scroll (measured on the lasso drag before this change and here), and the ink still lands where the step
- *    puts it.
- *
- * Run: npm run test:render -- test/render/LassoTransformLift.test.ts.
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -63,7 +34,6 @@ let rig = null;
 const ptr = (type, kind, px, py, buttons, shiftKey = false) => document.elementFromPoint(px, py)?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true,
 	pointerType: kind, pointerId: kind === "mouse" ? 1 : 901, isPrimary: true, clientX: px, clientY: py, buttons, button: 0, shiftKey, pressure: buttons ? 0.5 : 0 }));
 
-/** The alpha centroid of a canvas's magenta pixels, client px, and their count; null with none. */
 function centroid(cc) {
 	if (!cc || !cc.width || !cc.height) return null;
 	const w = cc.width, h = cc.height, d = cc.getContext("2d").getImageData(0, 0, w, h).data;
@@ -77,7 +47,6 @@ function centroid(cc) {
 	const r = cc.getBoundingClientRect();
 	return { x: r.left + (sx / sw) * r.width / w, y: r.top + (sy / sw) * r.height / h, n, perPx: w / r.width };
 }
-/** World point to client px: the camera's screen place plus the router's offset, measured from the stroke's first sample. */
 const toClient = (p) => { const s = rig.overlay.camera.worldToScreen(p.x, p.y); return { x: s.x + rig.off.x, y: s.y + rig.off.y }; };
 
 window.lassoTransformLift = {
@@ -96,7 +65,6 @@ window.lassoTransformLift = {
 		const overlay = overlayForPath(path);
 		if (!overlay) throw new Error("no overlay for " + path);
 		rig = { pane, view, overlay, path, off: { x: 0, y: 0 } };
-		// One stroke: a zigzag over two lines, drawn with the pen.
 		const x0 = 400, y0 = 300, pts = Array.from({ length: 24 }, (_, i) => [x0 + i * 8, y0 + (i % 2 ? 26 : 0)]);
 		ptr("pointermove", "pen", x0, y0, 0); await frame();
 		ptr("pointerdown", "pen", x0, y0, 1);
@@ -109,10 +77,6 @@ window.lassoTransformLift = {
 		rig.off = { x: x0 - s.x, y: y0 - s.y };
 		return { strokes: inlineInk.strokes(path).length, dpr: window.devicePixelRatio };
 	},
-	/**
-	 * A lasso loop round the stroke: lasso mode, a real pen loop. The tip stays in lasso mode for the grab, as on the device:
-	 * switching it back to the nib dissolves the selection (§5o, InkOverlayToolState.ts).
-	 */
 	async select() {
 		setTipMode("lasso");
 		const cx = 492, cy = 313, R = 150, N = 36;
@@ -123,10 +87,6 @@ window.lassoTransformLift = {
 		await settle(6);
 		return rig.overlay.selection.size;
 	},
-	/**
-	 * Grab a handle with a pointer kind, move it by (dx, dy) client px in steps (scrolling the pane by scrollAt.by css px after
-	 * step scrollAt.step), read the tail's centroid just before the lift and the committed layer's after it.
-	 */
 	async transform(o) {
 		const { overlay, view } = rig, kind = o.kind, box = overlay.selectionBounds(), cam = overlay.camera.snapshot;
 		const at = toClient(handlePoints(box, cam.zoom)[o.handle]);
@@ -147,7 +107,6 @@ window.lassoTransformLift = {
 				view.scrollDOM.scrollTop += o.scrollAt.by;
 				await settle(4);
 				scrolled = view.scrollDOM.scrollTop - before;
-				// The pen holds still on screen; nudge it once at the same place so the gesture reads the moved camera.
 				ptr("pointermove", kind, at.x + o.dx * i / o.steps, at.y + o.dy * i / o.steps, 1, o.shift);
 				await frame(); await frame();
 				const s2 = overlay.spaceSnapshot;
@@ -164,14 +123,12 @@ window.lassoTransformLift = {
 		ptr("pointerup", kind, end.x, end.y, 0, o.shift);
 		await settle(12);
 		const lifted = centroid(overlay.committedCanvas);
-		// Geometry: each stored point against the step applied to its point before the grab, world units (css px at zoom 1).
 		let geomErr = null;
 		if (step) {
 			const st1 = inlineInk.strokes(rig.path)[0];
 			geomErr = st1.points.length === beforePts.length ? 0 : Infinity;
 			beforePts.forEach((p, i) => { const e = transformPoint(p, step), q = st1.points[i]; if (q) geomErr = Math.max(geomErr, Math.hypot(q.x - e.x, q.y - e.y)); });
 		}
-		// The frame: the committed layer the lift left against a fresh repaint of the saved strokes by the product painter.
 		const pixels = (cc) => (cc && cc.width && cc.height ? { w: cc.width, h: cc.height, d: cc.getContext("2d").getImageData(0, 0, cc.width, cc.height).data } : null);
 		const left = pixels(overlay.committedCanvas);
 		repaintAllInkOverlays();
@@ -183,7 +140,6 @@ window.lassoTransformLift = {
 			for (let i = 0; i < left.d.length; i++) { const dd = Math.abs(left.d[i] - fresh.d[i]); if (dd) { bytes++; if (dd > max) max = dd; } }
 			frameDiff = { bytes, max };
 		} else frameDiff = { size: [left && [left.w, left.h], fresh && [fresh.w, fresh.h]] };
-		// A corner pull leaves the ink box's far corner where it was: for the se handle, its top-left, world units.
 		const boxAfter = inlineInk.strokes(rig.path)[0].bbox, farMove = { x: boxAfter.x - boxBefore.x, y: boxAfter.y - boxBefore.y };
 		return { began, accepted, geomErr, frameDiff, farMove, preview, lifted, scrolled, reRastered, strokes: inlineInk.strokes(rig.path).length };
 	},
@@ -191,7 +147,6 @@ window.lassoTransformLift = {
 `;
 
 const DSF = 2;
-/** The most a stored point may sit from where the step puts it, and the far corner from where it was, css px. */
 const GEOM_MAX = 0.1;
 let browser: Browser | null = null;
 let script = "";

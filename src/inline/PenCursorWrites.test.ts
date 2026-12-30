@@ -3,11 +3,6 @@ import { InkOverlayPlugin, releaseTipModes, setPenReticle } from "./InkOverlay";
 import { Camera } from "../camera/Camera";
 import { setTipMode } from "./TipMode";
 
-// A hover sample moves the reticle and nothing else: its mode class and its fixed size, colour and opacity are written
-// when the mode or the shown state changes, never per sample, and the scroller's hover class is added only when absent.
-// A class or style write that changes nothing still sets the attribute, and the baseline's 60 class writes and 15
-// scroller writes a second were all of that kind.
-
 function rig() {
 	const classWrites: string[] = [];
 	const styleWrites: Record<string, string>[] = [];

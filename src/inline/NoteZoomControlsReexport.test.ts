@@ -1,25 +1,9 @@
-/**
- * The note zoom controls (the zoom bar's buttons, the edge it steps aside on, and the registry of live bars)
- * live in NoteZoomControls.ts, and MobileTools.ts re-exports the names other files import, so every importer
- * keeps its import line. Three things a type check cannot see are held here.
- *
- * LOAD. This file imports the new module first. It must import no value from MobileTools.ts: the strip loads
- * it, and a value import added back would make a cycle that only works in one order. It takes only the
- * MobileToolsHost type, which is erased at build.
- *
- * ONE COPY. Each re-exported name must be the very same function or class from both files, not a second
- * definition that behaves alike, and the live registry must be the one the refresh-all function reads.
- *
- * BEHAVIOUR. A few calls through the re-export, so a name that came across empty or wired to the wrong body
- * fails here and not on a device.
- */
 import { describe, expect, it } from "vitest";
 
 import * as controls from "./NoteZoomControls";
 import * as strip from "./MobileTools";
 import controlsRaw from "./NoteZoomControls.ts?raw";
 
-/** Exported by the new file and re-exported, under the same name, by MobileTools.ts. */
 const MOVED = [
 	"refreshNoteZoomControlsAll",
 	"NoteZoomControls",

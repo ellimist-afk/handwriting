@@ -1,13 +1,3 @@
-/**
- * Undo and Redo on ink steps an earlier load of the plugin wrote: a press while its button is lit changes the ink, and an
- * undo and redo of them leaves the saved file byte for byte as it was.
- *
- * An update, or the plugin switched off and on with a note open, runs main.js again: a new ink effect type, history facet
- * and applier, while the editor's history keeps the entries the old load wrote. Modelled with the editor's real history:
- * the earlier load is an effect of the same shape defined apart, its own inverting facet and its own ink write, in one
- * compartment; the reload swaps that compartment for this load's inkHistorySupport. Its steps carry a record token this
- * load never made and the note's page id. Store, applyInkOp and saves are the mounted mix rig's (openMixRig).
- */
 import { describe, expect, it } from "vitest";
 import { writeFileSync } from "node:fs";
 import { Compartment, EditorState, StateEffect, type StateCommand, type Transaction } from "@codemirror/state";
@@ -29,7 +19,6 @@ function stroke(n: number): InkStroke {
 const TEN = Array.from({ length: 10 }, (_, i) => `s${i + 1}`);
 const ids = (rig: MixRig): string[] => inlineInk.strokes(rig.path).map((s) => s.id);
 
-/** The note's file as last saved, its sha256 printed and, with HW_UNDO_BYTES_DIR set, its bytes written there. */
 function savedFile(rig: MixRig, cell: string): string {
 	const page = rig.saved[rig.saved.length - 1];
 	if (!page) throw new Error(`${cell}: nothing saved`);
@@ -42,12 +31,7 @@ function savedFile(rig: MixRig, cell: string): string {
 	return bytes;
 }
 
-/**
- * One editor over the rig's note, the earlier load loaded first. Each transaction is applied as the overlay's own update
- * applies it (InkOverlayReload.ts updateInner); while the earlier load is loaded, its undo and redo of its own steps are
- * applied by its own ink write instead.
- */
-async function editorOverEarlierLoad() {
+async function editorOverEarlierLoad(earlier: "older build" | "this build" = "older build") {
 	const rig = await openMixRig(TEN.map((_, i) => stroke(i + 1)));
 	const call = (name: string, ...a: unknown[]): unknown => (rig.overlay[name] as (...x: unknown[]) => unknown).apply(rig.overlay, a);
 	const older = StateEffect.define<InkOp>();
@@ -62,7 +46,8 @@ async function editorOverEarlierLoad() {
 			for (const e of tr.effects) {
 				if (!e.is(older)) continue;
 				const op = e.value;
-				if (op.type === "remove") inlineInk.applyRemove(op.path, op.strokes.map((s) => s.id));
+				if (earlier === "this build") call("applyInkOp", { ...op, historyIdentity: undefined });
+				else if (op.type === "remove") inlineInk.applyRemove(op.path, op.strokes.map((s) => s.id));
 				else if (op.type === "add") inlineInk.applyAdd(op.path, op.strokes);
 			}
 			return;
@@ -89,15 +74,12 @@ async function editorOverEarlierLoad() {
 		redo: () => run(redo),
 		undoLit: () => undoDepth(state) > 0,
 		redoLit: () => redoDepth(state) > 0,
-		/** The earlier load's step that drew a stroke the note holds; the store already holds it. */
 		olderStep(id: string) {
 			dispatch(state.update({ effects: older.of({ type: "add", path: rig.path, historyIdentity: token, pageId, strokes: [held(id)] }), annotations: isolateHistory.of("full") }));
 		},
-		/** This load's step that drew a stroke the note holds, as the pen's lift publishes it (inkApplied). */
 		ownStep(id: string) {
 			dispatch(state.update({ effects: inkEffect.of({ type: "add", path: rig.path, pageId, strokes: [held(id)] }), annotations: [inkApplied.of(true), isolateHistory.of("full")] }));
 		},
-		/** main.js run again: the earlier load's facet and ink write go, this load's history support comes in. */
 		reload() {
 			earlierLoaded = false;
 			dispatch(state.update({ effects: load.reconfigure(inkHistorySupport()) }));
@@ -122,7 +104,7 @@ describe("Undo and Redo on ink steps an earlier load of the plugin wrote", () =>
 	});
 
 	it("Redo on steps an earlier load undid: each press while Redo is lit puts that step's stroke back, and Redo goes dim with the last", async () => {
-		const e = await editorOverEarlierLoad();
+		const e = await editorOverEarlierLoad("this build");
 		for (const id of ["s8", "s9", "s10"]) e.olderStep(id);
 		e.undo();
 		e.undo();
@@ -135,6 +117,19 @@ describe("Undo and Redo on ink steps an earlier load of the plugin wrote", () =>
 		}
 		expect(ids(e.rig), "all ten, in their order").toEqual(TEN);
 		expect(e.redoLit(), "Redo dim with nothing left to redo").toBe(false);
+	});
+
+	it("Redo on steps an older build undid, which kept no record of what its Undo took: the Redo puts back nothing", async () => {
+		const e = await editorOverEarlierLoad("older build");
+		for (const id of ["s8", "s9", "s10"]) e.olderStep(id);
+		inlineInk.applyRemove(e.rig.path, ["s10"]);
+		e.undo();
+		e.undo();
+		expect(ids(e.rig), "premise: s9 and s10 are gone").toEqual(TEN.slice(0, 8));
+		e.reload();
+		e.redo();
+		e.redo();
+		expect(ids(e.rig), "neither Redo put a stroke back: this load cannot tell which the Undo took").toEqual(TEN.slice(0, 8));
 	});
 
 	it("an earlier load's steps undone and redone by this load: the saved file is byte for byte the file before", async () => {

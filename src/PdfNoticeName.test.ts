@@ -1,9 +1,3 @@
-/**
- * A notice about a PDF names the file, also after its pane has closed (audit 201). The pane's id-to-path pair is
- * dropped when the pane unmounts, but a save that fails or a conflict copy that is written can come after that,
- * so the plugin keeps its own id-to-path record for the session. The real resolvePdfId and sweep run over the real
- * stores, as in PdfReopenReload.test.ts, whose harness this copies.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -62,7 +56,6 @@ function harness() {
 	const plugin = Object.create(HandwritingPlugin.prototype) as any;
 	Object.assign(plugin, { app, store, pdfStore, pdfInk: new Map(), pdfIds: new Map(), pdfFiles: new Map(), pageIds: { owner: () => null } });
 
-	/** A pane showing the PDF: the controller mount() would have built, then the real resolvePdfId. */
 	async function open() {
 		const root = { isConnected: true } as unknown as HTMLElement;
 		const controller = { refresh() {}, refreshStrip() {}, unmount() {}, forgetHistory() {}, idle: true };
@@ -72,7 +65,6 @@ function harness() {
 		await plugin.resolvePdfId({ view: { file: { path: PDF } } }, root, controller);
 		return { root, id: plugin.pdfIds.get(root) as string };
 	}
-	/** The pane closes: its leaf is gone and the next workspace sync runs the real sweep. */
 	function close(root: HTMLElement) {
 		leaves.splice(leaves.findIndex((l) => l.view.containerEl === root), 1);
 		(root as unknown as { isConnected: boolean }).isConnected = false;

@@ -9,8 +9,6 @@ import {
 
 describe("eraser sizes", () => {
 	it("keeps the default as the middle step", () => {
-		// Whatever the numbers are, the size you get without asking has to be
-		// the one the cycle treats as home.
 		expect(ERASER_SIZE_STEPS[1]!.radiusPx).toBe(DEFAULT_ERASER_RADIUS_PX);
 	});
 

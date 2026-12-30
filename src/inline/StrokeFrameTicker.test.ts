@@ -4,8 +4,6 @@ import { StrokeMetrics } from "../ink/StrokeMetrics";
 
 afterEach(() => vi.restoreAllMocks());
 
-// Real lifecycle methods with the browser's cancellable pending-frame contract.
-// Stop/start can happen between two frames when consecutive strokes are quick.
 function rig() {
  const pending = new Map<number, FrameRequestCallback>();
  let id = 0;

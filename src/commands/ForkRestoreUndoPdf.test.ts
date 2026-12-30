@@ -1,8 +1,3 @@
-// "Fix ink de-sync" puts a kept version onto an open PDF through the plugin's own fork host, with the pane's real
-// controller: a gesture held on the pane refuses it, and an Undo pressed after it does not bring the page before back.
-//
-// The rig is ReplaceInkPdfPane.test.ts's pane (production identity, PDF store, PageStore and syncPdfControllers, mount
-// stubbed). The fork host is the forkHostFor call in RegisterCommands.ts, sliced out as FlushConflictFork.test.ts does.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const notices = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (real) => ({
@@ -52,16 +47,14 @@ const erase = (path: string, all: readonly InkStroke[], cut: InkStroke, pieces: 
 const X = stroke("whole", 10);
 const P1 = stroke("piece-1", 40);
 const P2 = stroke("piece-2", 70);
-/** Each way one step takes a whole stroke off the page. */
 const TAKES: Record<string, (path: string, all: readonly InkStroke[]) => InkOp> = {
 	"a whole-stroke erase": (path, all) => erase(path, all, X, []),
 	"a lasso delete": (path, all) => ({ type: "remove", path, strokes: [X], indices: [all.findIndex((s) => s.id === X.id)] }),
 };
 
-/** The plugin's fork host: the forkHostFor call in RegisterCommands.ts, run with `this` stood in. */
 function pluginHost(self: unknown): ForkHost {
 	const from = "const host: ForkHost = forkHostFor({";
-	const to = "// Every folder a page can be served from";
+	const to = "runDetached(\n\t\t\t\t\t(async () => {\n\t\t\t\t\t\tfor (const folder of this.store.inkFolders()) await refreshForks(host, folder);";
 	const source = commandsSource.replace(/\r\n/g, "\n");
 	expect(source.split(from), "the fork host is built once in RegisterCommands.ts").toHaveLength(2);
 	const at = source.indexOf(from);
@@ -77,7 +70,6 @@ function pluginHost(self: unknown): ForkHost {
 	) as ForkHost;
 }
 
-/** The plugin with one pane on the PDF, opened the way the plugin opens one, the pane's pen, and the plugin's fork host. */
 async function session() {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);
@@ -125,7 +117,6 @@ async function session() {
 	expect(id, "the pane files ink under this PDF's id").toBe(await pdfIdOf(BYTES));
 	plugin.activeInkSurface = () => ({ kind: "pdf", controller });
 	plugin.notePathFor = () => null;
-	// The pen held on the glass: a stroke, an erase or a lasso is live. Only `idle` is read for it here.
 	let held = false;
 	Object.defineProperty(controller, "idle", { configurable: true, get: () => !held });
 	const pen = controller as unknown as { emit(op: InkOp): boolean; historyStep(redo: boolean): boolean };
@@ -139,7 +130,6 @@ async function session() {
 		down: (h: boolean) => void (held = h),
 		undo: () => pen.historyStep(false),
 		redo: () => pen.historyStep(true),
-		/** The fork host's own restore of a kept version of this PDF's ink. */
 		restore(names: string[]): Promise<void> {
 			if (host.restore === undefined) throw new Error("the plugin's fork host has no restore");
 			return host.restore(id, kept(id, names));
@@ -149,19 +139,16 @@ async function session() {
 
 type Session = Awaited<ReturnType<typeof session>>;
 
-/** A kept version of the PDF's own ink, as a decision hands it over. */
 function kept(id: string, names: string[]): PageData {
 	return pageOf(id, names, { surface: "pdf", coordSpace: PDF_COORD_SPACE, pdfPaths: [PDF] });
 }
 
-/** The stroke ids in the PDF's live ink file. */
 function fileStrokes(s: Session): string[] {
 	const text = s.disk.files.get(`${F}/${s.id}.json`);
 	expect(text, "the PDF's ink file").toBeDefined();
 	return ((JSON.parse(text ?? "{}") as { strokes?: { id: string }[] }).strokes ?? []).map((x) => x.id);
 }
 
-/** The files outside the trash, with their bytes: the restore's own copy of the page before lands in the trash. */
 const outsideTrash = (s: Session): string[] => snapshot(s.disk).filter((line) => !line.startsWith(`${T}/`));
 
 describe("a kept version restored onto an open PDF, through the plugin's fork host", () => {
@@ -197,7 +184,6 @@ describe("a kept version restored onto an open PDF, through the plugin's fork ho
 
 	for (const [name, take] of Object.entries(TAKES)) {
 		it(`${name} on the open PDF, then the restore, then Undo: the stroke taken does not come back, in the pane or in its file`, async () => {
-			// Control, with no restore: this Undo is live and brings the stroke back.
 			const c = await session();
 			c.emit(draw(c.id, X));
 			c.emit(take(c.id, c.pdfStore.strokes(c.id)));
@@ -221,7 +207,6 @@ describe("a kept version restored onto an open PDF, through the plugin's fork ho
 	}
 
 	it("a stroke drawn on the open PDF, Undo, then the restore, then Redo: the page stays as restored, in the pane and in its file", async () => {
-		// Control, with no restore: this Redo is live and brings the stroke back.
 		const c = await session();
 		c.emit(draw(c.id, X));
 		expect(c.undo(), "control: Undo has the draw").toBe(true);
@@ -249,17 +234,14 @@ const OTHER_BYTES = new TextEncoder().encode("%PDF-1.4\n" + "y".repeat(70000) + 
 const Y = stroke("lassoed", 40);
 const Z = stroke("other", 70);
 
-/** One pane on a PDF: the id it files ink under, its pen, and its own undo. */
 interface Pane {
 	id: string;
 	emit(op: InkOp): void;
 	down(held: boolean): void;
 	undo(): boolean;
-	/** From here on the pane's `idle` question throws. */
 	idleThrows(): void;
 }
 
-/** Two panes on Paper.pdf and one on Other.pdf, each opened as `session` opens its one, and the plugin's fork host. */
 async function panes() {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);
@@ -335,16 +317,13 @@ async function panes() {
 	return { disk, store, pdfStore, one, two, other, host: pluginHost(plugin) };
 }
 
-/** The stroke ids in a PDF's live ink file. */
 function fileOf(disk: ListingAdapter, id: string): string[] {
 	const text = disk.files.get(`${F}/${id}.json`);
 	expect(text, "the PDF's ink file").toBeDefined();
 	return ((JSON.parse(text ?? "{}") as { strokes?: { id: string }[] }).strokes ?? []).map((x) => x.id);
 }
 
-/** The files outside the trash, with their bytes. */
 const outside = (disk: ListingAdapter): string[] => snapshot(disk).filter((line) => !line.startsWith(`${T}/`));
-/** How many files the trash holds: a restore's copy of the page before lands there. */
 const trashed = (disk: ListingAdapter): number => [...disk.files.keys()].filter((p) => p.startsWith(`${T}/`)).length;
 
 describe("a kept version restored onto a PDF with two panes on it, and a pane on another PDF", () => {
@@ -391,7 +370,6 @@ describe("a kept version restored onto a PDF with two panes on it, and a pane on
 	});
 });
 
-/** A pair on this PDF ink as an adoption leaves it: this device's leg holds "mine", the other's "theirs". */
 function writePair(disk: ListingAdapter, id: string): void {
 	const leg = (name: string, writer?: string): string =>
 		JSON.stringify({ ...JSON.parse(serializePage(kept(id, [name]))), ...(writer ? { [ADOPTED_BY_KEY]: writer } : {}) });
@@ -399,7 +377,6 @@ function writePair(disk: ListingAdapter, id: string): void {
 	disk.externalWrite(`${F}/${id}.conflict-external-t1-incoming.json`, leg("theirs"));
 }
 
-/** The conflicts window as the command opens it: the pairs in the ink folder, listed; its buttons. */
 async function openWindow(host: ForkHost): Promise<FakeEl[]> {
 	await refreshForks(host, F);
 	const modal = new ForkResolutionModal({} as never, host);
@@ -410,7 +387,6 @@ async function openWindow(host: ForkHost): Promise<FakeEl[]> {
 	return all(content).filter((e) => e.tagName === "button");
 }
 
-/** Two panes on Paper.pdf with one stroke saved, a pair on its ink, and the conflicts window open on it. */
 async function windowOn() {
 	resetForks();
 	const s = await panes();
@@ -425,7 +401,6 @@ async function windowOn() {
 	return { ...s, buttons, listed, rec };
 }
 
-/** A click on one of the window's buttons, waited out: the notices are the ones this decision showed. */
 async function press(button: FakeEl, listed: () => boolean): Promise<void> {
 	notices.length = 0;
 	button.fire("click");
@@ -453,7 +428,6 @@ describe("the conflicts window on a PDF while a pen is down on a pane on its ink
 		expect(snapshot(s.disk), "nothing was copied, written or renamed").toEqual(before);
 		expect(listed(), "the pair stays listed").toBe(true);
 		expect(ids(s.pdfStore.strokes(s.one.id)), "the panes' ink, as it was").toEqual(["whole"]);
-		// Control: the pen lifted, the same button keeps this device's ink.
 		s.two.down(false);
 		notices.length = 0;
 		buttons[0]!.fire("click");
@@ -465,7 +439,6 @@ describe("the conflicts window on a PDF while a pen is down on a pane on its ink
 	it("Keep this device's ink with a pen that goes down on the other pane while the copy is made: Replace's busy line, the live file as it was, the copy kept, the pair still listed", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const s = await windowOn();
-		// The pen goes down on pane two once the restore's copy of the page before has landed, the first time only.
 		const copy = s.store.preserve.bind(s.store);
 		let arm = true;
 		Object.assign(s.store, {
@@ -485,7 +458,6 @@ describe("the conflicts window on a PDF while a pen is down on a pane on its ink
 		expect(trashed(s.disk), "the copy of the page before stays in the trash").toBe(copies + 1);
 		expect(s.listed(), "the pair stays listed").toBe(true);
 		expect(ids(s.pdfStore.strokes(s.one.id)), "the panes' ink, as it was").toEqual(["whole"]);
-		// Control: the pen lifted, the same button keeps this device's ink.
 		s.two.down(false);
 		await press(s.buttons[0]!, s.listed);
 		expect(notices, "control: no line").toEqual([]);
@@ -520,7 +492,6 @@ describe("the conflicts window on a PDF while a pen is down on a pane on its ink
 
 	it("a pen down on a pair whose PDF ink is held back from its file: the held-back line, not the busy line, and nothing copied", async () => {
 		const s = await windowOn();
-		// The PDF's file locked as written by a newer version: its ink is held back from the file.
 		const rec = (s.pdfStore as unknown as { byId: Map<string, { futureLocked: boolean }> }).byId.get(s.one.id);
 		if (rec === undefined) throw new Error("the store holds no record for the PDF");
 		rec.futureLocked = true;
@@ -555,7 +526,6 @@ describe("the conflicts window on a PDF while a pen is down on a pane on its ink
 		expect(snapshot(s.disk), "nothing was copied, written or renamed").toEqual(before);
 		expect(s.listed(), "the pair stays listed").toBe(true);
 		expect(ids(s.pdfStore.strokes(s.one.id)), "the panes' ink, as it was").toEqual(["whole"]);
-		// Control: the pen lifted, the same button takes the other device's ink.
 		s.two.down(false);
 		await press(s.buttons[1]!, s.listed);
 		expect(notices, "control: no line").toEqual([]);

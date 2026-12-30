@@ -1,10 +1,3 @@
-/**
- * The undo of a Detach after the note's text changed since: the group comes back on its words where they are now. A line
- * typed above in the other pane, or a change that is not in this pane's history, moves the words; the step that puts the
- * record back still holds the offsets of the Detach. If the words are gone, the group comes back as needing
- * reattachment and nothing moves. Two bare overlays on one note, each with its own fake view and editor history over the
- * real ink load; no DOM.
- */
 import { describe, expect, it } from "vitest";
 import { EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -21,14 +14,10 @@ import { resolveAttachments, targetAt, type AttachmentRecord } from "./InkAttach
 const DOC = "Intro line with many more words so the context ends here.\nParagraph A has its own words.\nParagraph B has other words.\nLast line.\n";
 const LH = 30;
 const ID = "att-detach-undo";
-/** The line typed above the group. */
 const TOP = "Top.\n";
-/** A word inside paragraph B, and the longer one the other pane types over it. */
 const OLD_WORD = "other";
 const NEW_WORD = "some fresh";
-/** A line typed directly above the target: inside its context, which a put-back record can then not be found by. */
 const ABOVE = "A new line right above.\n";
-/** Two lines typed at the top: the old offsets then fall on another line. */
 const TWO_TOP = "Top.\nTop.\n";
 
 function strokeAt(id: string, x: number, y: number): InkStroke {
@@ -36,7 +25,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** One pane over the note: its own editor state and history (the real inkHistorySupport), its own anchors, the store shared. */
 function pane(path: string, focused: () => boolean) {
 	let state = EditorState.create({ doc: DOC, extensions: [history(), inkHistorySupport()] });
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
@@ -47,7 +35,6 @@ function pane(path: string, focused: () => boolean) {
 		const startState = state;
 		state = tr.state;
 		for (const e of tr.effects) if (e.is(inkEffect) && !tr.annotation(inkApplied)) overlay.applyInkOp(e.value);
-		// A text change reaches the follow as the editor's update does (updateLineAnchors): moved by the change, then read.
 		if (tr.docChanged) {
 			overlay.followDocChanged(path, { changes: tr.changes, startState, state } as unknown as ViewUpdate);
 			overlay.requestFollowMeasure();
@@ -66,7 +53,6 @@ function pane(path: string, focused: () => boolean) {
 			const top = (state.doc.lineAt(pos).number - 1) * LH;
 			return { left: 0, right: 0, top, bottom: top + LH };
 		},
-		// The measure runs its read and write at once.
 		requestMeasure: (req: { read: () => unknown; write: (m: unknown) => void }) => req.write(req.read()),
 		get hasFocus() { return focused(); },
 		focus() {},
@@ -74,14 +60,12 @@ function pane(path: string, focused: () => boolean) {
 	};
 	Object.assign(overlay, {
 		view, fontZoom: 1, lineAnchorState: anchors, selection: new SelectionModel(),
-		// A resting pane: no pinch held, zoom 1, no pan. The follow read refuses a held pinch, so these must be set.
 		pinchRefScale: null, pinchPreview: false, pinchScaleNow: 1, cssScale: 1, scale: 1, inkInputPanX: () => 0, inkInputPanY: () => 0,
 		container: { getBoundingClientRect: () => ({ left: 0, top: 0, right: 600, bottom: 600, width: 600, height: 600 }) },
 		camera: { snapshot: { x: 0, y: 0, zoom: 1 }, screenToWorld: (x: number, y: number) => ({ x, y }) },
 		filePath: () => path, lineAnchorsMoved() {}, followMoved() {}, scheduleRepaint() {}, repaintPath() {}, redrawSelectionUI() {},
 		adoptStoredFontRef() {}, lineAnchorPassTimer: 0, lineDrawnAt: 0,
 	});
-	// The ink load's quiet-pass timer is never let fire here.
 	Object.assign(overlay.winRef, { setTimeout: () => 1, clearTimeout() {} });
 	anchors.tracks(path, inlineInk.strokes(path));
 	const store = (id = "s1") => inlineInk.strokes(path).find((s) => s.id === id)!;
@@ -91,15 +75,12 @@ function pane(path: string, focused: () => boolean) {
 		dispatch,
 		run: (c: StateCommand) => c({ state, dispatch }),
 		redraw: () => overlay.attachedGroups(path),
-		/** Where this pane shows a stroke's first point, after a redraw. */
 		shown: (id = "s1") => {
 			overlay.attachedGroups(path);
 			const p = anchors.shownOf(store(id)).points[0]!;
 			return { x: p.x, y: p.y };
 		},
-		/** A stroke's first point as stored. */
 		stored: (id = "s1") => ({ x: store(id).points[0]!.x, y: store(id).points[0]!.y }),
-		/** A paragraph's target, and its words' place read as Attach reads it. */
 		para: (n: number) => {
 			const line = state.doc.line(n);
 			return { target: targetAt(state.doc.toString(), line.from, line.to, "paragraph"), ref: overlay.followRefAt(line.from)! };
@@ -108,11 +89,6 @@ function pane(path: string, focused: () => boolean) {
 	};
 }
 
-/**
- * The note with one free stroke on paragraph B, open in panes A and B. A attaches it to paragraph B (line 3), then
- * detaches it; the store holds no record of it after. B is told of each step as a redraw. `held`: a second group the
- * file already holds, its stroke s2 on paragraph A, its words in no line of the text, so both panes hold it from the load.
- */
 function attachedThenDetached(path: string, held?: AttachmentRecord) {
 	const rec = inlineInk.record(path);
 	rec.pageId = `page-${path}`;
@@ -136,7 +112,6 @@ function attachedThenDetached(path: string, held?: AttachmentRecord) {
 	return { a, b, focus, path, attached };
 }
 
-/** One text change typed in `from`'s pane and carried to the other pane's editor, as two panes on one note are kept. */
 function typeIn(from: ReturnType<typeof pane>, to: ReturnType<typeof pane>, spec: { from: number; to?: number; insert: string }): void {
 	from.dispatch({ changes: spec });
 	to.dispatch({ changes: spec, annotations: Transaction.addToHistory.of(false) });
@@ -145,7 +120,6 @@ function typeIn(from: ReturnType<typeof pane>, to: ReturnType<typeof pane>, spec
 const at = (r: AttachmentRecord | undefined) => r && { from: r.target.from, to: r.target.to, text: r.target.text };
 
 const HELD = "att-held-before";
-/** A group the file holds on paragraph A (line 2), its words in no line of DOC: held from the load. */
 const heldRecord = (): AttachmentRecord => ({
 	v: 1, id: HELD, strokeIds: ["s2"],
 	target: { kind: "paragraph", from: 58, to: 88, text: "Words that are not in the note.", before: "", after: "" },

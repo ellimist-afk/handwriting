@@ -1,17 +1,3 @@
-/**
- * The decompressor, against streams a real deflater produced.
- *
- * Fixtures are zlib output, generated once and pasted in as base64 rather
- * than compressed at test time: the test has to prove this file can read what
- * the world writes, and a round trip through our own code would only prove it
- * agrees with itself. The inputs are formulas so what came out can be
- * rebuilt without checking in the plaintext too.
- *
- * The cases are chosen for the four shapes a DEFLATE stream comes in: a
- * dynamic block, one whose data resists compression, a long match that
- * overlaps its own output, and a stored block with no Huffman coding at all.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import { MAX_INFLATE, inflate, unpredict } from "./Flate";
 
@@ -47,9 +33,6 @@ describe("inflate", () => {
 	});
 
 	it("reads a match that overlaps its own output", () => {
-		// A thousand identical bytes is one short match copied over itself. A
-		// decoder that copies with set() instead of byte at a time gets this
-		// wrong and only ever notices on a run.
 		const got = inflate(from64("eNpLTBwFo2AUDHcAAPnYevg="));
 		expect(got?.length).toBe(1000);
 		expect(got && [...new Set(got)]).toEqual([0x61]);
@@ -79,8 +62,6 @@ describe("inflate", () => {
 	});
 
 	it("stops rather than spending the heap on a stream that lied", () => {
-		// 214 KB of deflated zeros expands to 220 MB. Structural streams are
-		// kilobytes, and this runs on the main thread of an iPad.
 		const thousandRuns = from64("eNpLTBwFo2AUDHcAAPnYevg=");
 		expect(inflate(thousandRuns, 500)).toBe(null);
 		expect(inflate(thousandRuns, 1000)?.length).toBe(1000);
@@ -98,7 +79,6 @@ describe("inflate", () => {
 
 describe("the row filters", () => {
 	it("undoes Up, which is what a cross-reference stream uses", () => {
-		// Two rows of three columns: the second says "add the row above".
 		const data = new Uint8Array([2, 1, 2, 3, 2, 10, 20, 30]);
 		expect([...unpredict(data, 12, 1, 8, 3)!]).toEqual([1, 2, 3, 11, 22, 33]);
 	});
@@ -122,8 +102,6 @@ describe("the row filters", () => {
 	});
 
 	it("carries multiple columns of bytes per pixel", () => {
-		// Four columns of a three-byte pixel, filtered Up: the row above is
-		// added component by component.
 		const row = 12;
 		const data = new Uint8Array(2 + 2 * row);
 		data[0] = 0;
@@ -136,13 +114,7 @@ describe("the row filters", () => {
 });
 
 describe("inflate never allocates past its limit", () => {
-	// The initial guess is 5x the compressed length, and it was taken BEFORE
-	// the limit was consulted. A stream that merely CLAIMS to be large - a
-	// malformed or hostile PDF - therefore made this allocate five times that
-	// much on the spot, whatever the caller's limit said.
 	it("caps the first allocation at the limit, not 5x the input", () => {
-		// Not a real deflate stream; it does not need to be. What is under
-		// test is the allocation taken before a single bit is read.
 		const big = new Uint8Array(1_000_000);
 		const sizes: number[] = [];
 		const RealU8 = Uint8Array;
@@ -156,7 +128,6 @@ describe("inflate never allocates past its limit", () => {
 		} finally {
 			vi.unstubAllGlobals();
 		}
-		// 5x a megabyte would be five megabytes; nothing may exceed the limit.
 		expect(sizes.length).toBeGreaterThan(0);
 		expect(Math.max(...sizes)).toBeLessThanOrEqual(4096);
 	});

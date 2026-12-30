@@ -1,12 +1,3 @@
-/**
- * Another device turns on "Compatibility with Obsidian Sync", and its
- * data.json, now naming the `handwriting/` ink folder, syncs in. If this device
- * saves any setting before Obsidian reports the change, the save merges the
- * file's ink folder into the settings without pointing the store at it; the
- * change report that follows sees no folder change. Settings then name
- * `handwriting/` while the store keeps writing `.handwriting/`, which does not
- * sync.
- */
 import { describe, expect, it } from "vitest";
 import HandwritingPlugin from "./main";
 import { PageIdIndex } from "./model/PageIdIndex";
@@ -18,7 +9,6 @@ type Proto = {
 };
 const proto = HandwritingPlugin.prototype as unknown as Proto;
 
-/** The plugin's own settings methods over a fake data.json and a store that records its folder. */
 function plugin(disk: Record<string, unknown>) {
 	const g = globalThis as unknown as { document?: unknown; window?: unknown };
 	g.document ??= { body: { classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } } };
@@ -63,12 +53,9 @@ describe("another device's ink folder, taken in by an ordinary settings save", (
 		await proto.loadSettings.call(p);
 		expect(folder.current, "precondition: the store starts in .handwriting").toBe(".handwriting");
 
-		// The other device's data.json, naming handwriting/, syncs in.
 		p.disk = { ...(p.disk as object), inkFolder: "handwriting" };
-		// This device saves another setting before the change is reported.
 		(p.settings as Record<string, unknown>).toolbarCorner = "top-left";
 		await proto.persistSettings.call(p);
-		// Then the change report arrives.
 		await proto.onExternalSettingsChange.call(p);
 
 		expect((p.settings as Record<string, unknown>).inkFolder, "precondition: the settings name handwriting/").toBe("handwriting");

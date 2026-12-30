@@ -2,13 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { attachEmbedInk, columnInset, initEmbedInkRefresh, teardownEmbedInk } from "./EmbedInk";
 import { InkStroke } from "../ink/Stroke";
 
-/**
- * The text column's left edge as the painted layer sees it, in a reading view
- * and in an embed. The anchor is measured on the first call
- * for a root and again on every anchor-watch tick, never on an ordinary paint;
- * these cells drive the watch and the paint, not the pure anchor.
- */
-
 function stroke(): InkStroke {
 	return {
 		id: "s",
@@ -60,7 +53,6 @@ function fakeWindow(observers: Array<() => void>) {
 	};
 }
 
-/** A reading view at 344 whose sizer sits 32 in (rect 376) and holds `blocks`. */
 function readingView(blocks: Block[]) {
 	const attrs = new Map<string, string>();
 	const sizerAttrs = new Map<string, string>();
@@ -113,7 +105,6 @@ function readingView(blocks: Block[]) {
 	};
 }
 
-/** An embed content box at 444.7 whose text sits 24 px in. */
 function embedRoot(blocks: Block[]) {
 	const attrs = new Map<string, string>();
 	let canvas: ReturnType<typeof fakeCanvas> | null = null;
@@ -157,7 +148,6 @@ describe("the painted layer starts at the text column", () => {
 		const view = readingView([block(414.1)]);
 		attach(view.root);
 		expect(px(view.layerLeft()), "Minimal, readable on: the column 70.1 from the view").toBeCloseTo(70.1, 6);
-		// Readable off: the blocks fill the sizer, whose offset does not change.
 		view.sizer.children = [block(376)];
 		view.tick();
 		expect(px(view.layerLeft()), "after the toggle, at the next watch tick").toBeCloseTo(32, 6);
@@ -179,13 +169,6 @@ describe("the painted layer starts at the text column", () => {
 	});
 });
 
-/**
- * An embed's content box as Obsidian 1.15.1 builds it (span > content box > view), at 444.7, its view at 444.7 with the
- * embed padding's 24 px left, the view's blocks at 468.7. `sizer`: the blocks sit in a sizer inside the view (the
- * on-screen embed), else right in the view (the static embed, which an export draws). `where`: on screen; inside an
- * export div (`div.print` right inside body, as both export paths build it); or inside a `.print` that is not right
- * inside body.
- */
 function appEmbed(where: "screen" | "export" | "print-deep", sizer: boolean) {
 	const attrs = new Map<string, string>();
 	let canvas: ReturnType<typeof fakeCanvas> | null = null;
@@ -257,7 +240,6 @@ describe("an embed's layer in an export starts at its text, as Obsidian builds t
 });
 
 describe("the column inset is in the base's own px", () => {
-	/** A base `inset` px in from a column block, drawn `ratio` of its layout width on screen (a CSS zoom on it). */
 	function zoomedBase(inset: number, ratio: number, offsetWidth: number | undefined = 764) {
 		const base = {
 			children: [] as Block[],

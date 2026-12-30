@@ -1,4 +1,3 @@
-// A save held then failing as the note is deleted, a later batch that adds a stroke drawn after it, then restored.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PageStore } from "./PageStore";
 import { installFakeWindow } from "../../test/routerHarness";
@@ -6,6 +5,7 @@ import { ListingAdapter, pageOf, pageText, paths } from "../../test/recover/find
 
 const F = ".handwriting";
 const LIVE = `${F}/X.json`;
+const SAVE_TMP = `${F}/X+save-local.json.tmp`;
 const OLDER_COPY = `${F}/trash/X-1000.json`;
 const CLOCK = 5000;
 
@@ -31,7 +31,6 @@ function strokeIds(text: string | undefined): string {
 	}
 }
 
-// The note's live ink file, and an older plain copy of its id in the trash; each failed write is logged with its strokes.
 function disk(): { d: ListingAdapter; failed: string[] } {
 	const d = new ListingAdapter();
 	d.dirs.add(F);
@@ -50,7 +49,6 @@ function disk(): { d: ListingAdapter; failed: string[] } {
 	return { d, failed };
 }
 
-// The real store on that disk; faked: the disk (a held then failing write) and the clock.
 const storeOn = (d: ListingAdapter) => new PageStore({ vault: { adapter: d } }, F, () => CLOCK);
 
 async function settle(): Promise<void> {
@@ -65,8 +63,6 @@ function trash(d: ListingAdapter): string[] {
 
 type Where = "chain" | "pending" | "none";
 
-// Saved ["older"]; a save of ["newer"] held at the disk; `later` drawn after it, left in `pending` or consumed into the
-// page chain (or, with "none", no later batch); the note deleted; the held save fails.
 async function failThenDelete(d: ListingAdapter, failed: string[], later: string[], where: Where): Promise<void> {
 	const store = storeOn(d);
 	const inside = store as unknown as { pending: Map<string, unknown>; inFlight: Map<string, unknown[]> };
@@ -90,10 +86,9 @@ async function failThenDelete(d: ListingAdapter, failed: string[], later: string
 	await removal;
 	await settle();
 	expect(d.failWriteTimes, "precondition: the held save failed").toBe(0);
-	expect(failed, "precondition: the failure was the held save of the newer state").toEqual([`${LIVE}.tmp ["newer"]`]);
+	expect(failed, "precondition: the failure was the held save of the newer state").toEqual([`${SAVE_TMP} ["newer"]`]);
 }
 
-// What a store opening the note after its restore shows: the ids of its strokes, or null for no page.
 async function restored(d: ListingAdapter): Promise<string[] | null> {
 	const back = await storeOn(d).load("X");
 	return back?.data?.strokes?.map((s) => s.id) ?? null;

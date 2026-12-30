@@ -1,14 +1,3 @@
-/**
- * Bringing an anchor up to the log head (LineAnchor.ts resolve) asks whether its stroke is a carried member, or a member
- * anchored from a measure, only for a logged change that can move the anchor: one that adds height above its line. A letter
- * typed on a line above anchored ink, with no wrap, adds none, so a measure's walk of every anchored stroke reads neither.
- * At a layout scale other than 1 on fractional line tops, the height an unchanged line logs is float noise (a top over the
- * scale less a height over the scale), so ink below the letter may still read them; ink above it never does.
- *
- * Bare surfaces over one store list and one layout, as LineAnchorMemberCarry.test.ts builds them; no DOM. The lookups are
- * counted per stroke while resolve runs, on every surface: reads of the follow's member map, and reads of the module's
- * carried map, found by identity as the one map a carry writes a member's new anchor into.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -20,10 +9,8 @@ const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const LH = 40;
 const ID = "lookup-group";
 
-/** Every line LH tall (world units), plus `extra` on every line from `from` down. */
 const topOf = (from: number, extra: number) => (n: number) => (n - 1) * LH + (n >= from ? extra : 0);
 
-/** The layout in editor px: world tops times `px`, as CodeMirror reports them at a scale and font zoom. */
 const layoutOf = (doc: Text, top = topOf(1, 0), px = 1): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => top(n) * px, pxPerWorld: px });
 
 const view = (doc: Text, top = topOf(1, 0)) => ({
@@ -41,7 +28,6 @@ const lines = (n: number) => Text.of(Array.from({ length: n }, (_, i) => `line $
 
 type Pane = { doc: Text; st: { layout: LineLayout }; a: LineAnchors; src: InkStroke[]; list: readonly AttachmentData[]; px: number };
 
-/** One pane on an `n`-line note at `px`, measured through `measuredTo`; a group on line `groupLine`'s paragraph lists `members`. */
 function onePane(path: string, n: number, measuredTo: number, strokes: InkStroke[], members: string[], groupLine: number, px = 1, top = topOf(1, 0)): Pane {
 	const doc = lines(n);
 	const st = { layout: layoutOf(doc, top, px) };
@@ -66,7 +52,6 @@ function onePane(path: string, n: number, measuredTo: number, strokes: InkStroke
 	return { doc, st, a, src, list: [rec], px };
 }
 
-/** `insert` typed at line `at`'s end, then followDocChanged's retakeMembers with the snapshot. The layout keeps every line LH. */
 function type(path: string, p: Pane, at: number, insert: string, top = topOf(1, 0)) {
 	const { doc, st, a, src } = p;
 	const changes = ChangeSet.of({ from: doc.line(at).to, insert }, doc.length);
@@ -83,7 +68,6 @@ function type(path: string, p: Pane, at: number, insert: string, top = topOf(1, 
 	return { edit, windowOpen: a.windowOpen };
 }
 
-/** The measure after the typing: every line drawn and measured where it is, the window closed; then the log folded. */
 function measureAll(path: string, p: Pane): void {
 	p.a.drawn(1, p.doc.lines);
 	p.a.drawn(1, p.doc.lines, true, true);
@@ -92,7 +76,6 @@ function measureAll(path: string, p: Pane): void {
 	p.a.fold();
 }
 
-/** The surface's shift log: each entry's kind, and an edit's lines, shift and grown height. */
 const logOf = (a: LineAnchors) =>
 	((a as unknown as { log: { kind: string; first?: number; last?: number; shift?: number; grew?: number }[] }).log).map((e) =>
 		e.kind === "measure" ? { kind: e.kind } : { kind: e.kind, first: e.first, last: e.last, shift: e.shift, grew: e.grew, grewIsPlusZero: Object.is(e.grew, 0) });
@@ -100,10 +83,6 @@ const logOf = (a: LineAnchors) =>
 const wmGet = WeakMap.prototype.get, wmSet = WeakMap.prototype.set;
 let carriedFound: WeakMap<object, unknown> | null = null;
 
-/**
- * The module's carried map, by identity: a carry (a short note, a rebase window open, an Enter above a group) writes each
- * moved member's new anchor into exactly one WeakMap, keyed by the stroke. Found once; the map is the module's own.
- */
 function carriedMap(): WeakMap<object, unknown> {
 	if (carriedFound) return carriedFound;
 	const path = "find-carried.md", ids = ["c1", "c2"];
@@ -128,7 +107,6 @@ function carriedMap(): WeakMap<object, unknown> {
 
 type Count = { resolved: number; carriedGets: number; memberMapReads: number };
 
-/** Runs `run`, counting per stroke id, on every surface: resolve calls, and the carried map and member map reads inside them. */
 function countLookups(run: () => void): Record<string, Count> {
 	const carried = carriedMap();
 	const proto = LineAnchors.prototype as unknown as { resolve: (s: InkStroke) => void };
@@ -168,9 +146,7 @@ function countLookups(run: () => void): Record<string, Count> {
 }
 
 const anchorsOf = (p: Pane) => p.src.map((s) => (s.lineAnchor ? { id: s.id, line: s.lineAnchor.line, top: s.lineAnchor.top, above: s.lineAnchor.above ?? null } : { id: s.id, absent: true }));
-/** Every field of every anchor; toEqual compares numbers by Object.is, so -0 against +0 and the last bit both count. */
 const fullAnchorsOf = (p: Pane) => p.src.map((s) => ({ id: s.id, ...(s.lineAnchor ?? { absent: true }) }));
-/** JSON with a -0 written "-0", for a print. */
 const exact = (x: unknown) => JSON.stringify(x, (_k, v: unknown) => (Object.is(v, -0) ? "-0" : v));
 const isCarried = (p: Pane, id: string) => {
 	const s = p.src.find((x) => x.id === id)!;
@@ -179,7 +155,6 @@ const isCarried = (p: Pane, id: string) => {
 const lookupsOf = (c: Record<string, Count>, ids: string[]) => ids.map((id) => ({ id, carriedGets: c[id]?.carriedGets ?? 0, memberMapReads: c[id]?.memberMapReads ?? 0 }));
 const resolvedOf = (c: Record<string, Count>, ids: string[]) => ids.map((id) => c[id]?.resolved ?? 0);
 
-/** Every anchor field each cell ends with, printed by the same cells on the code before this change (8d3a52f6). */
 const W = { width: 892, fontPx: 26 };
 const BASE = {
 	px125: [
@@ -191,19 +166,19 @@ const BASE = {
 	],
 	px125Line2Walk: [
 		{ id: "on", line: 2, top: 41.85, y: 47, key: 1948916600, ...W, above: 191566418 },
-		{ id: "f1", line: 3, top: 81.47999999999999, y: 87, key: 1494710355, ...W, above: 2155382826 },
-		{ id: "m1", line: 3, top: 81.47999999999999, y: 91, key: 1494710355, ...W, above: 2155382826 },
+		{ id: "f1", line: 3, top: 81.48, y: 87, key: 1494710355, ...W, above: 2155382826 },
+		{ id: "m1", line: 3, top: 81.48, y: 91, key: 1494710355, ...W, above: 2155382826 },
 		{ id: "f2", line: 4, top: 121.10999999999999, y: 127, key: 3073749038, ...W, above: 1372551005 },
 		{ id: "m2", line: 5, top: 160.74, y: 167, key: 3383925385, ...W, above: 1645030523 },
 		{ id: "f9", line: 10, top: 361.48, y: 367, key: 2913666837, ...W, above: 3854356014 },
 	],
 	px125Line2Enter: [
 		{ id: "on", line: 2, top: 41.85, y: 47, key: 1948916600, ...W, above: 191566418 },
-		{ id: "f1", line: 3, top: 81.48, y: 87, key: 2166136261, ...W, above: 2155382826 },
-		{ id: "m1", line: 4, top: 81.47999999999999, y: 91, key: 1494710355, ...W, above: 2043976911 },
-		{ id: "f2", line: 4, top: 121.10999999999999, y: 127, key: 1494710355, ...W, above: 2043976911 },
+		{ id: "f1", line: 4, top: 121.10999999999999, y: 87, key: 1494710355, ...W, above: 2043976911 },
+		{ id: "m1", line: 4, top: 81.48, y: 91, key: 1494710355, ...W, above: 2043976911 },
+		{ id: "f2", line: 5, top: 160.73999999999995, y: 127, key: 3073749038, ...W, above: 2242820722 },
 		{ id: "m2", line: 6, top: 160.74, y: 167, key: 3383925385, ...W, above: 631405312 },
-		{ id: "f9", line: 10, top: 361.48, y: 367, key: 2673539493, ...W, above: 2229552286 },
+		{ id: "f9", line: 11, top: 401.11, y: 367, key: 2913666837, ...W, above: 2811173091 },
 	],
 	letter: [
 		{ id: "free-above", line: 3, top: 80, y: 87, key: 1494710355, ...W, above: 641265282 },
@@ -240,7 +215,6 @@ const BASE = {
 describe("resolve's lookups on a letter typed above anchored ink", () => {
 	it("at px 1.25 on fractional line tops, a letter typed on line 10, no wrap: ink above it makes no lookup, every anchor is as at the base, and the lookups below are printed", () => {
 		const path = "letter-px-125.md", px = 1.25;
-		// Fractional tops as CodeMirror measures them: a line LH plus up to 2.22 world units, by line.
 		const top = (n: number) => (n - 1) * LH + ((n * 13) % 7) * 0.37;
 		const ids = ["free-above", "member-above", "free-on", "member-below", "free-below"];
 		const p = onePane(path, 40, 40, [strokeAt(ids[0]!, 10, 2 * LH + 5), strokeAt(ids[1]!, 10, 5 * LH + 5), strokeAt(ids[2]!, 300, 9 * LH + 5), strokeAt(ids[3]!, 40, 19 * LH + 5), strokeAt(ids[4]!, 70, 29 * LH + 5)], [ids[1]!, ids[3]!], 6, px, top);
@@ -253,9 +227,8 @@ describe("resolve's lookups on a letter typed above anchored ink", () => {
 		});
 		const now = fullAnchorsOf(p);
 		const info = exact({ log, c, now });
-		// Printed, with no bar: at this scale the height an unchanged line logs is float noise, so ink below may still look up.
 		console.log(`PX-1.25 lookups on and below the line ${JSON.stringify(lookupsOf(c, ids.slice(2)))}`);
-		expect(log.map((x) => [x.kind, x.shift, x.grewIsPlusZero, Math.abs(x.grew ?? 1) < 1e-9]), `premise: the letter logged one edit, no line added, its height float noise ${info}`).toEqual([["edit", 0, false, true]]);
+		expect(log.map((x) => [x.kind, x.shift, x.grewIsPlusZero]), `premise: the letter logged one edit, no line added, no height grown ${info}`).toEqual([["edit", 0, true]]);
 		expect(resolvedOf(c, ids).every((n) => n >= 1), `premise: the walk resolved every stroke ${info}`).toBe(true);
 		expect(lookupsOf(c, ids.slice(0, 2)), `no carried or member lookup for ink above the letter ${info}`).toEqual(ids.slice(0, 2).map((id) => ({ id, carriedGets: 0, memberMapReads: 0 })));
 		expect(now, `every anchor field as at the base ${info}`).toEqual(BASE.px125);
@@ -265,7 +238,6 @@ describe("resolve's lookups on a letter typed above anchored ink", () => {
 		const path = "letter-px-125-line-2.md", px = 1.25;
 		const top = (n: number) => (n - 1) * LH + ((n * 13) % 7) * 0.37;
 		const y = (n: number) => (n - 1) * LH + 5;
-		// Near the top of the note, a float-noise height is not lost in the sum, so skipping it or adding it can change a top's last bit.
 		const ss = [strokeAt("on", 300, y(2)), strokeAt("f1", 10, y(3)), strokeAt("m1", 40, y(3) + 4), strokeAt("f2", 70, y(4)), strokeAt("m2", 100, y(5)), strokeAt("f9", 130, y(10))];
 		const p = onePane(path, 30, 30, ss, ["m1", "m2"], 3, px, top);
 		const logBefore = logOf(p.a).length;
@@ -279,7 +251,7 @@ describe("resolve's lookups on a letter typed above anchored ink", () => {
 		p.a.fold();
 		const enter = fullAnchorsOf(p), carried = ["m1", "m2"].map((id) => isCarried(p, id));
 		const info = exact({ log, walk, e, carried, enter });
-		expect(log.map((x) => [x.kind, x.shift, x.grewIsPlusZero, Math.abs(x.grew ?? 1) < 1e-9]), `premise: the letter logged one edit, no line added, its height float noise ${info}`).toEqual([["edit", 0, false, true]]);
+		expect(log.map((x) => [x.kind, x.shift, x.grewIsPlusZero]), `premise: the letter logged one edit, no line added, no height grown ${info}`).toEqual([["edit", 0, true]]);
 		expect([e.windowOpen, carried], `premise: the Enter carried both members ${info}`).toEqual([true, [true, true]]);
 		expect({ walk, enter }, `every anchor field as at the base ${info}`).toEqual({ walk: BASE.px125Line2Walk, enter: BASE.px125Line2Enter });
 	});

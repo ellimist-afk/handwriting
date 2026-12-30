@@ -2,23 +2,20 @@ import { diagnosticsEnabled, diagnosticsEpoch } from "./DiagSwitch";
 import { takeScrollWrite } from "./ScrollWriterTrace";
 import { liveScrollers, tr } from "../inline/InlinePenRouterTrace";
 
-/** The pen-trace row type for a note scroller move with no hand scroll behind it, or a big step during one. */
 export const SCROLL_JUMP_ROW = "scroll-jump";
 
-/** A hand input on a note scroller. */
 export type HandInput = "wheel" | "touch" | "key" | "scrollbar" | "pen" | "mouse";
 
-/** The slice of a window the hand-input listeners go on. */
 export interface HandInputWindow {
 	addEventListener(type: string, fn: (e: Event) => void, opts: AddEventListenerOptions): void;
 	removeEventListener(type: string, fn: (e: Event) => void, opts: EventListenerOptions): void;
 }
 
-/** The slice of a note scroller the jump check reads. */
 export interface JumpScroller {
 	readonly scrollHeight: number;
 	readonly clientWidth?: number;
 	readonly clientHeight?: number;
+	readonly clientLeft?: number;
 	readonly ownerDocument?: { defaultView?: unknown } | null;
 	contains?(node: unknown): boolean;
 }
@@ -56,7 +53,6 @@ let recording = false;
 let penDown = false;
 let barDrag: object | null = null;
 
-/** Starts (on) or stops (off) the hand-input listeners the jump row reads, on the main window and every live note's window. */
 export function handInputTrace(on: boolean, win: HandInputWindow | null = mainWindow()): void {
 	recording = on;
 	if (!on) {
@@ -70,13 +66,11 @@ export function handInputTrace(on: boolean, win: HandInputWindow | null = mainWi
 	for (const s of liveScrollers) attach(windowOf(s));
 }
 
-/** A hand input seen by an existing listener of the scroller's own (the overlay's wheel tap). */
 export function noteHandInput(scroller: object, input: HandInput): void {
 	if (!diagnosticsEnabled()) return;
 	stamp(scroller, input, performance.now());
 }
 
-/** One scroll event on a note scroller: writes a row for a move nobody asked for, or a step of 200 px or more during a hand scroll. */
 export function scrollJumpCheck(scroller: JumpScroller, top: number, duringStroke: boolean): void {
 	if (!diagnosticsEnabled()) return;
 	if (recording) attach(windowOf(scroller));
@@ -142,13 +136,13 @@ function attach(win: HandInputWindow | null): void {
 	try {
 		for (const type of INPUT_TYPES) win.addEventListener(type, onInput, LISTEN);
 	} catch {
-		// A window that refuses a listener records no hand input.
+		/* empty */
 	}
 	attached.set(win, () => {
 		try {
 			for (const type of INPUT_TYPES) win.removeEventListener(type, onInput, { capture: true });
 		} catch {
-			// A window already gone has no listener left to take off.
+			/* empty */
 		}
 	});
 }
@@ -193,7 +187,7 @@ function onInput(e: Event): void {
 		const stylus = touches ? Array.from(touches).some((t) => t?.touchType === "stylus") : false;
 		stamp(scroller, penDown || stylus ? "pen" : "touch", now);
 	} catch {
-		// A failed read records nothing for that event.
+		/* empty */
 	}
 }
 
@@ -222,10 +216,11 @@ function onPointer(e: PointerEvent, type: string, scroller: JumpScroller | null,
 	barDrag = null;
 }
 
-function onScrollbar(e: PointerEvent, scroller: JumpScroller): boolean {
+export function onScrollbar(e: MouseEvent, scroller: Pick<JumpScroller, "clientWidth" | "clientHeight" | "clientLeft">): boolean {
+	const left = scroller.clientLeft ?? 0;
 	const w = scroller.clientWidth;
 	const h = scroller.clientHeight;
-	return (typeof w === "number" && e.offsetX >= w) || (typeof h === "number" && e.offsetY >= h);
+	return e.offsetX < left || (typeof w === "number" && e.offsetX >= left + w) || (typeof h === "number" && e.offsetY >= h);
 }
 
 function scrollerOf(target: EventTarget | null): JumpScroller | null {
@@ -254,6 +249,6 @@ function writeRow(note: string): void {
 	try {
 		tr(SCROLL_JUMP_ROW, null, note);
 	} catch {
-		// A failed row never reaches the scroll listener.
+		/* empty */
 	}
 }

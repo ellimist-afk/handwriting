@@ -1,20 +1,3 @@
-/**
- * The math of the lasso's resize and rotate on the note surface, before any
- * hook reaches it.
- *
- * Four corner handles scale uniformly about the opposite corner of the ink
- * box (not the opposite handle, which sits out at the box's pad); one knob
- * turns the ink about the box centre; Shift on a mouse snaps the turn to 15
- * degrees. A step that would put the box past the top or left wall is refused
- * and the last accepted step stays. The lift rewrites each stroke from the
- * same numbers the preview drew with: points about the pivot, the width by
- * the scale, the bbox from the new points, and the line anchor's y moved with
- * the bbox so the drop's retake finds it matching. Points are rewritten in the
- * place the note shows them (the page position plus the line's correction)
- * and the correction is taken back off after, so the ink lands where the
- * preview showed it. The in-place store method keeps every stroke object and
- * id, marks the ids local and bumps the note's generation.
- */
 import { describe, expect, it } from "vitest";
 import { shapedHalfWidths } from "../ink/InkShape";
 import { EXP7_PEN } from "../ink/PenStyle";
@@ -86,8 +69,6 @@ describe("handles", () => {
 	});
 
 	it("on a small box a finger gets the nearest handle whose square holds it, not the first in the list", () => {
-		// Defect: the squares overlap on a small box and the first in list order wins, so a finger on the se corner grabs
-		// nw and the box grows the wrong way.
 		const small = { x: 0, y: 0, width: 8, height: 8 };
 		expect(handlePoints(small, 1).se).toEqual({ x: 14, y: 14 });
 		expect(hitTransformHandle(small, 1, { x: 14, y: 14 }, "touch")).toBe("se");
@@ -107,14 +88,11 @@ describe("the gesture", () => {
 		const t = stepTransform(g, { x: o.x + d.x * 1.5, y: o.y + d.y * 1.5 }, { shift: false, input: "pen" });
 		expect(t.scale).toBeCloseTo(1.5, 12);
 		expect(t.angle).toBe(0);
-		// A pull off the diagonal scales by its projection on it: one factor, no stretch.
 		const off = stepTransform(g, { x: o.x + d.x * 2, y: o.y + d.y }, { shift: false, input: "pen" });
 		const proj = (d.x * d.x * 2 + d.y * d.y) / (d.x * d.x + d.y * d.y);
 		expect(off.scale).toBeCloseTo(proj, 12);
 	});
 
-	// The user watches the far ink corner while pulling: it stays put. Pivoting on the opposite handle, 6 css px out at the
-	// box's pad, crept that corner by 6 * (scale - 1) px: 2.3 px at 1.39, 12 px at 3.
 	for (const handle of ["nw", "ne", "se", "sw"] as const) {
 		it(`keeps the far ink-box corner where it was within 0.1 px on a ${handle} pull, at 1.39 and at 3`, () => {
 			const s = stroke("a", [[1000, 1000], [1040, 1015], [1080, 1040]], 3);
@@ -164,22 +142,18 @@ describe("the gesture", () => {
 		const h = handlePoints(near, 1);
 		const g = beginTransform(near, "se", h.se, 1);
 		const d = { x: h.se.x - g.pivot.x, y: h.se.y - g.pivot.y };
-		// Scaling about the nw corner never moves it: allowed however far.
 		const ok = stepTransform(g, { x: g.pivot.x + d.x * 3, y: g.pivot.y + d.y * 3 }, { shift: false, input: "pen" });
 		expect(ok.scale).toBeCloseTo(3, 12);
-		// Scaling about the se corner pushes nw up and left.
 		const g2 = beginTransform(near, "nw", h.nw, 1);
 		const d2 = { x: g2.pivot.x - h.nw.x, y: g2.pivot.y - h.nw.y };
 		const small = stepTransform(g2, { x: g2.pivot.x - d2.x * 1.1, y: g2.pivot.y - d2.y * 1.1 }, { shift: false, input: "pen" });
 		expect(small.scale).toBeCloseTo(1.1, 12);
 		expect(transformedBox(near, small).y).toBeGreaterThanOrEqual(0);
-		// Pulled past both walls: accepted at the pen's own scale, the box slid onto the top and the left wall exactly.
 		const past = stepTransform(g2, { x: g2.pivot.x - d2.x * 4, y: g2.pivot.y - d2.y * 4 }, { shift: false, input: "pen" });
 		expect(past.scale).toBeCloseTo(4, 12);
 		expect(transformedBox(near, past).x).toBeCloseTo(0, 9);
 		expect(transformedBox(near, past).y).toBeCloseTo(0, 9);
 		expect(g2.accepted).toEqual(past);
-		// A turn of a box hard by the left wall that would cross it: accepted at the pen's angle, slid onto the left wall.
 		const left = { x: 2, y: 300, width: 10, height: 200 };
 		const g3 = beginTransform(left, "rotate", handlePoints(left, 1).rotate, 1);
 		const c = { x: 7, y: 400 };
@@ -190,7 +164,6 @@ describe("the gesture", () => {
 
 	for (const wall of ["left", "top"] as const) {
 		it(`slides a box that starts past the ${wall} wall back to where it started on a scale-up or a turn, and lets it shrink inside`, () => {
-			// 8 world units past the wall at the grab.
 			const out = wall === "left" ? { x: -8, y: 100, width: 40, height: 40 } : { x: 100, y: -8, width: 40, height: 40 };
 			const past = (b: { x: number; y: number }) => (wall === "left" ? b.x : b.y);
 			const h = handlePoints(out, 1);
@@ -198,25 +171,19 @@ describe("the gesture", () => {
 			const g = beginTransform(out, "nw", h.nw, 1);
 			const d = { x: h.nw.x - g.pivot.x, y: h.nw.y - g.pivot.y };
 			const at = (k: number) => ({ x: g.pivot.x + d.x * k, y: g.pivot.y + d.y * k });
-			// A scale-up about the se corner would push the box further past: accepted at the pen's scale, slid back onto the
-			// wall where the grab's box stood (8 past), never further out.
 			const up = stepTransform(g, at(1.5), pen);
 			expect(up.scale).toBeCloseTo(1.5, 12);
 			expect(past(transformedBox(out, up))).toBeCloseTo(past(out), 9);
-			// A small shrink moves the near edge inward but leaves it past the wall: no further out than the start, accepted.
 			const inward = stepTransform(g, at(0.9), pen);
 			expect(inward.scale).toBeCloseTo(0.9, 12);
 			expect(past(transformedBox(out, inward))).toBeLessThan(0);
 			expect(past(transformedBox(out, inward))).toBeGreaterThan(past(out));
-			// A bigger one brings it back inside the wall: accepted.
 			const shrink = stepTransform(g, at(0.5), pen);
 			expect(shrink.scale).toBeCloseTo(0.5, 12);
 			expect(past(transformedBox(out, shrink))).toBeGreaterThanOrEqual(0);
-			// A scale-up from there that would end further past the wall than the start: accepted, slid back onto that wall.
 			const again = stepTransform(g, at(1.5), pen);
 			expect(again.scale).toBeCloseTo(1.5, 12);
 			expect(past(transformedBox(out, again))).toBeCloseTo(past(out), 9);
-			// Any turn lifts a corner further past the wall: accepted at the pen's angle, slid back onto that wall.
 			const r = beginTransform(out, "rotate", h.rotate, 1);
 			const c = r.pivot;
 			const len = Math.hypot(h.rotate.x - c.x, h.rotate.y - c.y);
@@ -232,7 +199,6 @@ describe("the gesture", () => {
 });
 
 describe("the lift", () => {
-	// A pivot off the whole px, as a corner pulled at any zoom gives: a lift that rounds it lands somewhere else.
 	const T = { pivot: { x: 100.37, y: 200.61 }, scale: 1.5, angle: Math.PI / 6 };
 
 	it("moves each point by the preview's own matrix (pivot, scale, angle), within 0.1 px", () => {
@@ -247,7 +213,6 @@ describe("the lift", () => {
 			expect(out.points[i]!.x).toBe(direct.x);
 			expect(out.points[i]!.y).toBe(direct.y);
 		});
-		// The matrix itself: pivot fixed, a unit step turned and scaled.
 		const pv = transformPoint(T.pivot, T);
 		expect(pv.x).toBeCloseTo(T.pivot.x, 12);
 		expect(pv.y).toBeCloseTo(T.pivot.y, 12);
@@ -266,12 +231,9 @@ describe("the lift", () => {
 	});
 
 	it("a resized pen stroke shapes as a scaled copy of itself: the speed thinning sees the speed it was drawn at", () => {
-		// A pen stroke at 1.5 units per ms, width 2.2, pulled to three times its size. The points scale; were the times kept,
-		// the shaped law would see three times the speed and land the stroke thinner than the preview's scaled picture.
 		const points = Array.from({ length: 30 }, (_, i) => ({ x: 120 + i * 12, y: 210, pressure: 0.5, t: i * 8 }));
 		const s: InkStroke = { id: "a", tool: "pen", color: "#fff", width: 2.2, points, bbox: computeBBox(points, 4.4), createdAt: 1 };
 		const before = shapedHalfWidths(s.points, { ...EXP7_PEN, baseWidth: s.width });
-		// Down to half too: the times are whole ms and the gaps 8 ms, so half of each is still a whole ms over the 1 ms floor.
 		for (const scale of [3, 0.5]) {
 			const out = transformedShape(s, { pivot: { x: 120, y: 210 }, scale, angle: 0 }, 0);
 			const after = shapedHalfWidths(out.points, { ...EXP7_PEN, baseWidth: out.width });
@@ -296,9 +258,7 @@ describe("the lift", () => {
 			expect(out.points[i]!.x + 0).toBeCloseTo(shown.x, 9);
 			expect(out.points[i]!.y + dy).toBeCloseTo(shown.y, 9);
 		});
-		// The anchor still names the stroke: its y moved with the bbox, its line and top kept for the retake to judge.
 		expect(out.lineAnchor).toEqual({ ...anchor, y: out.bbox.y });
-		// An anchor that had stopped matching its stroke stops matching the transformed stroke by the same amount.
 		const broken = stroke("b", [[120, 210], [150, 230], [170, 205]], 2);
 		broken.lineAnchor = { ...anchor, y: broken.bbox.y + 3.25 };
 		const outB = transformedShape(broken, T, dy);
@@ -445,8 +405,6 @@ describe("the handles drawn", () => {
 	});
 
 	it("at a canvas zoom of 0.5 the squares are 8 screen px across and the knob 24 screen px over the box, on the box's corners", () => {
-		// Defect: drawn in tail px at the camera's zoom alone, the canvas zoom shrinks them on screen: 4 px squares at 0.5.
-		// The tail frame is css-scaled by the canvas zoom, so 8 screen px is 16 tail px here.
 		const cam = { x: 40, y: 150, zoom: 1 }, cssScale = 0.5;
 		const { ctx, rects, arcs } = recorder();
 		(drawTransformHandles as (...a: unknown[]) => void)(ctx, BOX, cam, "#7f9cf5", cssScale);
@@ -487,11 +445,9 @@ describe("the input", () => {
 });
 
 describe("the Attach button", () => {
-	// Imported apart so the cells above still load at a base without the button.
 	const T = () => import("./LassoTransform") as Promise<Record<string, unknown>>;
 
 	it("centred under the drawn box's bottom, 12 css px clear, 28 across, at any zoom", async () => {
-		// Defect: the button sits on the box, off its centre, or in world units, so a zoom moves it into the ink.
 		const t = await T();
 		const point = t["attachButtonPoint"] as (b: typeof BOX, z: number) => { x: number; y: number };
 		expect(t["ATTACH_BUTTON_DRAW_PX"]).toBe(28);
@@ -499,14 +455,12 @@ describe("the Attach button", () => {
 		for (const zoom of [0.5, 1, 2]) {
 			const p = point(BOX, zoom);
 			expect(p.x).toBeCloseTo(BOX.x + BOX.width / 2, 9);
-			// The drawn box's bottom is 6 css px below the ink; the button's top 12 below that; its centre 14 more.
 			const boxBottomPx = (BOX.y + BOX.height) * zoom + 6;
 			expect(p.y * zoom - 14 - boxBottomPx, `zoom ${zoom}`).toBeCloseTo(12, 9);
 		}
 	});
 
 	it("takes a finger 44 css px square and a pen or a mouse 28, and nothing outside it", async () => {
-		// Defect: a pen gets the finger's square, so a tap just under the box's corner opens the menu.
 		const t = await T();
 		const point = t["attachButtonPoint"] as (b: typeof BOX, z: number) => { x: number; y: number };
 		const hit = t["hitAttachButton"] as (b: typeof BOX, z: number, at: { x: number; y: number }, input: string) => boolean;
@@ -519,7 +473,6 @@ describe("the Attach button", () => {
 	});
 
 	it("the selection colour when attached, the muted text colour when loose, the mark in the page background", async () => {
-		// Defect: the fill is always on, so a loose selection reads as attached.
 		const t = await T();
 		const draw = t["drawAttachButton"] as (ctx: unknown, b: typeof BOX, cam: { x: number; y: number; zoom: number }, attached: boolean, c: { attached: string; loose: string; background: string }) => void;
 		const colours = { attached: "#7f9cf5", loose: "#999999", background: "#1e1e1e" };
@@ -542,7 +495,6 @@ describe("the Attach button", () => {
 		expect(off.fills).toEqual([colours.loose]);
 		expect(on.strokes).toEqual([colours.attached, colours.background, colours.background]);
 		expect(off.strokes).toEqual([colours.loose, colours.background, colours.background]);
-		// The circle at the button's centre, in the box's css px frame, 28 across less its line.
 		const c = (t["attachButtonPoint"] as (b: typeof BOX, z: number) => { x: number; y: number })(BOX, 2);
 		expect(on.arcs[0]![0]).toBeCloseTo((c.x - 40) * 2, 9);
 		expect(on.arcs[0]![1]).toBeCloseTo((c.y - 150) * 2, 9);
@@ -550,7 +502,6 @@ describe("the Attach button", () => {
 	});
 
 	it("shows only when the selection can attach or detach, holds strokes, and no loop, drag, resize or turn is under way", async () => {
-		// Defect: the button shows with nothing to offer, over a loop being drawn, or rides a drag where a tap would drop.
 		const t = await T();
 		const shown = t["attachButtonShown"] as (s: object) => boolean;
 		const base = { attach: true, detach: false, kinds: { strokes: 2, boxes: 0, images: 0 }, lassoActive: false, moving: false };
@@ -564,8 +515,6 @@ describe("the Attach button", () => {
 });
 
 describe("the frame turns with the ink", () => {
-	// Alan, 10-28: "is that really how the rotate knob works?" "it doesnt even move". The frame shown during a turn was the
-	// axis-aligned box of the turned ink, so the knob sat still while the ink turned under the pen.
 	const near = (a: { x: number; y: number }, b: { x: number; y: number }, eps = 1e-6) => Math.hypot(a.x - b.x, a.y - b.y) <= eps;
 
 	it("at an eighth turn the knob is the grab's knob turned with the ink, not the turned box's top centre", () => {

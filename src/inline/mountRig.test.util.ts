@@ -1,32 +1,3 @@
-/**
- * A REAL `InkOverlayPlugin`, built by its own constructor and mounted ALL the
- * way through `mount()`, for claims about wiring that only a finished mount
- * creates.
- *
- * The nearest rigs stop early on purpose. `PenReticleOpacity.test.ts` and
- * `HighlighterTipWash.test.ts` make the router's constructor throw, so mount
- * ends after the canvas stack. `InlineDeleteAllRouting.test.ts` replaces
- * `mount` outright. Neither reaches the subscriptions mount makes after the
- * router (the ink-change listener, the canvas-override listener, the note
- * camera restore), so claims about those could only be read off the source.
- * This rig closes that gap.
- *
- * What is real: the constructor and every field initialiser, `mount()` from
- * its first guard to its last line, the real `InlinePenRouter`, the real
- * `inlineInk` store (session memory, no host unless the caller attaches one)
- * and the real ink-change events. What is fake: the DOM (a small element tree
- * with no layout), the canvas contexts (inert), `ResizeObserver` (never
- * fires, unless the test installs `recordObservers` and fires one by hand),
- * animation frames (queued, never run), and two methods that need a
- * laid-out page or Obsidian chrome: `handleResize` and `ensurePenTools`. Both
- * are stood down only while the constructor runs and stay inert on the
- * returned overlay, so a test that wants layout must bring its own.
- *
- * Not a test file: the name does not end in `.test.ts`, so vitest does not
- * collect it, and the `.test.` in it keeps the plugin checker off it.
- * Nothing that ships imports this module.
- */
-
 import { vi } from "vitest";
 import { InkOverlayPlugin } from "./InkOverlay";
 
@@ -103,12 +74,9 @@ export class RigEl {
 	constructor(
 		readonly tag: string,
 		readonly ownerDocument: RigDocument,
-		cls?: string
+		cls?: string | string[]
 	) {
-		if (cls) for (const c of cls.split(" ")) this.classes.add(c);
-		// Read as a plain record by tests, called as a CSSStyleDeclaration by
-		// production; the methods are not enumerable, so they never show up
-		// beside the properties a test inspects.
+		if (cls) for (const c of typeof cls === "string" ? cls.split(" ") : cls) this.classes.add(c);
 		const style = this.style;
 		Object.defineProperties(style, {
 			getPropertyValue: { value: (name: string): string => style[name] ?? "" },
@@ -122,13 +90,13 @@ export class RigEl {
 			},
 		});
 	}
-	createEl(tag: string, opts: { cls?: string } = {}): RigEl {
+	createEl(tag: string, opts: { cls?: string | string[] } = {}): RigEl {
 		const e = new RigEl(tag, this.ownerDocument, opts.cls);
 		e.parentElement = this;
 		this.children.push(e);
 		return e;
 	}
-	createDiv(opts: { cls?: string } = {}): RigEl {
+	createDiv(opts: { cls?: string | string[] } = {}): RigEl {
 		return this.createEl("div", opts);
 	}
 	remove(): void {
@@ -213,18 +181,13 @@ export class RigEl {
 }
 
 export interface MountedOverlay {
-	/** The overlay itself, private members reachable by name. */
 	o: Record<string, unknown>;
-	/** The editor DOM the overlay was mounted into. */
 	root: RigEl;
 	scrollDOM: RigEl;
 	contentDOM: RigEl;
 	doc: RigDocument;
-	/** The overlay's own container, inside the scroller. */
 	container: RigEl;
-	/** Every transaction spec the overlay dispatched to its editor, in order. */
 	dispatched: unknown[];
-	/** The real teardown: `destroy()`, which unmounts and leaves `instances`. */
 	destroy(): void;
 }
 
@@ -234,13 +197,6 @@ class InertResizeObserver {
 	disconnect(): void {}
 }
 
-/**
- * An observer that records what it was pointed at and can be fired by hand.
- * Stands in for `ResizeObserver` and `MutationObserver` alike: production
- * hands either one a callback, then calls `observe`, `unobserve` and
- * `disconnect`, and the browser decides when the callback runs. Here the test
- * decides, through `fire`.
- */
 export class RecordingObserver {
 	readonly observed: Array<{ target: unknown; options: unknown }> = [];
 	readonly unobserved: unknown[] = [];
@@ -255,7 +211,6 @@ export class RecordingObserver {
 	disconnect(): void {
 		this.disconnects++;
 	}
-	/** Whether `target` is being watched now: observed, and not since released. */
 	watches(target: unknown): boolean {
 		return this.observed.some((o) => o.target === target) && !this.unobserved.includes(target);
 	}
@@ -264,12 +219,6 @@ export class RecordingObserver {
 	}
 }
 
-/**
- * Put recording observers in place of the globals until `restore()`. Every
- * observer production builds in between lands in `resize` or `mutation`, in
- * construction order. Install before `mountOverlay`, which only fills a
- * global that is missing.
- */
 export function recordObservers(): { resize: RecordingObserver[]; mutation: RecordingObserver[]; restore(): void } {
 	const g = globalThis as { ResizeObserver?: unknown; MutationObserver?: unknown };
 	const had = { resize: "ResizeObserver" in g, mutation: "MutationObserver" in g };
@@ -300,18 +249,7 @@ export function recordObservers(): { resize: RecordingObserver[]; mutation: Reco
 	};
 }
 
-/**
- * Construct and fully mount a real overlay on `path`. Throws if mount stopped
- * early (no container, or the ink-change subscription was never made), so a
- * test cannot pass on a half-mounted overlay.
- *
- * `app`, when given, is what the editor's info field hands the overlay as
- * Obsidian's `app`: the one route the overlay has to commands, the vault and
- * the file manager. Without it the field carries no `app`, as before.
- */
-export function mountOverlay(path: string, opts: { app?: unknown } = {}): MountedOverlay {
-	// Node has no window. The router mirrors pointer events on the global
-	// window and arms timers on it; nothing here ever dispatches one.
+export function mountOverlay(path: string, opts: { app?: unknown; unload?: (file: unknown) => unknown } = {}): MountedOverlay {
 	const g = globalThis as { window?: unknown; ResizeObserver?: unknown; addEventListener?: unknown; removeEventListener?: unknown };
 	g.window ??= globalThis;
 	g.ResizeObserver ??= InertResizeObserver;
@@ -324,7 +262,8 @@ export function mountOverlay(path: string, opts: { app?: unknown } = {}): Mounte
 	const contentDOM = scrollDOM.createDiv({ cls: "cm-content" });
 	const file = { path };
 	const editor = {};
-	const info = opts.app === undefined ? { file, editor } : { file, editor, app: opts.app };
+	const fields = opts.app === undefined ? { file, editor } : { file, editor, app: opts.app };
+	const info = opts.unload === undefined ? fields : Object.assign(Object.create({ onUnloadFile: opts.unload }) as object, fields);
 	const dispatched: unknown[] = [];
 	const view = {
 		dom: root,

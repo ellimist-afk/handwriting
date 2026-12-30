@@ -1,18 +1,3 @@
-/**
- * F66-1: the save guard judges a file whose modified time moved by its bytes,
- * and trusts only the stamp of this session's own last write that far.
- *
- * A sync tool that writes an ink file back with the bytes this session last
- * saved and a new time used to leave a `<id>.conflict-<ms>.json` beside it and
- * a conflict notice: the guard called any moved time external and never read
- * the file (PageStoreWrite.ts, the `external` line). A file moved aside whose
- * content stamp equals the stamp of this session's own last write is now
- * removed like the same-time case: no copy, no notice.
- *
- * Kept as before, and pinned here: other bytes with a new time (equal length
- * too, so a compare of lengths alone fails), an unreadable file, no remembered
- * stamp, and a file landing at the live path between the two renames.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -79,12 +64,10 @@ async function settle(): Promise<void> {
 	}
 }
 
-/** Every conflict copy in the ink folder, by name. */
 function conflictFiles(): string[] {
 	return [...fake.files.keys()].filter((p) => p.includes(".conflict-")).sort();
 }
 
-/** Save `label` through the store and wait for it to land; returns the bytes it wrote. */
 async function saved(label: string): Promise<string> {
 	store.schedule("p1", pageWith("p1", label));
 	await settle();
@@ -97,7 +80,7 @@ describe("F66-1 a moved-time file is judged by its bytes", () => {
 	it("C1 same bytes written back with a new time, then a save: no conflict file, no notice, the new ink in place", async () => {
 		const ours = await saved("v1");
 		const before = fake.mtimes.get(LIVE)!;
-		fake.externalWrite(LIVE, ours); // a sync tool: our last bytes, a new time
+		fake.externalWrite(LIVE, ours);
 		expect(fake.mtimes.get(LIVE)).toBeGreaterThan(before);
 		expect(conflictFiles()).toEqual([]);
 
@@ -128,7 +111,7 @@ describe("F66-1 a moved-time file is judged by its bytes", () => {
 
 	it("C3 an unreadable moved-time file is kept, with one notice after the save lands", async () => {
 		const ours = await saved("v1");
-		fake.externalWrite(LIVE, ours); // our bytes, but the read of them fails
+		fake.externalWrite(LIVE, ours);
 		const realRead = fake.read.bind(fake);
 		fake.read = async (path: string) => {
 			if (path.includes(".conflict-")) throw new Error("EIO injected read");
@@ -150,7 +133,7 @@ describe("F66-1 a moved-time file is judged by its bytes", () => {
 	});
 
 	it("C4 a moved-time file with no remembered stamp is kept", async () => {
-		fake.externalWrite(LIVE, serialize("p1", "THEIRS")); // never loaded or written by this store
+		fake.externalWrite(LIVE, serialize("p1", "THEIRS"));
 		expect(store["knownHash"].has("p1")).toBe(false);
 
 		store.schedule("p1", pageWith("p1", "mine"));
@@ -164,8 +147,8 @@ describe("F66-1 a moved-time file is judged by its bytes", () => {
 	it("C5 a stamp from a load is not trusted over a moved time: the same bytes touched after a load, before any save, are kept with a notice", async () => {
 		const theirs = serialize("p1", "v1");
 		fake.externalWrite(LIVE, theirs);
-		await store.load("p1"); // the stamp and the time come from the load, not from a write of ours
-		fake.externalWrite(LIVE, theirs); // a sync tool: the same bytes, a new time
+		await store.load("p1");
+		fake.externalWrite(LIVE, theirs);
 
 		store.schedule("p1", pageWith("p1", "v2"));
 		await settle();
@@ -181,7 +164,6 @@ describe("F66-1 a moved-time file is judged by its bytes", () => {
 		const realRead = fake.read.bind(fake);
 		let echoed = false;
 		fake.read = async (path: string) => {
-			// The guard reads the moved-aside file; a sync tool writes our last bytes back meanwhile.
 			if (!echoed && path.includes(".conflict-")) {
 				echoed = true;
 				fake.externalWrite(LIVE, ours);

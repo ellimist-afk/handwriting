@@ -1,4 +1,3 @@
-// A launch finishing a page id move left part done, where a file step throws: the notice, the kept entry, the open note.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import HandwritingPlugin from "../main";
@@ -52,13 +51,13 @@ function slidesPage(id: string, strokeIds: string[]): string {
 }
 
 const file = (id: string): string => `.handwriting/${id}.json`;
+const saveTmp = (id: string): string => `.handwriting/${id}+save-local.json.tmp`;
 const note = (id: string): string => `---\nhandwriting-page-id: ${id}\n---\nThe page\n`;
 const tfile = (path: string): TFile => Object.assign(new TFile(), { path, extension: "md", basename: path.slice(path.lastIndexOf("/") + 1, -3) });
 
 type Kind = "copy" | "move";
 type Shown = { pageId: string; keptAs: string };
 
-/** The vault at the launch: the note carries Y; X's ink and Slides files; Y's own live files when asked for. */
 function vaultWith(liveY: boolean, liveYSlides = false): FakeAdapter {
 	const fake = new FakeAdapter();
 	fake.files.set(file(X), inlinePage(X, INK));
@@ -68,7 +67,6 @@ function vaultWith(liveY: boolean, liveYSlides = false): FakeAdapter {
 	return fake;
 }
 
-/** A launch over `fake` with the move kept from the last session; the notice hook is wired before the census, as onload does. */
 async function launch(fake: FakeAdapter, kind: Kind, opts: { before?: (store: PageStore) => void; open?: boolean } = {}) {
 	const texts = new Map<string, string>([[N, note(Y)]]);
 	const files = new Map<string, TFile>([[N, tfile(N)]]);
@@ -150,7 +148,6 @@ function idsIn(r: Run, path: string, id: string): string[] | null {
 	return t === undefined ? null : parsePage(t, id).data.strokes.map((s) => s.id);
 }
 
-/** Each listed copy beside `id`'s live file, by file name. */
 function besidePaths(r: Run, id: string): string[] {
 	const prefix = `.handwriting/${id}.conflict-`;
 	return [...r.fake.files.keys()].filter((k) => k.startsWith(prefix) && k.endsWith(".json")).sort();
@@ -160,11 +157,9 @@ function copiesBeside(r: Run, id: string): string[][] {
 	return besidePaths(r, id).map((p) => idsIn(r, p, id) ?? []);
 }
 
-/** The rename a move or a copy of the ink file makes first: the old file itself (a move) or the copy's tmp (a copy). */
 const inkStep = (from: string): boolean => !from.includes(".slides") && (from.endsWith(".tmp") || from === file(X));
 const slidesStep = (from: string): boolean => from.includes(".slides") && from.endsWith(".tmp");
 
-/** Fails the first `ink` renames of the ink file's step and the first `slides` of the Slides file's copy. */
 function failSteps(fake: FakeAdapter, ink: number, slides: number): void {
 	let i = ink;
 	let s = slides;
@@ -251,7 +246,7 @@ describe("the launch's finish throws and sets the rest beside the new page", () 
 		let holding = true;
 		const write = fake.write.bind(fake);
 		vi.spyOn(fake, "write").mockImplementation(async (p: string, d: string) => {
-			if (holding && p.startsWith(file(slidesSidecarId(X)))) throw new Error("slides save held");
+			if (holding && (p.startsWith(file(slidesSidecarId(X))) || p === saveTmp(slidesSidecarId(X)))) throw new Error("slides save held");
 			await write(p, d);
 		});
 		const deck = parsePage(fake.files.get(file(slidesSidecarId(X)))!, slidesSidecarId(X)).data;

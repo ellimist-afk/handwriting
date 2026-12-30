@@ -1,18 +1,3 @@
-/**
- * A LEFTOVER SAVE IS NEVER PUT IN PLACE OF A FILE WHOSE ONLY FAULT IS INK UNDER A KEY THIS BUILD DOES NOT READ.
- *
- * A save writes `<id>.json.tmp` and renames it onto the live file; a crash
- * between the two leaves a complete .tmp. At a cold load, a live file that
- * does not come back whole is damaged, and its own complete .tmp is then
- * promoted in its place while the live bytes are kept aside. A stroke whose
- * points sit only under a key this build does not read also counts as damage,
- * since a newer build most likely wrote it. Promoting over THAT file makes an
- * older save the live page on every synced device, and the newer file is only
- * reachable by hand. Such a file keeps its place and the damage lock holds it;
- * a file that is damaged in any other way is still promoted over as before.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { describe, expect, it } from "vitest";
 import { PageStore } from "./PageStore";
 import { FakeAdapter } from "./FakeAdapter";
@@ -34,7 +19,6 @@ function file(strokes: Raw[]): string {
 	return JSON.stringify({ schemaVersion: 1, pageId: PAGE_ID, surface: "inline", strokes, textBoxes: [], images: [] });
 }
 
-/** The interrupted save: complete, readable, and older than the live file. */
 const LEFTOVER = file([READABLE]);
 
 function keptAside(adapter: FakeAdapter): string[] {

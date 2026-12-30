@@ -1,12 +1,3 @@
-/**
- * An undo of our partial erase after another device split one of its pieces. The erase was a replace (S out, its
- * pieces p1 and p2 in); the other device erased part of p1 into p1a and p1b, and the sync poll adopted that file.
- * The undo is the inverse replace (p1 and p2 out, S in). p1 is no longer there, so it applies whole or not at all:
- * nothing changes. Before, it took p2 out (loss) and laid S over p1a and p1b (duplicate ink).
- *
- * The real store, applyInkOp and CodeMirror history; host I/O in memory, with the sync poll's preserving adoption
- * (adoptExternal), as in RedoAfterSyncAdoption.test.ts.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import { history, redo, undo } from "@codemirror/commands";
@@ -76,7 +67,6 @@ async function rig() {
 		strokes: () => inlineInk.strokes(path),
 		run: (c: StateCommand) => c({ state, dispatch }),
 		draw(s: InkStroke) { inlineInk.commit(path, s); overlay.dispatchInk({ type: "add", path, strokes: [s] }); },
-		/** Our partial erase, as the eraser's lift records it: S out, its pieces in at S's place. */
 		partialErase(s: InkStroke, pieces: InkStroke[]) {
 			inlineInk.takeLive(path, [s.id]);
 			inlineInk.applyAddLive(path, pieces, pieces.map((_, i) => i));

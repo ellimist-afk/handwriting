@@ -1,8 +1,3 @@
-/**
- * Ink attached to text, as the note surface shows it: the line anchors answer a member by its
- * group's correction, x and y, never by its own anchor; a pending group's members are left out of the shown list; a stroke
- * in no group is shown as before. Each cell names the defect that must turn it red.
- */
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -44,7 +39,6 @@ const record = (): AttachmentRecord => {
 
 describe("attached ink as the note surface shows it", () => {
 	it("membership wins: a member is shown by its group, not by its own line anchor", () => {
-		// Defect: a member keeps its own anchor's correction, so its group splits when the lines above settle.
 		const { anchors, list, state } = setup();
 		state.shift = 80;
 		anchors.layoutChanged(PATH, list, "measure");
@@ -58,7 +52,6 @@ describe("attached ink as the note surface shows it", () => {
 	});
 
 	it("a pending group's members are left out of the shown list, then shown moved by x and y once read", () => {
-		// Defect: pending members are painted at their stored points; or the shown copy moves y only.
 		const { anchors, list } = setup();
 		anchors.follow.setList([record()]);
 		const pending = anchors.strokesFor(PATH, list);
@@ -74,7 +67,6 @@ describe("attached ink as the note surface shows it", () => {
 	});
 
 	it("the last member of the last group erased: no stroke is a member, and the free list is the store's own list", () => {
-		// The path with no member left (offsetOf and shown return at once on an empty membership).
 		const { anchors, list } = setup();
 		const r = record();
 		anchors.follow.setList([r]);
@@ -101,8 +93,6 @@ describe("attached groups moved: what the surface held, and what it holds now", 
 	}
 
 	it("a move from 0 goes per member (the store's own then, the copy now); a move between corrections moves the same copies in place", () => {
-		// Defect: the index loses the old object (remove by a fresh copy finds nothing) and the old ink stays painted; or a
-		// told move builds a pair and a new copy per member.
 		const { f, list } = shownGroup();
 		let before = f.snapshot();
 		f.layoutChanged();
@@ -132,7 +122,6 @@ describe("attached groups moved: what the surface held, and what it holds now", 
 	});
 
 	it("no move answers an empty list; a dangling member id is passed over", () => {
-		// Defect: an unmoved group repaints, or an id with no stroke (a whole-stroke erase) forces a whole repaint.
 		const { f } = shownGroup(["s1", "s2", "gone"]);
 		const before = f.snapshot();
 		f.layoutChanged();
@@ -145,7 +134,6 @@ describe("attached groups moved: what the surface held, and what it holds now", 
 	});
 
 	it("a first read, or a group never shown here, cannot be told exactly: null, the caller repaints whole", () => {
-		// Defect: a first read is treated as a move from nowhere and the members are never put in the index.
 		const f = new AnchorsFollow();
 		f.setList([record()]);
 		const before = f.snapshot();
@@ -163,8 +151,6 @@ describe("attached groups moved: what the surface held, and what it holds now", 
 });
 describe("the shown list is the store list patched", () => {
 	it("D1: a store move of two free strokes beside a moved group: no shownOf for a stroke at no correction, remade = members", () => {
-		// Defect: one store move makes strokesFor walk the whole note, asking the follow and the line anchors for every stroke
-		// (row 9 release: 28k strokes, 10758 shownOf, noteStrokes 6.3 ms against 1.1).
 		const layout = (): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => (n - 1) * 40, pxPerWorld: 1 });
 		const anchors = new LineAnchors(layout);
 		anchors.setSignature(SIG);
@@ -208,7 +194,6 @@ describe("the first build after a store-list answer", () => {
 	}
 
 	it("D2: every correction 0, then a store move of two strokes and the group moved: the build remakes the members only", () => {
-		// Defect: the store's own list leaves no base, so the release's build (the note's first) walks all 28k strokes.
 		const { anchors, list, free } = zeroGroup();
 		expect(anchors.strokesFor(PATH, list), "premise: every correction 0, the store's own list").toBe(list);
 		const n = anchors.strokesForCounts, remade = n.remade ?? 0;
@@ -226,8 +211,6 @@ describe("the first build after a store-list answer", () => {
 	});
 
 	it("F1: freeFor across a store move in place: the same answer, no build; a member moved gives the same lists in a new map", () => {
-		// Defect: every ink change rebuilds the free list and the member lists (row 9 release: 12 calls, 3.1 ms), and the
-		// frontier and the group boxes kept per map are taken again.
 		const { anchors, list, free } = zeroGroup();
 		const a = anchors.freeFor(PATH, list);
 		translateStroke(free[3]!, 0, 2);
@@ -241,33 +224,27 @@ describe("the first build after a store-list answer", () => {
 	});
 
 	it("F2: an erase takes strokes out and puts pieces in: freeFor patches that window only, the lists a whole build gives", () => {
-		// Defect: every erase sample rebuilds the free list over the whole note (scrub: 228 builds in 474 frames, 28k each).
 		const { anchors, list } = zeroGroup();
 		anchors.freeFor(PATH, list);
 		const c = anchors.freeCounts, b0 = c.builds, w0 = c.whole;
 		const ids = (xs: readonly InkStroke[]) => xs.map((s) => s.id);
-		// A free stroke erased in two pieces, in the store's place of the stroke.
 		list.splice(10, 1, strokeAt("p1", 130, 285), strokeAt("p2", 140, 285));
 		bumpInkRevision();
 		const a = anchors.freeFor(PATH, list);
 		expect([c.builds - b0, c.patched, c.whole - w0, c.patchVisited <= 3], "one build, patched, no whole build, the window's strokes only").toEqual([1, 1, 0, true]);
 		expect(ids(a.free), "the free list as a whole build gives it").toEqual(ids(list.filter((s) => s.id !== "s1" && s.id !== "s2")));
-		// A member erased: its group's list loses it.
 		list.splice(1, 1);
 		bumpInkRevision();
 		const m = anchors.freeFor(PATH, list);
 		expect([c.patched, c.whole - w0, ids(m.members.get("att-1") ?? [])], "patched again; the group holds s1 only").toEqual([2, 0, ["s1"]]);
 		expect(ids(m.free), "free strokes unchanged by a member's erase").toEqual(ids(a.free));
-		// A member cut: its pieces join its group, in the store's place of the stroke; a new map, still a patch.
 		const rec = anchors.follow.attachments[0] as AttachmentRecord;
 		list.splice(0, 1, strokeAt("m1", 10, 85), strokeAt("m2", 14, 85));
 		anchors.follow.setList([{ ...rec, strokeIds: ["m1", "m2"] }]);
 		bumpInkRevision();
 		const k = anchors.freeFor(PATH, list);
-		// s2, erased above, still leaves its record here: in no list, so it is skipped, not a whole build.
 		expect([c.patched, c.whole - w0, c.absentSkipped, ids(k.members.get("att-1") ?? [])], "patched by the new map; s2 skipped; the pieces in the group").toEqual([3, 0, 1, ["m1", "m2"]]);
 		expect(ids(k.free), "free strokes unchanged by a member's cut").toEqual(ids(a.free));
-		// An Attach of a stroke outside any changed window: a whole build, counted by its reason.
 		anchors.follow.setList([{ ...rec, strokeIds: ["m1", "m2", "f20"] }]);
 		bumpInkRevision();
 		const w = anchors.freeFor(PATH, list);
@@ -275,8 +252,6 @@ describe("the first build after a store-list answer", () => {
 	});
 
 	it("F3: a member cut while another member outside the window leaves its group: a whole build, the lists a cold build gives", () => {
-		// The changed id outside the window is still a stroke of the store (s2 detached, not erased), in its old group's
-		// held list: skipping it would keep s2 in the group and out of the free list.
 		const { anchors, list } = zeroGroup();
 		anchors.freeFor(PATH, list);
 		const c = anchors.freeCounts, w0 = c.whole, o0 = c.wholeMapOutside, s0 = c.absentSkipped;
@@ -287,15 +262,12 @@ describe("the first build after a store-list answer", () => {
 		bumpInkRevision();
 		const k = anchors.freeFor(PATH, list);
 		expect([list[2]!.id, c.whole - w0, c.wholeMapOutside - o0, c.absentSkipped - s0], "premise s2 after the window; one whole build for the map outside it, nothing skipped").toEqual(["s2", 1, 1, 0]);
-		// A cold build by the new membership: every stroke not in a group is free, in store order; the group holds m1, m2.
 		expect([ids(k.free), ids(k.members.get("att-1") ?? [])], "free and members as a cold build gives them").toEqual([ids(list.filter((s) => s.id !== "m1" && s.id !== "m2")), ["m1", "m2"]]);
 	});
 });
 
 describe("the shown list visits the members and the anchored strokes only", () => {
 	it("P1: a store move of 200 unanchored strokes beside a moved group: the build asks the follow for the members only, at their last index", () => {
-		// Defect: a store move that changes most of the note (row 9 release: 23943 of 28358) makes strokesFor remake every
-		// changed stroke, about 0.22 us each (noteStrokes 5.2 ms over no groups).
 		const layout = (): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => (n - 1) * 40, pxPerWorld: 1 });
 		const anchors = new LineAnchors(layout);
 		anchors.setSignature(SIG);
@@ -324,7 +296,6 @@ describe("the shown list visits the members and the anchored strokes only", () =
 
 describe("the anchored patch visits the strokes at a nonzero correction only", () => {
 	it("P2: two of four anchored strokes corrected, 200 unanchored moved in the store: the build visits the two; a new layout reads all four again", () => {
-		// Defect: the patch reads every anchored stroke on every build (row 9 release: 6429 anchored, list build 1.2 ms over).
 		const state = { from: 20, shift: 40 };
 		const layout = (): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => (n - 1) * 40 + (n >= state.from ? state.shift : 0), pxPerWorld: 1 });
 		const anchors = new LineAnchors(layout);

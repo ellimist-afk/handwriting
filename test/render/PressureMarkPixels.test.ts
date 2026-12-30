@@ -1,14 +1,3 @@
-/**
- * PR 31 reader, cell 1 in pixels: the 1.4.22 ink fixture
- * painted by today's committed renderer equals, pixel for pixel, the draw
- * 1.4.22 itself recorded (test/fixtures/pressure-mark-1.4.22.json, frozen by
- * executing refs/tags/1.4.22), with pressure on and with it off. No stroke in
- * the fixture carries the pressure mark, so the switch alone decides, as it
- * did in 1.4.22.
- *
- * The plant owed: an absent mark read as "off". Pressure on then paints the
- * even line and "pressure on" goes red.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";

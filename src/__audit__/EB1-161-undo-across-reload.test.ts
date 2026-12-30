@@ -1,27 +1,3 @@
-/**
- * Probe for audit item 161 (finding id L-undo-7): undo after a plugin update
- * or re-enable jumps the caret and view to old ink spots.
- *
- * Claim: reloading main.js defines a new inkEffect type. The editor's history
- * keeps the entries the old module wrote through the reconfigure, and the
- * viewport-restore listener accepts only the current module's inkEffect. So
- * an undo that reaches ink drawn before the reload changes nothing on the page
- * but lets CodeMirror put the caret back where it was when that ink was drawn
- * and scroll to it. The audit's judge narrowed the defect to that caret and
- * view jump; the fix direction is a quiet no-op.
- *
- * Production code driven: the real src/inline/InkHistory.ts, loaded twice
- * across vi.resetModules() to model Obsidian re-running main.js, with the
- * history field outside the plugin's compartment as Obsidian's is. The only
- * stand-in is the EditorView handed to the real updateListener: it records
- * dispatches. The rig is the audit's own probe (L-undo-7), with the assertion
- * narrowed to the judged defect.
- *
- * Asserts the CORRECT behaviour: undoing pre-reload ink holds the caret where
- * the user left it and restores the viewport. Controls: ink drawn after the
- * reload does the same; an effect-only undo of some other extension's effect
- * is not taken over.
- */
 import { describe, expect, it, vi } from "vitest";
 import { Compartment, EditorSelection, EditorState, StateEffect, type Transaction } from "@codemirror/state";
 import { history, invertedEffects, isolateHistory, undo } from "@codemirror/commands";
@@ -54,7 +30,6 @@ const DOC = "x".repeat(3000);
 const INK_CARET = 0;
 const NOW_CARET = 2500;
 
-/** Another extension's effect-only history entry. */
 type Foreign = { type: string; path?: string; strokes?: unknown[] };
 const foreign = StateEffect.define<Foreign>();
 const foreignHistory = invertedEffects.of((tr) =>

@@ -1,9 +1,3 @@
-/**
- * Header actions and canvas choice: the canvas and paper buttons in each note's view header, their refresh, and
- * the per-note Infinite Canvas choice written from the file menu or the command. The methods are methods of
- * HandwritingPlugin, installed on its prototype when main.ts loads (installHeaderActions at its bottom). Bodies
- * moved unchanged from the class. This file imports only types from main.
- */
 import { apiVersion, getIcon, type MarkdownView, Notice, Platform } from "obsidian";
 import { getToolbarCorner, inlineInk, setToolbarCorner } from "../inline/InkOverlay";
 import { NotePaperPicker } from "../inline/NotePaper";
@@ -91,8 +85,6 @@ declare module "../main" {
 				actions.get(view)?.canvas.classList.toggle("is-active", canvasForNote(path, this.settings.extendCanvasWhileScrolling));
 			}
 			for (const view of actions.keys()) if (!live.has(view)) { remove(view); geometryChanged = true; }
-			// The strip watches pane size, not child changes in .view-actions.
-			// Re-apply its existing corner once after the row gains or loses icons.
 			if (geometryChanged) setToolbarCorner(getToolbarCorner());
 		};
 		this.headerActionRefresh = refresh;
@@ -117,14 +109,6 @@ declare module "../main" {
 		refresh();
 	}
 
-	/**
-	 * Write one note's Infinite Canvas choice, from the menu or the command.
-	 *
-	 * The word on screen waits for the write. A frontmatter write can fail -
-	 * the note can be deleted or replaced between the click and the write,
-	 * which is the case `save` re-checks for - and a notice fired before the
-	 * await would announce a choice the note never took.
-	 */
 	function applyCanvasChoice(this: HandwritingPlugin, path: string, choice: NoteCanvasChoice): void {
 		runDetached((async () => {
 			const written = await this.canvasOverride?.saveForPath(path, choice);
@@ -132,9 +116,6 @@ declare module "../main" {
 				new Notice(tl("Handwriting: that note is gone - infinite canvas not changed"));
 				return;
 			}
-			// The override announces the change to every strip over this note;
-			// this covers the global-resolving surfaces in the same move, so
-			// nothing waits for a rebuild.
 			refreshNoteZoomControlsAll();
 			new Notice(
 				choice === "default"

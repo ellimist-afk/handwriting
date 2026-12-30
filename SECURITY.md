@@ -18,7 +18,7 @@ crashes, hangs, rendering faults and data-loss bugs go in the normal issue track
 
 ## scope
 
-Handwriting makes no network request on its own, has no accounts, and runs no server. the one exception to this promise is the bug report's Upload to developer button, which sends relevant data to a server i control personally, for the sake of fixing bugs. it is completely optional.
+Handwriting has no accounts and runs no server. periodically it will check in with GitHub to see if there is a new update. you can turn this check off in Handwriting settings. the only time data leaves your device is the bug report's Upload to developer button, which sends relevant data to a server i control personally, for the sake of fixing bugs. it is completely optional.
 
 ## rewards
 

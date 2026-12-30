@@ -12,7 +12,6 @@ import {
 	unionBounds,
 } from "./Selection";
 
-/** A closed square lasso from (0,0) to (100,100). */
 const square = [
 	{ x: 0, y: 0 },
 	{ x: 100, y: 0 },
@@ -49,7 +48,6 @@ describe("pointInPolygon", () => {
 	});
 
 	it("handles a concave polygon", () => {
-		// A C-shape opening to the right.
 		const c = [
 			{ x: 0, y: 0 },
 			{ x: 100, y: 0 },
@@ -60,8 +58,8 @@ describe("pointInPolygon", () => {
 			{ x: 100, y: 100 },
 			{ x: 0, y: 100 },
 		];
-		expect(pointInPolygon(10, 50, c)).toBe(true); // in the spine
-		expect(pointInPolygon(60, 50, c)).toBe(false); // in the mouth
+		expect(pointInPolygon(10, 50, c)).toBe(true);
+		expect(pointInPolygon(60, 50, c)).toBe(false);
 	});
 });
 
@@ -89,13 +87,10 @@ describe("strokeInLasso", () => {
 	});
 
 	it("ignores a stroke the lasso merely crosses (samples outside)", () => {
-		// The old any-touch rule took this whole stroke for two grazed
-		// points; majority-inside leaves it be.
 		expect(strokeInLasso(stroke([[-50, 50], [150, 50]]), square, squareBounds)).toBe(false);
 	});
 
 	it("ignores a stroke only clipped at its edge", () => {
-		// One sample of four inside: grazed while circling something else.
 		expect(
 			strokeInLasso(
 				stroke([[90, 50], [150, 50], [210, 50], [270, 50]]),
@@ -106,7 +101,6 @@ describe("strokeInLasso", () => {
 	});
 
 	it("selects a stroke mostly inside", () => {
-		// Three of four samples in the loop: that is what was circled.
 		expect(
 			strokeInLasso(
 				stroke([[20, 50], [50, 50], [80, 50], [150, 50]]),
@@ -117,8 +111,6 @@ describe("strokeInLasso", () => {
 	});
 
 	it("ignores a stroke whose bbox overlaps but whose ink does not", () => {
-		// Runs along y=150, well below the lasso; bbox test alone would be
-		// ambiguous for a diagonal, so this pins the exact test.
 		expect(strokeInLasso(stroke([[0, 150], [100, 150]]), square, squareBounds)).toBe(false);
 	});
 
@@ -141,7 +133,6 @@ describe("rectInLasso", () => {
 	});
 
 	it("selects a box that swallows the whole lasso", () => {
-		// No corner inside the polygon, but the lasso is inside the box.
 		expect(
 			rectInLasso({ x: -100, y: -100, width: 400, height: 400 }, square, squareBounds)
 		).toBe(true);

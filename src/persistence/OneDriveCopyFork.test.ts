@@ -1,4 +1,3 @@
-// OneDrive keeps a conflict copy as `<id>-<computer name>.json`; the fork scan lists it against its live page like the three tools' copies.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("obsidian", () => ({
 	normalizePath: (p: string) => p.replace(/\\/g, "/").replace(/\/+/g, "/"),
@@ -39,7 +38,6 @@ function vault(files: Record<string, string>, owners: Record<string, string> = {
 	return Object.assign(host, { disk });
 }
 
-/** The live page and one other file beside it, its pageId field `field`. */
 function liveAnd(id: string, other: string, field = id, owners: Record<string, string> = {}) {
 	return vault({ [`${FOLDER}/${id}.json`]: page(id, "this-device"), [`${FOLDER}/${other}`]: page(field, "this-device", "other-device") }, owners);
 }
@@ -85,7 +83,6 @@ describe("the plugin's own fork host, its owner ask as the command builds it", (
 			},
 			store: { saveNow: async () => {}, preserve: async () => null },
 			pathForNote: () => null,
-			// As RegisterCommands builds it: the first claimed path that still exists, else the newest claim.
 			pathForPdf: async (id) => {
 				const claimed = (await store.readPdfPaths(id)) ?? [];
 				return claimed.find(vaultHas) ?? claimed[claimed.length - 1] ?? null;

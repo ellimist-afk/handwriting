@@ -1,8 +1,3 @@
-/**
- * The arithmetic of a ctrl+wheel zoom run. Ratios against the run's
- * start, the units the browser may report deltas in, and the quiet time that
- * stands in for a lift no touchpad pinch ever sends.
- */
 import { describe, it, expect } from "vitest";
 import {
 	WheelZoomRun,
@@ -40,7 +35,6 @@ describe("wheelRatio", () => {
 
 	it("never returns a ratio that would put a scale at zero or NaN", () => {
 		expect(wheelRatio(Number.NaN)).toBe(1);
-		// exp() of a large positive exponent overflows to Infinity; exp() of a large negative underflows to 0.
 		expect(wheelRatio(-1e9)).toBe(1);
 		expect(wheelRatio(1e9)).toBe(1);
 	});
@@ -83,9 +77,6 @@ describe("WheelZoomRun", () => {
 	it("takes deltaMode 1 as lines, so one notch of a line-reporting mouse is 16 px of travel", () => {
 		const lines = new WheelZoomRun();
 		const pixels = new WheelZoomRun();
-		// Four lines, not three, so BOTH arms open as mouse-wheel runs and the comparison is
-		// still about the unit conversion alone. Three lines is 48 px, under the notch, and a run that
-		// opened on 48 pixel px is a touchpad run at the other gain.
 		const a = lines.feed(at(0, -4, 1));
 		const b = pixels.feed(at(0, -4 * WHEEL_ZOOM_LINE_PX, 0));
 		expect(a[1]!.ratio).toBeCloseTo(b[1]!.ratio, 12);
@@ -108,7 +99,6 @@ describe("WheelZoomRun", () => {
 		const run = new WheelZoomRun();
 		run.feed(at(0, -20));
 		run.feed(at(120, -20));
-		// 120 ms after the first event, but only 0 ms after the second.
 		expect(run.endIfQuiet(160)).toBeNull();
 		expect(run.endIfQuiet(120 + WHEEL_ZOOM_QUIET_MS)).not.toBeNull();
 	});
@@ -120,7 +110,6 @@ describe("WheelZoomRun", () => {
 		const next = run.feed(at(1000, -10, 0, 800, 800));
 		expect(next.map(s => s.phase)).toEqual(["start", "move"]);
 		expect(next[0]!.centroid).toEqual({ x: 800, y: 800 });
-		// 10 px with deltaMode 0 opens a TOUCHPAD run, so the gain is the touchpad one.
 		expect(next[1]!.ratio).toBeCloseTo(Math.exp(10 * TOUCHPAD_ZOOM_K), 12);
 	});
 
@@ -133,10 +122,6 @@ describe("WheelZoomRun", () => {
 	});
 });
 
-/**
- * A touchpad pinch zooms 2.5 times as far as the same travel on a mouse wheel. The kind is
- * decided at the run's first event and held for the run, so one gesture never changes gain halfway.
- */
 describe("the run's kind, decided once at its first event", () => {
 	it("a touchpad run of 100 px lands at the touchpad gain", () => {
 		const run = new WheelZoomRun();

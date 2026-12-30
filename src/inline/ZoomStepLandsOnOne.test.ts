@@ -1,14 +1,3 @@
-/**
- * A ZOOM BAR STEP TO 100 PERCENT LANDS ON EXACTLY 100 PERCENT.
- *
- * The bar asks zoomNoteBy(target / zoom), and zoomNoteBy multiplies it back, so from a zoom off the bar's grid (after a
- * pinch, ctrl+wheel or Fit) the product can miss 1 by one float step. The bar then read 100 percent, but every exact
- * `=== 1` check (the line signature, the same-frame attached follow, the camera given back with the canvas off) took the
- * note as zoomed. A step within 1e-9 of 1 now commits exactly 1.
- *
- * The prototype rig of ZoomCeiling.test.ts: the real zoomNoteBy, zoomAroundCenter and commitCameraScale, with only the
- * DOM, the frame clock and layout sinks stubbed. Node only.
- */
 import { describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -76,7 +65,6 @@ function makeRig(start: number) {
 	return {
 		scale: (): number => overlay.pinchScaleNow as number,
 		commit: (next: number): boolean => methods.commitCameraScale.call(overlay, next, { left: 0, top: 0 }),
-		/** The zoom bar's step to a grid value: it asks for target / zoom. */
 		stepTo: (target: number): boolean => methods.zoomNoteBy.call(overlay, target / (overlay.pinchScaleNow as number)),
 	};
 }
@@ -90,6 +78,34 @@ describe("a zoom bar step to 100 percent lands on exactly 100 percent", () => {
 		expect(rig.scale()).toBe(OFF_GRID);
 		expect(rig.stepTo(1)).toBe(true);
 		expect(rig.scale(), "the step landed one float step off 100 percent").toBe(1);
+	});
+
+	it.each([[0.8, 0.9881], [0.8, 0.9985], [1.25, 1.00151], [1.25, 1.0119], [1.00151, 1.00151]])("a step from %s that would land on %s commits exactly 1", (from, to) => {
+		const rig = makeRig(1);
+		expect(rig.commit(from), "premise: the zoom before commits").toBe(true);
+		expect(rig.stepTo(to)).toBe(true);
+		expect(rig.scale()).toBe(1);
+	});
+
+	it.each([[0.323, 0.32768], [0.164, 0.16777216], [0.13, 0.134217728], [0.1045, 0.1]])("a step from %s to %s, too near for the editor to take the new scale, is none", (from, to) => {
+		const rig = makeRig(1);
+		expect(rig.commit(from), "premise: the zoom before commits").toBe(true);
+		expect(rig.stepTo(to)).toBe(true);
+		expect(rig.scale()).toBe(from);
+	});
+
+	it("a step from 1.012 to 100 percent is never too near", () => {
+		const rig = makeRig(1);
+		expect(rig.commit(1.012)).toBe(true);
+		expect(rig.stepTo(1)).toBe(true);
+		expect(rig.scale()).toBe(1);
+	});
+
+	it.each([0.9875, 1.0125])("control: a step to %s stays there", (to) => {
+		const rig = makeRig(1);
+		expect(rig.commit(0.8)).toBe(true);
+		expect(rig.stepTo(to)).toBe(true);
+		expect(rig.scale()).toBeCloseTo(to, 12);
 	});
 
 	it("control: a step to a zoom other than 100 percent commits the product as before", () => {

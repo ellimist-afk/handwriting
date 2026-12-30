@@ -1,8 +1,3 @@
-/**
- * Page half of UndoEarlierLoadRender.test.ts. Mounts one note under the real overlay with a real note's settings, text
- * and ink file (the test passes them in), and reads after each step the editor's undo and redo depth, the Undo and Redo
- * buttons, the store's ink (stroke count and a hash of every stroke's id and points) and the text.
- */
 import { Compartment, EditorSelection, StateEffect } from "@codemirror/state";
 import { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
@@ -29,7 +24,6 @@ import { parsePage, serializePage } from "../../src/model/PageData";
 import { setCanvasNoteOverrideForTest, type CanvasNoteOverride } from "../../src/inline/CanvasNoteOverride";
 
 installObsidianDom();
-// The Windows desktop app.
 Object.assign(Platform, { isMobile: false, isDesktop: true, isIosApp: false, isAndroidApp: false, isDesktopApp: true, isMobileApp: false, isPhone: false, isTablet: false, isWin: true });
 
 const ids = new Map<string, string>(), sidecars = new Map<string, string>();
@@ -46,7 +40,6 @@ const realWarn = console.warn.bind(console);
 console.warn = (...a: unknown[]) => { warns.push(a.map(String).join(" ").slice(0, 160)); realWarn(...a); };
 
 const frame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
-/** After the frame has rendered: its layout, its observer deliveries and its paint have run. */
 const rendered = () => new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0)));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await frame(); };
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -60,13 +53,11 @@ function installSizer(view: EditorView) {
 	return sizer;
 }
 
-/** FNV-1a over a string, continued from `h`. */
 function fnv(s: string, h = 2166136261): number {
 	for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
 	return h >>> 0;
 }
 
-/** Every stroke's id and points, in the store's order. */
 function inkHash(path: string): number {
 	let h = 2166136261;
 	for (const s of inlineInk.strokes(path)) {
@@ -77,7 +68,6 @@ function inkHash(path: string): number {
 	return h;
 }
 
-/** A strip button by its label, with whether it is shown and lit. */
 function toolButton(label: string): { el: HTMLElement; shown: boolean; lit: boolean; rect: { x: number; y: number } } | null {
 	const el = [...rig.pane.querySelectorAll(".handwriting-mobile-tool")].find((b: any) => (b.dataset.tipLabel ?? b.getAttribute("aria-label") ?? "").startsWith(label)) as HTMLElement | undefined;
 	if (!el) return null;
@@ -103,7 +93,6 @@ function read(step: string, kind: string) {
 	async mount(opts: { noteText: string; sidecar: string; pageId: string; paneW: number; paneH: number; settings: any }) {
 		const st = opts.settings;
 		setDiagnosticsEnabled(false);
-		// applyRuntimeSettings (src/settings/PluginSettings.ts), the keys this note's data.json holds, in its order.
 		setPenToolsMode(st.penTools); setNoteZoomControlsMode(st.noteZoomControls); setToolbarCorner(st.toolbarCorner);
 		setScrollExpansionEnabled(st.extendCanvasWhileScrolling); setZoomBarCanvasEnabled(st.extendCanvasWhileScrolling);
 		setInkSizeMult("pen", st.inkSizes.pen); setInkSizeMult("highlighter", st.inkSizes.highlighter);
@@ -114,8 +103,6 @@ function read(step: string, kind: string) {
 		setShapeSnap(st.shapeSnap); setAutoAttach(st.autoAttach); setMouseInk(st.mouseInk);
 		setPenInk(true); setInlineTool("pen");
 		const path = "undo-earlier-load.md";
-		// The global canvas setting in these settings is off, and with the canvas off a pinch is not a zoom: this note's own
-		// canvas choice is set on through the override module's test seam, the global left as it is.
 		const ownChoice = new Map<string, boolean>([[path, true]]);
 		setCanvasNoteOverrideForTest({ canvasForNote: (p: string | null, d: boolean) => (p !== null && ownChoice.has(p) ? ownChoice.get(p)! : d), onChanged: () => () => {} } as unknown as CanvasNoteOverride);
 		sidecars.set(opts.pageId, opts.sidecar); ids.set(path, opts.pageId);
@@ -141,7 +128,6 @@ function read(step: string, kind: string) {
 		return { row: read("mount", "mount"), pane: { left: pr.left, top: pr.top, width: pr.width, height: pr.height } };
 	},
 	read,
-	/** Ten rendered frames and a short wait after a step, then one row. */
 	async after(step: string, kind: string, ms = 150) {
 		for (let i = 0; i < 10; i++) await rendered();
 		await new Promise(r => setTimeout(r, ms));
@@ -149,7 +135,6 @@ function read(step: string, kind: string) {
 		await settle(2);
 		return read(step, kind);
 	},
-	/** The router's two-finger pinch about a client point, spread 300 -> 300 x to over `steps` frames. */
 	async pinch(to: number, steps: number, cx: number, cy: number) {
 		const { overlay } = rig, router = overlay.router, from = overlay.pinchScaleNow;
 		const spread0 = 300, spread1 = 300 * to / from;
@@ -162,7 +147,6 @@ function read(step: string, kind: string) {
 		for (let j = 1; j <= 90 && rig.overlay.overscrollBounceReadout && rig.overlay.overscrollBounceReadout().active; j++) await rendered();
 		return read("pinch", "zoom");
 	},
-	/** Centre of a strip button by its label; opens the strip's second row first if the button sits there. */
 	async stripButton(label: string) {
 		let b = toolButton(label);
 		if (b && !b.shown) {
@@ -171,15 +155,7 @@ function read(step: string, kind: string) {
 		}
 		return b ? { x: b.rect.x, y: b.rect.y, shown: b.shown, lit: b.lit } : null;
 	},
-	/** Focus the editor without moving its caret, as a key press needs. */
 	focus() { rig.view.focus(); return document.activeElement === rig.view.contentDOM; },
-	/**
-	 * Steps an earlier load of the plugin wrote. Loading main.js again defines a new ink effect type; the editor's history
-	 * keeps the entries the old one wrote, with their inverses computed by the old load's facet at the time. Modelled as a
-	 * separately defined effect of the same shape, inverted by a facet in its own compartment that is then removed, so the
-	 * history holds `n` entries with a record token this load never made. Each names one stroke the note's file already
-	 * has, as ink drawn in the old session and saved would.
-	 */
 	olderLoadSteps(n: number) {
 		const { view, path } = rig;
 		const old = StateEffect.define<InkOp>();

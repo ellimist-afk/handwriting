@@ -1,4 +1,3 @@
-// Find orphaned ink after a closed note moves off an id shaped like a PDF's: the Slides file left under that id.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted((): string[] => []);
@@ -34,7 +33,6 @@ const DECK = ["d1"];
 const NOW = Date.UTC(2026, 10, 27, 12);
 const FILE_TIME = Date.UTC(2026, 10, 20, 12);
 
-// The id-move rig, copied from FindInkIdMoveRow.test.ts.
 function stroke(id: string, x = 10, page?: number): InkStroke {
 	return {
 		id,
@@ -87,7 +85,6 @@ type Vault = {
 
 const tfile = (path: string): TFile => Object.assign(new TFile(), { path, extension: "md", basename: path.slice(path.lastIndexOf("/") + 1, -3) });
 
-/** N carries the PDF-shaped id X; its one ink file is its Slides file under X, last changed on FILE_TIME. */
 function vaultWith(): Vault {
 	const fake = new FakeAdapter();
 	fake.files.set(OLD, slidesPage(X, DECK));
@@ -102,7 +99,6 @@ function cacheOf(vault: Vault, path: string) {
 	return frontmatter === undefined ? { sections } : { frontmatter, sections };
 }
 
-/** One app session over `vault`, with the settings the plugin starts with and no local storage. */
 function session(vault: Vault) {
 	const { fake, texts, files, listed: shown } = vault;
 	const store = new PageStore({ vault: { adapter: fake } });
@@ -168,13 +164,11 @@ async function settle(r: Rig): Promise<void> {
 	await r.store.flush();
 }
 
-/** A sync rewrites a closed note's id line and the index hears it: the copy-kind id move. */
 function setId(r: Rig, path: string, id: string): void {
 	r.texts.set(path, note(id));
 	r.plugin.checkPageIdentity(path);
 }
 
-/** A note arrives, listed and indexed at once. */
 function arrive(r: Rig, path: string, text: string): void {
 	r.texts.set(path, text);
 	r.files.set(path, tfile(path));
@@ -188,12 +182,10 @@ function idsIn(r: Rig, path: string, id: string): string[] | null {
 	return t === undefined ? null : parsePage(t, id).data.strokes.map((s) => s.id);
 }
 
-/** The rig's own disk as the vault adapter lists it (findHarness's ListingAdapter list and exists over the same files). */
 function listingView(fake: FakeAdapter): ListingAdapter {
 	return Object.assign(Object.create(fake) as ListingAdapter, { list: ListingAdapter.prototype.list, exists: ListingAdapter.prototype.exists });
 }
 
-/** The list over the rig's disk with the plugin's own lookups, as the command opens it; `headReads` gets each PDF path read. */
 async function find(r: Rig, headReads: string[] = []): Promise<FindInkResult> {
 	const look = findInkLookups(r.plugin);
 	const result = await runFind(listingView(r.fake), r.store.inkFolders(), {
@@ -208,7 +200,6 @@ async function find(r: Rig, headReads: string[] = []): Promise<FindInkResult> {
 	return result;
 }
 
-/** N moves from X to Y as a copy: the old Slides file stays byte-same, the new id's Slides file is a copy, X is let go. */
 async function moveOffPdfId(r: Rig): Promise<string> {
 	expect(isPdfInkId(X), "precondition: the old id is shaped like a PDF's").toBe(true);
 	expect(isPdfInkId(slidesSidecarId(X)), "precondition: its Slides id is not a PDF ink id").toBe(false);
@@ -238,7 +229,6 @@ afterEach(() => {
 });
 
 describe("Find orphaned ink: a Slides file left under an id shaped like a PDF's", () => {
-	// Cell 1: no note carries the id, so the Slides file is one slides row with its count and day, Replace and Show file.
 	it("FIND-PDFID-SLIDES-ROW: one row, Missing note slides, 1 stroke, its day; not a PDF row; Replace offered; Show file opens it", async () => {
 		const mod = await requireFind();
 		const r = session(vaultWith());
@@ -258,7 +248,6 @@ describe("Find orphaned ink: a Slides file left under an id shaped like a PDF's"
 		expect(revealed, "Show file opens the file").toEqual([`/vault/${OLD}`]);
 	});
 
-	// Cell 2: Replace on that row is refused with its words, and nothing is written.
 	it("FIND-PDFID-SLIDES-REPLACE: Replace says The note for this presentation's ink was not found. and writes nothing", async () => {
 		const r = session(vaultWith());
 		const was = await moveOffPdfId(r);
@@ -278,7 +267,6 @@ describe("Find orphaned ink: a Slides file left under an id shaped like a PDF's"
 		expect([...r.texts], "no note was written").toEqual(texts);
 	});
 
-	// Cell 3: another note carries the id after the move, so the Slides file is no row.
 	it("FIND-PDFID-SLIDES-CARRIED: another indexed note carries the PDF-shaped id: no row", async () => {
 		const r = session(vaultWith());
 		const was = await moveOffPdfId(r);
@@ -290,7 +278,6 @@ describe("Find orphaned ink: a Slides file left under an id shaped like a PDF's"
 		expect(listed(result), "no row at all").toEqual([]);
 	});
 
-	// Cell 4: a save or a wait holds the Slides id, so the file is no row while it holds.
 	for (const hold of ["save", "wait"] as const) {
 		it(`FIND-PDFID-SLIDES-HELD (${hold === "save" ? "a save is queued for it" : "a part-done follow holds it"}): no row while it holds`, async () => {
 			const r = session(vaultWith());

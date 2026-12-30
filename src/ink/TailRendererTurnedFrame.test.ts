@@ -1,10 +1,3 @@
-/**
- * THE SELECTION FRAME TURNS WITH THE INK (Alan, 10-28: "it doesnt even move").
- *
- * During a resize or a turn the tail draws the dashed frame as the grab's padded box under the step the preview shows: a
- * polygon through its four turned corners, with the corner squares and the knob at their turned places. With no step it
- * draws the axis-aligned rectangle as before.
- */
 import { describe, expect, it } from "vitest";
 import { TailRenderer } from "./TailRenderer";
 import { framePoints, handlePoints, transformPoint } from "../inline/LassoTransform";

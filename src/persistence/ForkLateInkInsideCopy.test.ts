@@ -1,4 +1,3 @@
-// Fix ink de-sync restoring a kept copy while a stroke is drawn inside its copy: on a PDF closed then, and on an open note.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformSync } from "esbuild";
 import commandsSource from "../commands/RegisterCommands.ts?raw";
@@ -33,10 +32,9 @@ afterEach(() => {
 	resetForks();
 });
 
-/** The fork host the resolve-ink-fork command builds, sliced out of RegisterCommands.ts and run with `self` for the plugin. */
 function pluginHost(self: unknown, ink: InlineInkStore): ForkHost {
 	const from = "const host: ForkHost = forkHostFor({";
-	const to = "// Every folder a page can be served from";
+	const to = "runDetached(\n\t\t\t\t\t(async () => {\n\t\t\t\t\t\tfor (const folder of this.store.inkFolders()) await refreshForks(host, folder);";
 	const source = commandsSource.replace(/\r\n/g, "\n");
 	expect(source.split(from), "the fork host is built once in RegisterCommands.ts").toHaveLength(2);
 	const at = source.indexOf(from);
@@ -52,7 +50,6 @@ function pluginHost(self: unknown, ink: InlineInkStore): ForkHost {
 	) as ForkHost;
 }
 
-/** Every file on the disk whose page holds a stroke with this id. */
 function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 	const out: string[] = [];
 	for (const [path, text] of d.files) {
@@ -60,13 +57,11 @@ function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 			const raw = JSON.parse(text) as { strokes?: { id?: unknown }[] };
 			if (raw?.strokes?.some((s) => s.id === strokeId)) out.push(path);
 		} catch {
-			// Not a page file.
 		}
 	}
 	return out.sort();
 }
 
-/** The plugin over a real page store and PDF store, with panes opened and closed the way the plugin does it. */
 function pdfSession() {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);
@@ -113,7 +108,6 @@ function pdfSession() {
 		await pdfStore.settle();
 		return root;
 	}
-	/** Close a pane the way syncPdfControllers does: drop its maps, then release its id. */
 	function close(root: HTMLElement): void {
 		leaves.splice(leaves.findIndex((l) => l.view.containerEl === root), 1);
 		const was = plugin.pdfIds.get(root);
@@ -125,14 +119,12 @@ function pdfSession() {
 	return { disk, store, pdfStore, plugin, open, close, host: pluginHost(plugin, new InlineInkStore()) };
 }
 
-/** A note stroke: no PDF page number. */
 function noteStroke(id: string, x = 10): InkStroke {
 	const s = stroke(id, x);
 	delete s.page;
 	return s;
 }
 
-/** A note page of the id with one stroke per name. */
 function notePage(names: string[]): string {
 	const p: PageData = emptyPage(NOTE_ID);
 	p.surface = "inline";
@@ -140,7 +132,6 @@ function notePage(names: string[]): string {
 	return serializePage(p);
 }
 
-/** One open note over a real page store and inline ink store, with the plugin's fork host. */
 function noteSession() {
 	const disk = new ListingAdapter();
 	disk.dirs.add(F);
@@ -169,7 +160,6 @@ function noteSession() {
 	return { disk, store, ink, host: pluginHost(self, ink) };
 }
 
-/** Saves and timers run to their end. */
 async function drain(): Promise<void> {
 	await vi.advanceTimersByTimeAsync(800);
 	for (let i = 0; i < 60; i++) await vi.advanceTimersByTimeAsync(0);
@@ -203,7 +193,6 @@ describe("Fix ink de-sync restoring a kept copy, a stroke drawn inside the windo
 		vi.spyOn(s.store, "preserve").mockImplementation(async (pid: string) => {
 			const kept = await preserve(pid);
 			if (copies++ === 0) {
-				// Once the copy is taken: a stroke, then the pane closes and its record is let go once the stroke is saved.
 				s.pdfStore.commit(id, stroke("drawn", 40));
 				s.close(root);
 				await released;
@@ -263,7 +252,6 @@ describe("Fix ink de-sync restoring a kept copy, a stroke drawn inside the windo
 		vi.spyOn(s.store, "preserve").mockImplementation(async (pid: string) => {
 			const kept = await preserve(pid);
 			if (copies++ === 0) {
-				// Once the copy is taken: a stroke on the note, which stays open.
 				s.ink.commit(NOTE, noteStroke("drawn", 40));
 				shownAfterStroke = s.ink.strokes(NOTE).map((x) => x.id);
 			}

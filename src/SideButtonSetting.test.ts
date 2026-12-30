@@ -1,4 +1,3 @@
-/** Device setting integration. Executes only the actual local-store boot seam and row, not full plugin startup. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -14,11 +13,6 @@ const pluginSettingsSource = readFileSync(fileURLToPath(new URL("./settings/Plug
 const onloadSource = readFileSync(fileURLToPath(new URL("./PluginOnload.ts", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
 
 function bootPolicy(android: boolean, local: Map<string, unknown>): void {
-	// Preserve the actual registration/restore order and platform/store expressions.
-	// Unrelated plugin startup needs an Obsidian host and is outside this unit seam.
-	// The restore moved with loadSettings to settings/PluginSettings.ts. main.ts is read first, so the order
-	// stays the store registration, then the restore. The registration moved with the device phase to
-	// PluginOnload.ts, read after main.ts and before the settings.
 	const BOOT = /setSideButtonStore\(\{[\s\S]*?\n\t\t\}\);|restoreSideButtonErases\(\);/g;
 	const statements = [...(mainSource.match(BOOT) ?? []), ...(onloadSource.match(BOOT) ?? []), ...(pluginSettingsSource.match(BOOT) ?? [])];
 	expect(statements, "one store registration and one restore in onload").toHaveLength(2);
@@ -45,7 +39,6 @@ function settingRow() {
 	return { row: rows[0]!, plugin };
 }
 
-/** The Android row: one on/off switch, no dropdown. */
 async function paintToggle(row: Row) {
 	let value: boolean | undefined;
 	let tooltip = "";

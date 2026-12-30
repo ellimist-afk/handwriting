@@ -1,15 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { StrokeMetrics, type LoafSource } from "./StrokeMetrics";
 
-/**
- * recordPresent says a present that arrives
- * one frame after pen-up is accepted "so the last draw's presentation is counted", but end() has
- * already copied the counter into the report it handed out, and the next begin() resets the counter,
- * so that present is counted nowhere. Diagnostics only.
- *
- * The cells assert the CORRECT behaviour, so they go red only if the finding is real.
- */
-
 const noLoaf: LoafSource = {
 	supported: () => false,
 	start() {},
@@ -31,7 +22,7 @@ describe("a presentation that lands one frame after pen-up", () => {
 		m.begin("inline", 0);
 		m.recordPresent(10);
 		const first = m.end(100);
-		m.recordPresent(40); // the last draw of stroke 1 presents after end()
+		m.recordPresent(40);
 		expect(first.ageAtPresentMs.n, "stroke 1's report never sees its last present").toBe(2);
 	});
 

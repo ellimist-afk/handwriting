@@ -1,14 +1,3 @@
-/**
- * The iPad Scribble warning's platform, rendering and persistence lifecycle,
- * executed through the real plugin methods. Obsidian itself has no Node
- * runtime, so only the host boundaries are faked: Platform flags, Notice,
- * createFragment, and data.json reads/writes.
- *
- * This proves that the production method gives blockNotice Alan's exact four
- * blocks, gates on Obsidian's iOS+tablet flags, and burns its latch after a
- * Notice exists. It does not render a real Obsidian Notice or identify an
- * actual device; that remains device acceptance.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const platform = vi.hoisted(() => ({
@@ -46,7 +35,6 @@ vi.mock("obsidian", async (importOriginal) => {
 
 import HandwritingPlugin from "./main";
 import mainSource from "./main.ts?raw";
-// The onload phases live in PluginOnload.ts, read here with main.ts.
 import onloadSource from "./PluginOnload.ts?raw";
 
 const proto = HandwritingPlugin.prototype as unknown as {

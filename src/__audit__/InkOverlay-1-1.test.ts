@@ -1,25 +1,3 @@
-/**
- * Audit probe InkOverlay-1-1 (1.4.21 audit, tag 1a05f62c).
- *
- * Claim: with one note open in two panes, A built first and B second, running
- * "Delete all ink on this note" from B puts the undo step in A's editor
- * history, so Ctrl+Z in B does not restore the ink even though the notice
- * says "Undo restores them".
- *
- * Production code driven: the real InkOverlayPlugin constructor (so the real
- * module-level registry is populated in construction order), the real
- * inlineInk store, the real HandwritingPlugin prototype methods
- * deleteAllInkOrSaySo -> confirmDeleteAllInk -> (modal onConfirm) ->
- * confirmedDeleteAllInk -> deleteAllInk -> finishDeleteAllInk -> deleteAllInkOn
- * -> clearAllInk -> dispatchInk, and a real CodeMirror history per pane.
- * editorInfoField is a real StateField here (the stub exports {}), so the
- * overlays' own filePath()/ownsActiveEditor read per-pane identity; nothing
- * about routing is re-implemented.
- *
- * Asserts the CORRECT behaviour: the undo step lands in the pane the user ran
- * the command from (B, the workspace's active editor), and B's Ctrl+Z brings
- * the ink back. Red only if the step goes elsewhere.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -132,7 +110,6 @@ type Pane = {
 	view: { state: EditorState; dispatch(tr: Transaction | TransactionSpec): void };
 };
 
-/** One editor pane on the note: its own EditorState/history, its own Editor identity. */
 function pane(name: string, file: object): Pane {
 	const editor = { name } as unknown as Editor;
 	let state = EditorState.create({
@@ -162,7 +139,6 @@ function pane(name: string, file: object): Pane {
 		},
 	};
 	overlay = new InkOverlayPlugin(view as never);
-	// Mounted (container non-null) so showsPath/ownsActiveEditor answer; paint is stubbed.
 	Object.assign(overlay, {
 		container: {},
 		selection: { clear() {}, prune() {} },
@@ -182,26 +158,20 @@ describe("InkOverlay-1-1: delete-all from the second pane on one note", () => {
 		const file = { path: PATH, extension: "md", basename: "audit-two-panes" };
 		vaultFiles.set(PATH, file);
 
-		// A opened first, then B: two panes on one note.
 		const a = pane("A", file);
 		const b = pane("B", file);
 
-		// B has a text edit of its own, so its history is not empty.
 		b.view.dispatch({ changes: { from: 0, insert: "typed in B " }, userEvent: "input.type" });
 		const docBBefore = b.view.state.doc.toString();
 
-		// ---- preconditions ------------------------------------------------
 		expect(ids(inlineInk.strokes(PATH))).toEqual(["s-1", "s-2"]);
-		// Production's own resolver for "the pane the user is IN" names B...
 		expect(overlayForActiveEditor(b.editor, file as unknown as TFile)).toBe(b.overlay);
-		// ...while the first-mounted-by-path policy names A.
 		expect(overlayForPath(PATH)).toBe(a.overlay);
 		const depthA = undoDepth(a.view.state);
 		const depthB = undoDepth(b.view.state);
 		expect(depthA).toBe(0);
 		expect(depthB).toBe(1);
 
-		// The plugin, on the real prototype. The workspace says the user is in B.
 		const files = new Map<string, string>();
 		const plugin = Object.assign(Object.create(HandwritingPlugin.prototype) as object, {
 			unloaded: false,
@@ -234,36 +204,29 @@ describe("InkOverlay-1-1: delete-all from the second pane on one note", () => {
 			},
 		}) as unknown as { deleteAllInkOrSaySo(p: string, overlay?: InkOverlayPlugin | null): void; app: { workspace: { getActiveFile(): { path: string }; activeEditor: { file: object; editor: Editor } } } };
 
-		// An unavailable active pane must refuse before a modal or safety-copy path.
 		plugin.deleteAllInkOrSaySo(PATH, null);
 		expect(ids(inlineInk.strokes(PATH))).toEqual(["s-1", "s-2"]);
 		expect(modals.list.length).toBe(0);
 		expect(notices.list.join(" ")).toContain("open the note in editing view");
 		notices.list.length = 0;
 
-		// ---- the trigger: the command's own call with getActiveFile()'s path, then Confirm
 		plugin.deleteAllInkOrSaySo(plugin.app.workspace.getActiveFile().path);
 		await new Promise((r) => setTimeout(r, 0));
 		expect(modals.list.length, "the confirmation opened").toBe(1);
-		// The target pane was captured at invocation; a focus change while the modal is open cannot reroute undo.
 		plugin.app.workspace.activeEditor = { file, editor: a.editor };
 		modals.list[0]!.onConfirm!();
 		for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
 
-		// The wipe really ran and the user was promised an undo.
 		expect(ids(inlineInk.strokes(PATH)), "wipe ran").toEqual([]);
 		expect(notices.list.join(" ")).toContain("Undo restores them");
 
-		// ---- the correct behaviour --------------------------------------
 		expect.soft(undoDepth(b.view.state), "undo step recorded in B, the pane the command ran from").toBe(depthB + 1);
 		expect.soft(undoDepth(a.view.state), "no undo step in A, a pane the user is not in").toBe(depthA);
 
-		// Ctrl+Z in B.
 		undo({ state: b.view.state, dispatch: (tr: Transaction) => b.view.dispatch(tr) });
 		expect.soft(ids(inlineInk.strokes(PATH)), "Ctrl+Z in B restores the ink").toEqual(["s-1", "s-2"]);
 		expect.soft(b.view.state.doc.toString(), "Ctrl+Z in B did not undo B's text instead").toBe(docBBefore);
 
-		// Diagnostic: A's Ctrl+Z (where the step would be if the bug is real).
 		const restoredByA = undo({ state: a.view.state, dispatch: (tr: Transaction) => a.view.dispatch(tr) });
 		console.log(
 			`[probe] after B undo: B doc=${JSON.stringify(b.view.state.doc.toString())}; A undo ran=${restoredByA}; strokes now=${JSON.stringify(ids(inlineInk.strokes(PATH)))}`
@@ -271,7 +234,6 @@ describe("InkOverlay-1-1: delete-all from the second pane on one note", () => {
 	});
 
 	it("the note Snip command resolves the active pane, not the first overlay for the path", () => {
-		// The command registrations live in commands/RegisterCommands.ts and RegisterExportCommands.ts, read here with main.ts.
 		const source = [
 			readFileSync(fileURLToPath(new URL("../main.ts", import.meta.url)), "utf8"),
 			readFileSync(fileURLToPath(new URL("../commands/RegisterCommands.ts", import.meta.url)), "utf8"),

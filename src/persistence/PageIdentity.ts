@@ -1,14 +1,9 @@
-/**
- * Page identity and ownership: the startup census of page ids, edit and removal tracking, the duplicate-id resolution, the
- * persisted owner memory, the recent-id lookup, the split-ink report and the note page-id claim. The methods are methods of
- * HandwritingPlugin, installed on its prototype when main.ts loads (installPageIdentity at its bottom). Bodies moved
- * unchanged from the class. This file imports only types from main.
- */
-import { Notice, TFile } from "obsidian";
+import { Notice, TFile, type TextFileView } from "obsidian";
 import { SLIDES_SIDECAR_SUFFIX, slidesSidecarId } from "../slides/SlidesInkSurface";
-import { slidesLockLifted, slidesNoteIdChanged } from "../slides/SlidesPersistence";
+import { beginSlidesCopy, endSlidesCopy, slidesLockLifted, slidesNoteIdChanged } from "../slides/SlidesPersistence";
 import { inkExternallyReloaded, inlineInk } from "../inline/InkOverlay";
-import type { NoteRecord } from "../inline/InlineInkStore";
+import { confirmCopyLink, retryVerifiedCopy, holdCopyClaim, keepCopyClone, keepHeldInk, lockCopyApart, afterCopySave, retryCopyWhenOpened, preserveCopy, resumeConfirmedCopy, resumeOwnSave } from "../inline/InlineInkStorePersist";
+import type { NoteRecord, ReplacementPaste } from "../inline/InlineInkStore";
 import { claimMarkdown, hasEmptyFrontmatterBlock, hasFrontmatterBlock, reassignMarkdown, UnreadableFrontmatterError } from "../inline/InlineClaim";
 import { notifyInkChanged } from "../inline/InkEvents";
 import { DiagnosticTextModal } from "../diag/DiagnosticTextModal";
@@ -22,19 +17,30 @@ import {
 	tracePageIdWrite,
 } from "../diag/NoteTraceRows";
 import { isSafePageId, newPageId, type PageData, parsePage } from "../model/PageData";
-import { FM_PAGE_ID } from "../model/MarkdownPage";
+import { FM_PAGE_ID, pageIdYamlReads, parseMarkdownPage } from "../model/MarkdownPage";
 import { RegisterVerdict } from "../model/PageIdIndex";
 import { isPdfInkId } from "../pdf/PdfIdentity";
+import { isBoardInkId } from "../board/BoardId";
+import { rawBlockPlaces } from "../blocks/BlockPlaceSave";
+import { type CopiedBlocks, copiedNoteSeen, copyNoteBlocks, copyWork, editorText, listsBlocks, showCopiedBlocks } from "../blocks/CopiedBlocks";
+import { RECYCLE_GRACE_MS } from "../ink/RecycleOnDelete";
 import { runDetached } from "../util/Detached";
 import { timerHost } from "../util/RuntimeScheduler";
 import { findSplitInk, type SplitInkReport, splitInkReportText } from "./SplitInk";
 import { installMethods } from "../inline/InstallMethods";
 import type { HandwritingPlugin } from "../main";
 import { contentStamp, type PageStore } from "./PageStore";
+import { PageRefused } from "./PageStoreRemove";
 import type { KeptAside } from "./PageStoreSchedule";
 import { ownWriteStampOf } from "./PageStoreWrite";
 import type { PartDoneFollow } from "../settings/SettingsModel";
 import { tl } from "../i18n/tl";
+
+const repairing = new WeakMap<object, string>();
+
+export function repairPageId(file: object): string | undefined {
+	return repairing.get(file);
+}
 
 declare module "../main" {
 	interface HandwritingPlugin {
@@ -48,6 +54,7 @@ declare module "../main" {
 		recheckCollision(id: string): void;
 		findOtherCarrier(id: string, exceptPath: string): string | null;
 		resolveDuplicate(copyPath: string, id: string, ownerPath: string): Promise<void>;
+		endCopyWaits(id: string): void;
 		persistOwners(): void;
 		recentPageIdFor(file: TFile): string | undefined;
 		reportSplitInk(): Promise<void>;
@@ -55,43 +62,111 @@ declare module "../main" {
 		warnUnusablePageId(path: string): void;
 		installId(): string;
 		notePageId(path: string): string | null;
-		claimNotePageId(path: string, proposedId: string, guard?: { file: TFile; markdown: string; current: () => boolean }): Promise<{ pageId: string; futureVersion?: number; content?: string; written?: boolean }>;
+		claimNotePageId(path: string, proposedId: string, guard?: { file: TFile; markdown: string; current: () => boolean }, paste?: ReplacementPaste): Promise<{ pageId: string; futureVersion?: number; content?: string; written?: boolean }>;
 	}
 }
 
-/**
- * How long a note's page id may be unreadable before we believe it is gone.
- *
- * Long enough to cover a frontmatter block being edited - Obsidian re-parses
- * on every keystroke and an unfinished property reports no frontmatter at all
- * - and short enough that a genuine removal frees the id while the user is
- * still doing whatever prompted it.
- *
- * Longer than Obsidian's own save-and-index delay: the editor saves on a 2 s
- * debounce and indexes a moment later, so a fix typed just after the block
- * went invalid is only readable ~2.35 s on. A 2 s grace declaimed first and
- * dropped the note's ink. A real removal waits 3 s longer, which
- * costs nothing.
- */
 const DECLAIM_GRACE_MS = 5_000;
 
-	// ---- duplicate page ids (v0.13.6) ---------------------------------------
+interface CopyRepair { shared: string; owner: string; clone?: string; used: boolean; link?: () => void }
+const triedOnOpen = new WeakSet<NoteRecord>();
+const acceptedFile = new WeakMap<NoteRecord, TFile>();
+const repairedIds = new WeakMap<NoteRecord, string>();
+const checkedClaims = new WeakMap<NoteRecord, { file: TFile; id: string }>();
+const copyRepairs = new WeakMap<TFile, CopyRepair>();
+const justRepaired = new WeakMap<TFile, { was: string; id: string }>();
+const ownHeaders = new WeakMap<TFile, { id: string; header: string }>();
+const headerOf = (text: string): string | null => /^---\r?\n(?:[\s\S]*?\r?\n)?---(?=\r?\n|$)/.exec(text)?.[0] ?? null;
+const unreadableOwners = new WeakMap<HandwritingPlugin, Map<string, string>>();
+const heldBeforeOwnership = new WeakMap<NoteRecord, string>();
 
-	/**
-	 * Startup census from the fully-resolved metadata cache. Unique ids
-	 * register their owner. Collisions resolve against the persisted owner
-	 * memory when it names one of the carriers (the copy was made while the
-	 * app was closed); with no memory there is NO safe way to pick an
-	 * original, so every carrier fails closed with a notice instead of
-	 * either note or sidecar being rewritten on a guess.
-	 */
+export function unreadOwnerRenamed(plugin: HandwritingPlugin, from: string, to: string): void {
+	unreadableOwners.get(plugin)?.forEach((path, id, rows) => void (path === from && rows.set(id, to)));
+}
+
+function otherOwner(plugin: HandwritingPlugin, path: string | null, pageId: string): string | undefined {
+	const counted = plugin.pageIds.owner(pageId), owner = counted ?? plugin.settings.pageOwners[pageId];
+	if (path === null || owner === path) return undefined;
+	const file = owner === undefined ? null : plugin.app.vault.getFileByPath(owner);
+	const cache = file && plugin.app.metadataCache.getCache(file.path);
+	const unread = file !== null && (!cache || (cache.frontmatter === undefined && cache.sections?.[0]?.type === "yaml"));
+	return counted !== undefined || unread ? owner : plugin.findOtherCarrier(pageId, path) ?? undefined;
+}
+
+export function copySaveHold(plugin: HandwritingPlugin, path: () => string | null, pageId: string, waiting = false): { clone?: string; used: boolean; owner?: string } | null {
+	const location = path();
+	const record = location ? inlineInk.byPath.get(location) : undefined;
+	const file = location ? plugin.app.vault.getFileByPath(location) : null;
+	if (record && file && !acceptedFile.has(record)) acceptedFile.set(record, file);
+	if (plugin.resolvingDuplicates?.size) {
+		const note = path();
+		for (const file of plugin.resolvingDuplicates) {
+			const repair = copyRepairs.get(file);
+			if (file.path === note && repair?.shared === pageId) return repair;
+		}
+	}
+	if (!plugin.pageIdWatchReady) {
+		if (waiting) return { used: false, owner: otherOwner(plugin, location, pageId) };
+		const owner = plugin.settings.pageOwners[pageId];
+		if (!location || !file) return { used: false };
+		if (owner === location && plugin.notePageId(location) === pageId) return null;
+		if (plugin.pageIds.mintedBy(pageId, location)) return null;
+		if (!owner || plugin.app.vault.getFileByPath(owner) || plugin.notePageId(location) !== pageId ||
+			plugin.findOtherCarrier(pageId, location)) return { used: false };
+	} else {
+		const owner = plugin.pageIds.owner(pageId);
+		const remembered = unreadableOwners.get(plugin)?.get(pageId);
+		if (!location || !file || (record && acceptedFile.get(record) !== file && plugin.app.vault.getFileByPath(location) === file)) return { used: false };
+		const note = path();
+		if (note && (remembered !== undefined || waiting)) {
+			const record = inlineInk.byPath.get(note);
+			if (record?.pageId === pageId) {
+				if (remembered !== undefined && remembered !== note) heldBeforeOwnership.set(record, pageId);
+				if (waiting && heldBeforeOwnership.get(record) === pageId) return { used: false, owner: otherOwner(plugin, note, pageId) };
+			}
+		}
+		if (!note || owner !== note) return { used: false, owner: owner ?? otherOwner(plugin, note, pageId) };
+		const current = plugin.notePageId(note);
+		if (current !== pageId) {
+			const claim = record && checkedClaims.get(record);
+			if (claim?.id === pageId && claim.file.path === note && plugin.recentPageIdFor(file) === pageId &&
+				(claim.file === file || plugin.app.vault.getFileByPath(note) !== file)) return null;
+			if (record && repairedIds.get(record) === pageId && file &&
+				(current === null || current === record.basePage?.pageId)) return null;
+			if (waiting || current !== null || !plugin.pageIds.mintedBy(pageId, note)
+				|| (inlineInk.heldOwnClaim(note) !== pageId && ownHeaders.get(file)?.id !== pageId)
+				|| !plugin.app.vault.getFileByPath(note)) return { used: false };
+		}
+	}
+	return null;
+}
+
+function repairOf(plugin: HandwritingPlugin, path: string, pageId: string): CopyRepair | undefined {
+	for (const file of plugin.resolvingDuplicates ?? []) {
+		const repair = copyRepairs.get(file);
+		if (file.path === path && repair?.shared === pageId) return repair;
+	}
+	return undefined;
+}
+
+export const copyUnderRepair = (plugin: HandwritingPlugin, path: string, pageId: string): boolean => !!repairOf(plugin, path, pageId);
+
+export function blocksUnderCopy(plugin: HandwritingPlugin, path: string, pageId: string): boolean {
+	const repair = repairOf(plugin, path, pageId);
+	return !!repair && !repair.clone && listsBlocks(pageId, repair.owner, path);
+}
+
 	function buildPageIdIndex(this: HandwritingPlugin): void {
 		const entries: { path: string; id: string }[] = [];
+		const missing = new Set<string>();
 		for (const f of this.app.vault.getMarkdownFiles()) {
 			const id = this.recentPageIdFor(f);
 			if (id) entries.push({ path: f.path, id });
+			else if (!this.app.metadataCache.getCache(f.path)) missing.add(f.path);
 		}
-		const { collisions } = this.pageIds.rebuild(entries);
+		const unresolved = new Map(Object.entries(this.settings.pageOwners).filter(([, path]) => missing.has(path)));
+		unreadableOwners.set(this, unresolved);
+		const { collisions } = this.pageIds.rebuild(entries.filter(({ id }) => !unresolved.has(id)));
 		for (const [id, paths] of collisions) {
 			const remembered = this.settings.pageOwners[id];
 			if (remembered && paths.includes(remembered)) {
@@ -116,49 +191,23 @@ const DECLAIM_GRACE_MS = 5_000;
 		this.persistOwners();
 	}
 
-	/**
-	 * A PDF's ink id is never a note's own, whatever a note's id line names (a
-	 * copied property, a template, a hand edit): the rule RecycleOnDelete keeps
-	 * for a delete. No note's id move takes the PDF's file from under such an
-	 * id, or sets a note's file under or beside one. Asked case-blind, because
-	 * an id line can name the PDF's id in capitals, and a disk that does not
-	 * tell case apart finds the PDF's file by that name.
-	 *
-	 * A PDF never has a Slides file, so the file under a PDF id's Slides name
-	 * is a note's own deck page. Off a PDF's id (offPdfId) that file moves with
-	 * the note, alone (idMovePairs); onto one nothing of the note's moves.
-	 */
 	function pdfSide(from: string, to: string): boolean {
 		return isPdfInkId(from.toLowerCase()) || isPdfInkId(to.toLowerCase());
 	}
 
-	/** Off a PDF's id only: the old id a PDF's, the new id not (pdfSide's case-blind rule, one side each). */
 	function offPdfId(held: string, id: string): boolean {
 		return isPdfInkId(held.toLowerCase()) && !isPdfInkId(id.toLowerCase());
 	}
 
-	/**
-	 * The files one id move takes, in order: the note's inline file, then its Slides file. Off a PDF's id the Slides
-	 * file alone: the inline file under that id is the PDF's, and stays.
-	 */
 	function idMovePairs(held: string, id: string, slidesOnly: boolean): (readonly [string, string])[] {
 		const slides = [slidesSidecarId(held), slidesSidecarId(id)] as const;
 		return slidesOnly ? [slides] : [[held, id] as const, slides];
 	}
 
-	/**
-	 * The two ids the settings keep a part-done move under (keepFollowForLaunch). Off a PDF's id, the two Slides ids,
-	 * never the PDF's id: an older build reads any two ids there as a whole move with no PDF test, and would take the
-	 * PDF's file at its launch; it finds no note for a Slides id and drops the entry, touching no file.
-	 */
 	function keptIds(held: string, id: string): [string, string] {
 		return offPdfId(held, id) ? [slidesSidecarId(held), slidesSidecarId(id)] : [held, id];
 	}
 
-	/**
-	 * The move a kept entry names (resumeFollowsAtLaunch): this build's own pair of Slides ids off a PDF's id, and an
-	 * older build's raw pair off one, each finished as the Slides move alone; any other pair as it is.
-	 */
 	function keptMove(held: string, id: string): { held: string; id: string; slidesOnly: boolean } {
 		const base = (kept: string): string | null => (kept.endsWith(SLIDES_SIDECAR_SUFFIX) ? kept.slice(0, -SLIDES_SIDECAR_SUFFIX.length) : null);
 		const fromSlides = base(held);
@@ -167,29 +216,7 @@ const DECLAIM_GRACE_MS = 5_000;
 		return { held, id, slidesOnly: offPdfId(held, id) };
 	}
 
-	/**
-	 * A page id move the app quit in the middle of (kept in the settings by
-	 * followEditedId) is finished here, at the census, before anything else
-	 * asks for the note's ink by its new id: the late ink and the deck are
-	 * otherwise left under the old id where nothing reads them.
-	 *
-	 * The note is the one that carries the new id now. With no such note, the
-	 * old id another note's, either id ambiguous, the new id a PDF's, or the
-	 * note locked, the entry is dropped and no file is touched. Otherwise the
-	 * moves run as the timer rounds run them (moveIdFiles): off a PDF's id the
-	 * Slides move alone (idMovePairs). Done, the note's ink is read again if it is
-	 * already loaded, and an open deck is pointed at the new file, as follow()
-	 * does. A move that throws sets what is left beside the new page as a listed
-	 * copy (keepAsideUnder with no stamp); if that throws too, or the move asks
-	 * to try again, the entry waits for the next launch.
-	 *
-	 * Off a PDF's id an entry names the two Slides ids (keptIds); one an older
-	 * build kept names the raw pair. Both are read as the Slides move (keptMove),
-	 * and a raw pair is kept from here on under the Slides ids.
-	 * An entry with kind "move" finishes as a move; any other finishes as a copy.
-	 */
 	function resumeFollowsAtLaunch(plugin: HandwritingPlugin): void {
-		// Settings not read through settingsFrom may lack the key: nothing kept.
 		const kept = plugin.settings.partDoneFollows;
 		if (plugin.settingsReadFailed || !kept) return;
 		for (const [keptPath, found] of Object.entries(kept)) {
@@ -216,12 +243,9 @@ const DECLAIM_GRACE_MS = 5_000;
 				if (blocked()) return "retry";
 				return null;
 			};
-			// The old files a round before the quit copied: their stamps only, so a changed one cannot name its gained strokes.
 			const copied = entry.copied !== undefined ? Object.fromEntries(Object.entries(entry.copied).map(([from, stamp]) => [from, { stamp }])) : undefined;
 			const state: MoveState = { wrote: entry.wrote, keptLive: entry.keptLive, keepHeld: true, done: 0, took: false, tookSlides: false, ...(copied ? { copied } : {}) };
-			// A note names the old id again (its id set back, or a copy that carries it): its saves are its own, not late ones.
 			const named = (): boolean => plugin.pageIds.owner(held) !== undefined || plugin.ambiguousIds.has(held);
-			// An entry an earlier build kept as "move" finishes as a move; any other, one with no kind too, as a copy.
 			const copy = entry.kind !== "move";
 			const finish = (): Promise<void> =>
 				moveIdFiles(plugin.store, path, held, id, state, interrupted, named, slidesOnly, copy).then(
@@ -229,7 +253,6 @@ const DECLAIM_GRACE_MS = 5_000;
 						if (outcome === "retry") return undefined;
 						forget();
 						if (outcome !== "moved") return undefined;
-						// A record that kept its page at the copy is not read again.
 						const loaded = inlineInk.pageIdOf(path) !== null && !state.kept;
 						if (loaded) inlineInk.handleDeclaimed(path);
 						slidesNoteIdChanged(path, false, id, state.keepHeld);
@@ -245,9 +268,7 @@ const DECLAIM_GRACE_MS = 5_000;
 						try {
 							for (const [from, to] of pairs) {
 								const kept = await plugin.store.keepAsideUnder(from, to, undefined, undefined, copy);
-								// A file held by a save under its old id waits for the next launch, as the normal road's retry does.
 								if (kept.kind === "held") return;
-								// A copy entry's file set beside the new id's live file: the notice names it, as the launch's copy does.
 								if (copy && kept.kind === "moved" && kept.stamp === undefined && kept.to !== (await plugin.store.resolvePath(to))) plugin.store.onConflict?.(to, kept.to);
 							}
 						} catch (again) {
@@ -257,7 +278,6 @@ const DECLAIM_GRACE_MS = 5_000;
 						forget();
 					}
 				);
-			// A copy first looks for an unindexed note carrying the old id on disk; one found drops the entry.
 			const run = copy
 				? carrierOnDisk(plugin, held, path).then((other) => {
 						const stopped = other === null ? interrupted() : "moved-on";
@@ -269,14 +289,10 @@ const DECLAIM_GRACE_MS = 5_000;
 		}
 	}
 
-	/** A note's cached frontmatter changed: keep the ownership ledger true. */
 	function checkPageIdentity(this: HandwritingPlugin, path: string): void {
 		const file = this.app.vault.getFileByPath(path);
 		if (!file) return;
-		// Obsidian can read the frontmatter again, or the block is gone: a
-		// claim refused on it goes ahead now and the strokes held since save.
-		// A "yaml" first section with no frontmatter is a block Obsidian cannot
-		// parse or an empty one: a refused claim goes ahead only on an empty one.
+		justRepaired.delete(file);
 		const cache = this.app.metadataCache.getCache(path);
 		if (cache) {
 			const fm: unknown = cache.frontmatter;
@@ -285,38 +301,22 @@ const DECLAIM_GRACE_MS = 5_000;
 		}
 		const id = this.recentPageIdFor(file);
 		if (!id) {
-			// NOT immediately. See declaimLater: an id that has merely gone
-			// unreadable for a keystroke must not take the note's ink off
-			// the screen.
 			this.declaimLater(path);
 			return;
 		}
-		// It is back, or it never went: cancel anything waiting to declaim.
+		ownHeaders.delete(file);
+		copiedNoteSeen(this, file);
 		const pending = this.declaimTimers.get(path);
 		if (pending !== undefined) {
 			window.clearTimeout(pending);
 			this.declaimTimers.delete(path);
 		}
-		// The note now carries another id than its record: the copy of an
-		// ambiguous duplicate was fixed by editing its id value (the original's
-		// lock lifts below), or the other device gave the note its own id. The
-		// record still names the old one. Follow the new value once the edit
-		// has settled, the same grace a deleted line gets: each half-typed id
-		// is a value.
 		const held = inlineInk.pageIdOf(path);
 		if (held !== null && held !== id) {
 			this.declaimLater(path);
 		} else if (this.pageIds.idsOf(path).some((owned) => owned !== id)) {
-			// The note's record is not on another id (its ink not loaded, or
-			// already under this one), yet the note still owns an id it no
-			// longer carries: the same grace, then it lets that id go and the
-			// notes left on it are counted (followEditedId).
 			this.declaimLater(path);
 		}
-		// It came back after the grace ran out: frontmatter that stayed
-		// unparseable longer than Obsidian's save-and-index delay. The record
-		// was dropped, so read the sidecar again and repaint, rather than
-		// leaving the note blank until it is reopened.
 		if (this.declaimedPaths.delete(path)) {
 			runDetached(
 				inlineInk.ensureLoaded(path).then((changed) => {
@@ -327,36 +327,51 @@ const DECLAIM_GRACE_MS = 5_000;
 				`reload ink for ${path} after its page id returned`
 			);
 		}
-		// The note now carries a different id than an ambiguous one it shared:
-		// the copy was fixed by editing its value. Re-check that collision, or
-		// the original stays read-only all session.
 		for (const [aid, paths] of [...this.ambiguousIds]) {
 			if (aid !== id && paths.includes(path)) this.recheckCollision(aid);
 		}
+		const alone = () => !this.ambiguousIds.has(id) && !this.app.vault.getMarkdownFiles().some(f =>
+			f.path !== file.path && this.recentPageIdFor(f) === id && justRepaired.get(f)?.was !== id);
+		const unresolved = unreadableOwners.get(this);
+		for (const [shared, original] of unresolved ?? []) {
+			if (original !== path) continue;
+			const carriers = this.app.vault.getMarkdownFiles().filter(f => f.path !== path &&
+				this.recentPageIdFor(f) === shared && this.notePageId(f.path) === shared);
+			if (this.notePageId(path) !== id) continue;
+			if (id === shared) {
+				this.pageIds.claimOwnership(shared, path);
+				unresolved?.delete(shared);
+				for (const other of carriers) {
+					if (!this.resolvingDuplicates.has(other)) runDetached(
+						this.resolveDuplicate(other.path, shared, path).then(() => resumeOwnSave(inlineInk, file.path, shared, alone)), "resolveDuplicate");
+				}
+			} else if (carriers.length === 1) {
+				const sole = carriers[0]!;
+				unresolved?.delete(shared);
+				this.pageIds.claimOwnership(shared, sole.path);
+				resumeConfirmedCopy(inlineInk, this.store, sole.path, shared);
+			}
+		}
+		const remembered = unresolved?.get(id);
+		if (remembered && remembered !== path) {
+			const current = this.notePageId(remembered);
+			if (!current || current === id) return;
+		}
+		unresolved?.delete(id);
 		const v = this.pageIds.register(path, id);
 		if (v.kind === "registered") {
 			this.persistOwners();
+			resumeOwnSave(inlineInk, path, id, alone);
 			return;
 		}
-		if (v.kind === "same") return;
+		if (v.kind === "same") {
+			resumeOwnSave(inlineInk, path, id, alone);
+			return;
+		}
 		this.resolveIdentityCollision(path, id, v);
+		this.pageIds.refreshHolders();
 	}
 
-	/**
-	 * Give up a note's identity, but only once it stays given up.
-	 *
-	 * `handwriting-page-id` lives in YAML frontmatter, and Obsidian re-parses
-	 * that on every keystroke. Adding a property, or fixing a typo, makes the
-	 * block momentarily invalid - and an unparseable block reports NO
-	 * frontmatter, which is indistinguishable here from "the id line was
-	 * deleted". Acting on it dropped the session record, so the note's ink
-	 * vanished mid-edit and did not come back until it was reopened.
-	 *
-	 * A real declaim is not urgent: nothing is lost by confirming it a moment
-	 * later, and the confirmation is just asking again.
-	 *
-	 * The same timer settles a duplicate-locked copy's edited id value.
-	 */
 	function declaimLater(this: HandwritingPlugin, path: string): void {
 		if (this.declaimTimers.has(path)) return;
 		this.declaimTimers.set(
@@ -366,13 +381,36 @@ const DECLAIM_GRACE_MS = 5_000;
 				const file = this.app.vault.getFileByPath(path);
 				if (!file) return;
 				const id = this.recentPageIdFor(file);
-				if (id) this.followEditedId(path, id); // it came back, or was edited
-				else if (!keepOwnClaim(this, path)) this.declaimNow(path);
+				if (id) this.followEditedId(path, id);
+				else if (!keepOwnClaim(this, path)) {
+					this.declaimNow(path);
+					ownerWithoutId(this, path);
+				}
 			}, DECLAIM_GRACE_MS)
 		);
 	}
 
-	/** A note with no id line that holds ink under an id this session wrote into it keeps the ink and gets the id written back; not when another note carries that id. */
+	function ownerWithoutId(plugin: HandwritingPlugin, path: string): void {
+		const unresolved = unreadableOwners.get(plugin);
+		const cache = plugin.app.metadataCache.getCache(path);
+		if (!unresolved || !cache) return;
+		const fm: unknown = cache.frontmatter;
+		if (fm === undefined ? cache.sections?.[0]?.type === "yaml" : typeof fm === "object" && fm !== null && Object.hasOwn(fm, FM_PAGE_ID)) return;
+		for (const [shared, original] of [...unresolved]) {
+			if (original !== path) continue;
+			const carriers = plugin.app.vault.getMarkdownFiles().filter((f) => f.path !== path && plugin.recentPageIdFor(f) === shared);
+			if (carriers.length > 1) continue;
+			unresolved.delete(shared);
+			const sole = carriers[0];
+			if (sole) {
+				plugin.pageIds.claimOwnership(shared, sole.path);
+				if (inlineInk.byPath.get(sole.path)?.claimRefused) plugin.checkPageIdentity(sole.path);
+				else resumeConfirmedCopy(inlineInk, plugin.store, sole.path, shared);
+			}
+			plugin.persistOwners();
+		}
+	}
+
 	function keepOwnClaim(plugin: HandwritingPlugin, path: string): boolean {
 		const id = inlineInk.heldOwnClaim(path);
 		if (id === null || plugin.findOtherCarrier(id, path) !== null) return false;
@@ -380,7 +418,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		return true;
 	}
 
-	/** Looks at the note again a grace after a page id write that changed it, or a write-back that left the id out; never gives the note up. */
 	function checkOwnClaimLater(this: HandwritingPlugin, path: string): void {
 		timerHost().setTimeout(() => {
 			if (this.unloaded || inlineInk.heldOwnClaim(path) === null) return;
@@ -390,25 +427,9 @@ const DECLAIM_GRACE_MS = 5_000;
 		}, DECLAIM_GRACE_MS);
 	}
 
-	/**
-	 * A follow left part done, per plugin and note: the move it retries, how
-	 * many timer rounds it has had, whether an earlier round already made the
-	 * old Slides file the new id's live file, the stamp of the bytes an
-	 * earlier round made the new id's live inline file, whether an earlier
-	 * round took the old id's inline file away, and whether an earlier round
-	 * took the old id's Slides file away. Dropped once the move is done or the
-	 * note moved on. The launch's copy (keepFollowForLaunch) leaves `took` and
-	 * `tookSlides` out: the launch counts no notes left on the old id.
-	 * `kind`: "copy" for every follow; "move" only in an entry an earlier build kept.
-	 */
 	const partDoneFollows = new WeakMap<HandwritingPlugin, Map<string, { held: string; id: string; rounds: number; keptLive: boolean; wrote?: string; took?: boolean; tookSlides?: boolean; kind: "move" | "copy"; copied?: Record<string, CopiedPair> }>>();
-	/** Timer retries of a part-done move; after them it waits for the next identity check (a text edit) or the next launch. */
 	const PART_DONE_RETRIES = 3;
 
-	/**
-	 * The settings copy of a part-done move, for the next launch (resumeFollowsAtLaunch); null removes it. Rides
-	 * persistOwners' write. Off a PDF's id it names the two Slides ids (keptIds).
-	 */
 	function keepFollowForLaunch(plugin: HandwritingPlugin, path: string, entry: (Omit<PartDoneFollow, "copied"> & { copied?: Record<string, CopiedPair> }) | null): void {
 		if (plugin.settingsReadFailed) return;
 		const kept = plugin.settings.partDoneFollows as Record<string, PartDoneFollow> | undefined;
@@ -430,40 +451,14 @@ const DECLAIM_GRACE_MS = 5_000;
 		plugin.persistOwners();
 	}
 
-	/**
-	 * What one move carries across its steps: the stamp of what it last made the
-	 * new id's live inline file, whether the old Slides file became the new
-	 * id's live file (in this round or an earlier one), whether the deck's
-	 * strokes are then the new id's own, how many of the two files it has
-	 * moved so far, whether it took the old id's inline file away from its
-	 * place, and whether it took the old id's Slides file away from its place
-	 * (each in this round or an earlier one).
-	 * `joined`: a copy put the old page's strokes into the note open under the new id.
-	 * `kept`: the note open under the new id keeps the page it loaded, and the old page went beside it.
-	 */
 	type MoveState = { wrote?: string; keptLive: boolean; keepHeld: boolean; done: number; took: boolean; tookSlides: boolean; joined?: boolean; kept?: boolean; copied?: Record<string, CopiedPair> };
 
-	/** An old file a round of a copy copied: its text's stamp then, its stroke ids (this session only), and whether its strokes went into the new id's page. */
 	type CopiedPair = { stamp: string; strokes?: string[]; live?: boolean };
 
-	/** What a later round of the copy knows of the old file it copied now. */
 	function copiedPair(text: string, from: string, live: boolean): CopiedPair {
 		return { stamp: contentStamp(text), strokes: parsePage(text, from).data.strokes.map((s) => s.id), live };
 	}
 
-	/**
-	 * Both moves of a page id change, in order: the note's inline file, then
-	 * its Slides file, each made the new id's live file or set beside it
-	 * (PageStore.keepAsideUnder). `interrupted` is asked after each file: the
-	 * note moved on, or the old id is no longer only this note's. Used by the
-	 * timer rounds (followEditedId) and by the launch (resumeFollowsAtLaunch).
-	 * `named` (the launch only): the store remembers each move, and follows a
-	 * save that lands under the old id later only while this says no note
-	 * names that id. `slidesOnly` (off a PDF's id): the Slides move alone, and
-	 * only its old id is asked about; the PDF's own saves under its id are the
-	 * PDF's, not late ones of the note's.
-	 * `copy`: each old file is copied and stays under its name.
-	 */
 	async function moveIdFiles(
 		store: PageStore,
 		path: string,
@@ -477,12 +472,9 @@ const DECLAIM_GRACE_MS = 5_000;
 	): Promise<"moved" | "retry" | "moved-on"> {
 		const slidesHeld = slidesSidecarId(held);
 		const pairs = idMovePairs(held, id, slidesOnly);
-		// The saves asked for under each old id so far. One asked for during the moves and already written lands a
-		// new old-id file that nothing names, and leaves no queued write behind to say so.
 		const asked = pairs.map(([from]) => store.scheduled.get(from) ?? 0);
 		for (const [from, to] of pairs) {
 			const since = copy ? state.copied?.[from] : undefined;
-			// A pair an earlier round of this copy copied, its old file as it was then: done, with nothing added or written.
 			const old = since !== undefined ? await store.readOldPage(from) : undefined;
 			const kept: KeptAside | { kind: "done" } =
 				old !== undefined && old.kind !== "read"
@@ -492,15 +484,12 @@ const DECLAIM_GRACE_MS = 5_000;
 						: copy && from === held && inlineInk.pageIdOf(path) === to
 							? await addToOpenPage(store, path, from, to, state, named, since)
 							: await store.keepAsideUnder(from, to, from === held ? state.wrote : undefined, named, copy);
-			// The launch's copy set beside the new id's live file: the notice names it.
 			if (copy && named !== undefined && kept.kind === "moved" && kept.stamp === undefined && kept.to !== (await store.resolvePath(to))) store.onConflict?.(to, kept.to);
 			if (from === held && kept.kind === "moved") {
 				state.wrote = kept.stamp;
-				// Made the new id's live file or set beside it: moved, no file is left under the old id; copied, it stays.
 				if (!copy) state.took = true;
 			}
 			if (copy && kept.kind === "moved" && kept.copied !== undefined) (state.copied ??= {})[from] = copiedPair(kept.copied, from, kept.stamp !== undefined || kept.joined === true);
-			// The same for the Slides file, made live or set beside, set before the round can stop on a queued save.
 			if (from === slidesHeld && kept.kind === "moved" && !copy) state.tookSlides = true;
 			if (kept.kind !== "held") state.done++;
 			const stopped = interrupted();
@@ -512,16 +501,11 @@ const DECLAIM_GRACE_MS = 5_000;
 				const late = interrupted();
 				if (late) return late;
 			}
-			// A stroke drawn while the file moved is queued under the old
-			// id; the retry a grace later moves what it writes.
 			if (kept.kind === "held" || store.hasQueuedWrite(from)) {
 				console.error("[handwriting] could not move the old id's ink beside the new page; will try again", path, from, to);
 				return "retry";
 			}
 		}
-		// A note stroke lifted while the Slides file moved is saved under the old inline id, which the Slides step's
-		// check does not ask about: ask about every step's old id once more before the follow, whether its save is
-		// still queued or has already landed. The retry sets the new old-id file beside the new page.
 		for (const [i, [from]] of pairs.entries()) {
 			if (store.hasQueuedWrite(from) || (store.scheduled.get(from) ?? 0) !== asked[i]) {
 				console.error("[handwriting] could not move the old id's ink beside the new page; will try again", path, from);
@@ -531,7 +515,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		return "moved";
 	}
 
-	/** Does the open page hold an object the old page lacks: a stroke not copied by an earlier round, a text box, a picture or an attach record? */
 	function holdsOwn(path: string, rec: NoteRecord, page: PageData, was: Set<string> | undefined): boolean {
 		const lacks = (mine: readonly { id: string }[], theirs: readonly { id: string }[]): boolean => {
 			const ids = new Set(theirs.map((o) => o.id));
@@ -546,14 +529,12 @@ const DECLAIM_GRACE_MS = 5_000;
 		);
 	}
 
-	/** The old page is in another frame than the open page: another surface or coordinate space, or a font or column size both hold and differ in. */
 	function frameDiffers(path: string, rec: NoteRecord, page: PageData): boolean {
 		if (page.surface !== "inline" || page.coordSpace !== rec.basePage?.coordSpace) return true;
 		const differ = (mine: number | undefined, theirs: number | undefined): boolean => mine !== undefined && theirs !== undefined && mine !== theirs;
 		return differ(inlineInk.fontRefPx(path) ?? undefined, page.fontRefPx) || differ(rec.basePage?.columnRefPx ?? rec.columnRefPx, page.columnRefPx);
 	}
 
-	/** A canvas or paper choice the open page has not made comes from the old page; true when one came. */
 	function takeChoices(path: string, rec: NoteRecord, page: PageData): boolean {
 		const base = rec.basePage;
 		const unmade = (made: unknown, key: "noteCanvas" | "notePaper"): boolean => made === undefined && base?.[key] === undefined && !(base !== null && key in base.unknownTop);
@@ -568,7 +549,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		return true;
 	}
 
-	/** A canvas or paper choice the note made this session stays over the page it read again, and is saved. */
 	function keepChoices(path: string, made: NoteRecord["choices"]): void {
 		if (made === undefined || inlineInk.pageIdOf(path) === null) return;
 		const rec = inlineInk.record(path);
@@ -581,7 +561,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		inlineInk.save(path);
 	}
 
-	/** The copy is the new id's live file: an unedited note reads it again now, keeping a choice it made; an edited one keeps its page, and its save sets the copy beside. */
 	async function readCopyAgain(path: string, rec: NoteRecord, edits: number, kept: KeptAside, state: MoveState): Promise<KeptAside> {
 		if (kept.kind !== "moved") return kept;
 		state.kept = true;
@@ -599,7 +578,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		return kept;
 	}
 
-	/** The old page reaches the note open under `to`: copied whole and read again when the note holds nothing of its own (a later round: when it is as that round left it), joined (a later round: what it gained since) when its frame agrees, else beside; a page with more than strokes also goes beside after a join. */
 	async function addToOpenPage(store: PageStore, path: string, from: string, to: string, state: MoveState, named?: () => boolean, since?: CopiedPair): Promise<KeptAside> {
 		const old = await store.readOldPage(from);
 		if (old.kind !== "read") return old;
@@ -610,13 +588,11 @@ const DECLAIM_GRACE_MS = 5_000;
 		const rec = inlineInk.record(path);
 		if (rec.load !== "yes") return { kind: "held" };
 		const was = since === undefined ? undefined : since.live === true && since.strokes !== undefined ? new Set(since.strokes) : null;
-		// At the launch, a page copied before the quit replaces the new id's file only while that file is the round's and the note is unedited; else it goes beside.
 		if (was === null && named !== undefined) {
 			const edits = rec.mutationGeneration;
 			const kept = await store.keepAsideUnder(from, to, store.hasQueuedWrite(to) ? undefined : state.wrote, named, true);
 			if (kept.kind === "moved" && kept.stamp === undefined) state.kept = true;
 			else if (kept.kind === "moved" && (inlineInk.record(path) !== rec || rec.mutationGeneration !== edits)) {
-				// Edited during the copy: the note keeps its page and saves it over the old one, which that save sets beside.
 				state.kept = true;
 				inlineInk.save(path);
 			}
@@ -630,11 +606,9 @@ const DECLAIM_GRACE_MS = 5_000;
 		const edits = rec.mutationGeneration;
 		const own = holdsOwn(path, rec, page, was);
 		if (was === undefined && !own) {
-			// A queued save of the note lands first; the new id's file, if any, is then the note's own save, and the copy takes its place.
 			if (!(await store.flushPage(to))) return { kind: "held" };
 			return readCopyAgain(path, rec, edits, await store.keepAsideUnder(from, to, ownWriteStampOf(store, to), named, true), state);
 		}
-		// A later round copies whole only while the note is as that round's read left it: its file still that round's copy.
 		if (was !== undefined && state.wrote !== undefined && (await store.flushPage(to)) && store.knownHash.get(to) === state.wrote) {
 			return readCopyAgain(path, rec, edits, await store.keepAsideUnder(from, to, state.wrote, named, true), state);
 		}
@@ -656,96 +630,28 @@ const DECLAIM_GRACE_MS = 5_000;
 		return { kind: "moved", to: await store.resolvePath(to), copied: old.text, joined: true };
 	}
 
-	/**
-	 * The note carries an id its record does not: the record moves to it and
-	 * the note repaints from it.
-	 *
-	 * A duplicate-locked copy keeps the ink drawn on it while locked, and the
-	 * shared id's file stays the original's. Any other record wrote this
-	 * device's ink under the old id: it is copied to the new page first
-	 * (PageStore.keepAsideUnder), or beside it listed by fix ink de-sync, and
-	 * stays under its name, unless another note still names the old id, in
-	 * which case it is that note's. The note's Slides file is copied the same
-	 * way, and an open presentation of it follows the new id.
-	 *
-	 * A PDF'S FILE NEVER MOVES (pdfSide). A note open on a PDF's id never drew
-	 * on that file (it is not an inline page), so the file stays the PDF's; the
-	 * note's own deck page under the PDF id's Slides name moves alone, the same
-	 * way (offPdfId, idMovePairs). A note whose line now names a PDF's id keeps
-	 * its own files under the old id, and lets the old id go with no move, as
-	 * for an id that is not its own.
-	 *
-	 * THE MOVE COMES FIRST. The record lets go of the old id only once both
-	 * files have moved: a queue that will not write, or a stroke queued under
-	 * the old id while a file moved, leaves the note writing under the old id,
-	 * and the declaim timer tries again a grace later, with no text edit
-	 * needed, up to PART_DONE_RETRIES times; after that, and after a move that
-	 * throws, the next identity check tries again. The old id passing to
-	 * another note during the move stops the round before its next file, and
-	 * the retry takes the route that leaves that note's files where they are.
-	 *
-	 * THE COUNT COMES AFTER THE MOVE. Once the note lets go of the old id,
-	 * the notes still carrying it are counted in the vault (countLeftOn): one
-	 * left owns it and its lock lifts; two or more stay locked and the id is
-	 * listed. A locked copy heard on the id meanwhile waits for this count
-	 * (resolveIdentityCollision), so none of its strokes is saved into a file
-	 * that goes with this note.
-	 *
-	 * Between the rounds the note keeps saving its whole page under the old id.
-	 * When an earlier round made the old inline file the new id's live file and
-	 * that file still holds what the round wrote, the retry puts the newer old
-	 * file in its place, with no copy set aside: ink drawn or erased between the
-	 * rounds stays as it is on screen. Changed since, the live file is kept and
-	 * the old file set beside it, as for any file the new id already had.
-	 *
-	 * The open presentation keeps the strokes it holds when the old id's Slides
-	 * file became the new id's live file, in this round or an earlier one. A
-	 * later round then finds the deck's own save under the old id and sets it
-	 * beside the live file as a listed copy; the deck keeps its strokes and its
-	 * next save puts them in the live file too. Set aside beside a file the new
-	 * id already had, or another note's, they leave the deck, or its next save
-	 * writes them under the new id.
-	 */
 	function followEditedId(this: HandwritingPlugin, path: string, id: string): void {
 		const held = inlineInk.pageIdOf(path);
 		if (held === null || held === id) {
-			// No record on the old id: the note's ink is not loaded, or already
-			// follows the new id. An id it still owns and no longer carries is
-			// let go, and the notes left on it counted; its own files under that
-			// id are set beside the new page first (leaveOwnedIds).
 			leaveOwnedIds(this, path, id);
 			return;
 		}
-		// The old id is this note's own: not locked, not another note's, not ambiguous.
 		const ownsHeld = (): boolean => {
 			const owner = this.pageIds.owner(held);
 			return !inlineInk.isDuplicateLocked(path) && (owner === undefined || owner === path) && !this.ambiguousIds.has(held);
 		};
-		// Neither id a PDF's: a note's move never takes a PDF's file, or sets the note's own beside one.
 		const keepAside = ownsHeld() && !pdfSide(held, id);
-		// Off a PDF's id only: the note's own Slides file under it moves, alone; the PDF's file stays.
 		const slidesOnly = ownsHeld() && offPdfId(held, id);
 		const moves = keepAside || slidesOnly;
 		const follow = (keepHeld: boolean, took = false, tookSlides = false): Promise<void> => {
-			// The note lets go of the old id when it is its own, or when it still
-			// owns it while locked (an id not listed: a listed one is counted by
-			// the ambiguous recheck when the edit is heard).
 			const leaves = moves || (this.pageIds.owner(held) === path && !this.ambiguousIds.has(held));
 			if (leaves) {
 				this.pageIds.release(path, held);
 				this.persistOwners();
 			}
-			// Read before the declaim drops the record that holds the lock.
 			const wasLocked = inlineInk.isDuplicateLocked(path);
 			inlineInk.handleDeclaimed(path);
-			// An open presentation of this note writes under the new id from now on; a locked copy's takes only the
-			// ink drawn here, as its inline ink does. `keepHeld` false: the deck's strokes are not the new id's.
 			slidesNoteIdChanged(path, wasLocked, id, keepHeld);
-			// The notes left on the old id are counted only now, after this
-			// note's files moved: no stroke of theirs lands in a file that
-			// goes with it. `took`: the move left no file under the old id, so
-			// the one left keeps what it shows by saving it there. `tookSlides`:
-			// the same for the old id's Slides file and the one left's open deck.
 			if (leaves) countLeftOn(this, held, took, tookSlides);
 			return inlineInk.ensureLoaded(path).then(() => {
 				inkExternallyReloaded(path);
@@ -763,21 +669,10 @@ const DECLAIM_GRACE_MS = 5_000;
 		if (!moves) {
 			tracked.delete(path);
 			keepFollowForLaunch(this, path, null);
-			// The old id's Slides file is another note's, or shared, or the new id is a PDF's: not this note's under the new id.
 			runDetached(follow(false), `reload ink for ${path} under its edited page id`);
 			return;
 		}
-		// The note's Slides ink sits in its own file under the old id and moves
-		// the same way, or its presentation opens without the ink drawn here.
-		// keepHeld: whether the old id's Slides file became the new id's live file (or there was none): the deck's strokes
-		// are then the new id's own. keptLive: a round that made it the live file counts for every later round of the same
-		// move. wrote: the stamp of what this move last made the new id's live inline file, in this round or an earlier one.
-		// took: a round that took the old id's inline file counts for every later round, which then finds it gone.
-		// tookSlides: the same for the old id's Slides file.
 		const state: MoveState = { wrote: earlier?.wrote, keptLive: earlier?.keptLive ?? false, keepHeld: true, done: 0, took: earlier?.took ?? false, tookSlides: earlier?.tookSlides ?? false, ...(earlier?.copied ? { copied: { ...earlier.copied } } : {}) };
-		// The note moved on meanwhile (another edit, a close): this round is not
-		// its follow any more. The old id passed to another note: stop before
-		// the next file, and let the retry take the route that leaves it there.
 		const interrupted = (): "moved-on" | "retry" | null => {
 			if (inlineInk.pageIdOf(path) !== held) return "moved-on";
 			if (!ownsHeld()) return "retry";
@@ -792,8 +687,6 @@ const DECLAIM_GRACE_MS = 5_000;
 					}
 					if (outcome === "moved") return follow(state.keepHeld, state.took, state.tookSlides);
 					if (outcome === "moved-on") return undefined;
-					// Part done: the record stays on the old id. Try again a grace later, not at the next text edit,
-					// a bounded number of times. The settings keep it too, so a quit before then leaves it to the next launch.
 					const rounds = (earlier?.rounds ?? 0) + 1;
 					const entry = { held, id, rounds, keptLive: state.keptLive, wrote: state.wrote, took: state.took, tookSlides: state.tookSlides, kind: "copy" as const, ...(state.copied ? { copied: state.copied } : {}) };
 					tracked.set(path, entry);
@@ -811,14 +704,9 @@ const DECLAIM_GRACE_MS = 5_000;
 
 	function declaimNow(this: HandwritingPlugin, path: string): void {
 		{
-			// The id line really is gone (duplicate resolution by hand, or an
-			// external edit). Free anything this path owned, drop its stale
-			// session record, and re-check collisions it participated in.
-			// Ink a duplicate lock held back is carried to a fresh id.
 			const freed = this.pageIds.handleDelete(path);
 			const wasLocked = inlineInk.isDuplicateLocked(path);
 			inlineInk.handleDeclaimed(path);
-			// An open Slides deck on this note follows at the same moment.
 			slidesNoteIdChanged(path, wasLocked);
 			if (inlineInk.hasInk(path)) {
 				runDetached(
@@ -853,42 +741,68 @@ const DECLAIM_GRACE_MS = 5_000;
 		id: string,
 		v: Extract<RegisterVerdict, { kind: "duplicate" }>
 	): void {
-		// Duplicate sighting. Verify the recorded owner still exists and
-		// still carries the id. If not, ownership transfers instead.
 		const ownerFile = this.app.vault.getFileByPath(v.ownerPath);
 		const ownerId = ownerFile ? this.recentPageIdFor(ownerFile) : null;
 		if (ownerId !== id) {
-			// The owner left the id by an edited value that has not settled, or
-			// its id line cannot be read (emptied on the way to a new value),
-			// and a locked copy is heard on it (its body edited inside the
-			// owner's grace, or heard first). The owner lets the id go once its
-			// files have moved, and the notes left are counted then
-			// (followEditedId, or declaimNow if the line stays empty): the copy
-			// is not given the id from under the move. The owner's grace starts
-			// here if its change is not heard.
 			if (ownerFile && inlineInk.isDuplicateLocked(path)) {
 				traceDuplicateSeen("wait for owner", path, id, this);
 				this.declaimLater(v.ownerPath);
 				return;
 			}
+			if (ownerFile) for (const wait of copyWaits.get(this) ?? []) if (wait.file.path === path && wait.id === id) return;
 			traceDuplicateSeen("transfer", path, id, this);
 			this.pageIds.transfer(id, path);
 			this.persistOwners();
 			return;
 		}
-		traceDuplicateSeen("repair", path, id, this);
+		if (!waitsForOldName(this, path, id)) repairCopy(this, path, id, v.ownerPath);
+	}
+
+	function repairCopy(plugin: HandwritingPlugin, path: string, id: string, ownerPath: string): void {
+		traceDuplicateSeen("repair", path, id, plugin);
 		runDetached(
-			this.resolveDuplicate(path, id, v.ownerPath),
+			plugin.resolveDuplicate(path, id, ownerPath),
 			`repair duplicate page identity for ${path}`
 		);
 	}
 
-	/** Ambiguous set changed: if exactly one note in the vault carries the id, it owns the id; if none, the entry goes. */
+	interface CopyWait { file: TFile; id: string; end: () => void }
+	const copyWaits = new WeakMap<HandwritingPlugin, Set<CopyWait>>();
+
+	function waitsForOldName(plugin: HandwritingPlugin, path: string, id: string): boolean {
+		const waits = copyWaits.get(plugin) ?? new Set<CopyWait>();
+		copyWaits.set(plugin, waits);
+		for (const wait of waits) if (wait.file.path === path && wait.id === id) return true;
+		const file = plugin.app.vault.getFileByPath(path);
+		if (!file || inlineInk.byPath.has(path) || plugin.pageIds.idsOf(path).length > 0) return false;
+		const end = (): void => {
+			if (!waits.delete(wait)) return;
+			timerHost().clearTimeout(timer);
+			const at = file.path, owner = plugin.pageIds.owner(id);
+			if (plugin.unloaded || owner === at || plugin.recentPageIdFor(file) !== id) return;
+			if (owner !== undefined && plugin.app.vault.getFileByPath(owner)) repairCopy(plugin, at, id, owner);
+			else plugin.checkPageIdentity(at);
+		};
+		const wait: CopyWait = { file, id, end };
+		const timer = timerHost().setTimeout(end, RECYCLE_GRACE_MS);
+		waits.add(wait);
+		return true;
+	}
+
+	function pageIdInUse(this: HandwritingPlugin, path: string): string | null {
+		for (const wait of copyWaits.get(this) ?? []) if (wait.file.path === path) wait.end();
+		const record = inlineInk.byPath.get(path), file = this.app.vault.getFileByPath(path);
+		if (record && file && !acceptedFile.has(record)) acceptedFile.set(record, file);
+		const id = notePageId.call(this, path), repaired = file && justRepaired.get(file);
+		return repaired && (id === repaired.was || !this.app.metadataCache.getFileCache(file)) ? repaired.id : id;
+	}
+
+	function endCopyWaits(this: HandwritingPlugin, id: string): void {
+		for (const wait of copyWaits.get(this) ?? []) if (wait.id === id) wait.end();
+	}
+
 	function recheckCollision(this: HandwritingPlugin, id: string): void {
 		if (!this.ambiguousIds.has(id)) return;
-		// The notes carrying the id now are counted in the vault, not on the
-		// census's list: a note copied since carries it too, and one note left
-		// on that list is then not the only one. Two or more: every lock stands.
 		const carriers: string[] = [];
 		for (const f of this.app.vault.getMarkdownFiles()) {
 			if (this.recentPageIdFor(f) === id) carriers.push(f.path);
@@ -906,18 +820,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		}
 	}
 
-	/**
-	 * A note let go of `id` by an edited value: the notes still carrying it
-	 * are counted in the vault, as a delete counts them. One: it owns the id,
-	 * the id is not listed, its lock lifts (told once; the strokes drawn while
-	 * locked are saved once it has read the file again). Two or more: every
-	 * lock stands, no note is given the id, and once the census has run it is
-	 * listed as shared. None: nothing. `filesMoved`: this session's move of the
-	 * leaving note's files took the id's inline file away, so the one left
-	 * saves what it shows when its read finds no file (clearDuplicateLock).
-	 * `slidesMoved`: the same move took the id's Slides file away, so the one
-	 * left's open deck saves what it shows when its read finds no file.
-	 */
 	function countLeftOn(plugin: HandwritingPlugin, id: string, filesMoved = false, slidesMoved = false): void {
 		const carriers: string[] = [];
 		for (const f of plugin.app.vault.getMarkdownFiles()) {
@@ -931,33 +833,16 @@ const DECLAIM_GRACE_MS = 5_000;
 			inlineInk.clearDuplicateLock(only, filesMoved);
 			if (wasLocked) slidesLockLifted(only);
 			slidesNoteIdChanged(only, false, undefined, true, slidesMoved);
-			// Before the census the ledger holds only this session's claims.
 			if (plugin.pageIdWatchReady) plugin.persistOwners();
 		} else if (carriers.length > 1 && plugin.pageIdWatchReady && plugin.pageIds.owner(id) === undefined) {
 			plugin.ambiguousIds.set(id, carriers);
 		}
 	}
 
-	/**
-	 * Every id `path` owns other than `id` (not listed) is let go, then the notes left on each are counted.
-	 *
-	 * The note has no record on the old id, so no follow moves its files. An id another note in the vault still
-	 * carries is that note's: it is let go at once and its files stay where they are. So is every id when `id` is a
-	 * PDF's (pdfSide): a note's move never sets the note's own file under or beside a PDF's, so the note's own ink stays
-	 * under its old id, named by nothing, as before these moves. An id no other note carries holds this note's own ink,
-	 * which nothing names once the id goes (a note merged into this one wrote its own id over this note's): its files
-	 * are set beside `id` first, and the id is let go only once they have moved (moveLeftIdFiles). Off a PDF's id that
-	 * is the note's Slides file alone; the PDF's file stays (offPdfId). One such id per round; any other waits for the
-	 * round after it.
-	 *
-	 * Not while the note is duplicate-locked, or does not own `id`: its files would go beside another note's page.
-	 * It keeps the old id, with no timer, until an identity check finds it owning `id`.
-	 */
 	function leaveOwnedIds(plugin: HandwritingPlugin, path: string, id: string): void {
 		const left = plugin.pageIds.idsOf(path).filter((owned) => owned !== id && !plugin.ambiguousIds.has(owned));
 		if (left.length === 0) return;
-		// Let go with no move: another note's, or every id when the new id is a PDF's.
-		const stay = left.filter((owned) => (pdfSide(owned, id) && !offPdfId(owned, id)) || plugin.findOtherCarrier(owned, path) !== null);
+		const stay = left.filter((owned) => isBoardInkId(owned.toLowerCase()) || (pdfSide(owned, id) && !offPdfId(owned, id)) || plugin.findOtherCarrier(owned, path) !== null);
 		if (stay.length > 0) {
 			for (const owned of stay) plugin.pageIds.release(path, owned);
 			plugin.persistOwners();
@@ -965,8 +850,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		}
 		const own = left.find((owned) => !stay.includes(owned));
 		const moving = own !== undefined && !inlineInk.isDuplicateLocked(path) && plugin.pageIds.owner(id) === path;
-		// A move left part done that this round does not go on with (its old id let go, or the note moved on) is dropped,
-		// here and in the settings, as the loaded follow drops it.
 		const tracked = partDoneFollows.get(plugin);
 		const prior = tracked?.get(path);
 		if (prior !== undefined && !(moving && prior.held === own && prior.id === id)) {
@@ -976,21 +859,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		if (moving) moveLeftIdFiles(plugin, path, own, id);
 	}
 
-	/**
-	 * The note's inline and Slides files under `held`, an id it owns and no longer carries, are set beside `id`, the
-	 * one it carries, by the moves the loaded follow runs (moveIdFiles): each becomes `id`'s live file when `id` has
-	 * none, or a copy beside it listed by fix ink de-sync. Off a PDF's id, the Slides file alone (offPdfId). Then
-	 * `held` is let go and the notes left on it counted.
-	 *
-	 * A round that asks to try again or throws keeps `held` and the files where they are, and is tried again a grace
-	 * later, PART_DONE_RETRIES times; the settings keep it for the next launch (resumeFollowsAtLaunch). The note moving
-	 * on (another id, `id` not its own, locked, or a record on another id) ends the round: its next identity check
-	 * decides again.
-	 *
-	 * A record on `id` (the note opened meanwhile) read that id's file before the move: it reads it again, as the
-	 * launch's move does, or it shows the page as it was and its next save sets the moved file aside.
-	 * Each file is copied, never taken: the old id's files stay under their names.
-	 */
 	function moveLeftIdFiles(plugin: HandwritingPlugin, path: string, held: string, id: string): void {
 		let partDone = partDoneFollows.get(plugin);
 		if (!partDone) {
@@ -1022,7 +890,6 @@ const DECLAIM_GRACE_MS = 5_000;
 			const stopped = interrupted();
 			if (stopped !== null) return stopped;
 			if (other === null) return moveIdFiles(plugin.store, path, held, id, state, interrupted, undefined, offPdfId(held, id), true);
-			// An unindexed note carries `held`: let it go and leave its files where they are.
 			plugin.pageIds.release(path, held);
 			plugin.persistOwners();
 			countLeftOn(plugin, held);
@@ -1043,12 +910,9 @@ const DECLAIM_GRACE_MS = 5_000;
 					plugin.persistOwners();
 					countLeftOn(plugin, held, state.took, state.tookSlides);
 					slidesNoteIdChanged(path, false, id, state.keepHeld);
-					// Another old id left: the next round takes it.
 					if (plugin.pageIds.idsOf(path).some((owned) => owned !== id && !plugin.ambiguousIds.has(owned))) plugin.declaimLater(path);
 					if (inlineInk.pageIdOf(path) !== id) return undefined;
-					// The record keeps the page it loaded: nothing of it changed.
 					if (state.kept) return undefined;
-					// The record took the old page's strokes itself: it shows them already, and its own save holds them.
 					if (state.joined) {
 						inkExternallyReloaded(path);
 						notifyInkChanged(path);
@@ -1069,7 +933,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		);
 	}
 
-	/** Another note the index has no entry for whose text on disk names `id` as its page id; null for none. */
 	async function carrierOnDisk(plugin: HandwritingPlugin, id: string, exceptPath: string): Promise<string | null> {
 		for (const f of plugin.app.vault.getMarkdownFiles()) {
 			if (f.path === exceptPath || plugin.app.metadataCache.getFileCache(f) !== null) continue;
@@ -1079,7 +942,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		return null;
 	}
 
-	/** The page id on the one top-level id line of a note's opening frontmatter block; undefined otherwise. */
 	function frontmatterIdOf(text: string): string | undefined {
 		const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split(/\r?\n/);
 		if (lines[0]?.trimEnd() !== "---") return undefined;
@@ -1096,12 +958,10 @@ const DECLAIM_GRACE_MS = 5_000;
 		return isSafePageId(only) ? only : undefined;
 	}
 
-	/** A backslash escape YAML reads inside double quotes; any other is doubt. */
 	const YAML_ESCAPE = String.raw`\\(?:[0abtnvfre "/\\N_LP\t]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})`;
 	const DOUBLE_QUOTED = new RegExp(String.raw`^"(?:[^"\\]|${YAML_ESCAPE})*"$`);
 	const ESCAPE_AT = new RegExp(YAML_ESCAPE, "y");
 
-	/** One frontmatter line closes every quote, bracket and brace it opens, a comment aside; with `escapes`, double quotes hold only YAML's escapes. */
 	function closesWhatItOpens(line: string, escapes = false): boolean {
 		let depth = 0;
 		let quote: string | null = null;
@@ -1128,7 +988,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		return quote === null && depth === 0;
 	}
 
-	/** A header block in shapes a YAML parse reads one way only: top-level keys once each, one level of list items or keys under a key with no value, folded or literal text; anything else is doubt. */
 	function readsAsWritten(lines: string[]): boolean {
 		const keys = new Set<string>();
 		const childKeys = new Set<string>();
@@ -1183,7 +1042,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		return true;
 	}
 
-	/** One value a YAML parse reads as written: quoted (double quotes with YAML's escapes only), a list or map closed at its end, or plain words with no `: `. */
 	function valueReads(raw: string): boolean {
 		const v = withoutComment(raw);
 		if (v === "") return false;
@@ -1195,7 +1053,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		return !/:(?:[ \t]|$)/.test(v);
 	}
 
-	/** A value with its trailing comment taken off, quotes aside. */
 	function withoutComment(raw: string): string {
 		let quote: string | null = null;
 		for (let i = 0; i < raw.length; i++) {
@@ -1212,7 +1069,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		return raw.trim();
 	}
 
-	/** Cached-metadata scan for another note carrying `id` (event paths only). */
 	function findOtherCarrier(this: HandwritingPlugin, id: string, exceptPath: string): string | null {
 		for (const f of this.app.vault.getMarkdownFiles()) {
 			if (f.path === exceptPath) continue;
@@ -1221,62 +1077,93 @@ const DECLAIM_GRACE_MS = 5_000;
 		return null;
 	}
 
-	/**
-	 * The copy at `copyPath` shares `id` with the original at `ownerPath`.
-	 * Resolution order is chosen so no step can lose ink: the shared sidecar
-	 * is CLONED under a fresh id first (source read-only; an interrupted run
-	 * leaves at worst an orphan clone), then the copy's frontmatter is
-	 * re-identified atomically, then live session state follows. The
-	 * original note and its sidecar are never written.
-	 *
-	 * Every step after an await names the copy by `file.path`, not
-	 * `copyPath`: the copy can be renamed while the clone or the rewrite is in
-	 * flight, the TFile follows the rename, and the live record has already
-	 * moved to the new path (the vault "rename" handler).
-	 */
 	async function resolveDuplicate(this: HandwritingPlugin,
 		copyPath: string,
 		id: string,
-		ownerPath: string
+		ownerPath: string,
+		attempt?: {
+			file: TFile;
+			kind: "initial" | "verified" | "empty";
+			fresh: boolean;
+			newId: string;
+			before?: string;
+			valid: () => boolean;
+			linked: () => boolean;
+			used: () => boolean;
+			result?: { changed: boolean; futureVersion?: number; actual?: string };
+		}
 	): Promise<void> {
+		if (attempt) {
+			const { file, kind, newId, before, valid } = attempt;
+			let expected: string | undefined;
+			let futureVersion: number | undefined;
+			const result = await this.app.vault.process(file, data => {
+				if (!valid()) return data;
+				const current = parseMarkdownPage(data).pageId;
+				if (current === newId && (attempt.used() || attempt.linked())) {
+					expected = data;
+					return data;
+				}
+				if (attempt.linked()) return data;
+				if (kind === "empty" && (before !== data || !hasEmptyFrontmatterBlock(data))) return data;
+				const shared = current === id || pageIdYamlReads(data) === id;
+				if (!shared && (kind === "initial" || current || !hasEmptyFrontmatterBlock(data) ||
+					this.recentPageIdFor(file) !== undefined)) return data;
+				const change = shared ? reassignMarkdown(data, newId) : claimMarkdown(data, newId, false);
+				futureVersion = change.futureVersion;
+				if (change.changed) expected = change.content;
+				return change.content;
+			});
+			if (!valid()) return;
+			const saved = attempt.fresh ? await this.app.vault.read(file)
+				: this.app.vault.cachedRead ? await this.app.vault.cachedRead(file) : result;
+			if (!valid() || typeof saved !== "string") return;
+			const actual = parseMarkdownPage(saved).pageId;
+			if (expected !== undefined && (actual !== newId || (attempt.fresh && saved !== expected))) return;
+			attempt.result = { changed: expected !== undefined, futureVersion, actual };
+			return;
+		}
+		if (isBoardInkId(id.toLowerCase())) return;
 		const file = this.app.vault.getFileByPath(copyPath);
 		if (!file) return;
 		if (this.resolvingDuplicates.has(file)) return;
 		this.resolvingDuplicates.add(file);
+		repairing.set(file, id);
+		const decks = beginSlidesCopy(file, id);
+		const presenting = () => decks.size > 0;
+		const record = inlineInk.byPath.get(file.path);
+		const history = record?.historyIdentity;
+		const stable = this.app.vault.getFileByPath(file.path) === file;
+		const currentCopy = () => {
+			const current = this.app.vault.getFileByPath(file.path);
+			if (!current || ((presenting() || stable) && (current !== file || (record && acceptedFile.has(record) && acceptedFile.get(record) !== file)))) return false;
+			return !record || inlineInk.byPath.get(file.path)?.historyIdentity === history;
+		};
+		const repair: CopyRepair = { shared: id, owner: ownerPath, used: false };
+		copyRepairs.set(file, repair);
 		let ended: DuplicateRepairEnd = "threw";
 		try {
 			traceDuplicateRepairStart(file.path, this.app, inlineInk);
 			const newId = newPageId();
 			let cloned: "cloned" | "none" | "unreadable" | "exists";
 			let slidesCloned = false;
+			const copied: { blocks?: CopiedBlocks } = {};
 			try {
-				// A save queued under the shared id that no live record names
-				// the id for - the copy has no record on this id (a sync deleted
-				// and recreated the note, which dropped the record that drew it)
-				// and the owner has no live record either - holds strokes no file
-				// has yet, and the old id's queue is dropped further down. Write
-				// it under its own id first, the save it was going to make
-				// anyway, so the clone below reads them and nothing is lost. The
-				// write guard still keeps a newer external file aside. A queue
-				// the copy's own record made follows that record to the new id
-				// (reassignPage). A live owner's record saves its own waiting
-				// stroke under the shared id, and the copy is the shared page as
-				// it stood on disk: both are left alone exactly as before. The
-				// owner is the one the ledger names now (it follows a rename),
-				// and live is reassignPage's own test: a record with a page id.
 				const ownerNow = this.pageIds.owner(id) ?? ownerPath;
 				const ownerLive = ownerNow !== file.path && !!inlineInk.pageIdOf(ownerNow);
 				if (!ownerLive && inlineInk.pageIdOf(file.path) !== id && this.store.hasQueuedWrite(id)) {
 					if (!(await this.store.flushPage(id))) {
 						inlineInk.markDuplicateLocked(file.path, ownerPath);
 						ended = "locked: save not flushed";
-						return; // the save is re-queued for its retry: never clone without it
+						return;
 					}
 				}
-				cloned = await this.store.clone(id, newId);
-				// A note can hold Slides ink and no inline ink: its Slides
-				// file is copied too, or the copy's Slides view opens blank.
-				if (cloned === "cloned" || cloned === "none") {
+				const work = copyWork(this, file, id, ownerNow, () => lockCopyApart(inlineInk, file.path, ownerPath));
+				const ask = { id, owner: this.app.vault.getFileByPath(ownerNow), newId, file, work };
+				const step = (page: PageData) => copyNoteBlocks(this, page, ask, (blocks) => { copied.blocks = blocks; });
+				cloned = await work.run(this.store.clone(id, newId, Object.assign(step, { over: work.over })));
+				if (copied.blocks) slidesCloned = copied.blocks.slides;
+				else if (cloned === "cloned" || cloned === "none") {
 					const slides = await this.store.clone(slidesSidecarId(id), slidesSidecarId(newId));
 					if (slides === "exists" || slides === "unreadable") {
 						inlineInk.markDuplicateLocked(file.path, ownerPath);
@@ -1287,76 +1174,239 @@ const DECLAIM_GRACE_MS = 5_000;
 				}
 			} catch (err) {
 				console.error("[handwriting] duplicate sidecar clone failed", err);
-				inlineInk.markDuplicateLocked(file.path, ownerPath);
+				if (err instanceof PageRefused && err.id === id) lockCopyApart(inlineInk, file.path, ownerPath);
+				else inlineInk.markDuplicateLocked(file.path, ownerPath);
 				ended = "locked: flush or clone threw";
-				return; // fail closed: locked beats half-resolved
+				return;
 			}
 			if (cloned === "exists") {
 				inlineInk.markDuplicateLocked(file.path, ownerPath);
 				ended = "locked: clone exists";
 				return;
 			}
+			const blocks = copied.blocks;
 			let outcome: { changed: boolean; futureVersion?: number } = { changed: false };
+			let linked = false;
+			const takeBlocks = () => {
+				if (!blocks) return;
+				const rec = inlineInk.byPath.get(file.path);
+				if (rec && (rec.basePage || rec.loadInFlight || rec.blockPlaces || rec.strokes.length > 0)) {
+					rec.blockPlaces = blocks.list(editorText(this, file), rec.blockPlaces ?? rawBlockPlaces(rec.basePage));
+				}
+				showCopiedBlocks(this, file, blocks);
+			};
+			const finishRepair = () => {
+				if (linked) return;
+				linked = true;
+				const current = this.pageIds.owner(id) ?? ownerPath;
+				const owner = current === file.path ? "" : current;
+				this.pageIds.register(file.path, newId);
+				justRepaired.set(file, { was: id, id: newId });
+				const pages = this.store;
+				const original = owner ? this.app.vault.getFileByPath(owner) : null;
+				const open = inlineInk.byPath.get(file.path) ?? record;
+				if (open) repairedIds.set(open, newId);
+				takeBlocks();
+				const verdict = inlineInk.reassignPage(file.path, newId, owner, id, () => {
+					if (!original || original === file || repair.used || isPdfInkId(id.toLowerCase())) return false;
+					if (this.store !== pages || this.pageIds.owner(id) !== owner || this.pageIds.owner(newId) !== file.path ||
+						this.app.vault.getFileByPath(owner) !== original || this.app.vault.getFileByPath(file.path) !== file ||
+						this.recentPageIdFor(original) !== id || this.notePageId(owner) !== id ||
+						this.recentPageIdFor(file) !== newId || this.ambiguousIds.has(id) || unreadableOwners.get(this)?.has(id) ||
+						this.declaimTimers.has(owner) || this.declaimedPaths.has(owner) || this.resolvingDuplicates.has(original) ||
+						this.findOtherCarrier(id, owner) !== null) return false;
+
+					const queued = pages.hasQueuedWrite(id);
+					const unlanded = pages.latestUnlanded(id);
+					return !queued && unlanded === null && !pages.scheduled.has(id) && !pages.unreadable.has(id) &&
+						!pages.heldForPen.has(id) && !pages.moving.has(id) && !pages.movingFolder;
+				});
+				slidesNoteIdChanged(file.path, false, newId, true, false, {
+					decks, cloned: slidesCloned,
+					valid: () => this.store === pages && this.app.vault.getFileByPath(file.path) === file &&
+						this.pageIds.owner(newId) === file.path && this.pageIds.owner(id) === ownerPath,
+				});
+				if (verdict === "old-queue-orphaned" && !isPdfInkId(id.toLowerCase())) {
+					this.store.discardPending(id);
+				}
+				const cam = this.settings.cameras[id];
+				if (cam) this.settings.cameras[newId] = { ...cam };
+				this.persistOwners();
+				new Notice(
+					tl("Handwriting: \"{basename}\" was a copy of another Handwriting note. It now has its own ink identity{value}", { basename: file.basename, value: cloned === "cloned" || slidesCloned
+							? tl(" and an independent copy of the ink.")
+							: cloned === "unreadable"
+								? tl(". Its ink could not be copied because the source file is unreadable. The original was left untouched.")
+								: "." })
+				);
+				ended = "repaired";
+			};
+			const rewrite = async (kind: "initial" | "verified" | "empty", before?: string) => {
+				let rec = inlineInk.byPath.get(file.path);
+				let identity = rec?.historyIdentity;
+				let generation = rec?.mutationGeneration;
+				const valid = () => {
+					if (!presenting() && kind !== "verified") {
+						const since = rec ? undefined : inlineInk.byPath.get(file.path);
+						if (since?.pageId === id && (acceptedFile.get(since) ?? file) === file) {
+							rec = since;
+							identity = since.historyIdentity;
+						}
+						generation = rec?.mutationGeneration;
+					}
+					const other = copyRepairs.get(file);
+					const holder = this.pageIds.owner(id);
+					const destination = this.pageIds.owner(newId);
+					return currentCopy() && (!other || other === repair) && (!presenting() || holder === ownerPath) &&
+						inlineInk.byPath.get(file.path) === rec && rec?.historyIdentity === identity &&
+						rec?.mutationGeneration === generation && (!destination || destination === file.path) &&
+						(kind === "initial" ? holder !== file.path : holder === ownerPath && repair.clone === newId);
+				};
+				const request: NonNullable<Parameters<typeof resolveDuplicate>[3]> = {
+					file, kind, newId, before, valid, get fresh() { return presenting(); }, linked: () => linked, used: () => repair.used,
+				};
+				await resolveDuplicate.call(this, file.path, id, ownerPath, request);
+				return valid() ? request.result : undefined;
+			};
+			if (cloned === "cloned") {
+				repair.clone = newId;
+				let linking = false;
+				repair.link = () => {
+					const rec = inlineInk.byPath.get(file.path);
+					if (linking || linked || !rec || !currentCopy() || this.pageIds.owner(id) !== ownerPath) return;
+					linking = true;
+					const link = async () => {
+						const result = await rewrite("verified");
+						if (!result?.changed || linked || !currentCopy() || inlineInk.byPath.get(file.path) !== rec ||
+							this.pageIds.owner(id) !== ownerPath) return;
+						if (presenting() || !rec.duplicateLocked) {
+							finishRepair();
+							return;
+						}
+						const owner = this.pageIds.owner(newId);
+						if (owner && owner !== file.path) return;
+						this.pageIds.register(file.path, newId);
+						repairedIds.set(rec, newId);
+						this.persistOwners();
+						linked = true;
+						confirmCopyLink(rec, newId);
+						takeBlocks();
+					};
+					runDetached(link().finally(() => { linking = false; }), "confirmCopyLink");
+				};
+			}
 			traceDuplicateRewrite();
-			await this.app.vault.process(file, (data) => {
-				const r = reassignMarkdown(data, newId);
-				outcome = { changed: r.changed, futureVersion: r.futureVersion };
-				return r.content;
-			});
+			let actual: string | undefined;
+			try {
+				const result = await rewrite("initial");
+				if (linked) return;
+				if (presenting() && !result?.changed) {
+					if (currentCopy()) inlineInk.markDuplicateLocked(file.path, ownerPath);
+					return;
+				}
+				if (!result) {
+					if (!currentCopy() || !record || inlineInk.byPath.get(file.path) === record ||
+						this.recentPageIdFor(file) !== undefined) return;
+					const saved = await this.app.vault.cachedRead(file);
+					if (!currentCopy() || parseMarkdownPage(saved).pageId !== undefined) return;
+				} else {
+					outcome = result;
+					actual = result.actual;
+				}
+			} catch (err) {
+				if (linked) throw err;
+				const present = this.app.vault.getFileByPath(file.path);
+				if (currentCopy() && (present || inlineInk.pageIdOf(file.path) === id)) {
+					inlineInk.markDuplicateLocked(file.path, ownerPath);
+					if (repair.clone) await keepCopyClone(inlineInk, file.path, id, repair.clone, this.store, repair.link);
+					if (present) this.pageIds.refreshHolders?.();
+				}
+				throw err;
+			}
+			if (!currentCopy()) return;
+			if (!outcome.changed && outcome.futureVersion === undefined && repair.clone &&
+				this.notePageId(file.path) === id && !this.recentPageIdFor(file) && record?.localStrokeIds.size) {
+				const before = await this.app.vault.cachedRead(file);
+				if (!currentCopy()) return;
+				if (hasEmptyFrontmatterBlock(before)) {
+					const result = await rewrite("empty", before);
+					if (!result) return;
+					outcome = result;
+					actual = result.actual;
+					if (!currentCopy()) return;
+				}
+			}
 			tracePageIdWrite("reassign", outcome.changed);
 			if (!outcome.changed) {
-				// The id line vanished meanwhile (nothing to do) or the note
-				// declares a newer format (never write): clean the unused clone.
-				if (cloned === "cloned") await this.store.remove(newId).catch(() => undefined);
-				if (slidesCloned) await this.store.remove(slidesSidecarId(newId)).catch(() => undefined);
-				// A copy Obsidian still reads on the shared id is locked, never left on the original's ink.
-				const stillShared = outcome.futureVersion === undefined && this.recentPageIdFor(file) === id;
-				if (outcome.futureVersion !== undefined || stillShared) {
+				const stillShared = outcome.futureVersion === undefined &&
+					(actual === id || this.recentPageIdFor(file) === id);
+				if (!currentCopy()) return;
+				const gone = outcome.futureVersion === undefined && !stillShared;
+				if (!gone) {
 					inlineInk.markDuplicateLocked(file.path, ownerPath);
+					if (repair.clone && await keepCopyClone(inlineInk, file.path, id, repair.clone, this.store, repair.link)) {
+						ended = outcome.futureVersion !== undefined ? "locked: newer format" : DUPLICATE_ID_NOT_REWRITTEN;
+						return;
+					}
+				}
+				if (gone && this.notePageId(file.path) === id && this.recentPageIdFor(file) !== id) this.declaimLater(file.path);
+				repair.clone = undefined;
+				const waiting = await afterCopySave(inlineInk, gone ? file.path : null, id, async savedId => {
+					if (savedId) {
+						if (!await this.store.flushPage(savedId)) return;
+						const live = await this.store.resolveFor(savedId);
+						if (!live.found) return;
+						const read = parsePage(await this.store.readText(live.path), savedId);
+						if (read.damaged || read.recovered || read.futureVersion !== undefined || !currentCopy()) return;
+						const fresh = inlineInk.byPath.get(file.path);
+						if (!fresh || fresh.strokes.some(s => fresh.localStrokeIds.has(s.id) &&
+							!read.data.strokes.some(stroke => stroke.id === s.id))) return;
+					}
+					if (cloned === "cloned" && !repair.used) for (const made of [newId, ...(blocks?.pages ?? [])]) await this.store.remove(made).catch(() => undefined);
+					if (slidesCloned) await this.store.remove(slidesSidecarId(newId)).catch(() => undefined);
+				});
+				if (waiting) {
+					this.declaimLater(file.path);
+					if (gone && this.notePageId(file.path) === id && this.recentPageIdFor(file) !== id) {
+						inlineInk.handleDeclaimed(file.path);
+					}
 				}
 				ended = outcome.futureVersion !== undefined ? "locked: newer format" : stillShared ? DUPLICATE_ID_NOT_REWRITTEN : "id line gone";
 				return;
 			}
-			// The original can be renamed while the clone or the rewrite is in
-			// flight, too: the id ledger follows the rename, so ask it where the
-			// owner is now. The copy itself never counts as the owner: then
-			// there is none, and no note has the empty path.
-			const current = this.pageIds.owner(id) ?? ownerPath;
-			const owner = current === file.path ? "" : current;
-			this.pageIds.register(file.path, newId);
-			const verdict = inlineInk.reassignPage(file.path, newId, owner);
-			slidesNoteIdChanged(file.path, false, newId);
-			// Anything the copy queued under the OLD id before resolution is
-			// orphaned. Discard it only when this session provably has no other
-			// writer for that id (no live owner record). A PDF's id always has
-			// another: the PDF, whose last strokes are that queued save. Never
-			// dropped, asked case-blind as pdfSide asks. A save the copy queued
-			// under such an id lands, as that note's saves do.
-			if (verdict === "old-queue-orphaned" && !isPdfInkId(id.toLowerCase())) {
-				this.store.discardPending(id);
-			}
-			const cam = this.settings.cameras[id];
-			if (cam) this.settings.cameras[newId] = { ...cam };
-			this.persistOwners();
-			new Notice(
-				tl("Handwriting: \"{basename}\" was a copy of another Handwriting note. It now has its own ink identity{value}", { basename: file.basename, value: cloned === "cloned" || slidesCloned
-						? tl(" and an independent copy of the ink.")
-						: cloned === "unreadable"
-							? tl(". Its ink could not be copied because the source file is unreadable. The original was left untouched.")
-							: "." })
-			);
-			ended = "repaired";
+			finishRepair();
 		} finally {
+			endSlidesCopy(decks);
+			const same = currentCopy();
+			copyRepairs.delete(file);
+			repairing.delete(file);
 			this.resolvingDuplicates.delete(file);
+			if (!same && record) {
+				await preserveCopy(inlineInk, this.store, record, id);
+			} else if (same && inlineInk.isDuplicateLocked(file.path)) {
+				this.pageIds.refreshHolders?.();
+				const locked = inlineInk.byPath.get(file.path);
+				if (locked && !triedOnOpen.has(locked)) retryCopyWhenOpened(locked, () => {
+					const owner = this.pageIds.owner(id);
+					if (this.app.vault.getFileByPath(file.path) && currentCopy() && this.notePageId(file.path) === id &&
+						owner && owner !== file.path && inlineInk.byPath.get(file.path) === locked) {
+						triedOnOpen.add(locked);
+						if (retryVerifiedCopy(locked)) return;
+						runDetached(this.resolveDuplicate(file.path, id, owner), "retryCopyWhenOpened");
+					}
+				});
+			}
+			const waiting = same ? inlineInk.byPath.get(file.path) : undefined;
+			if (waiting) await keepHeldInk(this.store, waiting, id);
 			traceDuplicateRepairEnd(ended);
 		}
 	}
 
-	/** Ownership memory rides the ordinary debounced settings flush. */
 	function persistOwners(this: HandwritingPlugin): void {
 		this.settings.pageOwners = this.pageIds.snapshot();
-		// The file could not be read at launch: writing it would put this
-		// session's defaults over the settings it still holds.
+		for (const [id, path] of unreadableOwners.get(this) ?? []) {
+			if (!this.pageIds.owner(id)) this.settings.pageOwners[id] = path;
+		}
 		if (this.settingsReadFailed) return;
 		this.settingsDirty = true;
 		if (this.settingsTimer !== null) window.clearTimeout(this.settingsTimer);
@@ -1366,34 +1416,13 @@ const DECLAIM_GRACE_MS = 5_000;
 		);
 	}
 
-	/**
-	 * Best-effort page id for a file that has just been deleted. Deliberately
-	 * conservative: if we cannot prove which sidecar belongs to it, we keep the
-	 * sidecar. An orphaned file is recoverable; deleted ink is not.
-	 */
 	function recentPageIdFor(this: HandwritingPlugin, file: TFile): string | undefined {
 		const cache = this.app.metadataCache.getCache(file.path);
 		const fm = cache?.frontmatter;
 		const id: unknown = fm?.["handwriting-page-id"];
-		// The other frontmatter ingress, and the one the ownership ledger,
-		// the duplicate check and sidecar deletion all read through. An id
-		// that cannot be a path name is not an identity here either; see
-		// isSafePageId.
-		return isSafePageId(id) ? id : undefined;
+		return isSafePageId(id) && !isBoardInkId(id.toLowerCase()) ? id : undefined;
 	}
 
-	/**
-	 * Look for notes whose ink ended up in two folders, and show what was
-	 * found. LOOKS ONLY - see SplitInk.ts. The adapter handed to the
-	 * detector carries exists, list and read and nothing else, so no code
-	 * path from this command can write, rename, create or delete anything.
-	 *
-	 * The three outcomes are deliberately three DIFFERENT reports. "Could
-	 * not look" must never render as "nothing found": a vault whose adapter
-	 * will not enumerate is exactly the vault most likely to be carrying the
-	 * fork, and telling its owner they are clean is the worst answer
-	 * available.
-	 */
 	async function reportSplitInk(this: HandwritingPlugin): Promise<void> {
 		const adapter = this.app.vault.adapter;
 		let report: SplitInkReport;
@@ -1408,7 +1437,6 @@ const DECLAIM_GRACE_MS = 5_000;
 				this.settings.inkFolder
 			);
 		} catch (err) {
-			// Even a thrown scan is an "I could not look", never a clean bill.
 			console.error("[handwriting] split-ink check failed", err);
 			report = {
 				folders: [],
@@ -1434,14 +1462,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		);
 	}
 
-	/**
-	 * Vault paths for the notes carrying these page ids.
-	 *
-	 * The sweep is over every markdown file's cached frontmatter, so it runs
-	 * ONLY for pages already known to be split - never once per sidecar. On
-	 * a clean vault (the overwhelmingly common case) the id list is empty
-	 * and this returns without touching the file list at all.
-	 */
 	function noteNamesForPages(this: HandwritingPlugin, pageIds: string[]): Map<string, string> {
 		const out = new Map<string, string>();
 		const wanted = new Set(pageIds);
@@ -1453,13 +1473,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		return out;
 	}
 
-	/**
-	 * Say once, per note, that its `handwriting-page-id` cannot be used.
-	 *
-	 * Once, because readPageId runs on every attach and every frontmatter
-	 * change: a notice per call would be a wall. The note is otherwise
-	 * untouched - nothing is rewritten until the user actually draws.
-	 */
 	function warnUnusablePageId(this: HandwritingPlugin, path: string): void {
 		if (this.badPageIds.has(path)) return;
 		this.badPageIds.add(path);
@@ -1468,11 +1481,6 @@ const DECLAIM_GRACE_MS = 5_000;
 		);
 	}
 
-	/**
-	 * This install's id: made once, kept in Obsidian's per-device local
-	 * storage (never data.json, which syncs). Names the device that wrote a
-	 * recovery pair, so a device reading a synced pair knows its own side.
-	 */
 	function installId(this: HandwritingPlugin): string {
 		const key = "handwriting-install-id";
 		const known = this.app.loadLocalStorage(key) as unknown;
@@ -1482,80 +1490,120 @@ const DECLAIM_GRACE_MS = 5_000;
 		return id;
 	}
 
-	/**
-	 * Read a note's claimed page id out of frontmatter, or null.
-	 *
-	 * Lifted out of the inline host's own closure when the slides surface
-	 * arrived, so the two surfaces read the id through ONE function: a note
-	 * presented as slides and a note written on directly must agree about
-	 * what its id is, and two copies of this predicate would be the shape of
-	 * the divergence InkSurfaces.ts is about.
-	 */
 	function notePageId(this: HandwritingPlugin, path: string): string | null {
 		const file = this.app.vault.getFileByPath(path);
 		if (!file) return null;
 		const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
 		const id = fm?.["handwriting-page-id"] as unknown;
-		// Frontmatter is text a person or a sync peer typed, and this
-		// id goes straight into a sidecar path. Anything outside
-		// isSafePageId is not "a page with an odd name": the note
-		// counts as unclaimed, so the next stroke mints a fresh id
-		// and the ink lands in the ink folder like everyone else's.
-		if (typeof id === "string" && id.length > 0 && !isSafePageId(id)) {
+		if (typeof id === "string" && id.length > 0 && (!isSafePageId(id) || isBoardInkId(id.toLowerCase()))) {
 			this.warnUnusablePageId(path);
 			return null;
 		}
 		return isSafePageId(id) ? id : null;
 	}
 
-	/**
-	 * Atomically stamp (or discover) a note's page id. The ONE Markdown write
-	 * the ink model makes, and the only one - shared by the inline surface and
-	 * the slides surface so a note claimed by drawing on a slide is claimed
-	 * exactly the way a note claimed by writing on it is.
-	 */
+	function readableInlineId(plugin: HandwritingPlugin, file: TFile, path: string, record: NoteRecord | undefined, text: string): string | null {
+		if (!record || record.pageId || record.basePage || !record.localStrokeIds.size || record.duplicateLocked ||
+			record.legacyLocked || record.damagedLocked || record.futureLocked || !plugin.pageIdWatchReady ||
+			inlineInk.byPath.get(path) !== record || file.path !== path || file.extension !== "md" ||
+			plugin.app.vault.getFileByPath(path) !== file || plugin.app.vault.getAbstractFileByPath(path) !== file ||
+			plugin.resolvingDuplicates.has(file) || plugin.declaimTimers.has(path) || plugin.declaimedPaths.has(path)) return null;
+		const id = frontmatterIdOf(text);
+		if (!id || plugin.recentPageIdFor(file) !== id || isBoardInkId(id.toLowerCase()) || isPdfInkId(id.toLowerCase())) return null;
+		const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+		const end = lines.indexOf("---", 1);
+		if (lines[0] !== "---" || end < 2 || !/^[A-Za-z0-9_-]+$/.test(id) || !/[a-z]/i.test(id) ||
+			/^(?:true|false|yes|no|on|off|null|y|n|[-+]?\d[\d_]*e[-+]?\d+|0[xob][a-f0-9_]+)$/i.test(id)) return null;
+		const fields = lines.slice(1, end).filter(line => line.trim() !== "");
+		if (fields.filter(line => line === FM_PAGE_ID + ": " + id).length !== 1 ||
+			fields.some(line => line !== FM_PAGE_ID + ": " + id && line !== "handwriting-version: 1")) return null;
+		const owner = plugin.pageIds.owner(id), remembered = plugin.settings.pageOwners[id];
+		if ((owner && owner !== path) || (remembered && remembered !== path) ||
+			unreadableOwners.get(plugin)?.has(id) || plugin.ambiguousIds.has(id) ||
+			plugin.findOtherCarrier(id, path) !== null) return null;
+		return id;
+	}
+
+	const TYPED_SAVE_MS = 1000;
+	const DISK_BUSY_MS = 90_000;
+	function typedOverEmpty(plugin: HandwritingPlugin, file: TFile): TextFileView | undefined {
+		if (file.stat?.size !== 0) return undefined;
+		const views = plugin.app.workspace.getLeavesOfType("markdown").map((leaf) => leaf.view as TextFileView & { dirty?: boolean; saving?: boolean })
+			.filter((view) => view.file === file && view.getViewData() !== "");
+		return views.find((view) => view.dirty || view.saving) ?? views[0];
+	}
+
 	async function claimNotePageId(this: HandwritingPlugin,
 		path: string,
 		proposedId: string,
-		guard?: { file: TFile; markdown: string; current: () => boolean }
+		guard?: { file: TFile; markdown: string; current: () => boolean },
+		paste?: ReplacementPaste
 	): Promise<{ pageId: string; futureVersion?: number; content?: string }> {
 		const file = this.app.vault.getFileByPath(path);
 		if (!file) throw new Error(`Handwriting: no file at ${path}`);
 		let out: { pageId: string; futureVersion?: number; content?: string; written?: boolean } = { pageId: proposedId };
 		let claimChanged = false;
 		let ran = false;
+		const proof = !guard && paste?.take(path);
+		const claimant = proof ? inlineInk.byPath.get(path) : undefined;
+		let adopted = false;
+		let ownHeader = false;
+		const typed = typedOverEmpty(this, file), after = (ms: number) => new Promise<void>((done) => { timerHost().setTimeout(done, ms); });
+		if (typed) await Promise.race([typed.save().catch(() => undefined), this.app.vault.adapter.stat(path).catch(() => undefined).then(() => after(TYPED_SAVE_MS)),
+			after(DISK_BUSY_MS).then(() => { throw new Error("page-id-write-not-run"); })]);
+		for (let at = 0; typed && at < TYPED_SAVE_MS && hasFrontmatterBlock(typed.getViewData()) && !this.app.metadataCache.getFileCache(file)?.frontmatter; at += 50) await after(50);
 		await this.app.vault.process(file, (data) => {
 			ran = true;
 			if (guard && (file !== guard.file || !guard.current() || data !== guard.markdown))
 				throw new Error("This canvas changed before its page identity could be saved.");
-			// A block Obsidian cannot parse: refuse rather than write an id no
-			// read will ever see. An empty block reports no frontmatter too,
-			// but it is valid and an id written into it is read.
-			if (
-				this.app.metadataCache.getFileCache(file)?.frontmatter === undefined &&
-				hasFrontmatterBlock(data) &&
-				!hasEmptyFrontmatterBlock(data)
-			) {
-				throw new UnreadableFrontmatterError();
+			const entry = this.app.metadataCache.getFileCache(file);
+			const replacement = proof && !entry;
+			const header = replacement ? data.replace(/^\uFEFF/, "") : data;
+			if (entry?.frontmatter === undefined &&
+				(hasFrontmatterBlock(data) || (replacement && /^---[ \t]*(?:\r?\n|$)/.test(header))) &&
+				!hasEmptyFrontmatterBlock(header)) {
+				const wrote = guard ? undefined : ownHeaders.get(file);
+				if (wrote && headerOf(data) === wrote.header) {
+					ownHeader = true;
+					out = { pageId: wrote.id, content: data, written: false };
+					return data;
+				}
+				const id = replacement && proof.file === file && proof.current() && readableInlineId(this, file, path, claimant, data);
+				if (!id || id === proof.former) throw new UnreadableFrontmatterError();
+				adopted = true;
+				out = { pageId: id, content: data, written: false };
+				return data;
 			}
 			const fm: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter;
 			const r = claimMarkdown(data, proposedId, typeof fm === "object" && fm !== null && Object.hasOwn(fm, FM_PAGE_ID));
 			claimChanged = r.changed;
+			const left = r.changed ? headerOf(r.content) : null;
+			if (left !== null) ownHeaders.set(file, { id: r.pageId, header: left });
 			out = { pageId: r.pageId, futureVersion: r.futureVersion, content: r.content, written: r.changed };
 			return r.content;
 		});
-		// A write that never read the note wrote nothing: not a claim.
+		if (adopted && (!proof || !proof.current() || readableInlineId(this, file, path, claimant, out.content!) !== out.pageId)) throw new UnreadableFrontmatterError();
+		if (ownHeader && !this.pageIds.mintedBy(out.pageId, file.path ?? path)) throw new UnreadableFrontmatterError();
 		if (!ran) throw new Error("page-id-write-not-run");
 		tracePageIdWrite("claim", claimChanged);
-		// Absent on a stand-in plugin a test runs this body on.
+		path = file.path ?? path;
 		if (claimChanged) this.checkOwnClaimLater?.(path);
-		// A claim is a first sighting for the ownership ledger. The note
-		// that mints an id owns it (duplicate detection, v0.13.6). Before the
-		// startup census the ledger holds only such claims, and saving it
-		// would replace the owner memory the census still has to read; the
-		// census saves the whole ledger, this claim included, when it runs.
 		if (out.futureVersion === undefined) {
-			if (this.pageIds.register(path, out.pageId).kind === "registered" && this.pageIdWatchReady) {
+			const unresolved = unreadableOwners.get(this);
+			const remembered = unresolved?.get(out.pageId);
+			if (remembered && remembered !== path) {
+				const current = this.notePageId(remembered);
+				if (!current || current === out.pageId) return out;
+			}
+			unresolved?.delete(out.pageId);
+			const verdict = this.pageIds.register(path, out.pageId, claimChanged && out.pageId === proposedId);
+			const record = inlineInk.byPath.get(path);
+			if (record && !claimChanged && out.content && frontmatterIdOf(out.content) === out.pageId &&
+				verdict.kind !== "duplicate" && this.recentPageIdFor(file) === out.pageId) {
+				checkedClaims.set(record, { file, id: out.pageId });
+			}
+			if (verdict.kind === "duplicate") holdCopyClaim(inlineInk, path, out.pageId);
+			if (verdict.kind === "registered" && this.pageIdWatchReady) {
 				this.persistOwners();
 			}
 		}
@@ -1574,13 +1622,14 @@ export function installPageIdentity(proto: HandwritingPlugin): void {
 		recheckCollision,
 		findOtherCarrier,
 		resolveDuplicate,
+		endCopyWaits,
 		persistOwners,
 		recentPageIdFor,
 		reportSplitInk,
 		noteNamesForPages,
 		warnUnusablePageId,
 		installId,
-		notePageId,
+		notePageId: pageIdInUse,
 		claimNotePageId,
 	});
 }

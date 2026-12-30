@@ -1,4 +1,3 @@
-// Toolbar buttons setting at 320, 560, 700 and 1000 px: the box and the Preview under it take the row's edges, nothing runs off sideways.
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { Browser } from "playwright";
 import { launch, openFoldOrder } from "./harness";
@@ -15,19 +14,16 @@ afterAll(async () => {
 
 const EDGE = 0.5;
 
-// Settings column padding as Obsidian's modal has it.
 const hostCss = `.modal { padding:0 20px 24px; }
 .setting-item { padding:0.75em 0; }
 .setting-item-info { font-size:15px; margin-bottom:4px; }
 * { box-sizing:border-box; }`;
 
-type Box = { left: number; right: number; top: number; bottom: number };
-type Look = { rowIn: Box; card: Box; preview: Box; rowScroll: number; rowClient: number; pageScroll: number; pageClient: number };
-
-async function look(column: number): Promise<Look> {
+async function look(column: number) {
 	const phone = column < 400;
 	const h = await openFoldOrder(browser, {
 		realSettings: true,
+		initialBlocks: "fresh",
 		realStrip: true,
 		penSeen: true,
 		modalWidth: column + 40,
@@ -35,25 +31,7 @@ async function look(column: number): Promise<Look> {
 		hostCss,
 	});
 	try {
-		const out = await h.page.evaluate(() => {
-			const box = (el: Element) => {
-				const r = el.getBoundingClientRect();
-				return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-			};
-			const row = document.querySelector(".handwriting-fold-order-row")!;
-			const rs = getComputedStyle(row);
-			const rb = row.getBoundingClientRect();
-			const side = (s: "Left" | "Right") => parseFloat(rs[`border${s}Width`]) + parseFloat(rs[`padding${s}`]);
-			return {
-				rowIn: { left: rb.left + side("Left"), right: rb.right - side("Right"), top: rb.top, bottom: rb.bottom },
-				card: box(document.querySelector(".handwriting-fold-card")!),
-				preview: box(document.querySelector(".handwriting-fold-preview")!),
-				rowScroll: row.scrollWidth,
-				rowClient: row.clientWidth,
-				pageScroll: document.documentElement.scrollWidth,
-				pageClient: document.documentElement.clientWidth,
-			};
-		});
+		const out = await h.rowWidths();
 		console.log(`fresh edges ${column}: ${JSON.stringify(out)}`);
 		const shots = process.env.FRESH_EDGE_SHOTS;
 		if (shots) await h.page.locator(".modal").screenshot({ path: `${shots}/toolbar-box-${column}.png` });
@@ -66,14 +44,14 @@ async function look(column: number): Promise<Look> {
 const near = (a: number, b: number) => Math.abs(a - b) <= EDGE;
 
 for (const column of [320, 560, 700, 1000] as const) {
-	it(`a ${column} px column: the box and the Preview under it share the row's left and right edges, nothing off sideways`, async () => {
+	it(`a ${column} px column: the fresh box, toolbar and tray take the available width without overflow`, async () => {
 		const l = await look(column);
 		expect(l.rowScroll, "row scroll width").toBeLessThanOrEqual(l.rowClient);
 		expect(l.pageScroll, "page scroll width").toBeLessThanOrEqual(l.pageClient);
-		for (const [what, b] of [["box", l.card], ["preview", l.preview]] as const) {
-			expect(near(b.left, l.rowIn.left), `${what} left ${b.left}, row ${l.rowIn.left}`).toBe(true);
-			expect(near(b.right, l.rowIn.right), `${what} right ${b.right}, row ${l.rowIn.right}`).toBe(true);
+		for (const [what, b, frame] of [["box", l.card, l.rowIn], ["toolbar", l.bar, l.cardIn], ["tray", l.tray, l.cardIn]] as const) {
+			expect.soft(near(b.left, frame.left), `${what} left ${b.left}, frame ${frame.left}`).toBe(true);
+			expect.soft(near(b.right, frame.right), `${what} right ${b.right}, frame ${frame.right}`).toBe(true);
 		}
-		expect(l.preview.top, "the Preview sits under the box").toBeGreaterThanOrEqual(l.card.bottom);
+		expect(l.tray.top, "More sits below the toolbar").toBeGreaterThanOrEqual(l.bar.bottom);
 	}, 60_000);
 }

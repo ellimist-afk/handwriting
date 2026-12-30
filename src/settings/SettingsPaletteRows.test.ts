@@ -3,10 +3,6 @@ import { HandwritingSettingTab } from "../main";
 import { HIGHLIGHTER_COLORS, PEN_COLORS, colorsFor, getInkColorHex, setInkColorHex, setInkPalette } from "../ink/InkColor";
 import { DEFAULT_SETTINGS, paletteSlots } from "./SettingsModel";
 
-// The settings rows that edit the palette (1.5.0): one colour picker per slot,
-// a reset per slot, a reset of every slot per tool. Driven through the tab's
-// own edit methods, which the pickers and buttons call.
-
 const penDefaults = PEN_COLORS.map((c) => c.hex);
 const highlighterDefaults = HIGHLIGHTER_COLORS.map((c) => c.hex);
 
@@ -83,7 +79,6 @@ describe("editing a palette slot from settings", () => {
 
 	it("reset of a tool moves the selected colour only with the slot that held it, even when a later slot held the same colour", () => {
 		const { t, settings } = tab();
-		// Slot 0 holds the shipped blue and is selected; slot 3 is set to the same blue.
 		setInkColorHex("pen", penDefaults[0]);
 		settings.inkColors.pen = penDefaults[0]!;
 		t.setPaletteSlot("pen", 3, penDefaults[0]!);
@@ -97,7 +92,6 @@ describe("editing a palette slot from settings", () => {
 		t.setPaletteSlot("pen", 2, "#222222");
 		setInkColorHex("pen", "#222222");
 		settings.inkColors.pen = "#222222";
-		// Slot 5 already holds slot 2's default, so a chained follow would carry the colour on to slot 5's default.
 		t.setPaletteSlot("pen", 5, penDefaults[2]!);
 		t.resetPalette("pen");
 		expect(getInkColorHex("pen")).toBe(penDefaults[2]);

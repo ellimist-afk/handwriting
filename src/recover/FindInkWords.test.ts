@@ -1,4 +1,3 @@
-// The Recover ink list's words, verbatim: a red on a word Alan typed goes back to him; a written word changes only by a recorded decision.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { codeOnly } from "../CodeOnly";
 import { requireFind, timeText, type FindInkRuleKey, type FindInkTypedKey, type FoundRow } from "../../test/recover/findHarness";
@@ -31,6 +30,8 @@ const WRITTEN: [key: FindInkRuleKey, text: string][] = [
 	["olderPdf", "older version of this PDF"],
 	["twoNotes", "two notes share this ink"],
 	["unfinishedSave", "Unfinished save"],
+	["fromBlock", "from a handwriting block"],
+	["fromBlockIn", 'from a handwriting block in the note "{name}"'],
 	["slides", "slides"],
 	["loading", "Obsidian is still loading your notes. Try again in a moment."],
 	["moving", "This ink is still being moved. Try again in a moment."],
@@ -41,13 +42,12 @@ const WRITTEN: [key: FindInkRuleKey, text: string][] = [
 	["restoreDoes", "Puts this ink back on {name}."],
 	["restorePdfFirst", "Open the PDF first. Then this puts the ink back on it."],
 	["restoreNoteFirst", "Open a note first. Then this puts the ink on it."],
-	["newNoteDoes", "Opens this ink in a new note, {name}."],
+	["newNoteDoes", "Opens this ink in a new note: {name}"],
 	["newNoteDoesUnnamed", "Opens this ink in a new note."],
 	["today", "Today"],
 	["yesterday", "Yesterday"],
 ];
 
-// Local noon, so the day is Nov 26 in any time zone the run uses; the clock is held the next day so "this year" is 2026.
 const NOV_26 = new Date(2026, 10, 26, 12).getTime();
 const TODAY = new Date(2026, 10, 27, 12);
 const COUNTS = "3 strokes, 1 text box";

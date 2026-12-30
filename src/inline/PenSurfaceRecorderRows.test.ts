@@ -1,29 +1,3 @@
-/**
- * The bug recorder's rows for a pen button on a pen with no hover.
- *
- * The click in the air reads the button from hover rows, and a pen that sends none gives it nothing to read, so for
- * such a pen it is not known whether its button reaches the page at all. Three things it might send are written to
- * the trace while Bug report: record is on: every context menu on the writing surface (a note or a PDF: both run
- * this router), every key while the surface has focus, and every selection change inside it. Before, a context menu
- * left a row only when it was eaten, and a key or a selection change never did. Nothing is eaten or handled that was
- * not before.
- *
- * A typed letter must not ride in a bug report, so only a named key (F13, Unidentified, ArrowLeft) writes its key,
- * code and key code. A letter, a symbol, a space, an emoji, a dead key or a composing keystroke writes only which of
- * the two it was, and the modifier flags. Typed into a field (an input, a text area, a select, or anything editable,
- * which a note's editor is) it writes no row at all, so the report does not carry the count and timing of typed
- * text; a named key there still writes its row. In the PDF's password box, or any password input, no key writes a
- * row, not even Shift or Backspace.
- *
- * The same holds for selection changes: only a selection with extent writes a row (a pen drag that leaves one
- * behind), never a caret move, which typing makes once per character; while a password box has focus none writes a
- * row, the focus read from the surface's own window. No row carries the selected text.
- *
- * Recording off, each new listener returns at its first line and reads nothing.
- *
- * Driven through the router's real registered handlers on the harness's element fake; the selection change rides
- * on test/popoutWindow.ts, whose remove must name the capture its add named.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { InlinePenRouter } from "./InlinePenRouter";
 import { clearInlinePenTrace, formatInlinePenTrace } from "./InlinePenRouterTrace";
@@ -53,7 +27,6 @@ afterEach(() => {
 	resetPenToolsForTest();
 });
 
-/** A router on a fresh scroller, in the window whose document is `doc` (the harness window when none). */
 function surface(opts: { doc?: unknown; penOff?: boolean } = {}): { el: Scroller; router: InlinePenRouter } {
 	const el = fakeEl() as Scroller;
 	if (opts.doc !== undefined) el.ownerDocument = opts.doc;
@@ -70,7 +43,6 @@ function record(): void {
 	clearInlinePenTrace();
 }
 
-/** The trace lines of one row type, as a bug report prints them. */
 function rows(type: string): string[] {
 	const head = new RegExp(`ms {2}${type} +id=`);
 	return formatInlinePenTrace()
@@ -84,7 +56,6 @@ function handler(el: Scroller, type: string): (ev: Event) => void {
 	return h;
 }
 
-/** Fire one contextmenu at the scroller; how many times it was prevented. */
 function menu(el: Scroller, pointerType: string): number {
 	let prevented = 0;
 	handler(el, "contextmenu")({
@@ -107,11 +78,9 @@ interface Key {
 	keyCode: number;
 	isComposing?: boolean;
 	ctrlKey?: boolean;
-	/** Where the key lands; none is the surface itself, as before. */
 	target?: unknown;
 }
 
-/** A key target, duck-typed the way the router reads one. `inDialog`: inside the PDF's password box. */
 function target(tagName: string, more: { type?: string; editable?: boolean; inDialog?: boolean } = {}): unknown {
 	return {
 		tagName,
@@ -121,7 +90,6 @@ function target(tagName: string, more: { type?: string; editable?: boolean; inDi
 	};
 }
 
-/** Fire one keydown at the scroller; how many times it was prevented or stopped. */
 function press(el: Scroller, k: Key): number {
 	let touched = 0;
 	handler(el, "keydown")({
@@ -147,7 +115,6 @@ interface Sel {
 	rangeCount: number;
 }
 
-/** A window whose document answers getSelection with `sel()`, counting the calls. */
 function windowWith(sel: () => Sel | null): PopoutWindow & { asked: () => number } {
 	const w = makePopoutWindow();
 	let asked = 0;
@@ -273,7 +240,6 @@ describe("a key while the writing surface has focus leaves a row while recording
 	});
 });
 
-/** Keys a typist sends: characters, a dead key, composing keystrokes, a shortcut. */
 const TYPED: Key[] = [
 	{ key: "a", code: "KeyA", keyCode: 65 },
 	{ key: " ", code: "Space", keyCode: 32 },
@@ -283,7 +249,6 @@ const TYPED: Key[] = [
 	{ key: "c", code: "KeyC", keyCode: 67, ctrlKey: true },
 ];
 
-/** Named keys, the ones a pen's button might send and the ones a typist corrects with. */
 const NAMED: Key[] = [
 	{ key: "F13", code: "F13", keyCode: 124 },
 	{ key: "Unidentified", code: "", keyCode: 0 },
@@ -407,10 +372,8 @@ describe("a selection change inside the writing surface leaves a row while recor
 	});
 });
 
-/** A collapsed caret, which typing moves once per character. */
 const caret = (node: unknown): Sel => ({ anchorNode: node, focusNode: node, type: "Caret", isCollapsed: true, rangeCount: 1 });
 
-/** A window as above whose document says `focused()` has focus. */
 function focusedWindow(sel: () => Sel | null, focused: () => unknown): ReturnType<typeof windowWith> {
 	const w = windowWith(sel);
 	Object.defineProperty(w.document, "activeElement", { configurable: true, get: focused });
@@ -528,7 +491,6 @@ describe("typing writes no selection row: only a selection with extent does, and
 		const { el, router } = surface({ doc: A.document });
 		el.ownerDocument = B.document;
 		router.followWindow();
-		// A global document whose focus is a note: a read of it in place of the surface's own says "not a password box".
 		const g = globalThis as { document?: unknown };
 		const hadDocument = "document" in g;
 		const was = g.document;

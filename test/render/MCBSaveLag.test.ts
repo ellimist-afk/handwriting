@@ -1,43 +1,3 @@
-/**
- * WHAT THE SAVE OF THE MCB EXAM 3 PAGE (28,358 STROKES, 25 MB) COSTS THE MAIN THREAD WHILE A PEN WRITES, AND AT A PAGE SWITCH
- * WITH THE PEN DOWN.
- *
- * The page's sidecar is written by the real PageStore through an in-memory adapter (mcbSaveLagPage.ts), wired to the inline ink
- * as main.ts wires it. Every adapter call settles one task later, as real I/O does, and a write encodes the string once, as
- * Obsidian's write does. A timer save runs at most every 5 s while the page is dirty: it serializes in 4 ms slices between
- * strokes, writes, then reads back the file it replaces and stamps it to tell its own bytes from another writer's.
- *
- * One mount, two phases:
- *  1. write: 26 pen strokes with a 400 ms pause after each, about 24 s, so at least three timer saves run.
- *  2. flush: the pen goes down and stays down, and flushPage runs on the page, as a switch to another note does; then the lift.
- *
- * The instrument: the save's own main-thread tasks. A save's code runs from a resume (its start, an adapter call settling, a
- * slice pause ending) to its next yield (an adapter call, whose synchronous part counts, or a slice pause), so each such span
- * is one task of the save. The span of the write includes its encode. Printed per save: slices, the task from the last
- * serializer slice to the write (the join), the write's task and its encode, the closing tasks after the write (the read-back
- * of the replaced file), every task over 8 ms. A setTimeout(0) gap probe and long tasks are printed beside it as a cross-check
- * (each save task over the bar must show as a gap at least as long; one that does not is an unrecorded wait, named "unseen").
- * After the run, with no save in flight, the stamp the store keeps for its own file must be contentStamp of the bytes written.
- *
- * Bar, the frame: no save task over 16.7 ms, its encode not counted, in a writing pause (a pen-up to the next pen-down) across
- * the timer saves while writing, nor in the flush with the pen down. The encode is printed apart and not gated: it is the
- * adapter's cost, and moving it is a separate step decided on its number. Red first: the sources before the sliced stamps
- * (the new text stamped whole after the slices, the replaced file stamped whole) red; so does each stamp put back whole.
- *
- * The park check: while writing, when a timer's save moves the live sidecar aside (rename(final, aside)), the page puts a pen
- * down and holds it PARK_HOLD_MS (500 ms). From that rename until rename(tmp, final) the page has no live sidecar, so the
- * read-back between them must not wait for the lift: at every such save rename(tmp, final) arrives before the lift and within
- * PARK_BAR_MS of the aside rename. Red first: the read-back stamped with the serializer's pen-parked pause reds.
- *
- * Device scale: forced by Chromium's --force-device-scale-factor, HW_MCBLAG_DSF (default 2); the output names the flag and the
- * page's devicePixelRatio, and the premise holds them equal.
- *
- * Not covered: the adapter's own file system work beyond the encode (Obsidian's read decodes 25 MB on the main thread, not
- * modelled), vault events the real adapter raises, sync tools, a slower device's CPU.
- *
- * Run: HW_MCBLAG_NOTE=<note .md> HW_MCBLAG_INK=<ink .json> HW_MCBSAVE_OUT=<file> HW_MCBLAG_SHA=<sha> [HW_MCBLAG_DSF=<scale>]
- *      npx vitest run --config vitest.render.mts test/render/MCBSaveLag.test.ts
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -55,13 +15,7 @@ const HAVE = !!NOTE_PATH && !!INK_PATH && existsSync(NOTE_PATH) && existsSync(IN
 const PAGE_ID = "cf77b392-e4c0-47b3-b87a-b9583f5884cb";
 const PANE = { w: 1184, h: 824, left: 300, top: 20 };
 const DSF = Number(process.env.HW_MCBLAG_DSF ?? "2"), STROKES = 26, PAUSE_MS = 400;
-/** The frame at 60 Hz. */
 const BAR = 16.7;
-/**
- * The park check's bar: from the live file's move aside to rename(tmp, final), with a pen held down from the first. The rig's
- * setTimeout(0) ticks land about 15.6 ms apart, so an unparked tail costs about 130 ms here; a save that waits for the lift
- * takes the whole 500 ms hold.
- */
 const PARK_BAR_MS = 300;
 
 let browser: Browser, script: string;
@@ -87,12 +41,6 @@ type Task = { from: number; to: number; ms: number; ends: string; encodeMs: numb
 const overlaps = (a0: number, a1: number, b0: number, b1: number) => a0 < b1 && b0 < a1;
 const r1 = (x: number) => Math.round(x * 10) / 10;
 
-/**
- * The save's own tasks, from its start, adapter calls and slice pauses: each task runs from a resume to the next yield (an
- * adapter call's synchronous part included), and the last one to the save's end. Each yield resumes at its own settling (an
- * adapter call's by its id, a pause's at its end), never at the nearest later time: the next call often starts in the
- * millisecond the previous one settled, and a nearest-time match then counts the next wait as work.
- */
 function tasksOf(ev: Ev[], s: Ev): Task[] {
 	const end = s.end ?? s.t;
 	const inSave = (t: number) => t >= s.t && t <= end;
@@ -116,7 +64,6 @@ function tasksOf(ev: Ev[], s: Ev): Task[] {
 	return tasks;
 }
 
-/** The bar and the per-save rows, from the page's events. */
 function verdict(ev: Ev[]) {
 	const ups = ev.filter(e => e.k === "up" && e.ph === "write"), downs = ev.filter(e => e.k === "mark" && e.what === "down").map(e => e.t).sort((a, b) => a - b);
 	const pauses = ups.map(u => { const end = u.t + (u.ms ?? 0), next = downs.find(d => d > end); return { from: end, to: next ?? end + PAUSE_MS }; });
@@ -154,7 +101,6 @@ function verdict(ev: Ev[]) {
 	const pd = ev.filter(e => e.k === "pdown");
 	const flushDown = ev.find(e => e.k === "mark" && e.what === "down" && e.i === STROKES)?.t ?? Infinity;
 	const encodes = ev.filter(e => e.k === "encode");
-	// Each park pen: its save's move of the live file aside (the rename it came down at) and the next rename of the tmp.
 	const parks = ev.filter(e => e.k === "parkDown").map(p => {
 		const s = saves.find(x => x.id === p.save), end = s?.end ?? p.t;
 		const renames = ev.filter(e => e.k === "io" && e.op === "rename" && e.t >= (s?.t ?? p.t) && e.t <= end);

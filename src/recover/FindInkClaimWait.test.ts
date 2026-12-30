@@ -1,4 +1,3 @@
-/** Find orphaned ink while a renamed PDF's claim write waits, the PDF open at its new name: its ink is not listed and Replace refuses. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -25,7 +24,6 @@ import { replaceRow } from "./ReplaceInk";
 const OLD = "Old.pdf";
 const NEW = "New.pdf";
 
-// The production host registration, run as written.
 const source = pluginSettingsSource.replace(/\r\n/g, "\n");
 const hostStart = "\t\tthis.pdfStore.attachHost({";
 expect(source.split(hostStart)).toHaveLength(2);
@@ -50,7 +48,6 @@ function stroke(x: number, id: string): InkStroke {
 	};
 }
 
-/** The bytes of one small document. */
 function doc(tag: string): Uint8Array {
 	return new TextEncoder().encode(`%PDF-1.4\n% ${tag}\n1 0 obj << /Type /Catalog >> endobj\n` + "x".repeat(5000) + "\n%%EOF\n");
 }
@@ -70,7 +67,6 @@ afterEach(() => {
 
 type Vault = ReturnType<typeof vault>;
 
-/** One device's vault: its PDFs, its ink folder and its local storage. */
 function vault() {
 	const ink = SYNCED_INK_FOLDER;
 	const adapter = new FakeAdapter() as FakeAdapter & {
@@ -90,14 +86,12 @@ function vault() {
 	const files = new Map<string, Uint8Array>();
 	const local = new Map<string, unknown>();
 	const stat = (path: string) => ({ size: files.get(path)?.length ?? 0, mtime: 1, ctime: 0 });
-	/** The strokes and the names one ink file holds. */
 	function page(file: string): string {
 		const text = adapter.files.get(file);
 		if (text === undefined) return "no file";
 		const data = parsePage(text, file).data;
 		return `[${data.strokes.map((s) => s.id).join(",")}] claims ${[...(data.pdfPaths ?? [])].sort().join(" + ") || "no name"}`;
 	}
-	/** Writes that put bytes at `file`, straight or by a rename onto it, from log entry `from` on. */
 	function writesTo(file: string, from: number): string[] {
 		return adapter.log.slice(from).filter((l) => l === `write ${file}` || l.endsWith(`-> ${file}`));
 	}
@@ -114,13 +108,11 @@ function pdfFile(v: Vault, path: string) {
 	});
 }
 
-/** A turn of the event loop, on the fake clock while it runs. */
 async function tick() {
 	if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
 	else await new Promise((r) => setTimeout(r, 0));
 }
 
-/** One plugin session over a device's vault, with the plugin's own vault events, opens and closes. */
 function session(v: Vault) {
 	const store = new PageStore({ vault: { adapter: v.adapter } } as never, v.ink);
 	const workspace = { layoutReady: true, onLayoutReady: (f: () => void) => f() };
@@ -171,7 +163,6 @@ function session(v: Vault) {
 			await store.flush();
 		}
 	}
-	/** The PDF opens in a pane that becomes the active one. */
 	async function open(path: string) {
 		expect(v.files.has(path), `precondition: ${path} exists in the vault`).toBe(true);
 		const root = { isConnected: true } as unknown as HTMLElement;
@@ -209,7 +200,6 @@ function session(v: Vault) {
 
 type Session = ReturnType<typeof session>;
 
-/** The fake clock runs `ms` on; each retirement it started is waited for, and the store flushed. */
 async function clock(s: Session, ms: number) {
 	const seen = retirements.mock.results.length;
 	await vi.advanceTimersByTimeAsync(ms);
@@ -222,7 +212,6 @@ async function clock(s: Session, ms: number) {
 	}
 }
 
-/** The list's census is ready and nothing else holds an id. */
 function listReady(plugin: any) {
 	plugin.pageIdWatchReady = true;
 	plugin.pendingRecycle ??= new Map();
@@ -244,7 +233,6 @@ function listAdapter(v: Vault): FindInkAdapter {
 	};
 }
 
-/** A PDF's ink saved on its old name, renamed by a sync (a delete, then a create 2 s later), 38 s on; `relaunch` quits and starts again in the wait. */
 async function inTheWait(relaunch: boolean) {
 	const v = vault();
 	v.files.set(OLD, doc("notes"));
@@ -277,7 +265,6 @@ async function inTheWait(relaunch: boolean) {
 	return { v, s, id, file };
 }
 
-/** The list's rows for `id`, Replace on the row the list makes when it does not see a wait, and the ink file after. */
 async function listThenReplace(v: Vault, s: Session, id: string, file: string) {
 	const look: FindInkLookups = findInkLookups(s.plugin);
 	const listed = (await findInkOffPage(listAdapter(v), s.store.inkFolders(), look)).rows.filter((r) => r.pageId === id);

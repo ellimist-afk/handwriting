@@ -14,7 +14,6 @@ vi.mock("../diag/UndoHistoryTrace", () => ({
 	undoTraceIdentityForView: () => ({}),
 }));
 
-/** An effect type from an earlier load of the plugin: not `inkEffect`, but carrying an ink op's shape. */
 const legacy = StateEffect.define<unknown>();
 const foreign = StateEffect.define<number>();
 
@@ -243,7 +242,6 @@ describe("with diagnostics on, the guard tells the trace what it decided and why
 			const tr = h.view.state.update({ userEvent: "undo", effects: [inkEffect.of(inkOp)] });
 			return { transactions: [tr, tr] };
 		}],
-		// An update with no transaction at all reads as "multiple-transactions": the count is checked first.
 		["multiple-transactions", () => ({ transactions: [] })],
 		["document-change", (h) => ({ transactions: [h.view.state.update({ userEvent: "undo", changes: { from: 0, insert: "x" }, effects: [inkEffect.of(inkOp)] })] })],
 		["non-history-transaction", (h) => ({ transactions: [h.view.state.update({ effects: [inkEffect.of(inkOp)] })] })],

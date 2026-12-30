@@ -1,19 +1,3 @@
-/**
- * A lasso transform undone in one pane must not write over another pane's later move of the same strokes.
- *
- * Pane A lifts a scale of 1.5 on S about the opposite corner (the last point), so the first point moves: (0,0) to
- * (-5,-5). Pane B then moves S by +40 in x and records that move in its own history. Undo in A: the transform step is
- * inverted, so its `before` is the scaled shape the strokes should stand at now. The strokes no longer stand there (B
- * moved them), so A's undo must refuse and spend its step, as a move does (standsAt on op.before). A's undo leaves B's
- * move in place; B's own undo then returns S to exactly A's lifted shape, every point.
- * Before the fix the transform case checked holdsAll only, rewrote S to the original shape, and erased B's move.
- *
- * Control: the same pane, nothing moved since: undo applies (back to the original shape), redo applies (back to the
- * lifted shape). A check against op.after instead of op.before refuses here and fails the control.
- *
- * The real applyInkOp and CodeMirror history in both panes, over the real store; host I/O in memory, as in
- * RedoTwoPanes.test.ts.
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import { history, redo, undo } from "@codemirror/commands";
@@ -57,7 +41,6 @@ function stroke(id: string): InkStroke {
 	};
 }
 
-/** The stroke's shape scaled by `factor` about `pivot` (the opposite corner), as a lasso transform records it. */
 function shapeOf(s: InkStroke, factor: number, pivot = { x: 0, y: 0 }): StrokeShape {
 	const points = s.points.map((p) => ({
 		...p,
@@ -73,7 +56,6 @@ function shapeOf(s: InkStroke, factor: number, pivot = { x: 0, y: 0 }): StrokeSh
 	};
 }
 
-/** One pane: an overlay with its own editor state and history, replaying ink ops through the real applyInkOp. */
 function pane() {
 	let state = EditorState.create({ doc: "note", extensions: [history(), inkHistorySupport()] });
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -94,7 +76,6 @@ function pane() {
 			inlineInk.commit(PATH, s);
 			overlay.dispatchInk({ type: "add", path: PATH, strokes: [s] });
 		},
-		/** The lift about the opposite corner: the store takes the scaled shape, then the step is recorded in this pane. */
 		scale(s: InkStroke, factor: number, pivot: { x: number; y: number }) {
 			const before = shapeOf(s, 1);
 			const after = shapeOf(s, factor, pivot);
@@ -102,7 +83,6 @@ function pane() {
 			overlay.dispatchInk({ type: "transform", path: PATH, strokeIds: [s.id], before: [before], after: [after] });
 			return after;
 		},
-		/** A move of the stroke by dx in this pane, recorded in this pane's history; `from` is where it stood before. */
 		move(id: string, dx: number, from: { x: number; y: number }) {
 			inlineInk.moveStrokes(PATH, [id], dx, 0);
 			overlay.dispatchInk({ type: "move", path: PATH, strokeIds: [id], dx, dy: 0, from: [from] });
@@ -121,7 +101,6 @@ it("an undo of a transform in one pane does not write over a move another pane m
 	a.draw(s);
 	a.scale(s, 1.5, { x: 10, y: 10 });
 	expect(pts("S"), "precondition: A's lift stands").toEqual(LIFTED);
-	// Pane B moves the lifted stroke by +40 in x; its own history records that move.
 	b.move("S", 40, LIFTED[0]!);
 	expect(pts("S")[0]!.x, "precondition: B's move stands").toBe(35);
 	expect(a.run(undo), "A's undo still spends its step").toBe(true);

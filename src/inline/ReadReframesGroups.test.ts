@@ -1,16 +1,3 @@
-/**
- * A word with attached ink, cut and pasted into a note whose ink file is still being read the first time: the paste puts
- * the strokes and the group's record in the frame of the font size the editor latched for the note. The read then finds
- * another size stored with the note and moves the strokes drawn meanwhile into it, in place, once. The group's own
- * note-space numbers (ref, probe, a kept correction) must move by the same factor, or the follow shows the group off its
- * word by (stored/latched - 1) times the word's distance from the note's top, and the save writes it there.
- *
- * Real: the store (ensureLoaded and the read's adoption, applyAdd, setAttachments, fontRefPx, setFontRefPx), the attach
- * step's apply and its undo (attachStands, invertAttachStep), followOffset.
- * Mirrored: the paste's step as pasteCutWord builds it (cut and paste note at the same size, so its own factor is 1); the
- * pane's frame: a note unit is editorFont / fontRefPx px at scale 1, so the word's line top in note space is its px top
- * over that, as the follow reads it.
- */
 import { afterEach, expect, it } from "vitest";
 import { inlineInk } from "./InkOverlay";
 import type { InlineInkHost } from "./InlineInkStore";
@@ -23,7 +10,6 @@ const EDITOR_FONT = 16;
 const LATCHED = 16;
 const STORED = 20;
 const LINE_PX = 24;
-/** The pasted word sits far down the note, so a group left in the old frame lands far off it. */
 const WORD_LINE = 400;
 const WORD_LEFT_PX = 120;
 const DOC = Array.from({ length: WORD_LINE + 5 }, (_, i) => (i === WORD_LINE ? "the pasted word here" : `line ${i}`)).join("\n");
@@ -42,7 +28,6 @@ function strokeAt(id: string, x: number, y: number): InkStroke {
 	return { id, tool: "pen", color: "#111111", width: 2, points, bbox: computeBBox(points, 2), createdAt: 1 };
 }
 
-/** A host whose first read waits until `land` is called, then answers a file at `stored` holding `saved`. */
 function slowHost(pageId: string, stored: number, saved: InkStroke[] = [], groups: AttachmentRecord[] = []) {
 	let land: () => void = () => {};
 	const gate = new Promise<void>((r) => (land = r));
@@ -65,13 +50,11 @@ function slowHost(pageId: string, stored: number, saved: InkStroke[] = [], group
 	return { land: () => land() };
 }
 
-/** The word's line top-left, in the note's units as the pane reads them now. */
 function wordRefNow(path: string): { x: number; y: number } {
 	const unit = EDITOR_FONT / inlineInk.fontRefPx(path)!;
 	return { x: WORD_LEFT_PX / unit, y: (WORD_LINE * LINE_PX) / unit };
 }
 
-/** Where the group's first member's first point shows, in editor px, against its word: the follow's offset applied. */
 function shown(path: string, groupId: string): { x: number; y: number } {
 	const g = inlineInk.attachments(path).find((a) => a.id === groupId) as AttachmentRecord;
 	const o = followOffset(g, wordRefNow(path))!;
@@ -80,7 +63,6 @@ function shown(path: string, groupId: string): { x: number; y: number } {
 	return { x: (s.points[0]!.x + o.dx) * unit, y: (s.points[0]!.y + o.dy) * unit };
 }
 
-/** The paste's two steps as pasteCutWord makes them, applied to the store: its strokes, then its group on the word. */
 function pasteGroup(path: string, gid: string, ids: string[]): AttachStep & { path: string } {
 	const top = WORD_LINE * LINE_PX, from = DOC.indexOf(WORD);
 	const strokes = ids.map((id, i) => strokeAt(id, WORD_LEFT_PX + 10 + i * 30, top - 18));
@@ -97,7 +79,6 @@ function pasteGroup(path: string, gid: string, ids: string[]): AttachStep & { pa
 	return step;
 }
 
-/** A note open in the read's window, latched at LATCHED; its file holds `stored`. */
 async function inWindow(path: string, stored: number, saved: InkStroke[] = [], groups: AttachmentRecord[] = []) {
 	const host = slowHost(`pg-${path}`, stored, saved, groups);
 	inlineInk.record(path);

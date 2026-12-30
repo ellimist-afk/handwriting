@@ -1,30 +1,12 @@
-/**
- * Insert space at a heading: the ink moves as far as the text beside it.
- *
- * The drag snaps in rows of the seam line's line-height, but the text edit
- * inserts or removes BLANK body lines. At an H1 seam the two heights differ;
- * the ink used to move by heading rows while the text moved by body rows.
- *
- * Rig: the real InkOverlayPlugin.prototype.spaceDown / spaceMove / spaceUp,
- * planSpace, spaceTextBoundary, spaceTextChange, previewSpace and the real
- * inlineInk store (memory mode). Only the browser is modelled: a small layout
- * engine standing in for CodeMirror's DOM geometry, with Obsidian's app.css
- * values: --font-text-size 16px and --line-height-normal 1.5 give a 24 px body
- * row; .HyperMD-header-1 has line-height 1.2 at 1.618em, a 31.0656 px row;
- * a header line carries padding-top var(--p-spacing) = 1rem, 0 after
- * header + blank, and a nonblank line after a header gets 0. Scale 1, css
- * scale 1, document top 0: note units equal screen px. A body-line seam is
- * the control.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
 import { InkOverlayPlugin, inlineInk } from "./InkOverlay";
 import type { InlineInkHost } from "./InlineInkStore";
 import type { InkStroke } from "../ink/Stroke";
 
-const BODY = 24; // 16 px * 1.5
-const H1 = 1.2 * 1.618 * 16; // 31.0656
-const HEADING_PAD = 16; // var(--p-spacing) = 1rem
+const BODY = 24;
+const H1 = 1.2 * 1.618 * 16;
+const HEADING_PAD = 16;
 
 let serial = 0;
 const paths = new Set<string>();
@@ -51,7 +33,6 @@ function stroke(id: string, y: number): InkStroke {
 interface Row { n: number; from: number; to: number; top: number; pad: number; lh: number; height: number; textTop: number; kind: "h1" | "body"; el: FakeLine }
 interface FakeLine { nodeType: 1; kind: "h1" | "body"; top: number; closest(sel: string): FakeLine | null; getBoundingClientRect(): { top: number; left: number } }
 
-/** Browser stand-in: stacks one visual row per line with Obsidian's CSS. */
 function layout(state: EditorState): Row[] {
 	const doc = state.doc;
 	const rows: Row[] = [];
@@ -64,7 +45,7 @@ function layout(state: EditorState): Row[] {
 		const prev2 = n > 2 ? doc.line(n - 2).text : null;
 		let pad = 0;
 		if (isH1) pad = prev !== null && prev.trim() === "" && prev2 !== null && /^#{1,6} /.test(prev2) ? 0 : HEADING_PAD;
-		else if (!blank && prev !== null && /^#{1,6} /.test(prev)) pad = 0; // --p-spacing-empty: 0rem
+		else if (!blank && prev !== null && /^#{1,6} /.test(prev)) pad = 0;
 		const lh = isH1 ? H1 : BODY;
 		const kind = isH1 ? "h1" : "body";
 		const el: FakeLine = {
@@ -124,7 +105,6 @@ async function rig(text: string) {
 		get state() { return state; },
 		rows: () => layout(state),
 		inkY: (id: string) => inlineInk.strokes(path).find(s => s.id === id)!.points[0]!.y,
-		/** Pen-down at y, drag by `drag` in small steps, lift: the real tool path. */
 		gesture(y: number, drag: number) {
 			overlay.spaceDown({ x: 300, y, pressure: 0.5, t: 0 }, {} as PointerEvent);
 			const plan = overlay.spacePlan;
@@ -140,29 +120,23 @@ describe("insert space at an H1 seam moves ink as far as the text", () => {
 	it("downward: ink below the seam moves exactly as far as the text beside it", async () => {
 		const r = await rig("Intro paragraph\n# Heading\nBody under heading\n");
 		const before = r.rows();
-		// Preconditions on the model: line 2 is an H1 row, others body rows.
 		expect(before.map(x => x.kind)).toEqual(["body", "h1", "body", "body"]);
-		const body3Top = before[2]!.textTop; // "Body under heading" text top = 24+16+31.0656
+		const body3Top = before[2]!.textTop;
 		inlineInk.applyAddLive(r.path, [stroke("above", 4), stroke("beside", body3Top + 4)]);
 		const inkBefore = r.inkY("beside");
 		const headingFrom = r.state.doc.line(2).from;
 
-		// Touch inside the heading's row box and drag down three H1 rows.
 		const plan = r.gesture(50, 3 * H1);
-		// Precondition: the seam is the heading line and the step is the H1 height.
 		expect(plan.from).toBe(headingFrom);
 		expect(plan.lineHeight).toBeCloseTo(H1, 4);
-		// Precondition: the text edit inserted three blank lines before the heading.
 		expect(r.state.doc.toString()).toBe("Intro paragraph\n\n\n\n# Heading\nBody under heading\n");
 		const after = r.rows();
 		expect(after.slice(1, 4).map(x => x.kind)).toEqual(["body", "body", "body"]);
 
-		const textMoved = after[5]!.textTop - body3Top; // same line, now line 6
+		const textMoved = after[5]!.textTop - body3Top;
 		const inkMoved = r.inkY("beside") - inkBefore;
-		// Precondition: "above" did not move, "beside" did.
 		expect(r.inkY("above")).toBe(4);
 		expect(inkMoved).not.toBe(0);
-		// CORRECT behaviour: the ink stays on its line.
 		expect(inkMoved, `ink moved ${inkMoved}, text moved ${textMoved}`).toBeCloseTo(textMoved, 1);
 	});
 
@@ -174,7 +148,6 @@ describe("insert space at an H1 seam moves ink as far as the text", () => {
 		inlineInk.applyAddLive(r.path, [stroke("above", 4), stroke("beside", bodyTop + 4)]);
 		const inkBefore = r.inkY("beside");
 
-		// Touch inside the heading row box (top 96, text 112) and drag up three H1 rows.
 		const plan = r.gesture(122, -3 * H1);
 		expect(plan.lineHeight).toBeCloseTo(H1, 4);
 		expect(r.state.doc.toString()).toBe("Intro paragraph\n# Heading\nBody under heading\n");
@@ -189,7 +162,7 @@ describe("insert space at an H1 seam moves ink as far as the text", () => {
 	it("control: a body-line seam keeps ink and text together", async () => {
 		const r = await rig("Intro paragraph\nSecond line\nThird line\nFourth line\n");
 		const before = r.rows();
-		const thirdTop = before[2]!.textTop; // 48
+		const thirdTop = before[2]!.textTop;
 		inlineInk.applyAddLive(r.path, [stroke("above", 4), stroke("beside", thirdTop + 4)]);
 		const inkBefore = r.inkY("beside");
 		const plan = r.gesture(46, 3 * BODY);

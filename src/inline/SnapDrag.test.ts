@@ -1,19 +1,3 @@
-/**
- * Snap drag: once the clean shape shows, the pen keeps it.
- *
- * Every move after the shape shows resizes and turns it about the centre of
- * its box: the distance from the centre now over the distance at the drag's
- * first move is the size, the angle about the centre the turn. The size stays
- * within 0.25 and 4; lines, rectangles and triangles settle on a right angle
- * within 4 degrees; circles never turn. Those moves are not ink: the stroke
- * under the shape stops where the shape showed, and nothing of it is drawn
- * after. Whatever ends the gesture commits exactly the shape as it shows, the
- * same points the preview drew; a zoom, a layout change, or a tool, colour or
- * size change clears it first, and the stroke stays freehand.
- *
- * Driven through the real SnapPreview with the real fitter (unit cells) and
- * through the overlay's real penDown, penRaw and penUp (overlay cells).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SnapPreview, SnapPreviewCanvas } from "./SnapPreview";
 import { StrokeBuilder } from "../ink/StrokeBuilder";
@@ -31,7 +15,6 @@ afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 const DEG = Math.PI / 180;
 type Pt = [number, number];
 
-/** A note at zoom 2, scrolled to (10, 20): screen = (world - origin) * 2, so a drag that measured in screen px would be off by half. */
 const toWorld = (x: number, y: number) => ({ x: x / 2 + 10, y: y / 2 + 20 });
 const toScreen = (x: number, y: number) => ({ x: (x - 10) * 2, y: (y - 20) * 2 });
 
@@ -47,7 +30,6 @@ function along(corners: Pt[], step: number): Pt[] {
 }
 const oval = (rx: number, ry: number, n = 48): Pt[] =>
 	Array.from({ length: n + 1 }, (_, i) => [60 + rx * Math.cos(2 * Math.PI * i / n), 40 + ry * Math.sin(2 * Math.PI * i / n)] as Pt);
-/** Away from the top and left walls, so a drag that grows or turns a figure here is never slid back onto a wall. */
 const offWalls = (pts: Pt[]): Pt[] => pts.map(([x, y]) => [x + 400, y + 300] as Pt);
 const SHAPES: Record<"rectangle" | "line" | "ellipse" | "circle", Pt[]> = {
 	rectangle: offWalls(along([[0, 0], [120, 0], [120, 80], [0, 80], [0, 0]], 6)),
@@ -56,7 +38,6 @@ const SHAPES: Record<"rectangle" | "line" | "ellipse" | "circle", Pt[]> = {
 	circle: offWalls(oval(50, 50)),
 };
 
-/** The figure scaled and turned about c, written out here so the cell does not borrow the code under test. */
 function expected(base: InkStroke, c: { x: number; y: number }, scale: number, angle: number): Array<{ x: number; y: number }> {
 	return base.points.map(p => ({
 		x: c.x + scale * (Math.cos(angle) * (p.x - c.x) - Math.sin(angle) * (p.y - c.y)),
@@ -91,12 +72,10 @@ function shapeRig(kind: keyof typeof SHAPES) {
 	const start = toScreen(lx, ly);
 	p.start(start.x, start.y);
 	vi.advanceTimersByTime(350);
-	// Proof of reach: the real fitter showed the figure the cell is about.
 	expect(shows).toHaveLength(1);
 	const base = shows[0]!;
 	expect(ShapeSnap.snapKindOf(base)).toBe(kind);
 	const c = { x: base.bbox.x + base.bbox.width / 2, y: base.bbox.y + base.bbox.height / 2 };
-	/** The pen at world (c + r at angle a). */
 	const at = (r: number, a = 0) => { const s = toScreen(c.x + r * Math.cos(a), c.y + r * Math.sin(a)); return p.move(s.x, s.y); };
 	return { p, builder, shows, base, c, at, hide, start, stopPainting: () => { paints = false; } };
 }
@@ -223,10 +202,8 @@ describe("through the overlay", () => {
 		let t = 0;
 		const raw = (x: number, y: number, pressure = 0.5) => { t += 8; v.penRaw([{ x, y, pressure, timestamp: t }], { timeStamp: t }); };
 		for (let i = 1; i < 16; i++) raw(20 + i * 8, 30 + i % 2);
-		/** "no event" ends the gesture with a bare penUp(), the way a cancelled gesture does. */
 		const up = (type = "pointerup", pointerId = 7) =>
 			type === "no event" ? v.penUp() : v.penUp({ type, pointerType: "pen", pointerId, buttons: 0, pressure: 0 });
-		/** Hold until the shape shows, then drag it: the pen past the end of the line, out and up. */
 		const holdAndDrag = () => {
 			vi.advanceTimersByTime(350);
 			expect(visible).toBe(true);
@@ -312,14 +289,12 @@ describe("through the overlay", () => {
 		expect(r.ops.map(op => op.type)).toEqual(["add"]);
 	});
 
-	/** The pieces a real handleResize reaches before it returns on a zero-size pane: enough to run it whole in this rig. */
 	function resizable(v: any): void {
 		Object.assign(v, {
 			deferPinchRaster: () => false, restorePinchLayers(){}, syncBand(){}, committedCanvas: { width: 0 },
 			container: { getBoundingClientRect: () => ({ width: 0, height: 0 }) },
 		});
 	}
-	/** Hold until the shape shows and drag it 40 px along the line, so a cleared hold has somewhere for a jump to start. */
 	function holdAndDrag40(r: ReturnType<typeof rig>) {
 		vi.advanceTimersByTime(350);
 		expect(visible).toBe(true);
@@ -327,7 +302,6 @@ describe("through the overlay", () => {
 		r.raw(160, 31); r.raw(180, 31);
 		return { body, points: r.builder.pointCount };
 	}
-	/** The freehand stroke as it stood, settled at the lift: same count and ends, every point under one device px (zoom 1, dpr 1). */
 	function settledFrom(got: InkStroke, body: InkStroke): void {
 		expect(got.points).toHaveLength(body.points.length);
 		expect([got.points[0], got.points.at(-1)]).toEqual([body.points[0], body.points.at(-1)]);
@@ -354,7 +328,6 @@ describe("through the overlay", () => {
 	it("picking the tool already in use mid-hold is not a change: the shape stays and the lift commits it", () => {
 		const r = rig();
 		holdAndDrag40(r);
-		// Mounted, as a real overlay is: the tool pick reaches it through the open-overlay list, not only through valid().
 		instances.add(r.v);
 		try {
 			setInlineTool(getInlineTool());
@@ -404,7 +377,6 @@ describe("through the overlay", () => {
 			expect(r.v.snapSealed, "the first contact did not seal (control)").toBe(true);
 			r.up();
 			setInkColorHex("pen", color);
-			// The same overlay, a second contact: the seal belongs to the first one alone.
 			r.v.penDown({ x: 300, y: 200, pressure: 0.5, timestamp: 1000 }, { pointerType: "pen", pointerId: 8, buttons: 1, button: 0 });
 			const next = r.v.builder as StrokeBuilder;
 			expect(next, "the second contact started no stroke").not.toBe(r.builder);

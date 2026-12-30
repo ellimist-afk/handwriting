@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { launch, type Browser } from "./harness";
+import { launch, openFoldOrder, type Browser } from "./harness";
 
 let browser: Browser;
 const css = readFileSync(fileURLToPath(new URL("../../styles.css", import.meta.url)), "utf8");
@@ -13,12 +13,25 @@ afterAll(async () => { await browser?.close(); });
 it("wins the owned hidden states and preserves tab removal", async () => {
 	const page = await browser.newPage();
 	try {
-		await page.setContent('<div class="handwriting-mobile-tool" hidden>mobile</div><button class="handwriting-fold-reset" hidden>reset</button>');
-		await page.addStyleTag({ content: '.handwriting-mobile-tool { display:flex } .handwriting-fold-reset { display:flex }' });
+		await page.setContent('<div class="handwriting-mobile-tool" hidden>mobile</div><button class="handwriting-mobile-tool" hidden>tool</button>');
+		await page.addStyleTag({ content: '.handwriting-mobile-tool { display:flex } button.handwriting-mobile-tool { display:flex }' });
 		await page.addStyleTag({ content: css });
 		const result = await page.evaluate(() => [...document.querySelectorAll("[hidden]")].map((el) => ({ display: getComputedStyle(el).display, tabIndex: (el as HTMLElement).tabIndex })));
 		expect(result).toEqual([{ display: "none", tabIndex: -1 }, { display: "none", tabIndex: 0 }]);
 	} finally { await page.close(); }
+
+	const h = await openFoldOrder(browser, { realSettings: true, realStrip: true, modalWidth: 700, viewport: 1400 });
+	try {
+		const reset = h.page.locator(".handwriting-blocks-reset");
+		expect(await reset.isVisible()).toBe(true);
+		expect(await reset.evaluate((el) => el.tabIndex)).toBe(0);
+		const measure = h.page.locator(".handwriting-blocks-measure");
+		expect(await measure.getAttribute("aria-hidden")).toBe("true");
+		expect(await measure.evaluate((el) => getComputedStyle(el).visibility)).toBe("hidden");
+		const tabs = await measure.locator("button, input").evaluateAll((els) => els.map((el) => el.tabIndex));
+		expect(tabs.length).toBeGreaterThan(0);
+		expect(new Set(tabs)).toEqual(new Set([-1]));
+	} finally { await h.close(); }
 });
 
 it("keeps the gated label hanging without changing wrapped names", async () => {
@@ -65,7 +78,6 @@ it.each([
 			<div id="mixed" class="metadata-container"><div class="metadata-property" data-property-key="handwriting-page-id">id</div><div class="metadata-property" data-property-key="handwriting-paper">grid</div><div class="metadata-property" data-property-key="title">title</div></div>
 		</div></div>`);
 		await page.addStyleTag({ content: css });
-		// Host loaded last: specificity, rather than source order, must win.
 		await page.addStyleTag({ content: hostCss });
 		const result = await page.evaluate(() => ({
 			id: getComputedStyle(document.querySelector('[data-property-key="handwriting-page-id"]')!).display,

@@ -1,21 +1,3 @@
-/**
- * AUDIT PROBE InlineStore-1 (read-only audit of 1.4.21, tag 1a05f62c).
- *
- * Claim: reassignPage (InlineInkStore.ts:1622-1642) calls schedule() directly
- * on the copy's record and on the owner's record. schedule() has no load
- * check and snapshot() falls back to emptyPage when basePage is null, so a
- * record that does not hold the sidecar yet (never loaded, loaded before the
- * metadata cache knew its id, or mid-load) queues an EMPTY page. PageStore
- * then writes it over the fresh clone (copy) or over the original sidecar
- * (owner mid-load).
- *
- * Production code driven: the real HandwritingPlugin.prototype.resolveDuplicate
- * (main.ts:3933-3990) on a minimal `this`, the real PageStore over the
- * in-memory FakeAdapter, and the real module-level `inlineInk` store with its
- * host wired as main.ts:2033-2046 wires it.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const notices = vi.hoisted(() => ({ list: [] as string[] }));
@@ -29,7 +11,6 @@ vi.mock("obsidian", async (importOriginal) => {
 				notices.list.push(message);
 			}
 			hide(): void {
-				/* no-op */
 			}
 		},
 	};
@@ -68,7 +49,6 @@ function note(id: string): string {
 	return `---\nhandwriting-page-id: ${id}\n---\nbody text\n`;
 }
 
-/** An adapter whose FIRST read of one path is held until released. */
 class GatedAdapter extends FakeAdapter {
 	gatePath: string | null = null;
 	private gate: Promise<void> | null = null;
@@ -80,7 +60,7 @@ class GatedAdapter extends FakeAdapter {
 	override async read(path: string): Promise<string> {
 		if (this.gate && path === this.gatePath) {
 			const g = this.gate;
-			this.gate = null; // only the first read of that path waits
+			this.gate = null;
 			await g;
 		}
 		return super.read(path);
@@ -90,9 +70,7 @@ class GatedAdapter extends FakeAdapter {
 interface Rig {
 	fake: GatedAdapter;
 	store: PageStore;
-	/** Note text on disk. */
 	notes: Map<string, string>;
-	/** What the metadata cache has indexed (readPageId answers from this). */
 	indexed: Map<string, string | null>;
 	resolve: (copyPath: string, id: string, ownerPath: string) => Promise<void>;
 	sidecarIds: (id: string) => string[] | null;
@@ -103,7 +81,6 @@ function rig(): Rig {
 	const store = new PageStore({ vault: { adapter: fake } } as never, ".handwriting", () => 5_000_000);
 	const notes = new Map<string, string>();
 	const indexed = new Map<string, string | null>();
-	// Host wired as main.ts:2033-2046 (readPageId = the metadata cache).
 	inlineInk.attachHost({
 		readPageId: (p: string) => indexed.get(p) ?? null,
 		claimId: async (_p: string, proposed: string) => ({ pageId: proposed }),
@@ -125,7 +102,6 @@ function rig(): Rig {
 				process: async (f: { path: string }, fn: (data: string) => string) => {
 					const next = fn(notes.get(f.path)!);
 					notes.set(f.path, next);
-					// The metadata cache follows the rewrite.
 					const m = /handwriting-page-id:\s*(\S+)/.exec(next);
 					indexed.set(f.path, m ? m[1]! : null);
 					return next;
@@ -179,29 +155,22 @@ describe("InlineStore-1: duplicate repair must not write an empty page over save
 		r.indexed.set("orig-a.md", SHARED);
 		r.indexed.set("copy-a.md", SHARED);
 
-		// Census, ambiguous duplicate (main.ts:3791-3796): both carriers get a
-		// fresh, never-loaded, duplicate-locked record.
 		inlineInk.markDuplicateLocked("orig-a.md", "copy-a.md");
 		inlineInk.markDuplicateLocked("copy-a.md", "orig-a.md");
-		// Precondition: the copy's record exists and does NOT hold the sidecar.
 		expect(inlineInk.isDuplicateLocked("copy-a.md")).toBe(true);
 		expect(inlineInk.isLoaded("copy-a.md")).toBe(false);
 		expect(inlineInk.pageIdOf("copy-a.md")).toBeNull();
 
-		// Carrier B's "changed" event -> resolveDuplicate (main.ts:3933-3990).
 		await r.resolve("copy-a.md", SHARED, "orig-a.md");
 		const newId = r.indexed.get("copy-a.md")!;
 		expect(newId).not.toBe(SHARED);
 		expect(inlineInk.pageIdOf("copy-a.md")).toBe(newId);
-		// Precondition: the clone exists and holds the ink the notice promises.
 		expect(r.sidecarIds(newId)).toEqual(["orig-1", "orig-2"]);
 		expect(notices.list.some((n) => n.includes("an independent copy of the ink"))).toBe(true);
 
 		await drain();
 
-		// CORRECT: the clone still holds the copied ink after the debounce.
 		expect(r.sidecarIds(newId)).toEqual(["orig-1", "orig-2"]);
-		// The original is untouched either way.
 		expect(r.sidecarIds(SHARED)).toEqual(["orig-1", "orig-2"]);
 	});
 
@@ -213,22 +182,19 @@ describe("InlineStore-1: duplicate repair must not write an empty page over save
 		r.notes.set("orig-b.md", note(SHARED));
 		r.notes.set("copy-b.md", note(SHARED));
 		r.indexed.set("orig-b.md", SHARED);
-		// Not indexed yet: the overlay mounts and loads the brand-new note.
 		r.indexed.set("copy-b.md", null);
 		await inlineInk.ensureLoaded("copy-b.md");
 		expect(inlineInk.isLoaded("copy-b.md")).toBe(true);
 		expect(inlineInk.pageIdOf("copy-b.md")).toBeNull();
-		// Metadata cache catches up; the "changed" event finds the duplicate.
 		r.indexed.set("copy-b.md", SHARED);
 
 		await r.resolve("copy-b.md", SHARED, "orig-b.md");
 		const newId = r.indexed.get("copy-b.md")!;
 		expect(newId).not.toBe(SHARED);
-		expect(r.sidecarIds(newId)).toEqual(["orig-1"]); // precondition: clone written
+		expect(r.sidecarIds(newId)).toEqual(["orig-1"]);
 
 		await drain();
 
-		// CORRECT: the clone still holds the copied ink.
 		expect(r.sidecarIds(newId)).toEqual(["orig-1"]);
 	});
 
@@ -243,29 +209,23 @@ describe("InlineStore-1: duplicate repair must not write an empty page over save
 		r.indexed.set("orig-c.md", SHARED);
 		r.indexed.set("copy-c.md", SHARED);
 
-		// The owner's tab is restoring: its sidecar read is in flight.
 		r.fake.armGate(LIVE);
 		const ownerLoad = inlineInk.ensureLoaded("orig-c.md");
 		for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(0);
-		// Precondition: owner has its id (set before the await) but is not loaded.
 		expect(inlineInk.pageIdOf("orig-c.md")).toBe(SHARED);
 		expect(inlineInk.isLoaded("orig-c.md")).toBe(false);
 
-		// Remembered-owner repair of the copy runs meanwhile.
 		await r.resolve("copy-c.md", SHARED, "orig-c.md");
 		const newId = r.indexed.get("copy-c.md")!;
-		expect(r.sidecarIds(newId)).toEqual(["orig-1", "orig-2", "orig-3"]); // clone ok
+		expect(r.sidecarIds(newId)).toEqual(["orig-1", "orig-2", "orig-3"]);
 
-		// The owner's read lands.
 		r.fake.release();
 		await ownerLoad;
 		expect(inlineInk.strokes("orig-c.md").map((s) => s.id)).toEqual(["orig-1", "orig-2", "orig-3"]);
 
 		await drain();
 
-		// Readout: every file on disk (shows whether a conflict copy was kept).
 		console.log("[InlineStore-1 owner] files:", [...r.fake.files.keys()].sort().join(", "));
-		// CORRECT: the original note's sidecar on disk still holds its ink.
 		expect(r.sidecarIds(SHARED)).toEqual(["orig-1", "orig-2", "orig-3"]);
 	});
 });

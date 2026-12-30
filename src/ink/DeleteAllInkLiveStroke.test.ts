@@ -1,23 +1,3 @@
-/**
- * "Delete all ink on this PDF" confirmed while a stroke is still being drawn on that PDF.
- *
- * The wipe awaits its trash copy and the copy's read back (DeleteAllInk.ts, deleteAllPdfInk). A stroke begun in
- * that wait is not in the store yet, so the check that the ink did not change during the copy passes, and the clear
- * then calls forgetHistory on every pane on the PDF. forgetHistory starts by abandoning the live stroke
- * (PdfInkTools.ts, `router.abandonActiveStroke()`): the stroke is dropped, never saved, not in the copy, and the rest
- * of that contact draws nothing. These cells hold the user's side of it: a stroke open on the PDF when the clear would
- * run is never dropped. Delete all is refused with nothing deleted, in the words it already uses when the ink changed
- * during the copy, and the stroke's lift then saves it beside the old ink.
- *
- * Production code driven: HandwritingPlugin.prototype.deleteAllPdfInk over the real PageStore and PdfInkStore wired
- * as main.ts wires them, and the real PdfInkController built, mounted and identified by syncPdfControllers and
- * resolvePdfId, with its pen driven at the penDown/penRaw/penUp seam. Fakes: an in-memory adapter whose trash write
- * the cell holds open, the leaves, the viewer probe, the page's DOM, the tool strip and the router. The router is
- * built by bindTo in a sync these cells never let run, so it is supplied, as PdfSwitchLiveStrokeDropped.test.ts
- * supplies it: it holds the pen contact from the pen-down, abandonActiveStroke lets the contact go and says whether
- * a stroke was torn down, and the pen's lift reaches penUp only while the router still holds the contact, as a
- * pointerup does (an abandoned contact's lift is never routed: InlinePenRouterEnd.ts, abandonActiveStroke).
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const probe = vi.hoisted(() => ({ current: null as unknown, notices: [] as string[] }));
@@ -58,7 +38,6 @@ import { parsePage } from "../model/PageData";
 import type { InkStroke } from "./Stroke";
 import type { PenSample } from "../input/PointerRouter";
 
-/** The refusal the wipe already gives when the ink changed during its copy (DeleteAllInk.ts:95-96). */
 const CHANGED =
 	"Handwriting: the ink changed while its backup was being made. nothing was deleted. run Delete all ink again if you still want to remove it.";
 
@@ -89,7 +68,6 @@ class NoopObserver {
 	disconnect(): void {}
 }
 
-/** A canvas whose context takes every call, as in PdfTurnMidStroke.test.ts. */
 function fakeCanvas(parent: unknown): Record<string, unknown> {
 	const ctx = new Proxy({} as Record<string, unknown>, {
 		get: (t, p) => (p in t ? t[p as string] : () => undefined),
@@ -134,7 +112,6 @@ afterEach(() => {
 
 const mounted: Array<{ unmount(): void }> = [];
 
-/** A trash write the cell holds open until it lets it go: the wait in which the stroke is begun. */
 interface Held {
 	path: string;
 	bytes: string;
@@ -146,7 +123,6 @@ class HeldTrashAdapter extends FakeAdapter {
 	readonly held: Held[] = [];
 	private waiting: ((h: Held) => void) | null = null;
 
-	/** The first held trash write, awaited whether or not it has arrived. */
 	firstHeld(): Promise<Held> {
 		const h = this.held[0];
 		if (h) return Promise.resolve(h);
@@ -196,7 +172,6 @@ function harness() {
 		prepareExternalAdoption: (id, outgoing) => store.prepareExternalAdoption(id, outgoing, "pdf"),
 		acceptExternalAdoption: (prepared) => store.acceptExternalAdoption(prepared),
 	});
-	// Two different files, so two different ids.
 	const bytes = (path: string) =>
 		new TextEncoder().encode("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n" + (path === A ? "a" : "b").repeat(4000) + "\n%%EOF\n");
 	type Leaf = { view: { containerEl: HTMLElement; file: { path: string } } };
@@ -221,7 +196,6 @@ function harness() {
 		pdfFiles: new Map(),
 	});
 
-	/** A pane the cell does not draw in: a stub controller, idle or not as the cell says, and the real resolvePdfId. */
 	async function openStub(path: string, idle: boolean) {
 		const root = { isConnected: true } as unknown as HTMLElement;
 		const controller = { refresh() {}, refreshStrip() {}, unmount() {}, forgetHistory: vi.fn(), idle };
@@ -232,7 +206,6 @@ function harness() {
 		return { root, controller, id: plugin.pdfIds.get(root) as string };
 	}
 
-	/** The pane the pen is in: the sweep builds, mounts and identifies its real controller. */
 	async function openReal(path: string) {
 		const pageEl: Record<string, unknown> = {
 			clientWidth: 600,
@@ -263,7 +236,6 @@ function harness() {
 		const win = {
 			devicePixelRatio: 1,
 			navigator: { userAgent: "test", platform: "", maxTouchPoints: 0 },
-			// Captured and never run: no repaint happens inside a cell.
 			setTimeout: () => 0,
 			clearTimeout: () => {},
 			requestAnimationFrame: () => 0,
@@ -288,7 +260,6 @@ function harness() {
 		await vi.waitFor(() => expect(plugin.pdfIds.get(root), "premise: the pane was identified").toBeDefined());
 		await vi.waitFor(() => expect(pdfStore.inkReady(plugin.pdfIds.get(root)), "premise: the ink is loaded").toBe(true));
 		const pen = controller as unknown as Pen;
-		// The router, holding the contact from the pen-down until a lift or an abandon lets it go.
 		let contact = false;
 		pen.router = {
 			abandonActiveStroke: () => {
@@ -304,17 +275,14 @@ function harness() {
 			root,
 			pen,
 			id: plugin.pdfIds.get(root) as string,
-			/** Pen down on page 1 and six moves: a stroke being drawn. */
 			down() {
 				contact = true;
 				pen.penDown(sample(100, 100));
 				pen.penRaw([sample(110, 105), sample(120, 110), sample(130, 115), sample(140, 120), sample(150, 125), sample(160, 130)]);
 			},
-			/** Four more moves, the rest of the contact. */
 			more() {
 				pen.penRaw([sample(170, 135), sample(180, 140), sample(190, 145), sample(200, 150)]);
 			},
-			/** The pen leaves the glass: penUp runs only if the router still holds the contact. */
 			lift() {
 				if (!contact) return;
 				contact = false;
@@ -325,7 +293,6 @@ function harness() {
 
 	const inkPath = (id: string) => `.handwriting/${id}.json`;
 	const ids = (id: string) => pdfStore.strokes(id).map((s) => s.id);
-	/** What the ink file on disk holds now, read by a second store: saved, not only on screen. */
 	async function onDisk(id: string): Promise<string[]> {
 		const reader = new PdfInkStore();
 		reader.attachHost({ load: (pageId) => store.load(pageId), schedule: () => {}, notice: () => {} });
@@ -344,7 +311,6 @@ describe("Delete all ink on a PDF confirmed while a stroke is being drawn on it"
 		await h.store.flush();
 		expect(await h.onDisk(a.id), "premise: the old ink is saved").toEqual(["a1"]);
 
-		// Confirmed; the trash copy is held open, and the stroke begins in that wait.
 		h.adapter.hold = true;
 		const deletion = h.plugin.deleteAllPdfInk(a.id) as Promise<void>;
 		const held = await h.adapter.firstHeld();
@@ -364,13 +330,11 @@ describe("Delete all ink on a PDF confirmed while a stroke is being drawn on it"
 		expect(await h.onDisk(a.id), "the old ink and the stroke are saved").toEqual(now);
 		expect(probe.notices, "refused in the shipped words, nothing said removed").toEqual([CHANGED]);
 		expect(a.pen.history.depth, "the stroke is one step on the pane's undo").toEqual({ done: 1, undone: 0 });
-		// The copy that completed stays where it is, a real copy of the old ink.
 		expect(h.trashIds(held.path, a.id), "the trash copy holds the old ink").toEqual(["a1"]);
 	});
 
 	it("the pen is in a second pane on the same PDF: nothing is deleted, and the stroke's lift saves it beside the old ink", async () => {
 		const h = harness();
-		// An idle pane on A first, so the pane with the pen is the second pane on the PDF.
 		const first = await h.openStub(A, true);
 		const a = await h.openReal(A);
 		expect(a.id, "premise: both panes show the same PDF").toBe(first.id);
@@ -401,7 +365,6 @@ describe("Delete all ink on a PDF confirmed while a stroke is being drawn on it"
 		const first = await h.openStub(A, true);
 		const a = await h.openReal(A);
 		h.pdfStore.replaceAll(a.id, [stroke("a1", 10)]);
-		// A stroke drawn and lifted before the command: on the pane's undo, and the lift in this rig commits.
 		a.down();
 		a.lift();
 		await h.store.flush();

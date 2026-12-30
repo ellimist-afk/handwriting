@@ -1,9 +1,3 @@
-/**
- * Per-page decision concurrency and preserved kept-copy behavior.
- * Real decisions run over synthetic disk bytes, with the first decision held
- * at real I/O boundaries. Two hosts model two modals for different pairs.
- * No production plants or invented refusal strings are used.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const notices = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", () => ({
@@ -78,7 +72,6 @@ function holdAt(phase: Phase) {
 		} };
 }
 async function flush() { for (let i = 0; i < 60; i++) await Promise.resolve(); }
-/** FakeEl stores attributes separately; either form disables a real button. */
 function buttonDisabled(button: FakeEl): boolean {
 	return button.disabled || button.getAttribute("disabled") !== null;
 }

@@ -1,10 +1,3 @@
-/**
- * A sidecar holding two strokes with the same id (hand edit, an external
- * merge tool, a sync client's union merge) decodes to two strokes with no
- * loss reported, so the note is not locked. The second stroke loads under a
- * name of its own, so the inline store keeps both, and the next save writes
- * both back.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InlineInkStore, InlineInkHost } from "./InlineInkStore";
 import { PageData, ParseResult, parsePage } from "../model/PageData";

@@ -1,25 +1,3 @@
-/**
- * An undo the editor takes while the ink overlay is not mounted must still reach the ink.
- *
- * Route (the editor's tab moved to another split): Obsidian detaches the editor's DOM and attaches it under another
- * container. While the editor is outside a Markdown source view the overlay does not own it: the next update unmounts
- * the overlay and returns (updateInner, "Retire a surface that lost its root"). When the root comes back, the first
- * update mounts the overlay again and returns. An undo or redo is a CodeMirror transaction like any other: if it is
- * the transaction of either of those updates, CodeMirror takes the step off its history, and the ink op it carries
- * must still be applied to the store, or the history and the ink disagree for good.
- *
- * Two arms, each over two drawn strokes (two history steps), through the editor's own undo command:
- *   ARM 1, undo while unmounted: the editor's root is lost, one update with no transaction unmounts the overlay, then
- *          undo. The store must lose the second stroke on that update and still lack it after one more update with no
- *          transaction (lost, not deferred). Redo, once the root is back and the overlay mounted, brings it back.
- *   ARM 2, undo as the first update after the root returns: the root is lost and the overlay unmounted as above, the
- *          root comes back with no update, then undo. Same reads.
- * Control: the same undo and redo with the overlay mounted throughout.
- *
- * The real updateInner, applyInkOp, CodeMirror history and store; host I/O in memory as in RedoTwoPanes.test.ts. The
- * overlay is built off the prototype; mount() and unmount() are shadowed to set and clear the container only, since
- * their canvas work is not what is under test and the early returns around them are.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type StateCommand, type TransactionSpec } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
@@ -63,10 +41,6 @@ function stroke(id: string): InkStroke {
 	};
 }
 
-/**
- * The editor's DOM as ownsMarkdownEditorRoot reads it: inside a Markdown source view while attached, under a plain
- * container (another split, mid-move) while not.
- */
 function editorDom() {
 	const doc = {};
 	let attached = true;
@@ -79,7 +53,6 @@ function editorDom() {
 	return { dom, attach: (on: boolean) => { attached = on; } };
 }
 
-/** One editor with its history and an overlay whose every update runs the real updateInner. */
 function editor() {
 	const { dom, attach } = editorDom();
 	let state = EditorState.create({ doc: "note", extensions: [history(), inkHistorySupport()] });
@@ -108,7 +81,6 @@ function editor() {
 	});
 	return {
 		overlay, attach,
-		/** One update with no transaction: what a reparent, a resize or a focus change brings. */
 		quiet: () => update([]),
 		run: (c: StateCommand) => c({ state, dispatch: view.dispatch }),
 		draw(s: InkStroke) {

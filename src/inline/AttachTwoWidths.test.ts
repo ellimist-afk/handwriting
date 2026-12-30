@@ -1,9 +1,3 @@
-/**
- * Two panes of different widths on one note with attached ink: each pane reads its own
- * target point and shows the members at stored plus the difference to the record's point, so both show the group at
- * the same place against its words, before and after typing above, with no page write between and no stored point
- * moved. A bare LineAnchors per pane and the shared store: no DOM, no layout read.
- */
 import { describe, expect, it } from "vitest";
 import { ChangeSet, Text } from "@codemirror/state";
 import { LineAnchors, type LineLayout } from "./LineAnchor";
@@ -27,10 +21,6 @@ function record(): AttachmentRecord {
 	return { v: 1, id: "att-1", strokeIds: ["s1", "s2"], target: targetAt(DOC, from, from + word.length, "range"), ref: { x: 0, y: 80 }, layout: { width: 892, font: 26 }, probe: { id: "s1", x: 10, y: 89 } };
 }
 
-/**
- * A pane: `word` is where its target line's top-left reads, `typedPx` how far the typed line pushes it down (the narrow
- * pane wraps the typed line). Mixed x and y (trap 1).
- */
 function pane(path: string, width: number, word: { x: number; y: number }, typedPx: number) {
 	const at = { ...word };
 	const layout = (): LineLayout => ({ lines: doc.lines, lineText: (n) => doc.line(n).text, lineTop: (n) => (n - 1) * 40, pxPerWorld: 1 });
@@ -44,7 +34,6 @@ function pane(path: string, width: number, word: { x: number; y: number }, typed
 		at.y += typedPx;
 		anchors.follow.docChanged(changes, () => at.y, 1);
 	};
-	/** Each member's first shown point less the pane's word point. */
 	const againstWords = () => anchors.strokesFor(path, inlineInk.strokes(path)).filter((s) => s.id !== "free").map((s) => ({ id: s.id, x: s.points[0]!.x - at.x, y: s.points[0]!.y - at.y }));
 	return { anchors, type, againstWords, at };
 }
@@ -72,8 +61,6 @@ const close = (got: { id: string; x: number; y: number }[], want: { id: string; 
 
 describe("attached ink on two panes of different widths", () => {
 	it("both panes show the group at the same place against its words, with no write", () => {
-		// Defect: a pane shows the members at their stored points (the narrow pane 120 above its words), or a pane's
-		// read is spent by the other pane's width.
 		const { wide, narrow, writes, stored } = rig("attach-two-widths.md");
 		const before = stored();
 		const want = [{ id: "s1", x: 10, y: 9 }, { id: "s2", x: 40, y: 14 }];
@@ -85,8 +72,6 @@ describe("attached ink on two panes of different widths", () => {
 	});
 
 	it("after typing above, each pane by its own height, both still agree against the words, with no write", () => {
-		// Defect: the group follows the wide pane's 40 on the narrow pane (40 above its words there), or the typing
-		// writes the page to settle the points.
 		const { wide, narrow, writes, stored } = rig("attach-two-widths-typed.md");
 		const before = stored();
 		const changes = ChangeSet.of({ from: 0, insert: TYPED }, doc.length);

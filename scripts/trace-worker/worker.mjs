@@ -1,25 +1,3 @@
-/**
- * The receiving end of "Upload to developer". Wakes per request; nothing
- * runs between uploads and no machine of ours is involved.
- *
- * Storage is KV, not R2, deliberately: KV's free tier needs nothing
- * enabled in the dashboard, and a bug recording is one small JSON value -
- * KV's 25 MB value cap is six times the worker's own upload cap.
- *
- * Endpoints:
- *   POST /upload            body: the replay JSON. Returns {"id":"ab12cd34"}.
- *   GET  /r/<id>?key=SECRET the stored JSON back.
- *   GET  /list?key=SECRET   the newest 100 keys, newest first.
- *
- * Guards: 4 MB cap, must parse as a v1 trace capture, ids are random so
- * nobody can enumerate recordings, and reading anything back needs the
- * SECRET_KEY - recordings are strangers' pen geometry, and only the
- * developer should see them again. Uploads are anonymous, so each
- * recording expires after RETENTION_SECONDS and one address may upload
- * only UPLOADS_PER_HOUR times an hour (best effort: KV is eventually
- * consistent, so a burst can slip a few past the count).
- */
-
 const MAX_BYTES = 4 * 1024 * 1024;
 const RETENTION_SECONDS = 30 * 24 * 60 * 60;
 const UPLOADS_PER_HOUR = 30;
@@ -78,7 +56,6 @@ export default {
 	},
 };
 
-/** Every stored recording's key, oldest first: the whole namespace, page by page, minus the rate counters. */
 async function recordingNames(env) {
 	const names = [];
 	let cursor;

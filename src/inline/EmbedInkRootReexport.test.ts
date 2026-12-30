@@ -1,25 +1,3 @@
-/**
- * Which rendered root an embed's ink goes to, and where inside it, lives in
- * EmbedInkRoot.ts, and EmbedInk.ts re-exports the thirteen values and the one
- * type its importers use, so every importer keeps its import line. Four things a
- * type check cannot see are held here.
- *
- * LOAD. EmbedInkRoot.ts is imported first and alone. It takes four values back
- * from EmbedInk.ts and one from EmbedInkPrint.ts, and EmbedInk.ts imports from
- * it, so the modules form a cycle. Every other test imports EmbedInk.ts first; a
- * cycle that only works in that order fails here, at load.
- *
- * ONE COPY. Each re-exported value must be the very same function (or number)
- * from both files, not a second definition that happens to behave alike.
- *
- * NO BODY LEFT BEHIND. EmbedInk.ts holds no declaration of a moved name, and the
- * new file holds exactly one of each, so a half-finished move cannot pass with
- * the old copy still shadowing the new one.
- *
- * ONE DOOR EACH WAY. The new file names nothing of EmbedInk.ts or
- * EmbedInkPrint.ts beyond the lists below, and EmbedInk.ts names nothing of the
- * new file beyond its own list.
- */
 import { describe, expect, it } from "vitest";
 
 import { codeOnly } from "../CodeOnly";
@@ -28,7 +6,6 @@ import * as embed from "./EmbedInk";
 import embedRaw from "./EmbedInk.ts?raw";
 import rootRaw from "./EmbedInkRoot.ts?raw";
 
-/** The values EmbedInk.ts re-exports from the new file (the type EmbedInkVia goes with them). */
 const REEXPORTED = [
 	"EMBED_INK_WAIT_MS",
 	"embedInkAnchor",
@@ -45,7 +22,6 @@ const REEXPORTED = [
 	"embedInkRootIsEmbed",
 ] as const;
 
-/** Every declaration the new file holds. */
 const MOVED = [
 	"embedInkRoot",
 	"embedInkIsLiveEditorBlock",
@@ -64,10 +40,8 @@ const MOVED = [
 	"embedInkAnchor",
 ] as const;
 
-/** Every name the new file takes from EmbedInk.ts, and nothing else. */
 const FROM_EMBED = ["anchorSizer", "columnInset", "printAnchor", "sizerHeaderHeight"];
 
-/** Every name EmbedInk.ts takes from the new file, and nothing else. */
 const FROM_ROOT = ["embedInkAnchor", "embedInkRootHidden", "embedInkRootIsEmbed", "EmbedInkVia"];
 
 const embedSrc = embedRaw.replace(/\r\n/g, "\n");
@@ -77,7 +51,6 @@ function declarations(source: string, name: string): number {
 	return source.match(new RegExp(`^(?:export )?(?:async )?(?:function|const|let|interface|type) ${name}\\b`, "gm"))?.length ?? 0;
 }
 
-/** The names an import statement takes from one module, in any order, with `type` marks dropped. */
 function importedNames(source: string, from: string): string[] {
 	const found = [...codeOnly(source).matchAll(new RegExp(`^import\\s+(?:type\\s+)?\\{([^}]*)\\}\\s+from\\s+"${from}";`, "gm"))];
 	return found
@@ -87,7 +60,6 @@ function importedNames(source: string, from: string): string[] {
 		.sort();
 }
 
-/** An element that answers `closest` from a table of selector to result, and nothing else. */
 const finds = (table: Record<string, unknown>): HTMLElement =>
 	({ closest: (selector: string) => table[selector] ?? null }) as unknown as HTMLElement;
 

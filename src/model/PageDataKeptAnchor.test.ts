@@ -1,4 +1,3 @@
-/** A stroke's kept anchors in the page file: round trip, rounding, order, cap, a bad list kept as found, none when empty. */
 import { describe, expect, it } from "vitest";
 import { emptyPage, parsePage, readLineAnchor, serializePage } from "./PageData";
 import { computeBBox, type InkStroke, type LineAnchor } from "../ink/Stroke";
@@ -8,7 +7,6 @@ const entry = (width: number) => ({ line: 5, top: 160.12345, y: 251.987, key: 11
 
 type File = { strokes: { lineAnchor: Record<string, unknown> }[] };
 
-/** One stroke carrying `a` written (its file `kept` set to `fileKept` when given), read back, and written again. */
 function trip(a: LineAnchor, fileKept?: unknown) {
 	const points = [{ x: 10, y: 260, pressure: 0.5, t: 0 }, { x: 40, y: 270, pressure: 0.5, t: 1 }];
 	const s = { id: "k1", tool: "pen", color: "#111", width: 1, points, bbox: computeBBox(points, 2), createdAt: 1, lineAnchor: a } as InkStroke;

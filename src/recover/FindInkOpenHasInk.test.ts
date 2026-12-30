@@ -1,4 +1,3 @@
-// The list openFindInk opens: no Restore on a row whose note holds ink; and Restore refuses when the note is renamed under its question.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const seen = vi.hoisted(() => ({ opened: [] as unknown[], notices: [] as string[] }));
@@ -65,7 +64,6 @@ function disk(files: Record<string, string>): ReplaceDisk {
 	return d;
 }
 
-/** The plugin as openFindInk reads it: its vault over the disk, a real page store, the census naming the note's page id, nothing queued. */
 function pluginOver(d: ReplaceDisk, ids: Record<string, string>): HandwritingPlugin {
 	const notes = Object.keys(ids).map((path) => ({ path, extension: "md", name: path, basename: path.replace(/\.md$/, "") }));
 	return {
@@ -89,7 +87,6 @@ function pluginOver(d: ReplaceDisk, ids: Record<string, string>): HandwritingPlu
 	} as unknown as HandwritingPlugin;
 }
 
-/** Runs openFindInk and draws the one list it opens: its rows' buttons (Show file left out) and has-ink lines. */
 async function openedList(plugin: HandwritingPlugin): Promise<{ buttons: string[]; stops: string[] }> {
 	await openFindInk(plugin);
 	expect(seen.notices, "no notice: the census is ready").toEqual([]);
@@ -110,7 +107,6 @@ async function openedList(plugin: HandwritingPlugin): Promise<{ buttons: string[
 	};
 }
 
-/** What the note's live page holds when the list opens, and whether Restore's rule counts it as ink. */
 const STATES: [what: string, live: Record<string, string>, hasInk: boolean][] = [
 	["strokes", { [`${F}/X.json`]: pageText("X", ["x1"]) }, true],
 	["a text box", { [`${F}/X.json`]: pageText("X", [], { textBoxes: [BOX] } as never) }, true],

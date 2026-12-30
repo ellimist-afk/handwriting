@@ -1,28 +1,3 @@
-/**
- * What it looks like: a zoom commit on a heavy note repaints its whole layer by path, about 440 ms each on a 28,358-stroke note.
- * A paint of the whole layer at the camera and backing the layer already shows draws the same picture again: time spent for no
- * change on screen. A paint after the line correction moved the scroll is not that (the camera changed).
- *
- * GATE CELLS. Count per zoom commit, from the settled picture before it to the settled picture after it (no stand-in held, no
- * build pending): at most one whole paint by path, and no wasted whole paint. A wasted whole paint is a by-path paint of the whole
- * layer whose camera and backing equal the previous whole paint's; it names the call site that paid it (first pass, attempt N,
- * write, complete, finally; unnamed for anything else). Two by-path whole paints at different cameras in one commit are waste too
- * (the first is never shown), which the bound of one catches. Reported beside them, not asserted: whole copies of a zoom stand-in
- * and whole repaints deferred under a held stand-in.
- * Two arms. The app as it ships: a zoom stand-in may be held, and a whole repaint under it is deferred to one copy and draws
- * nothing, so an extra repaint there costs nothing and this arm stays green when a commit asks for one too many. The control arm,
- * with no stand-in taken, draws every whole repaint by path: it is the arm that decides. Every cell's counts go to HW_Z2_OUT, one
- * JSON line per cell, the whole file rewritten on each row, when it is set.
- * Three entries: a pinch lift (the settle hold and its attempts), the zoom bar (a bare commitCameraScale) and ctrl+wheel (four
- * real wheel events in or out, the run ended by its quiet time; the scale it reaches is measured, not set). Two fixtures: the heavy
- * note's sidecar (HW_ISL_SIDECAR, 28,358 strokes, the staged copy of the vault note, not checked in; skipped without it) and
- * Alan's "Untitled 1" ink (checked in). Each from 100 percent: the pinch and the bar to 150 and to 50 percent.
- *
- * PIXEL CELL. After the settle at 150 and 50 percent (zoom bar), the whole layer equals a path draw of every stroke at the camera
- * it was painted at: zero snap.
- *
- * Run: HW_ISL_SIDECAR=<sidecar copy> npx vitest run --config vitest.render.mts test/render/ZoomSettleWaste.test.ts
- */
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -36,7 +11,6 @@ declare const process: { env: Record<string, string | undefined> };
 const SIDECAR_PATH = process.env.HW_ISL_SIDECAR ?? "";
 const OUT = process.env.HW_Z2_OUT ?? "";
 const rows: string[] = [];
-/** The whole file is written again on every row, so a cell that fails later leaves the rows before it. */
 const record = (row: unknown) => { if (OUT) { rows.push(JSON.stringify(row)); writeFileSync(OUT, rows.join("\n") + "\n"); } };
 const HAVE_HEAVY = SIDECAR_PATH !== "" && existsSync(SIDECAR_PATH);
 const HEAVY = HAVE_HEAVY ? readFileSync(SIDECAR_PATH, "utf8") : "";
@@ -63,7 +37,6 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 type Call = <T>(name: string, ...a: unknown[]) => Promise<T>;
 type Counts = { whole: number; wasted: number; copies: number; deferrals: number; sites: string[] };
 
-/** Mount the fixture at canvas zoom 1 with Infinite Canvas on, as desktop, then run `body` with the recorder on. */
 async function withRig(fx: Fixture, body: (api: { page: Page; call: Call }) => Promise<void>) {
 	const context = await browser.newContext({ viewport: null, hasTouch: true });
 	const page = await context.newPage();
@@ -93,7 +66,6 @@ async function withRig(fx: Fixture, body: (api: { page: Page; call: Call }) => P
 }
 
 type Entry = "pinch" | "bar" | "wheel";
-/** One zoom commit from 100 percent through `entry` towards `to`, counted from the settled picture before it to the settled one after. */
 async function commitCounted(call: Call, entry: Entry, to: number) {
 	await call("awaitSharp");
 	await call("resetPaintCounts");

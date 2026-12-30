@@ -1,15 +1,3 @@
-/**
- * A page whose /Rotate is not a multiple of 90.
- *
- * The spec allows only multiples of 90, but such files are found in the wild.
- * The viewer shows the page upright, as if the key said 0, and the ink is
- * stored upright. So the reader has to take the turn as 0, and the flattened
- * copy has to put the ink where an upright page puts it. Rounding 45 to 90 or
- * 135 to 180 turns the copied ink a quarter or a half turn off its place.
- *
- * The flatten cells run the real writer and follow the page's last content
- * stream through every `q`, `Q` and `cm` to where each path point lands.
- */
 import { describe, expect, it } from "vitest";
 import { InkStroke, computeBBox } from "./Stroke";
 import { appendInkToPdf } from "./InkPdfAppend";
@@ -41,7 +29,6 @@ function flatten(src: string, strokes: readonly InkStroke[]): PdfDoc {
 	return doc.value;
 }
 
-/** The page's own ink: the last stream in its content list, as written. */
 function inkStream(doc: PdfDoc, pageNum: number): string {
 	const contents = dictEntries(objectBody(doc, pageNum)!).get("/Contents")!;
 	const refs = contents.match(/\d+ 0 R/g) ?? [];
@@ -53,7 +40,6 @@ function inkStream(doc: PdfDoc, pageNum: number): string {
 
 type M = [number, number, number, number, number, number];
 
-/** Every path point of a content stream, in page space: the stream's own `cm`s applied in order. */
 function placedPoints(content: string): Array<[number, number]> {
 	const out: Array<[number, number]> = [];
 	const stack: M[] = [];
@@ -86,7 +72,6 @@ function placedPoints(content: string): Array<[number, number]> {
 	return out;
 }
 
-/** The centre of the placed ink, to a tenth. */
 function centre(pts: ReadonlyArray<[number, number]>): [number, number] {
 	const xs = pts.map((p) => p[0]);
 	const ys = pts.map((p) => p[1]);
@@ -94,7 +79,6 @@ function centre(pts: ReadonlyArray<[number, number]>): [number, number] {
 	return [r((Math.min(...xs) + Math.max(...xs)) / 2), r((Math.min(...ys) + Math.max(...ys)) / 2)];
 }
 
-/** A short stroke centred on (115, 201.5) of the stored, upright frame of a 612 x 792 page. */
 const upperLeft = (): InkStroke =>
 	stroke([
 		[100, 200],
@@ -121,10 +105,8 @@ describe("a page whose /Rotate is not a multiple of 90", () => {
 
 	it("control: an upright page and a quarter-turned page place the stroke as before", () => {
 		const upright = centre(placedPoints(inkStream(flatten(document(1), [upperLeft()]), 3)));
-		// Stored (115, 201.5) on a 792-high page is (115, 590.5) in PDF space.
 		expect(near(upright, [115, 590.5]), `upright centre ${JSON.stringify(upright)}`).toBe(true);
 		const quarter = centre(placedPoints(inkStream(flatten(document(1, () => "/Rotate 90 "), [upperLeft()]), 3)));
-		// The same stored point on a page the file turns 90 is turned back to (201.5, 115).
 		expect(near(quarter, [201.5, 115]), `quarter-turn centre ${JSON.stringify(quarter)}`).toBe(true);
 	});
 

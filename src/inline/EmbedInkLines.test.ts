@@ -1,12 +1,3 @@
-/**
- * Read-only views draw anchored ink on its words: the line-to-block rules, the guards and the cached-section mapping.
- *
- * One note throughout, in the editor's 1-based lines: a three-line frontmatter (hidden in the editor, so line 4 is at
- * the top), three one-line paragraphs with two blank lines between each, a blank line, a three-item list, three blank
- * lines and a last paragraph. Every editor line is 24 px; the frontmatter takes none. The rendered blocks sit where a
- * reading view puts them: paragraph margins in place of the blank lines, the list one 72 px block. A stroke's anchor
- * holds the editor's line top, so its correction is the rendered top minus that.
- */
 import { describe, expect, it } from "vitest";
 import type { InkStroke, LineAnchor } from "../ink/Stroke";
 import { embedInkDy, lineTopIn, mapCachedSections, shownStrokes, spansFromCache, splitLines, type BlockLines, type BlockRows, type LineSpans } from "./EmbedInkLines";
@@ -22,12 +13,9 @@ const TEXT = [
 ].join("\n");
 const LINES = splitLines(TEXT);
 const LINE = 24;
-/** The lines-above hash of 1-based line n in `lines`, as the editor takes it. */
 const aboveIn = (lines: readonly string[], n: number) => aboveOf(newAboveRun(), n, (k) => lineKey(lines[k - 1]!));
-/** The editor's top of 1-based line n: the frontmatter is hidden, line 4 is at 0. */
 const editorTop = (n: number) => Math.max(0, n - 4) * LINE;
 
-/** A block of 0-based lines [lineStart, lineEnd] with its rendered box. */
 const block = (lineStart: number, lineEnd: number, top: number, height: number): BlockLines => ({
 	lineStart,
 	lineEnd,
@@ -38,7 +26,6 @@ const BLOCKS = [block(3, 3, 0, 24), block(6, 6, 60, 24), block(9, 9, 120, 24), b
 const SPANS: LineSpans = { lines: LINES, blocks: BLOCKS, skip: [{ from: 0, to: 2 }] };
 
 let serial = 0;
-/** A stroke whose bbox top sits `below` px under editor line `line`'s top, anchored there as the editor would. */
 function anchored(line: number, below = 4, over: Partial<LineAnchor> = {}): InkStroke {
 	const y = editorTop(line) + below;
 	const a: LineAnchor = { line, top: editorTop(line), y, key: lineKey(LINES[line - 1]!), width: 668, fontPx: 16, above: aboveIn(LINES, line), ...over };
@@ -61,14 +48,11 @@ describe("a line's top in the rendered view", () => {
 	});
 
 	it("a later line of a block of several lines takes its share of the block's height (an estimate)", () => {
-		// 0-based 13 is the list's third line: 180 + 2 * 72 / 3.
 		expect(lineTopIn(SPANS, 13)).toBe(228);
 		expect(embedInkDy(anchored(14), SPANS)).toBe(228 - editorTop(14));
 	});
 
 	it("the anchor's 1-based line N is the renderer's 0-based line N - 1", () => {
-		// Line 7 is the middle paragraph's text; its block starts at 0-based 6. Read one line off, the key would be a
-		// blank line's and the stroke would keep its page position.
 		const s = anchored(7);
 		expect(s.lineAnchor!.key).toBe(lineKey(LINES[6]!));
 		expect(lineKey(LINES[7]!)).not.toBe(s.lineAnchor!.key);
@@ -78,36 +62,25 @@ describe("a line's top in the rendered view", () => {
 
 describe("a blank line rides the block below only when it is the line right above it (issue 67)", () => {
 	it("of two blank lines between paragraphs, the first rides the one above and the second the one below", () => {
-		// 0-based 7 is one line below the middle paragraph and two above the third: the middle one's bottom.
 		expect(lineTopIn(SPANS, 7)).toBe(60 + 24);
 		expect(embedInkDy(anchored(8), SPANS)).toBe(84 - editorTop(8));
-		// 0-based 8 is one line above the third paragraph: one line height above its top.
 		expect(lineTopIn(SPANS, 8)).toBe(120 - LINE);
 		expect(embedInkDy(anchored(9), SPANS)).toBe(96 - editorTop(9));
 	});
 
 	it("a blank line two lines above the block below keeps its distance under the block above (was: a tie goes down)", () => {
-		// 0-based 15 is two lines below the list and two above the last paragraph: one line under the list's bottom.
-		// Until issue 67 this was a tie and rode the last paragraph, 300 - 2 * 24.
 		expect(lineTopIn(SPANS, 15)).toBe(180 + 72 + LINE);
-		// 0-based 16, right above the last paragraph, still rides it.
 		expect(lineTopIn(SPANS, 16)).toBe(300 - LINE);
 	});
 
 	it("frontmatter lines are crossed as blank and not counted", () => {
-		// 0-based 1 is inside the frontmatter, two lines above the first paragraph and not right above it: no block above,
-		// so the run counts down from the first paragraph's top, the frontmatter lines not counted. Until issue 67 it rode
-		// the paragraph, 0 - 2 * 24. No anchor reaches this line (anchoredDy turns frontmatter away first).
 		expect(lineTopIn(SPANS, 1)).toBe(0);
-		// 0-based 2, the closing fence, is right above it.
 		expect(lineTopIn(SPANS, 2)).toBe(0 - LINE);
 	});
 
 	it("a blank line whose way to a block crosses text with no block has no top", () => {
 		const spans: LineSpans = { ...SPANS, blocks: BLOCKS.filter((b) => b.lineStart !== 9) };
-		// 0-based 10 is blank; above it is the third paragraph's text, now with no block; below it the list.
 		expect(lineTopIn(spans, 10)).toBe(180 - LINE);
-		// 0-based 8 is blank; below it the third paragraph's text with no block, above it the middle paragraph.
 		expect(lineTopIn(spans, 8)).toBe(60 + 24 + LINE);
 		const none: LineSpans = { ...SPANS, blocks: [] };
 		expect(lineTopIn(none, 8)).toBeNull();
@@ -115,8 +88,6 @@ describe("a blank line rides the block below only when it is the line right abov
 });
 
 describe("a later line of a block whose element shows one row per line: that row's top, exact", () => {
-	// 0-based: a list of three items, the second wrapping to two rendered lines (lines 0-2); a fenced code block of
-	// four rows, the third empty (4-9); a paragraph of three lines joined by hard breaks, the first wrapping (11-13).
 	const KINDS = splitLines([
 		"- one", "- two, long enough to wrap", "- three", "",
 		"```js", "a", "b", "", "c", "```", "",
@@ -132,11 +103,8 @@ describe("a later line of a block whose element shows one row per line: that row
 		rows: () => r,
 	});
 	const at = (b: BlockLines, i: number, lines: readonly string[] = KINDS) => lineTopIn({ lines, blocks: [b], skip: [] }, i);
-	// Item tops 0, 24, 72 in a 96 px list: the estimate would put the items at 32 and 64.
 	const LIST = kinded(0, 2, 0, 96, rows("list", [0, 24, 72]));
-	// Rows at 12 (the padding), 36, 60, 84 in a 130 px block: the estimate takes each of its six lines as 130 / 6.
 	const CODE = kinded(4, 9, 120, 130, rows("code", [12, 36, 60, 84]));
-	// Visual lines start at 0, 48 (after the wrapped first line) and 72 in a 96 px paragraph.
 	const BREAKS = kinded(11, 13, 264, 96, rows("breaks", [0, 48, 72]));
 
 	it("a flat list: each item's top", () => {
@@ -193,7 +161,6 @@ describe("guards: page position", () => {
 	});
 
 	it("the text above the line edited where no anchor followed it: a blank line's ink keeps its page position", () => {
-		// Line 8 is blank and hashes the same after the paragraph on line 7 is edited; the lines above it do not.
 		const s = anchored(8);
 		expect(embedInkDy(s, SPANS)).toBe(84 - editorTop(8));
 		const edited = LINES.map((l, i) => (i === 6 ? "This is second, the middle one, and much longer now." : l));
@@ -253,7 +220,6 @@ describe("shown strokes", () => {
 
 describe("text at another size than the note's reference: the view draws world units at that zoom", () => {
 	it("the correction is the rendered top in world units, the px top over the zoom, less the anchor's top", () => {
-		// Text at half the reference: the middle paragraph's px top 60 is 120 world units down.
 		expect(embedInkDy(anchored(7), SPANS, 0.5)).toBe(120 - editorTop(7));
 		expect(embedInkDy(anchored(8), SPANS, 0.5)).toBe(168 - editorTop(8));
 		expect(embedInkDy(anchored(7), SPANS, 1.5)).toBe(40 - editorTop(7));
@@ -296,10 +262,43 @@ describe("a render with no section info: cached sections laid onto its blocks", 
 	it("type guard: a heading, list, code, table or rule must render as one; a paragraph takes any element", () => {
 		expect(mapCachedSections(SECTIONS, [["DIV", "P"], ["DIV", "P"], ["UL", "LI"]])).toBeNull();
 		expect(mapCachedSections(SECTIONS, [["DIV", "SPAN"], ["H2", null], ["DIV", "OL"]])?.length).toBe(3);
-		expect(mapCachedSections([{ type: "code", lineStart: 0, lineEnd: 2 }], [["DIV", "DIV"]])).toBeNull();
+		expect(mapCachedSections([{ type: "code", lineStart: 0, lineEnd: 2 }], [["DIV", "DIV"]])?.length).toBe(1);
 		expect(mapCachedSections([{ type: "code", lineStart: 0, lineEnd: 2 }], [["PRE", "CODE"]])?.length).toBe(1);
 		expect(mapCachedSections([{ type: "table", lineStart: 0, lineEnd: 2 }], [["DIV", "TABLE"]])?.length).toBe(1);
 		expect(mapCachedSections([{ type: "thematicBreak", lineStart: 0, lineEnd: 0 }], [["HR", null]])?.length).toBe(1);
+		for (const type of ["heading", "list", "table", "thematicBreak"]) {
+			expect(mapCachedSections([{ type, lineStart: 0, lineEnd: 2 }], [["DIV", "DIV"]]), `${type}, wrapped`).toBeNull();
+			expect(mapCachedSections([{ type, lineStart: 0, lineEnd: 2 }], [["P", null]]), `${type}, bare`).toBeNull();
+		}
+	});
+
+	const typed = (...types: string[]) => types.map((type, k) => ({ type, lineStart: 2 * k, lineEnd: 2 * k }));
+
+	it("a code block a plugin draws: its div stands for the PRE, bare in an embed and in the print's own div in a print", () => {
+		const note = typed("paragraph", "code", "heading");
+		for (const first of ["DIV", "TABLE", "UL", "H2", "P", "svg", null])
+			expect(mapCachedSections(note, [["P", null], ["DIV", first], ["H2", null]])?.length, `an embed, a ${first} first in the plugin's div`).toBe(3);
+		expect(mapCachedSections(note, [["DIV", "P"], ["DIV", "DIV"], ["DIV", "H2"]])?.length, "a print").toBe(3);
+	});
+
+	it("a link definition draws nothing: the blocks round it keep their lines", () => {
+		expect(mapCachedSections(typed("paragraph", "definition", "paragraph"), [["DIV", "P"], ["DIV", "P"]])?.map((s) => s.lineStart)).toEqual([0, 4]);
+	});
+
+	it("a <details> with an empty line in it, two sections and one element: a plugin's block and a definition line are laid as a plain code block and as no line", () => {
+		const note = typed("paragraph", "html", "paragraph", "code", "definition", "paragraph"), bare = note.filter((s) => s.type !== "definition");
+		const print = (code: string) => [["DIV", "P"], ["DIV", "DETAILS"], ["DIV", code], ["DIV", "P"]] as const;
+		expect(mapCachedSections(note, print("DIV")), "no file name over it: one section too many").toBeNull();
+		const named = (code: string) => [["H1", null], ...print(code)] as const;
+		expect(mapCachedSections(bare, named("PRE")), "premise: the count fits").not.toBeNull();
+		expect(mapCachedSections(note, named("DIV"))).toEqual(mapCachedSections(bare, named("PRE")));
+	});
+
+	it("a print's own div says nothing of a code section: over another block it is no pair, though the count fits", () => {
+		for (const other of ["P", "H2", "UL", "OL", "TABLE", "BLOCKQUOTE"])
+			expect(mapCachedSections(typed("paragraph", "code"), [["DIV", "P"], ["DIV", other]]), other).toBeNull();
+		expect(mapCachedSections(typed("paragraph", "code", "html"), [["H1", null], ["DIV", "P"], ["DIV", "PRE"]]), "the file's name first").toBeNull();
+		expect(mapCachedSections(typed("html", "code", "paragraph", "html"), [["DIV", "PRE"], ["DIV", "P"], ["DIV", "DIV"], ["DIV", "DIV"]]), "two elements at the end").toBeNull();
 	});
 
 	it("text not yet read: no lines, so the strokes keep their page positions", () => {
@@ -323,10 +322,6 @@ describe("text as lines", () => {
 });
 
 describe("anchors are honoured as the editor honours them: under one signature", () => {
-	// The editor moves a stroke by its anchor only while the editor's width and font are the anchor's (LineAnchor.ts
-	// underSignature). An anchor taken under another width holds that width's wrap: the editor leaves the stroke where it
-	// was drawn, so this view does too. Alan's Untitled 1: 918 strokes anchored under eleven older widths jumped up to
-	// 694 px into Reading view while the editor left them in place.
 	const LIVE = { width: 668, fontPx: 16, charWidth: 8.8 };
 
 	it("with an editor open on the note, an anchor under its signature moves and one under another width does not", () => {
@@ -346,7 +341,6 @@ describe("anchors are honoured as the editor honours them: under one signature",
 		const out = shownStrokes([old, newest], SPANS, 1, null);
 		expect(out[0]).toBe(old);
 		expect(out[1]!.bbox.y).toBe(newest.bbox.y + (120 - editorTop(10)));
-		// The other way round, the old width is the newest: now the 668 stroke stays.
 		const flipped = shownStrokes([{ ...old, createdAt: 3 }, newest], SPANS, 1, null);
 		expect(flipped[0]!.bbox.y).toBe(old.bbox.y - 12);
 		expect(flipped[1]).toBe(newest);
@@ -361,7 +355,6 @@ describe("anchors are honoured as the editor honours them: under one signature",
 	});
 
 	it("an anchor on a frontmatter line takes no correction", () => {
-		// Line 1 is the opening fence. Read as a blank line it rode the first paragraph's top less two lines.
 		const s = anchored(1, 4, { top: 0 });
 		expect(embedInkDy(s, SPANS, 1, LIVE)).toBe(0);
 		expect(shownStrokes([s], SPANS, 1, LIVE)[0]).toBe(s);

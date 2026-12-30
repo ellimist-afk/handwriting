@@ -30,9 +30,6 @@ function harness(options: Options = {}) {
 		return options.reload ? options.reload(id) : true;
 	};
 	const inlineAdopt = async () => {
-		// This reduced dependency models the preserving adoption contract. The
-		// legacy event label is retained so the isolation assertions keep proving
-		// ordering and fault containment rather than implementation vocabulary.
 		const changed = await reload("note");
 		return {
 			outcome: "adopted" as const,
@@ -42,8 +39,6 @@ function harness(options: Options = {}) {
 		};
 	};
 	const pdfAdopt = async (id: string): Promise<ExternalAdoptionResult> => {
-		// Same executable poll contract as production: the test's `reload` seam
-		// models a completed preserving adoption, never fallback authority.
 		const changed = await reload(id);
 		return {
 			outcome: "adopted" as const,
@@ -84,7 +79,7 @@ function harness(options: Options = {}) {
 		() => "deck.slides",
 		() => reload("deck.slides"),
 		{ error: (...args: unknown[]) => errors.push(args) },
-		() => () => true, // Explicit quiet binding in this reduced host.
+		() => () => true,
 	);
 	return {
 		events, errors, detachedErrors, queued, document, controllers, roots, host,
@@ -245,11 +240,11 @@ describe("the registered live-reload poll", () => {
 		expect(h.host.pollStats).toEqual({ ticks: 7, hidden: 0, spaced: 1, checks: 6 });
 		changed = true;
 		h.events.length = 0;
-		await h.tick(); // Tick 8 adopts; the other surfaces all report no change.
+		await h.tick();
 		expect(h.events).toContain("reload:pdf-0");
 		changed = false;
 		h.events.length = 0;
-		await h.tick(); // Tick 9 would be spaced out if adoption had not reset quietTicks.
+		await h.tick();
 		expect(h.host.pollStats).toEqual({ ticks: 9, hidden: 0, spaced: 1, checks: 8 });
 		expect(h.events).toEqual(["paint:pdf-0", "check:pdf-0", "check:pdf-1", "check:note", "check:deck.slides"]);
 		expect(h.errors).toHaveLength(1);
@@ -259,8 +254,6 @@ describe("the registered live-reload poll", () => {
 
 	it("backs the sidecar check off to one tick in five on a long quiet run and no further", async () => {
 		const h = harness({ check: () => false });
-		// The stride grows by one for every five quiet checks and stops at five: from the twenty-first quiet check on,
-		// every window of fifty ticks holds exactly ten checks.
 		for (let tick = 0; tick < 200; tick++) await h.tick();
 		const before = h.host.pollStats.checks;
 		for (let tick = 0; tick < 50; tick++) await h.tick();

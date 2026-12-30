@@ -27,10 +27,9 @@ import { applyOp } from "../pdf/PdfInkHistory";
 const SCALE = 2;
 const W = 600;
 const H = 800;
-const GUTTER = 8; // two 4px transparent borders, as Obsidian's `.spread .page` CSS gives
+const GUTTER = 8;
 const ROWGAP = 10;
 
-/** Two-page spread: rows [1,2], [3,4]; pages in a row share topPx. */
 const SPREAD: PageBox[] = [
 	{ pageNumber: 1, leftPx: 0, topPx: 0, widthPx: W, heightPx: H },
 	{ pageNumber: 2, leftPx: W + GUTTER, topPx: 0, widthPx: W, heightPx: H },
@@ -42,7 +41,6 @@ function sample(x: number, y: number): PenSample {
 	return { x, y, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 };
 }
 
-/** Euclidean distance from a point to a box (0 inside). */
 function distTo(b: PageBox, x: number, y: number): number {
 	const dx = Math.max(0, b.leftPx - x, x - (b.leftPx + b.widthPx));
 	const dy = Math.max(0, b.topPx - y, y - (b.topPx + b.heightPx));
@@ -57,8 +55,6 @@ describe("pageAt, spread layout (pure, production PageMap)", () => {
 	];
 	for (const c of cases) {
 		it(c.name, () => {
-			// Precondition: the point is in no box (fallback path), and the
-			// intended page is strictly the nearest one.
 			expect(SPREAD.some((b) => boxContains(b, c.x, c.y)), "precondition: point is off every page").toBe(false);
 			const nearest = [...SPREAD].sort((a, b) => distTo(a, c.x, c.y) - distTo(b, c.x, c.y));
 			expect(nearest[0]!.pageNumber, "precondition: intended page is nearest").toBe(c.want);
@@ -167,7 +163,7 @@ describe("PdfInkController pen path, spread layout", () => {
 	});
 
 	it("a stroke that starts 7px right of the right-hand page and moves onto it belongs to page 2", () => {
-		const x0 = 2 * W + GUTTER + 7; // 1215: pane margin right of page 2
+		const x0 = 2 * W + GUTTER + 7;
 		pen.penDown(sample(x0, 200));
 		pen.penRaw([sample(1150, 250), sample(1100, 300), sample(1000, 350)]);
 		pen.penUp();
@@ -177,7 +173,6 @@ describe("PdfInkController pen path, spread layout", () => {
 		const s = add!.strokes[0]!;
 		const maxX = Math.max(...s.points.map((p) => p.x));
 		const minX = Math.min(...s.points.map((p) => p.x));
-		// Report the bound page and the stored x range in the failure message.
 		expect(
 			s.page,
 			`stroke saved on page ${s.page} with page-x ${minX.toFixed(1)}..${maxX.toFixed(1)} pt (page width ${W / SCALE} pt)`

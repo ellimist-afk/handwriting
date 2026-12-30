@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { DWELL_MS, snapKindOf, snapStroke, type SnappedKind } from "./ShapeSnap";
 import { InkPoint, InkStroke, computeBBox } from "./Stroke";
 
-/** A seeded hand: the same wobble every run, so the cells never flake. */
 function hand(seed: number): (amp: number) => number {
 	let s = seed | 0;
 	return (amp) => {
@@ -18,7 +17,6 @@ interface Q {
 	y: number;
 }
 
-/** The pen along a path of corners, a sample every 5 world units, each sample off by up to `amp`. */
 function drawn(path: readonly Q[], amp: number, seed: number): InkPoint[] {
 	const jit = hand(seed);
 	const out: InkPoint[] = [];
@@ -35,7 +33,6 @@ function drawn(path: readonly Q[], amp: number, seed: number): InkPoint[] {
 	return out;
 }
 
-/** The corners of a regular figure of n sides round (200, 200), closed back to the first. */
 function regular(n: number, r: number, turn: number): Q[] {
 	return Array.from({ length: n + 1 }, (_, i) => {
 		const a = turn + (2 * Math.PI * i) / n;
@@ -43,7 +40,6 @@ function regular(n: number, r: number, turn: number): Q[] {
 	});
 }
 
-/** A hand circle: a slow egg-shaped wobble of `wobble` of the radius and a jitter of `jitter` of it at every sample. */
 function handCircle(r: number, wobble: number, jitter: number, seed: number): InkPoint[] {
 	const jit = hand(seed);
 	const out: InkPoint[] = [];
@@ -55,7 +51,6 @@ function handCircle(r: number, wobble: number, jitter: number, seed: number): In
 	return out;
 }
 
-/** Append a stationary hold at the final point, so the snap is requested. */
 function withDwell(points: InkPoint[]): InkPoint[] {
 	const last = points[points.length - 1]!;
 	const out = [...points];
@@ -67,13 +62,11 @@ function strokeOf(points: InkPoint[]): InkStroke {
 	return { id: "raw", tool: "pen", color: "#4b7bec", width: 2.2, points, bbox: computeBBox(points, 4.4), createdAt: 1 } as InkStroke;
 }
 
-/** What a held stroke snaps to: its kind, or null when it stays as drawn. */
 function snapsTo(points: InkPoint[]): SnappedKind | null {
 	const s = snapStroke(strokeOf(withDwell(points)));
 	return s ? (snapKindOf(s) ?? null) : null;
 }
 
-/** Furthest over nearest distance of the outline from its centre: 1 / cos(180 deg / n) for a regular figure of n sides. */
 function spread(points: readonly InkPoint[]): number {
 	const ring = points.slice(0, -2);
 	const cx = ring.reduce((a, p) => a + p.x, 0) / ring.length;
@@ -97,7 +90,6 @@ describe("regular figures of five, six and eight sides snap", () => {
 					expect(s).not.toBe(null);
 					expect(snapKindOf(s!)).toBe(kind);
 					expect(spread(s!.points)).toBeCloseTo(1 / Math.cos(Math.PI / n), 1);
-					// The size it was drawn at: the corners stay on the drawn radius (the box also holds the pen's width each side).
 					const b = s!.bbox;
 					expect(b.width).toBeGreaterThan(r * 1.5);
 					expect(b.width).toBeLessThan(r * 2 + 12);

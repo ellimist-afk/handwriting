@@ -1,25 +1,3 @@
-/**
- * The inline ink store's commit methods live in InlineInkStoreCommit.ts and are
- * installed on InlineInkStore.prototype when InlineInkStore.ts loads. Four things
- * a type check cannot see are held here, as the install tests of the other split
- * files hold them for theirs.
- *
- * LOAD ORDER. InlineInkStore.ts imports the install function, and the commit file
- * imports the class back as a type only. Every other test imports
- * InlineInkStore.ts first. This file imports the commit file first, so a cycle
- * that only works in the usual order fails here, at load.
- *
- * THE INSTALL. Each moved name must be an own property of the prototype with the
- * descriptor a class method has. A name left out of the install still
- * type-checks, because the interface declares it, and would only fail when that
- * gesture ran on a device.
- *
- * NO BODY LEFT BEHIND. The class body declares none of the moved names, and the
- * commit file declares each once, so a half-finished move cannot pass with the
- * old copy still shadowing the new one.
- *
- * ONE DOOR. The commit file names nothing of the store beyond the list below.
- */
 import { describe, expect, it } from "vitest";
 
 import { installInlineInkStoreCommit } from "./InlineInkStoreCommit";
@@ -44,7 +22,6 @@ const MOVED = [
 	"moveStrokes",
 ] as const;
 
-/** Every name the commit file takes from the store, and nothing else. */
 const FROM_STORE = ["InlineInkStore", "NoteRecord"];
 
 const storeSrc = storeRaw.replace(/\r\n/g, "\n");
@@ -65,7 +42,6 @@ function stroke(id: string, x = 0, y = 0): InkStroke {
 	};
 }
 
-/** A store with no host: the prototype and an own byPath. */
 function bareStore(): InlineInkStore {
 	const store = Object.create(InlineInkStore.prototype) as InlineInkStore;
 	Object.defineProperty(store, "byPath", { value: new Map() });

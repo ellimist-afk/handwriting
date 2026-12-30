@@ -1,17 +1,3 @@
-/**
- * A STROKE FIELD VALUE THIS BUILD DOES NOT KNOW SURVIVES A RE-SAVE.
- *
- * A newer build, or another device, may write a stroke whose tool, device or
- * widthMode holds a value this build has no meaning for. The stroke is drawn
- * with this build's default (a pen, a stylus, pressure width), which is the
- * best it can do. Saving the page again wrote that default back over the
- * value, so the build that wrote it read a different stroke from then on.
- * The pressure profile already keeps an unknown value through the field map;
- * the other three did not.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug. The
- * known values are the control: they round-trip as they always have.
- */
 import { describe, expect, it } from "vitest";
 import { parsePage, serializePage } from "./PageData";
 
@@ -35,7 +21,6 @@ function fileWith(stroke: Record<string, unknown>): string {
 	});
 }
 
-/** The first stroke of a page as the saved JSON holds it. */
 function savedStroke(text: string): Record<string, unknown> {
 	return (JSON.parse(text) as { strokes: Record<string, unknown>[] }).strokes[0]!;
 }

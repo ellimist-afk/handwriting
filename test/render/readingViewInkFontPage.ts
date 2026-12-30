@@ -1,13 +1,3 @@
-/**
- * The page for ReadingViewInkFont.test.ts: Alan's three-paragraph note and its three strokes, drawn in the editor at
- * 12 px text against the note's reference font of 26 px, rendered in Reading view (or an embed) at a given text size.
- *
- * Stored coordinates are world units, one px at the reference font. The editor draws them at its font over the
- * reference (12 / 26 when Alan drew), and its line anchors hold tops in world units. Each case paints one stroke
- * twice: first with the text at the reference size, where world units are px; then at the case's size. The first
- * paint gives the stroke's painted box in the frame of its anchor line and of the column; the second must show the
- * same box scaled by the case's font over the reference, about the same line top and the same column left.
- */
 import * as embedInk from "../../src/inline/EmbedInk";
 import { attachEmbedInkOnceReady, initEmbedInkRefresh, teardownEmbedInk } from "../../src/inline/EmbedInk";
 import type { InkStroke } from "../../src/ink/Stroke";
@@ -16,7 +6,6 @@ import { installObsidianDom } from "./obsidianDom";
 
 installObsidianDom();
 
-/** The note's sections as the preview renderer gives them, 0-based: the frontmatter, then three one-line paragraphs. */
 const SECTIONS = [
 	{ type: "yaml", lineStart: 0, lineEnd: 5 },
 	{ type: "paragraph", lineStart: 6, lineEnd: 6 },
@@ -25,16 +14,12 @@ const SECTIONS = [
 ];
 
 export interface FontCase {
-	/** The stroke's index in the sidecar: 0 the circle, 1 and 2 the underline's two strokes. */
 	stroke: number;
-	/** The rendered text's size, px. */
 	font: number;
-	/** The note's reference font, px, as the store holds it; null for a note with none. */
 	ref: number | null;
 	view: "reading" | "embed";
 }
 
-/** What the test hands the page: the note's text and its ink file, as read from the fixtures. */
 export interface FontNote {
 	text: string;
 	sidecar: string;
@@ -48,14 +33,12 @@ function reset(): void {
 	document.body.className = "theme-light";
 }
 
-/** The painted box of the canvas layer's pixels, page px, and a hash of its bytes; null when nothing is painted. */
 function painted(root: HTMLElement): { top: number; bottom: number; left: number; right: number; hash: string } | null {
 	const layer = root.querySelector<HTMLCanvasElement>(":scope > canvas.handwriting-embed-ink");
 	if (!layer) return null;
 	const lr = layer.getBoundingClientRect();
 	const d = layer.getContext("2d")!.getImageData(0, 0, layer.width, layer.height).data;
 	let y0 = 1e9, y1 = -1, x0 = 1e9, x1 = -1;
-	// FNV-1a over the bytes, with the backing and css sizes and the layer's place: equal only for the same picture in the same spot.
 	let h = 0x811c9dc5;
 	for (let i = 0; i < d.length; i++) {
 		h ^= d[i]!;
@@ -78,11 +61,6 @@ function painted(root: HTMLElement): { top: number; bottom: number; left: number
 	};
 }
 
-/**
- * The note rendered at `font` px and one stroke painted on it. Reading view: view > sizer > pusher, header, one div per
- * section, each post-processed with its own section info. Embed: the same view and sizer inside an embed's content box.
- * Returns the painted box, the top of the stroke's anchor line as this view lays it out (page px) and the column's left.
- */
 async function paintAt(note: FontNote, c: FontCase, font: number) {
 	reset();
 	const lines = note.text.split("\n").map((l) => l.replace(/\r$/, ""));
@@ -109,8 +87,6 @@ async function paintAt(note: FontNote, c: FontCase, font: number) {
 	const page = parsePage(note.sidecar, "e5cb5010-ec98-4512-9467-1d7a81144182").data;
 	const strokes: InkStroke[] = [page.strokes[c.stroke]!];
 	initEmbedInkRefresh(() => strokes);
-	// The note's reference font, as the plugin wires it from the store. Optional, so this page also loads on a build
-	// that has no such wiring: there the ink is drawn as it always was.
 	embedInk.initEmbedInkFontRef?.(() => c.ref);
 	const container = c.view === "embed" ? root : sizer;
 	for (const s of sections) {
@@ -123,8 +99,6 @@ async function paintAt(note: FontNote, c: FontCase, font: number) {
 	await frame();
 	const layerRoot = c.view === "embed" ? host : root;
 	const box = painted(layerRoot);
-	// The anchor line's top: line 9 is the blank line above the second paragraph (one rendered line above its block),
-	// line 13 the third paragraph's first line (its block's top).
 	const a = strokes[0]!.lineAnchor!;
 	const block = sections.find((s) => s.lineStart === (a.line === 9 ? 9 : 12))!.el;
 	const lh = parseFloat(getComputedStyle(block.firstElementChild!).lineHeight);
@@ -133,11 +107,6 @@ async function paintAt(note: FontNote, c: FontCase, font: number) {
 	return { box, lineTop, placedTop, columnLeft: sizer.getBoundingClientRect().left, line: a.line };
 }
 
-/**
- * A block's top as the view places ink against it, page px: the same offset parent chain the view reads (EmbedInk.ts
- * topInRoot: each offsetTop, whole px, plus the top border of every offset parent between), from the layer root's
- * padding edge. Where the text's own top is fractional this is that top rounded, as the view has it.
- */
 function placedTopOf(layerRoot: HTMLElement, el: HTMLElement): number {
 	let top = 0;
 	for (let node: HTMLElement = el; node !== layerRoot; ) {
@@ -153,13 +122,6 @@ function placedTopOf(layerRoot: HTMLElement, el: HTMLElement): number {
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
-/**
- * One case: the stroke painted with the text at the reference size (26 px), then at the case's size. Where its box is
- * painted at the case's size, and where it belongs: the first paint's box, its offsets from the line top that paint
- * placed it against and from the column's left, scaled by font over reference (1 for a note with no reference), about
- * the case's true line top. The first paint's offset is taken from its placed top, not the true one: the view places
- * ink on whole px block tops, and that rounding, scaled, would otherwise count against the case.
- */
 (window as unknown as Record<string, unknown>).fontCase = async (note: FontNote, c: FontCase) => {
 	const base = await paintAt(note, { ...c, ref: 26 }, 26);
 	const at = await paintAt(note, c, c.font);

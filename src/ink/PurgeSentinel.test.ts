@@ -1,27 +1,7 @@
-/**
- * The purged-canvas sentinel: the decision, and where the readback is
- * allowed to happen.
- *
- * The condition it heals cannot be induced here - it needs WebKit under
- * memory pressure on an iPad - so what is testable is the decision table
- * around it and the guards it sits behind. Both matter more than usual,
- * because the readback is a synchronous `getImageData` and the whole reason
- * it ships switched off is that nobody could establish what it costs on the
- * device (PurgeSentinel.ts, and 1.4.12-design.md §14).
- *
- * The guards at the bottom run: a real `InkOverlay.repaint`, driven by the
- * repaint rig (overlayRig.testutil.ts), with the PurgeSentinel exports
- * watched. Two checks still read source, both on `codeOnly` output so prose
- * cannot stand in for code (the lesson DeferredUnloadGuard.test.ts wrote
- * down): StrokeRenderer's own sentinel switch, and the repo-wide rule that
- * there is one `getImageData` in production code, read across every file.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
 
-// Every PurgeSentinel export is the real one; the four the overlay calls are
-// wrapped so a cell can watch them and, for the two gates, answer for them.
 vi.mock("./PurgeSentinel", async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>;
 	const wrapped: Record<string, unknown> = { ...actual };
@@ -48,14 +28,12 @@ import {
 	readPurgeSentinel,
 } from "./PurgeSentinel";
 
-/** Every production source file, as text: tests and test utilities left out. */
 const PRODUCTION_SOURCES = Object.fromEntries(
 	Object.entries(
 		import.meta.glob("/src/**/*.ts", { query: "?raw", eager: true, import: "default" }) as Record<string, string>
 	).filter(([file]) => !/\.test\.ts$|\.testutil\.ts$|\.test\.util\.ts$|^\/src\/testUtils\//.test(file))
 );
 
-/** The one shape where a probe is due; each test breaks exactly one term. */
 const DUE: PurgeProbeGate = {
 	armed: true,
 	scrollRepaint: true,
@@ -81,8 +59,6 @@ describe("purgeProbeDue", () => {
 	});
 
 	it("is refused by every guard on its own", () => {
-		// Each row is DUE with one term spoiled, so a guard that stopped
-		// being read shows up as exactly one failure and names itself.
 		const spoilt: [string, Partial<PurgeProbeGate>][] = [
 			["not armed (desktop, or not recording)", { armed: false }],
 			["something other than scrolling asked", { scrollRepaint: false }],
@@ -107,8 +83,6 @@ describe("purgeProbeDue", () => {
 	});
 
 	it("is due at once on the first frame of a session", () => {
-		// The field starts at -Infinity precisely so a clock that has barely
-		// started does not hold the first probe back by 300ms.
 		expect(purgeProbeDue({ ...DUE, lastProbe: -Infinity, now: 0 })).toBe(true);
 	});
 });
@@ -117,9 +91,6 @@ describe("purgeDetected", () => {
 	it("treats only a zero read as a purge", () => {
 		expect(purgeDetected(0)).toBe(true);
 		expect(purgeDetected(1)).toBe(false);
-		// countPaintedPixels reports a refused readback as -1. A canvas that
-		// would not be read is not a canvas that was reclaimed, and healing
-		// on it would repaint the world on every probe forever.
 		expect(purgeDetected(-1)).toBe(false);
 	});
 });
@@ -169,17 +140,11 @@ describe("paintPurgeSentinel", () => {
 	});
 
 	it("covers a whole device pixel even where the area budget trimmed below 1", () => {
-		// ZoomScale's budget can now hand back a backing scale under 1, so a
-		// 1 CSS px marker could cover less than one device pixel.
 		expect(PURGE_SENTINEL_CSS).toBeGreaterThanOrEqual(2);
 	});
 });
 
 describe("the readback is behind the guards", () => {
-	// Run, not read. A real InkOverlay is driven through real repaints by the
-	// repaint rig (overlayRig.testutil.ts), with every PurgeSentinel export
-	// wrapped (see the mock at the top) so a cell can watch the calls the
-	// overlay makes and, for the two gates, answer for them.
 	const noHooks = { onCommittedDraw: () => undefined, onPostDraw: () => undefined };
 	const armedGate = vi.mocked(purgeProbeArmed);
 	const dueGate = vi.mocked(purgeProbeDue);
@@ -189,15 +154,12 @@ describe("the readback is behind the guards", () => {
 	afterEach(() => {
 		Platform.isMobileApp = false;
 		setDiagnosticsEnabled(false);
-		// Back to the real implementation, any unspent one-off answer dropped.
 		for (const fn of [armedGate, dueGate, read, paint]) fn.mockReset();
 	});
 
 	it("the overlay reads the sentinel exactly once, and only under purgeProbeDue", async () => {
 		const rig = await openRepaintRig(3, noHooks);
 		const ctx = rig.overlay.committedCtx as CanvasRenderingContext2D;
-		// Every readback on the committed context, and whether it happened
-		// inside the sentinel read.
 		let inRead = false;
 		const readbacks: boolean[] = [];
 		const realGetImageData = ctx.getImageData.bind(ctx);
@@ -246,8 +208,6 @@ describe("the readback is behind the guards", () => {
 			dueGate.mockReturnValueOnce(false);
 			rig.damageAll();
 			rig.repaintNow();
-			// One call, feeding both the marker and the gate, so the paint and
-			// the read can never disagree.
 			expect(armedGate, `mobile=${mobile} recording=${recording}: not asked exactly once per paint`).toHaveBeenCalledTimes(1);
 			expect(armedGate, `mobile=${mobile} recording=${recording}: armed from something else`).toHaveBeenCalledWith(mobile, recording);
 		}
@@ -261,8 +221,6 @@ describe("the readback is behind the guards", () => {
 				armedGate.mockReturnValueOnce(armed);
 				dueGate.mockReturnValueOnce(false);
 				paint.mockClear();
-				// The full path records how many strokes it painted; the partial
-				// path never touches that count, so it tells the two apart.
 				rig.overlay.paintedStrokeCount = -1;
 				if (path === "full") rig.damageAll();
 				else rig.damageRect({ x: 100, y: 50, width: 80, height: 10 });
@@ -281,19 +239,11 @@ describe("the readback is behind the guards", () => {
 		expect(renderer).toMatch(/if \(sentinel\) paintPurgeSentinel\(ctx\);/);
 	});
 
-	it("keeps getImageData to two production sites: countPaintedPixels and the PDF page shade", () => {
-		// This repo has exactly two readback call sites, one each. The first
-		// is countPaintedPixels (diag/Raster.ts), with a comment on the wet
-		// renderer saying "never on the hot path"; the heal goes through it
-		// rather than adding its own. The second is the PDF page shade
-		// (PdfViewerProbe.ts): one read per finished page canvas, never on a
-		// pen or scroll path. A third must not arrive unseen. Read across every
-		// production file, so code moving between files cannot carry another
-		// site past this check.
+	it("keeps getImageData to three production sites: countPaintedPixels, the PDF page shade and the print of a copied picture", () => {
 		const sites = Object.entries(PRODUCTION_SOURCES).flatMap(([file, text]) =>
 			(codeOnly(text).match(/getImageData\(/g) ?? []).map(() => file)
 		);
 		expect(Object.keys(PRODUCTION_SOURCES).length, "precondition: the glob found the source tree").toBeGreaterThan(50);
-		expect([...sites].sort()).toEqual(["/src/diag/Raster.ts", "/src/pdf/PdfViewerProbe.ts"]);
+		expect([...sites].sort()).toEqual(["/src/diag/Raster.ts", "/src/images/NoteImageCopy.ts", "/src/pdf/PdfViewerProbe.ts"]);
 	});
 });

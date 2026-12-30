@@ -1,35 +1,3 @@
-/**
- * Engine capability check for the pen path, run locally.
- *
- * The iOS port hangs on one fact: `pointerrawupdate` is Chromium-only, and the
- * inline surface feeds ink from that event alone. This is the gate a build
- * passes before it goes out to a remote tester.
- *
- * It's a smoke test. Read the limits below before trusting a number out of it.
- *
- * WHAT THIS CAN ANSWER
- *   - does the page run on WebKit without throwing
- *   - do pointer events reach handlers at all, and in what order
- *   - is `setPointerCapture` there, is `getPredictedEvents` there
- *
- * WHAT THIS CANNOT ANSWER
- *   - whether `pointerrawupdate` fires. Playwright injects input over CDP,
- *     which bypasses the raw input pipeline, so the event is absent on
- *     Chromium too. A zero here tells you nothing either way.
- *   - anything about coalescing. Playwright's WebKit is a patched build with
- *     no `getCoalescedEvents` at all, headed or headless. iOS Safari has
- *     shipped it since 18, so a zero here says nothing about the iPad.
- *   - anything about an Apple Pencil: pressure, tilt, hover, palm, input rate.
- *
- * All of those need real hardware. What this gate does is stop a build that
- * crashes on WebKit from reaching a remote tester.
- *
- *   node scripts/webkit-probe.mjs              both engines
- *   node scripts/webkit-probe.mjs webkit       one of them
- *
- * Needs the browser binaries once:  npx playwright install webkit chromium
- */
-
 const ENGINES = ["webkit", "chromium"];
 
 const requested = process.argv[2];
@@ -50,7 +18,6 @@ try {
 	process.exit(2);
 }
 
-/** Runs inside the page. The advertised surface, for the record only. */
 function readApis() {
 	const proto = typeof PointerEvent === "function" ? PointerEvent.prototype : {};
 	return {
@@ -60,16 +27,10 @@ function readApis() {
 		coalescedOnPrototype: typeof proto.getCoalescedEvents === "function",
 		predictedOnPrototype: typeof proto.getPredictedEvents === "function",
 		pointerCapture: typeof Element.prototype.setPointerCapture === "function",
-		// Reported to show it disagrees with reality on Chromium. Never used
-		// to decide anything; see PlatformCapabilities.ts for why.
 		rawHandlerAdvertised: "onpointerrawupdate" in window,
 	};
 }
 
-/**
- * Installs counters on a full-page capture box. Driven by real browser input,
- * so the numbers come from the engine itself.
- */
 function installCounters() {
 	const box = document.createElement("div");
 	box.id = "probe";
@@ -114,11 +75,6 @@ function installCounters() {
 	box.addEventListener("pointerrawupdate", (e) => count(e, "raw"));
 }
 
-/**
- * Says nothing about rawupdate support. Synthetic input can't produce that
- * event on either engine, so any verdict here would be wrong in the same way
- * the in-app header was before it started counting events.
- */
 function verdict(c) {
 	if (c.move === 0 && c.down === 0) {
 		return "FAIL: no pointer events arrived at all. the engine or this harness is broken";
@@ -137,8 +93,6 @@ async function probe(engineName) {
 		const apis = await page.evaluate(readApis);
 		await page.evaluate(installCounters);
 
-		// A drag across the box. Small steps at speed are what makes an engine
-		// coalesce, so this is the shape of gesture the answer depends on.
 		await page.mouse.move(60, 350);
 		await page.mouse.down();
 		for (let x = 60; x <= 840; x += 6) {

@@ -1,27 +1,3 @@
-/**
- * An open tool pop follows the strip when the pane narrows.
- *
- * A pop is hung under its button once, when it opens, from the rects of the
- * strip, the button and the pane at that moment. A pane that narrows under an
- * open pop reaches the strip through its resize observer, which re-folds the
- * row and may wrap it into a grid; the pop used to keep the place it was hung
- * at, which on a narrow pane is past the pane's left edge, off screen, until
- * the pop was shut and opened again.
- *
- * So each cell opens a pop on a wide pane, narrows the pane under it, and
- * reads where the pop now is, against the button it hangs from and the pane:
- *
- *   - the pen, highlighter and eraser pops each end inside the pane, centred
- *     under their button or held at the pane's edge;
- *   - a further narrowing inside the wrap moves it again;
- *   - widening back hangs it where it first opened;
- *   - a held slider keeps its value and a shut pop stays shut;
- *   - with the strip in the top-right corner, a pop near the pane's right
- *     edge stays inside the pane at every step as the pane narrows.
- *
- * Run: npm run test:render.
- */
-
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser, Page } from "playwright";
 import { launch, openStrip, type Harness } from "./harness";
@@ -51,7 +27,6 @@ interface Seen {
 	cols: string;
 }
 
-/** The pane, the tool's button and its open pop, read in the page. */
 const look = (page: Page, tool: Tool): Promise<Seen> =>
 	page.evaluate((label) => {
 		const strip = document.querySelector<HTMLElement>(".handwriting-mobile-tools");
@@ -74,11 +49,6 @@ const look = (page: Page, tool: Tool): Promise<Seen> =>
 		};
 	}, LABEL[tool]);
 
-/**
- * Narrow (or widen) the pane, then wait until the open pop holds one box for
- * two frames running, up to 60 frames. The resize observer delivers after
- * layout, so the first frame after the width change may still show the old box.
- */
 const resize = async (page: Page, width: number): Promise<void> => {
 	await page.evaluate(async (w) => {
 		const pane = document.querySelector<HTMLElement>(".handwriting-mobile-tools")?.parentElement;
@@ -98,16 +68,6 @@ const resize = async (page: Page, width: number): Promise<void> => {
 	}, width);
 };
 
-/**
- * Where the pop belongs: inside the pane, and centred under its button - 1px
- * left of dead centre, the pop's `right` being measured inside the strip's
- * 1px border - unless that would cross the pane's edge, where it is held at
- * the edge. Within a pixel.
- *
- * A pop wider than the pane cannot fit both edges. It keeps its left edge at
- * the pane's left, because that is where its content starts, and its right part
- * is clipped (popRightOffset in PopPlacement.ts).
- */
 const placed = (s: Seen): string | null => {
 	if (!s.pop) return "no pop is showing";
 	const { pop, pane, button } = s;
@@ -126,10 +86,8 @@ const placed = (s: Seen): string | null => {
 	return centred || atEdge ? null : `pop centre ${popMid}, button centre ${btnMid}, and the pop is at neither pane edge`;
 };
 
-/** The pane narrow enough that every strip wraps into a grid. */
 const NARROW = 180;
 const WIDE = 1200;
-/** Pane widths for the right-anchor cell, wide to narrow, all above the 180 px wrap of the cells above. */
 const RIGHT_STEPS = [800, 600, 480, 400, 320, 260, 220] as const;
 
 const opened = async (tool: Tool): Promise<Harness> => {
@@ -166,7 +124,6 @@ describe("an open tool pop when the pane narrows", () => {
 			console.log("[rehang] inside the wrap", JSON.stringify({ first, second }));
 			expect(second.wrapped, "a 120px pane keeps the strip wrapped").toBe(true);
 			expect(placed(second), "at 120px").toBeNull();
-			// The pop is wider than this pane, so the part on screen must be its left part.
 			const pop = second.pop!;
 			expect(Math.abs(pop.left - second.pane.left), `pop left ${pop.left}, pane left ${second.pane.left}`).toBeLessThanOrEqual(1);
 			expect(pop.right, "the pop's right part runs past the pane").toBeGreaterThan(second.pane.right);
@@ -197,7 +154,6 @@ describe("an open tool pop when the pane narrows", () => {
 			const held = await h.page.evaluate(() => {
 				const input = document.querySelector<HTMLInputElement>('input[aria-label="Pen size"]');
 				if (!input) throw new Error("no Pen size slider");
-				// A finger down on the slider, and the value it has dragged to.
 				input.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
 				input.value = String(Number(input.min) + Number(input.step));
 				return input.value;
@@ -218,18 +174,11 @@ describe("an open tool pop when the pane narrows", () => {
 	});
 
 	it("a pop near the pane's right edge stays inside it when a right-anchored strip narrows", async () => {
-		// The strip in the top-right corner, as setCorner("top-right") anchors it: its right edge 8 px in from the pane's
-		// right. The cells above all keep the strip at the pane's left, where a narrowed pop is only ever held at the left
-		// edge, so a re-hang that read a pane box kept from the open, or that lost the right-edge clamp, passed them. Here the
-		// pane narrows step by step under each open pop; at every step the pop must sit inside the pane, and at one step at
-		// least its centred place must cross the pane's right edge, so the right clamp is what holds it.
 		let binds = 0;
 		const seen: string[] = [];
 		for (const tool of ["pen", "highlighter", "eraser"] as const) {
 			const h = await openStrip(browser);
 			try {
-				// As setCorner does: every corner class off, then the one wanted. The strip is built in its default corner, whose
-				// `left` would otherwise win over the added `right`.
 				await h.page.evaluate(() => {
 					const strip = document.querySelector<HTMLElement>(".handwriting-mobile-tools");
 					if (!strip) throw new Error("no strip");

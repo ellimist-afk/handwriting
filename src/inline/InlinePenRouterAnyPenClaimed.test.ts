@@ -1,4 +1,3 @@
-/** The router's read of a claimed pen in any pane: a pen's claim counts, a finger's or a mouse's does not. */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeEl, installFakeWindow, penEvent } from "../../test/routerHarness";
 import { InlinePenRouter, type InlinePenCallbacks } from "./InlinePenRouter";

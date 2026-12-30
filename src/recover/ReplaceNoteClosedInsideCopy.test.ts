@@ -1,4 +1,3 @@
-// Replace onto a closed note that is opened, drawn on and closed while Replace makes its copy.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inlineInk } from "../inline/InkOverlay";
 import type { InlineInkHost } from "../inline/InlineInkStore";
@@ -35,7 +34,6 @@ afterEach(() => {
 	undoWindow();
 });
 
-/** Every file on the disk whose page holds a stroke with this id. */
 function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 	const out: string[] = [];
 	for (const [path, text] of d.files) {
@@ -43,7 +41,6 @@ function filesHolding(d: ListingAdapter, strokeId: string): string[] {
 			const raw = JSON.parse(text) as { strokes?: { id?: unknown }[] };
 			if (raw?.strokes?.some((s) => s.id === strokeId)) out.push(path);
 		} catch {
-			// Not a page file.
 		}
 	}
 	return out.sort();
@@ -87,7 +84,6 @@ describe("Replace onto a closed note opened, drawn on and closed inside Replace'
 		store.preserve = async (id: string) => {
 			const kept = await copy(id);
 			if (copies++ === 0) {
-				// Once the copy is taken: the note opens, a stroke, the note closes, and the stroke's save lands.
 				shown = true;
 				await inlineInk.ensureLoaded(NOTE);
 				inlineInk.commit(NOTE, stroke("drawn", 40));

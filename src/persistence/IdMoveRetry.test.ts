@@ -1,30 +1,3 @@
-/**
- * A note's page id is edited while a save of its Slides ink under the old id
- * will not land. The first round of the move makes the old inline file the new
- * id's live file and stops at the Slides file; until the retry a grace later,
- * the note keeps saving its whole page under the old id. These cells pin what
- * the retry does with that newer old-id file:
- *
- * - a stroke drawn between the rounds is on screen and in the new id's live
- *   file after the retry, with no copy set aside;
- * - a stroke erased between the rounds stays erased, on screen, in the new
- *   id's live file and in a fresh load; the first round's file, which still
- *   holds it, is kept as a copy beside the new id (logged);
- * - control: when the new id's file changed between the rounds (another
- *   device, a sync tool), the old-id file is still set beside it as a listed
- *   copy and the new id's file is left as it was;
- * - another device's revision of the new id's file that has the same length
- *   and modified time as the file the first round wrote is kept, in the live
- *   file or a listed copy (a sync tool sets the other device's write time);
- * - another device's revision that lands between the first round's write and
- *   the stamp it takes of that write is kept by the next round.
- *
- * Real pieces: the identity check, followEditedId and its timer retries
- * (PageIdentity), inline ink, PageStore. Synthetic: FakeAdapter, note metadata
- * from an in-memory text map, and the Slides save, which is queued on the store
- * under the old Slides id directly instead of from an open presentation, with
- * its writes failing until released. Not device acceptance.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -48,6 +21,7 @@ const OLD = "own-deck-id";
 const NEW = "edited-deck-id";
 const DECK_SOURCE = "slide 0\n\n---\n\nslide 1\n\n---\n\nslide 2";
 const sidecarPath = (id: string): string => `.handwriting/${id}.json`;
+const saveTmpPath = (id: string): string => `.handwriting/${id}+save-local.json.tmp`;
 const noteText = (id: string): string => `---\nhandwriting-page-id: ${id}\n---\n${DECK_SOURCE}\n`;
 
 let createdAt = 1_757_700_000_000;
@@ -68,7 +42,6 @@ function onDisk(adapter: FakeAdapter, id: string): string[] | null {
 	return parsed.data.strokes.map((s) => s.id).sort();
 }
 
-/** Every copy set beside `id`'s live file, as stroke ids. */
 function conflictCopies(adapter: FakeAdapter, id: string): string[][] {
 	return [...adapter.files.keys()]
 		.filter((p) => p.startsWith(`.handwriting/${id}.conflict-`))
@@ -84,7 +57,6 @@ type Plugin = {
 	checkPageIdentity(path: string): void;
 };
 
-/** One note under OLD with inline ink {s1} and Slides ink, open in inline ink here. */
 async function ownNote() {
 	const adapter = new FakeAdapter();
 	adapter.dirs.add(".handwriting");
@@ -164,19 +136,13 @@ async function ownNote() {
 
 	return {
 		adapter, store, plugin, texts,
-		/**
-		 * A Slides save under the old id is queued and its writes fail until `release`; then the id is edited to NEW and the
-		 * first round of the move runs: the inline file becomes NEW's live file, the Slides file stays.
-		 */
 		async editIdWithSlidesSaveHeld(landsOnMoveWrite?: () => string[]): Promise<{ release: () => void }> {
 			let blocked = true;
 			let landed: string[] | null = null;
 			const write = adapter.write.bind(adapter);
 			vi.spyOn(adapter, "write").mockImplementation(async (p: string, d: string) => {
-				if (blocked && p.startsWith(sidecarPath(slidesSidecarId(OLD)))) throw new Error("slides save held");
+				if (blocked && (p.startsWith(sidecarPath(slidesSidecarId(OLD))) || p === saveTmpPath(slidesSidecarId(OLD)))) throw new Error("slides save held");
 				await write(p, d);
-				// A foreign write that lands just after the move puts its bytes at the new id's path, before anything else
-				// runs. The move does that by a write of the new id's file or by a rename onto it: the first of the two fires it.
 				if (landsOnMoveWrite && landed === null && p === sidecarPath(NEW)) landed = landsOnMoveWrite();
 			});
 			const rename = adapter.rename.bind(adapter);
@@ -196,12 +162,10 @@ async function ownNote() {
 			expect(store.hasQueuedWrite(slidesSidecarId(OLD)), "precondition: the Slides save under the old id is still queued").toBe(true);
 			return { release: () => void (blocked = false) };
 		},
-		/** The next inline save under the old id lands. */
 		async inlineSaveLands(): Promise<void> {
 			for (let i = 0; i < 2; i++) await vi.advanceTimersByTimeAsync(2_000);
 			await drainMicrotasks();
 		},
-		/** Only timers run from here: the retries, with no text edit. */
 		async retriesRun(): Promise<void> {
 			for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(2_000);
 			await drainMicrotasks();
@@ -282,8 +246,6 @@ describe("an id move retried after a held Slides save", () => {
 		const held = await v.editIdWithSlidesSaveHeld();
 		const path = sidecarPath(NEW);
 		const mine = v.adapter.files.get(path)!, at = v.adapter.mtimes.get(path)!;
-		// The other device's revision: its stroke is t1 where this one has s1, every other byte the same, so the length is
-		// the same; its sync tool sets the modified time that device wrote it at, here the same ms as round 1's write.
 		expect(mine.split('"s1"').length - 1, "premise: the stroke id appears once in the move's own file").toBe(1);
 		const theirBytes = mine.replace('"s1"', '"t1"');
 		v.adapter.externalWrite(path, theirBytes);
@@ -320,9 +282,6 @@ describe("an id move retried after a held Slides save", () => {
 	});
 
 	it("a deck's teardown save under the old Slides id that lands during the move is in the new id's Slides file or a listed copy", async () => {
-		// Sweep S1 (1.5.1/audit/sweep/SWEEP-save-load-9bf37494.md): the deck is closed with dirty strokes while the move's
-		// Slides step is on the old Slides id's chain. Its teardown flush is a saveNow, which store.scheduled does not count,
-		// and it lands after the old Slides file has moved, before the move's last check.
 		const v = await ownNote();
 		const oldSlides = slidesSidecarId(OLD), newSlides = slidesSidecarId(NEW);
 		const torn: PageData = {
@@ -335,7 +294,6 @@ describe("an id move retried after a held Slides save", () => {
 		const keepAside = v.store.keepAsideUnder.bind(v.store);
 		vi.spyOn(v.store, "keepAsideUnder").mockImplementation(async (from: string, to: string, own?: string, named?: Parameters<PageStore["keepAsideUnder"]>[3], copy?: boolean) => {
 			const kept = await keepAside(from, to, own, named, copy);
-			// The first round after the release that moves the old Slides file: the deck's teardown save lands just after.
 			if (released && tornLanded === null && from === oldSlides && kept.kind === "moved") {
 				await v.store.saveNow(oldSlides, torn);
 				tornLanded = onDisk(v.adapter, oldSlides);

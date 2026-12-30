@@ -1,14 +1,3 @@
-/**
- * A claim read that fails after a good stat. Opening a PDF with no ink reads the claims of every other PDF ink file
- * (PageStore.readPdfClaim): the file is stat'ed, then its claims are read (readPdfPaths), and the answer is kept by
- * the file's mtime and size, so an unchanged file is not read again this session. A read that throws answers "no
- * claim" (paths null), and that null is kept the same way: until the ink file changes on disk, every later open takes
- * it as an ink file that claims nothing. A PDF changed while closed then reopens blank, nothing owed, for the session.
- *
- * Want: a failed read is not kept; the next look reads the file again. Written red-first at 64021dfb (test only).
- * Control: the last cell, the carry with no failed read, copied unchanged from PdfFreshOpenClaimReads.test.ts.
- * The rig is that file's, copied unchanged from its imports to its first cell (its helpers are not exported).
- */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { PageStore } from "../persistence/PageStore";
@@ -49,7 +38,6 @@ function stroke(id: string): InkStroke {
 	};
 }
 
-/** A PDF whose first 64 KiB differ by `seed`, so each one is its own content family. */
 function pdf(seed: number): Uint8Array {
 	const bytes = new TextEncoder().encode("%PDF-1.4\n" + "x".repeat(70000) + "\n%%EOF\n");
 	bytes[100] = 65 + seed;
@@ -115,7 +103,6 @@ function session(v: ReturnType<typeof vault>) {
 
 const K = 6;
 
-/** K inked PDFs, each its own family, written and closed; then a fresh session, as after a restart. */
 async function inkedVault() {
 	const v = vault();
 	const first = session(v);
@@ -139,7 +126,6 @@ async function inkedVault() {
 	return { v, s, inked, reads, inkReads };
 }
 
-/** The next `times` reads of `path` throw, as a busy or locked file's read does after its stat answered. */
 function readFails(v: ReturnType<typeof vault>, path: string, times = 1) {
 	const read = v.adapter.read.bind(v.adapter);
 	const state = { failed: 0 };
@@ -183,7 +169,6 @@ it("open: a PDF changed while closed reopens with its ink after an earlier open'
 	expect(shown, "the carried notice was not shown").toContain(CARRIED_NOTICE);
 });
 
-// Control, copied unchanged: no read fails, the carry happens.
 it("the carry still happens: a PDF changed while closed reopens with its ink after an earlier open read every claim", async () => {
 	const { v, s } = await inkedVault();
 	const fresh = await s.open("Fresh.pdf");
@@ -197,9 +182,6 @@ it("the carry still happens: a PDF changed while closed reopens with its ink aft
 	expect(shown).toContain(CARRIED_NOTICE);
 });
 
-// The cost, by call count: a claim that was read is read once a session while its file is unchanged on disk.
-
-/** Every read of `path` from here on, failed ones too (wrap after readFails). */
 function readsOf(v: ReturnType<typeof vault>, path: string) {
 	const read = v.adapter.read.bind(v.adapter);
 	const state = { count: 0 };
@@ -234,12 +216,6 @@ it("count: after a failed read the next look reads the file once more, and the l
 	expect(counts, "the reads after each look: one failed, one more, then none").toEqual([1, 2, 2]);
 });
 
-// The other road to a failed look kept as "no claim": the claim read asks `exists` before it reads, and Obsidian's
-// `exists` answers false on any error (a denied access, a busy disk). Armed at the ink file's stat and held for the
-// whole look: a single false on the first `exists` is taken by the second path resolve, which still lands on the same
-// file, and the look then reads it.
-
-/** From the next stat of `path` until the cell disarms it, `exists` answers false for `path`. */
 function existsFalseFromStat(v: ReturnType<typeof vault>, path: string) {
 	const stat = v.adapter.stat.bind(v.adapter);
 	const exists = v.adapter.exists.bind(v.adapter);
@@ -270,9 +246,6 @@ it("store: an ink file whose exists answered false through one look after a good
 	expect(second?.paths, "a look whose exists answered false after a good stat was kept as no claim for the unchanged file").toEqual(["Inked 3.pdf"]);
 });
 
-// A damaged ink file. `readPdfPaths` answers null for it as for a failed read and cannot say which, so its null is not
-// kept either: an unchanged damaged file is read once per look and claims nothing each time (a pick: reads 2 over two
-// looks, not 1). The claim read stays on `readPdfPaths`, the road the suite's rigs hook.
 it("count: an unchanged damaged ink file is read again each look, and claims nothing each look", async () => {
 	const { v, s, inked } = await inkedVault();
 	const file = inked[4]!;

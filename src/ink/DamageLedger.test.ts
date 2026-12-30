@@ -29,8 +29,6 @@ describe("DamageLedger", () => {
 		expect(d.take()).toBe("all");
 	});
 
-	// A stroke eraser zoomed out takes more than twelve strokes in one frame. Going to "all" there redrew every stroke on
-	// screen by path; one rect around them all repaints only the place that changed.
 	it("the thirteenth rect coalesces into one union rect covering every input, not everything", () => {
 		const d = new DamageLedger();
 		d.take();
@@ -49,7 +47,6 @@ describe("DamageLedger", () => {
 			expect(u.x + u.width).toBeGreaterThan(r.x + r.width);
 			expect(u.y + u.height).toBeGreaterThan(r.y + r.height);
 		}
-		// Padded like any rect, and no larger than the inputs' padded hull.
 		expect(u).toEqual({ x: -304, y: -4, width: 1200 + 22 + 8, height: 100 + 20 + 8 });
 		expect(d.take()).toEqual([]);
 	});
@@ -86,7 +83,6 @@ describe("shiftPlan", () => {
 	});
 
 	it("scrolling down exposes a bottom band", () => {
-		// camera moved +50 world in y at zoom 1
 		const p = shiftPlan(0, 50, 1, 0, 250, 800, 600)!;
 		expect(p.shiftY).toBe(-50);
 		expect(p.exposed).toHaveLength(1);
@@ -110,20 +106,18 @@ describe("shiftPlan", () => {
 		expect(p.shiftY).toBe(-50);
 		expect(p.exposed).toHaveLength(2);
 		const [v, h] = p.exposed;
-		// vertical band on the right edge
 		expect(v!.x).toBeCloseTo(100 + 800 - 30);
 		expect(v!.width).toBeCloseTo(30);
-		// horizontal band excludes the corner the vertical band owns
 		expect(h!.width).toBeCloseTo(800 - 30);
 		expect(h!.height).toBeCloseTo(50);
 	});
 
 	it("zoom scales world bands from css shift", () => {
 		const p = shiftPlan(50, 0, 2, 0, 0, 800, 600)!;
-		expect(p.shiftX).toBe(-100); // 50 world * zoom 2 in css
+		expect(p.shiftX).toBe(-100);
 		const band = p.exposed[0]!;
 		expect(band.width).toBeCloseTo(50);
-		expect(band.height).toBeCloseTo(300); // 600 css / zoom 2
+		expect(band.height).toBeCloseTo(300);
 	});
 
 	it("a jump beyond the viewport degenerates to full repaint", () => {

@@ -1,34 +1,3 @@
-/**
- * The Slides host's `nib()` (main.ts, `startSlidesInk`), executed through its
- * production caller `SlidesDeck.onPointerDown`, across tool, size and pressure.
- *
- * Before this file the nib was executed by nothing: every Slides suite builds
- * `SlidesDeck` with a host whose nib is a literal `{ tool: "pen", ... }`
- * (1.4.20 durability inventory, row 15 and Slides 1a). See `slidesNibPage.ts`
- * for the chain this drives and the boundary it stubs.
- *
- * WHAT THE SETTINGS CONTROL, and so what is asserted:
- *   - the TOOL picks the base nib: a stroke stores `tool`, and its width is
- *     measured against DEFAULT_PEN.baseWidth (2.2) or HIGHLIGHTER_PEN.baseWidth
- *     (16) - the nib's `base.baseWidth`;
- *   - the SIZE multiplies it: stored width = base x `getInkSizeMult(tool)`,
- *     read per stroke at pen-down, so a size changed between strokes lands on
- *     the next one; on screen the painted thickness scales with it;
- *   - the COLOUR is the tool's own selection, `getInkColorHex(tool)`;
- *   - PRESSURE is NOT a nib input. It never changes the stored width; it
- *     changes the painted thickness through the tool's width law - a new pen
- *     stroke takes the exp7 law (StrokeBuilder; EXP7_PEN: 0.18..3.2 of width)
- *     and thickens with it, a highlighter's chisel barely moves
- *     (HIGHLIGHTER_PEN: 0.9..1).
- *
- * Painted thickness is read off the committed canvas's backing (a run of
- * alpha >= 128 through the row's middle column), as ratios between rows drawn
- * identically but for one setting, so shaping, taper and the slide scale
- * cancel. REGIME: Chromium, device scale 3 (so a thin pen is several backing
- * pixels thick), a 960x700 slide at scale 1, dark container, desktop platform,
- * pen PointerEvents at 5px steps a frame apart, sizes x1/x2/x4, pressures
- * 0.5 and 1.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -69,7 +38,6 @@ async function open(): Promise<{ page: Page; errors: string[] }> {
 	return { page, errors };
 }
 
-/** The measured rows, one greppable JSON line (`HLPX `). */
 const record = (label: string, value: unknown): void => {
 	// eslint-disable-next-line no-console
 	console.log(`HLPX ${JSON.stringify({ label, value })}`);
@@ -118,8 +86,6 @@ describe("slides host nib() through SlidesDeck", () => {
 					run.rows.find((r) => r.tool === tool && r.mult === mult && r.pressure === pressure)!.paintedCss;
 				const label = `${tool} p${pressure}: x1 ${at(1)}px, x2 ${at(2)}px, x4 ${at(4)}px`;
 				expect(at(1), label).toBeGreaterThan(0);
-				// Doubling the setting doubles the nib; a backing pixel of
-				// antialias rounding at each edge is allowed for.
 				expect(at(2) / at(1), label).toBeGreaterThanOrEqual(1.6);
 				expect(at(2) / at(1), label).toBeLessThanOrEqual(2.4);
 				expect(at(4) / at(2), label).toBeGreaterThanOrEqual(1.6);
@@ -132,8 +98,6 @@ describe("slides host nib() through SlidesDeck", () => {
 		for (const mult of [1, 2, 4]) {
 			const at = (tool: "pen" | "highlighter", pressure: number): number =>
 				run.rows.find((r) => r.tool === tool && r.mult === mult && r.pressure === pressure)!.paintedCss;
-			// exp7 predicts 3.2 / 1.54 = 2.08 for the pen and HIGHLIGHTER_PEN
-			// 1.0 / 0.95 = 1.05 for the chisel; the bounds sit between them.
 			const pen = at("pen", 1) / at("pen", 0.5);
 			const hl = at("highlighter", 1) / at("highlighter", 0.5);
 			expect(pen, `pen x${mult}: p1 ${at("pen", 1)}px / p0.5 ${at("pen", 0.5)}px`).toBeGreaterThanOrEqual(1.5);

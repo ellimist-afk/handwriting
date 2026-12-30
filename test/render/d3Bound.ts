@@ -1,24 +1,6 @@
-/**
- * The D3 bound, shared by the note and PDF cells.
- *
- * A held highlighter's tip is placed on screen from the camera, never from the last pen sample: the
- * page reports the strip's last point m (the wet renderer's last ribbon point, the centre of the strip's end disc), the
- * disc's radius r = max(0.25, hw x zoom), and the head's two ends, all in client px. The read covers every screenshot
- * pixel whose centre lies inside the stroke's outline, `inset` px in from its long edges, from a half-width behind m to
- * the tip's front end.
- *
- * Against the trail: no channel more than 4 darker anywhere; none more than 14 lighter; every pixel more than 4 lighter
- * within 1.5 px of the disc's edge; none reading as paper.
- *
- * The strip's own pixels: the same frame is read a second time with the tail canvas hidden. A pixel the strip
- * alone already paints off the trail (more than 4 either way), and that the tail canvas leaves as the strip painted it
- * (within 1 of that second read), is the strip's: it is not counted toward darker or lighter, and the worst of them is
- * named. A pixel the tail canvas changes counts, whatever the strip alone reads there. The paper read covers every pixel.
- */
 import { expect } from "vitest";
 import type { Pt, RGB } from "./penMarks";
 
-/** What a page reports of the live stroke, in client px (css). */
 export type Raw = {
 	zoom: number;
 	last: (Pt & { hwWorld: number }) | null;
@@ -28,16 +10,10 @@ export type Raw = {
 	hw: number | null;
 };
 
-/** The strip's end disc and the tip on screen, in client px: u runs from the tip's start to its front end. */
 export type Placed = { m: Pt; r: number; from: Pt; to: Pt; u: Pt; len: number; hw: number };
 
-/** A circle the strip's centre line follows behind m (the arc cell), in client px. */
 export type Arc = { c: Pt; R: number };
 
-/**
- * A screenshot box: RGB triples row by row, its corner in screenshot px, and screenshot px per css px. `alone` is the
- * same box of the same frame with the tail canvas hidden (the strip alone), when read.
- */
 export type Shot = { data: number[]; alone?: number[]; x0: number; y0: number; w: number; h: number; k: number };
 
 export type Px = { x: number; y: number; t: number; n: number; e: number; outside: boolean; rgb: RGB; alone: RGB | null };
@@ -49,9 +25,7 @@ export const lighter = (p: RGB, ref: RGB): number => Math.max(...p.map((v, i) =>
 export const r2 = (v: number): number => Math.round(v * 100) / 100;
 const pt2 = (p: Pt): Pt => ({ x: r2(p.x), y: r2(p.y) });
 
-/** The bound's numbers. */
 export const BOUND = { darker: 4, lighter: 14, lighterOffEdge: 4, edge: 1.5, paperGap: 40 } as const;
-/** How near the full read must stay to the strip-alone read for a pixel to be the strip's own. */
 export const ALONE_SAME = 1;
 
 export function placedOf(raw: Raw, dir: Pt): Placed | null {
@@ -64,10 +38,8 @@ export function placedOf(raw: Raw, dir: Pt): Placed | null {
 export const placedRecord = (p: Placed | null) =>
 	p && { m: pt2(p.m), r: r2(p.r), from: pt2(p.from), to: pt2(p.to), u: pt2(p.u), len: r2(p.len), hw: r2(p.hw) };
 
-/** A point `d` css px behind m along the tip's line. */
 export const behind = (p: Placed, d: number): Pt => ({ x: p.m.x - p.u.x * d, y: p.m.y - p.u.y * d });
 
-/** The screenshot box that holds the read, in screenshot px. */
 export function boxOf(p: Placed, k: number): { x0: number; y0: number; w: number; h: number } {
 	const pad = p.hw + 4;
 	const x0 = Math.floor((Math.min(p.m.x, p.to.x) - pad) * k), y0 = Math.floor((Math.min(p.m.y, p.to.y) - pad) * k);
@@ -75,11 +47,6 @@ export function boxOf(p: Placed, k: number): { x0: number; y0: number; w: number
 	return { x0, y0, w: x1 - x0, h: y1 - y0 };
 }
 
-/**
- * Every pixel of the read. Ahead of m: the tip's band, |n| <= hw - inset, out to the tip's front end. Behind m, to a
- * half-width back: the same band on a straight stroke, or the strip's annulus on an arc, plus the strip's end disc
- * shrunk by the inset (the wedge on a bend's outer side). e is the pixel's distance from the end disc's edge.
- */
 export function readPx(shot: Shot, p: Placed, inset = 2, arc?: Arc): Px[] {
 	const out: Px[] = [];
 	for (let r = 0; r < shot.h; r++) {
@@ -91,7 +58,6 @@ export function readPx(shot: Shot, p: Placed, inset = 2, arc?: Arc): Px[] {
 			let inside: boolean;
 			if (t >= 0) inside = t <= p.len && Math.abs(n) <= p.hw - inset;
 			else if (t >= -p.hw) {
-				// On an arc, only the annulus near m: the band behind m also crosses the circle's far side.
 				const strip = arc
 					? Math.abs(Math.hypot(x - arc.c.x, y - arc.c.y) - arc.R) <= p.hw - inset && dm <= 1.5 * p.hw
 					: Math.abs(n) <= p.hw - inset;
@@ -109,16 +75,11 @@ export function readPx(shot: Shot, p: Placed, inset = 2, arc?: Arc): Px[] {
 
 const at = (q: Px) => ({ x: q.x, y: q.y, t: r2(q.t), n: r2(q.n), e: r2(q.e), rgb: q.rgb, alone: q.alone });
 
-/** Item 2: the strip alone paints this pixel off the trail, and the tail canvas leaves it as the strip painted it. */
 export const stripsOwn = (q: Px, trail: RGB): boolean =>
 	q.alone !== null &&
 	(darker(q.alone, trail) > BOUND.lighterOffEdge || lighter(q.alone, trail) > BOUND.lighterOffEdge) &&
 	gap(q.rgb, q.alone) <= ALONE_SAME;
 
-/**
- * The worst pixel each way against the trail, the pixels more than 4 lighter and how far the farthest lies from the
- * disc's edge, the strip's own pixels (not counted) and their worst, the one nearest paper (every pixel).
- */
 export function boundStats(px: Px[], trail: RGB) {
 	const none = { by: 0, at: null as ReturnType<typeof at> | null };
 	let dark = none, light = none, paper = { gap: Infinity, at: null as ReturnType<typeof at> | null };
@@ -164,14 +125,12 @@ export function boundStats(px: Px[], trail: RGB) {
 
 export type Stats = ReturnType<typeof boundStats>;
 
-/** PREMISES of the placing: the tip starts at the strip's last point with the strip's half-width. */
 export function expectPlaced(p: Placed | null, brief: string): asserts p is Placed {
 	expect(p, `premise: the strip's last point and the head are known (${brief})`).not.toBeNull();
 	expect(Math.hypot(p!.from.x - p!.m.x, p!.from.y - p!.m.y), `premise: the tip starts at the strip's last point (${brief})`).toBeLessThanOrEqual(0.05);
 	expect(Math.abs(p!.r - p!.hw), `premise: the end disc's radius is the tip's half-width (${brief})`).toBeLessThanOrEqual(0.05);
 }
 
-/** THE BOUND, each claim read whatever the one before it gives. Premise: every pixel has its strip-alone read. */
 export function expectBound(stats: Stats, trail: RGB, label: string): void {
 	const s = JSON.stringify(stats);
 	expect(stats.aloneRead, `premise: ${label}: every pixel read again with the tail canvas hidden; ${s}`).toBe(stats.count);

@@ -1,41 +1,3 @@
-/**
- * A highlighter held on a note: across the tip's start the live stroke reads as its trail (no darker dot).
- *
- * What the user sees when it fails: while a highlighter stroke is being drawn, a patch as wide as the highlight rides
- * just behind the Pencil tip, darker than the trail, and is gone at the lift. The wet layer and the tail canvas each carry
- * the 0.35 wash as their own CSS opacity; each strip piece ends in a round disc at its last point m, and the live tip
- * starts at m with the same half-width, so the tip's back end lies on the strip's end disc and that disc is washed twice.
- * The PDF half is PdfPlainWashHeadDot.test.ts.
- *
- * THE PAGE: a real CodeMirror note carrying inkOverlayExtension() (the page of LazyHighlightPairTrace.test.ts: the
- * iPhone stub, the plugin's stylesheet and Obsidian's readable-width sheet, a cm-sizer), one short line of text at the top
- * and blank paper below it. The highlighter (#ffd60a, size x2) is held through real pen PointerEvents, one sample a frame,
- * and not lifted.
- *
- * PLACING: the tip is put on screen from the camera, not from the last pen sample. The page reports the
- * wet renderer's last ribbon point m and the head's two ends through camera.worldToScreen and the router's own inverse
- * mapping, and the end disc's radius max(0.25, hw x zoom) in client px.
- *
- * THE BOUND (d3Bound.ts), every cell: over every pixel inside the stroke's outline, 2 px in from its long
- * edges, from a half-width behind m to the tip's front end, against a trail pixel: no channel more than 4 darker; none
- * more than 14 lighter; every pixel more than 4 lighter within 1.5 px of the end disc's edge; none reading as paper. The
- * same frame is shot again with the tail canvas hidden: a pixel the strip alone paints off the trail, and the tail leaves
- * as the strip painted it, is the strip's own and is not counted; the worst is in the record.
- *
- * CELLS, red first: head (level, 20 px step); slanted (about 27 degrees); short step
- * (3 px); zoom (400% on the zoom bar, the host's scale); camera zoom (the text at twice its mounted size, so the camera's
- * zoom is 2); arc (radius about three half-widths, plus no paper outside the bend); a repaint while held (1 px scroll,
- * then the overlay's repaint; premise: a repaint drew a head); prediction on (premise: the tail holds ink past the tip's
- * capsule). The head and zoom cells again at device scale 1.5; the head cell at device scale 2. Software
- * raster only: the trail's colour under graphics-card raster and fractional scales other than 1.5 are not covered.
- *
- * GUARDS, green before and after: the pen-down dot and a resting tap show the whole dot; a pen stroke keeps its tip (the
- * tail's backing alpha half a width behind the head's start stays above 0, the join reads the pen trail).
- *
- * Every premise is asserted. HW_D3_HEAD_EVIDENCE=<dir> writes each cell's screenshot and record there.
- *
- * Run: npx vitest run --config vitest.render.mts test/render/NoteHighlighterHeadDot.test.ts
- */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -91,12 +53,10 @@ function tailInkCount(tail) {
 }
 
 window.d3Head = {
-	/** canvas: the canvas switch on (the zoom bar is busy without it); prediction: stroke prediction on; doc: the note's text. */
 	async mount(opts = {}) {
 		ids.set(PATH, "d3-head-dot");
 		surfaceExtents.grow(PATH, { x: 2000, y: 2000 });
 		setPenInk(true);
-		// Shape snap off: a held pen shows no shape preview over the trail in any shot.
 		setShapeSnap(false);
 		if (opts.canvas) setScrollExpansionEnabled(true);
 		if (opts.prediction) setPrediction(true);
@@ -117,7 +77,6 @@ window.d3Head = {
 		const r = pane.getBoundingClientRect();
 		return { left: r.left, top: r.top, width: r.width, height: r.height };
 	},
-	/** The zoom bar's own call, settled as noteViewportCameraPage.ts zoomTo does. */
 	async zoom(factor) {
 		const o = rig.overlay, want = o.getNoteViewportState().zoom * factor;
 		for (let tries = 0; tries < 5 && o.getNoteViewportState().zoom !== want; tries++) {
@@ -127,7 +86,6 @@ window.d3Head = {
 		const st = o.getNoteViewportState();
 		return { canvasMode: o.canvasModeOn(), zoom: st.zoom, busy: st.busy, cameraZoom: o.camera.snapshot.zoom };
 	},
-	/** A stroke through the given client points by real pen events, one sample a frame, held at the last (no lift). */
 	async holdPath(path, tool = "highlighter", hex = "#ffd60a", mult = 2) {
 		setInlineTool(tool);
 		setInkColorHex(tool, hex);
@@ -150,11 +108,9 @@ window.d3Head = {
 			tailOpacity: tail ? getComputedStyle(tail).opacity : "none", wetOpacity: getComputedStyle(o.highlightWetCanvas).opacity,
 			targetTag: target.tagName.toLowerCase() + "." + target.className };
 	},
-	/** A stroke from a to b, step px a sample. The highlighter at x2 unless told. */
 	async hold(a, b, step, tool = "highlighter", hex = "#ffd60a", mult = 2) {
 		return this.holdPath(line(a, b, step), tool, hex, mult);
 	},
-	/** The highlighter touched down at p and held; nudge: one move that far right, under the builder's step (a resting tap). */
 	async tap(p, nudge = 0) {
 		setInlineTool("highlighter");
 		setInkColorHex("highlighter", "#ffd60a");
@@ -174,7 +130,6 @@ window.d3Head = {
 			pointCount: o.builder ? o.builder.pointCount : 0,
 			tailOpacity: tail ? getComputedStyle(tail).opacity : "none", wetOpacity: getComputedStyle(o.highlightWetCanvas).opacity };
 	},
-	/** The live stroke's head in world units, its half-widths, and the camera's zoom. */
 	geometry() {
 		const o = rig.overlay, head = o.builder ? o.activeWet?.head?.() : undefined;
 		return { zoom: o.camera.snapshot.zoom, from: head ? head.from : null, to: head ? head.to : null,
@@ -182,12 +137,6 @@ window.d3Head = {
 			contactHw: o.builder ? o.activeWet.contactHalfWidth(o.activeStyle, 0.5) : null,
 			pointCount: o.builder ? o.builder.pointCount : 0 };
 	},
-	/**
-	 * The strip's end disc and the head on screen, placed by the camera: world to screen through camera.worldToScreen,
-	 * screen to client by the router's own inverse mapping (InlinePenRouter.clientPointForSample) on a fresh read of its
-	 * element's rect, since the router's cached rect waits for the next pen event after a scroll; k is client px per
-	 * screen unit there. The cached rect's answer for the strip's last point is kept beside it.
-	 */
 	place() {
 		const o = rig.overlay, wet = o.activeWet, last = wet.lastRibbon, head = o.builder ? wet.head() : undefined, z = o.camera.snapshot.zoom;
 		const rt = o.router, rect = rt.rectEl.getBoundingClientRect(), scale = rt.scaleProvider(), pan = rt.originPan?.();
@@ -202,7 +151,6 @@ window.d3Head = {
 			from: head ? client(head.from) : null, to: head ? client(head.to) : null,
 			hw: head ? wet.liveHalfWidth(o.activeStyle, head.pressure) * z * k : null };
 	},
-	/** Count the repaints, and the heads drawn inside one (InkOverlayLassoSpace.ts redrawSelectionUI), from now on. */
 	watchRepaints() {
 		const o = rig.overlay, w = { repaints: 0, heads: 0, headsInRepaint: 0, depth: 0 };
 		const repaint = o.redrawSelectionUI;
@@ -216,19 +164,16 @@ window.d3Head = {
 		const w = rig.watch;
 		return w ? { repaints: w.repaints, heads: w.heads, headsInRepaint: w.headsInRepaint } : null;
 	},
-	/** The tail canvas hidden or shown again, nothing else touched: the strip alone, same frame. */
 	async tailHidden(on) {
 		rig.overlay.tailCanvas.style.visibility = on ? "hidden" : "";
 		await frames(1);
 		return getComputedStyle(rig.overlay.tailCanvas).visibility;
 	},
-	/** A repaint landing while the pen is held: the overlay's own repaint of the selection layer, which redraws the tip. */
 	async repaint() {
 		rig.overlay.redrawSelectionUI();
 		await frames(2);
 		return true;
 	},
-	/** The note's text size set to px after mount: the camera carries the font zoom, px over the size it mounted at. */
 	async fontPx(px) {
 		rig.view.contentDOM.style.fontSize = px + "px";
 		rig.view.contentDOM.style.lineHeight = (px * 1.5) + "px";
@@ -242,7 +187,6 @@ window.d3Head = {
 		await frames(4);
 		return { before, after: s.scrollTop };
 	},
-	/** Tail backing pixels painted outside the capsule from-to of half-width hw (client px), 1.5 px out. */
 	tailBeyond(cap) {
 		const t = rig.overlay.tailCanvas, r = t.getBoundingClientRect();
 		if (!t.width || !t.height || !r.width || !r.height) return { beyond: 0, ink: 0 };
@@ -258,14 +202,12 @@ window.d3Head = {
 		}
 		return { beyond, ink };
 	},
-	/** Each point's backing alpha on the live stroke's wet canvas and on the tail canvas. */
 	alphas(points) {
 		const o = rig.overlay, out = {};
 		const wet = o.activeWet === o.highlightWet ? o.highlightWetCanvas : o.wetCanvas;
 		for (const [k, p] of Object.entries(points)) out[k] = { wet: backingAlpha(wet, p), tail: backingAlpha(o.tailCanvas, p) };
 		return out;
 	},
-	/** The screenshot's RGB in a box, row by row, three numbers a pixel. */
 	async region(b64, x0, y0, w, h) {
 		const img = new Image();
 		img.src = "data:image/png;base64," + b64;
@@ -313,11 +255,9 @@ type Held = { samples: number; live: boolean; highlighterWet: boolean; head: { f
 	tailOpacity: string; wetOpacity: string; targetTag: string };
 type Geo = { zoom: number; from: Pt | null; to: Pt | null; hw: number | null; contactHw: number | null; pointCount: number };
 type Mount = { canvas?: boolean; prediction?: boolean; doc?: string };
-/** A page screenshot, typed from playwright itself: the render tsconfig has no node types, so no `Buffer` by name. */
 type Png = Awaited<ReturnType<Page["screenshot"]>>;
 
 const LEVEL: Pt = { x: 1, y: 0 };
-// About 27 degrees below level: the join crosses the pixel grid at a slant.
 const TH = 0.47;
 const DIR: Pt = { x: Math.cos(TH), y: Math.sin(TH) };
 async function openNote(errors: string[], b: Browser = browser, dpr = 1, mount: Mount = {}): Promise<{ page: Page; box: Box }> {
@@ -341,10 +281,6 @@ function keep(name: string, png: Png, record: unknown): void {
 const scaled = (pts: Record<string, Pt>, k: number): Record<string, Pt> =>
 	Object.fromEntries(Object.entries(pts).map(([key, p]) => [key, { x: p.x * k, y: p.y * k }]));
 
-/**
- * Place the tip by the camera, read the screenshot under the bound. The same frame is shot again with the tail canvas
- * hidden (the strip alone), then the tail shown again before anything else runs.
- */
 async function readHeld(page: Page, dir: Pt, k: number, paperAt: Pt, trailAt?: Pt, arc?: Arc) {
 	const raw = await call<Raw & { k: number; cssScale: number }>(page, "place");
 	const placed = placedOf(raw, dir);
@@ -377,17 +313,12 @@ type Cell = {
 	arc?: (box: Box) => Arc;
 	dpr?: number;
 	mount?: Mount;
-	/** The zoom bar's factor (the host's scale). */
 	zoom?: number;
-	/** The text's px after mount (the camera's font zoom). */
 	font?: number;
-	/** After the hold, before the tip is placed: a premise's numbers. */
 	afterHold?: (page: Page, box: Box) => Promise<Record<string, unknown>>;
-	/** After the tip is placed, before the screenshot. */
 	afterPlace?: (page: Page, placed: Placed, box: Box) => Promise<Record<string, unknown>>;
 };
 
-/** A held highlighter cell: the common premises, then the bound. Returns what the cell's own premises read. */
 async function heldCell(c: Cell, extra?: (rec: Record<string, any>, brief: string) => void): Promise<void> {
 	const errors: string[] = [];
 	const k = c.dpr ?? 1;
@@ -408,7 +339,6 @@ async function heldCell(c: Cell, extra?: (rec: Record<string, any>, brief: strin
 		keep(`d3-${c.name}`, rd.png, record);
 		keep(`d3-${c.name}-strip-alone`, rd.pngAlone, { cell: c.name, tail: rd.tail });
 		expect(errors, brief).toEqual([]);
-		// PREMISES: a live highlighter stroke with a head on the tail canvas, placed by the camera; white paper; a trail of the one plain wash.
 		if (c.zoom) {
 			expect(zoomed?.canvasMode, `premise: the canvas is on, so the zoom bar is live (${brief})`).toBe(true);
 			expect(zoomed?.zoom, `premise: the note is at ${c.zoom * 100}% (${brief})`).toBeCloseTo(c.zoom, 6);
@@ -428,7 +358,6 @@ async function heldCell(c: Cell, extra?: (rec: Record<string, any>, brief: strin
 	}
 }
 
-/** Level, 20 px a sample, from 100 px in to 420, 300 px down the pane. */
 const levelPath = (box: Box, step = 20, length = 320): Pt[] => {
 	const y = Math.round(box.top + 300), x0 = Math.round(box.left + 100), pts: Pt[] = [];
 	for (let x = 0; x <= length; x += step) pts.push({ x: x0 + x, y });
@@ -438,12 +367,10 @@ const levelPaper = (box: Box): Pt => ({ x: Math.round(box.left + 300), y: Math.r
 
 it("D3 note, head: a highlighter held, level, 20 px a sample: across the tip's start the bound holds (no darker dot)", async () => {
 	await heldCell({ name: "note-held", path: (box) => levelPath(box), dir: LEVEL, paper: levelPaper,
-		// The pen stands still one second before the read, as on a slow runner.
 		afterHold: async (page) => {
 			await page.waitForTimeout(1000);
 			return { stillMs: 1000 };
 		},
-		// The read this cell first made (583b42ff), kept in the record: one point every 4 px behind the last pen sample.
 		afterPlace: async (page, _placed, box) => {
 			const png = await page.screenshot({ scale: "css" });
 			const path = levelPath(box), nib = path[path.length - 1]!, points: Record<string, Pt> = {};
@@ -467,7 +394,6 @@ it("D3 note, short step: a highlighter held, level, 3 px a sample (the tip nearl
 	await heldCell({ name: "short-step-held", path: (box) => levelPath(box, 3, 180), dir: LEVEL, paper: levelPaper });
 }, 120_000);
 
-/** Level at 400%: 240 px down the pane, so the 126 px wide stroke clears the pane's edges and the paper read below it. */
 const zoomCell = (name: string, dpr = 1): Cell => ({ name, dpr, mount: { canvas: true }, zoom: 4, dir: LEVEL,
 	path: (box) => levelPath(box).map((p) => ({ x: p.x, y: Math.round(box.top + 240) })),
 	paper: (box) => ({ x: Math.round(box.left + 300), y: Math.round(box.top + 440) }) });
@@ -476,8 +402,6 @@ it("D3 note, zoom: a highlighter held at 400%, 20 px a sample: the bound holds",
 	await heldCell(zoomCell("zoom-held"));
 }, 120_000);
 
-// An arc of radius about three half-widths (the highlighter's is about 15.8 px at x2): a level lead-in, then 20 px steps
-// round a circle turning down. The smoothed centre line runs through the step midpoints, R cos(theta/2) from the centre.
 const ARC_R = 48, ARC_TH = 20 / ARC_R, ARC_STEPS = 5;
 const arcCentre = (box: Box): Pt => ({ x: Math.round(box.left + 220), y: Math.round(box.top + 150) + ARC_R });
 
@@ -497,13 +421,8 @@ it("D3 note, arc: a highlighter held round a bend of about three half-widths: th
 	});
 }, 120_000);
 
-// The 1 px scroll alone reaches no repaint (measured on Rogue: 0 repaints, 0 heads after it): the band
-// is carried under the held stroke and the committed repaint redraws the selection layer only over chrome, which a
-// highlighter's pen-down clears. So the repaint is then driven by its own call, the stand-in for one landing mid-stroke;
-// that direct call counts as the repaint, and the cell is named for it.
 it("D3 note, a repaint while held: a highlighter held, the note scrolled 1 px, then the overlay's repaint: the tip is redrawn and the bound holds", async () => {
 	await heldCell({ name: "repaint-held", path: (box) => levelPath(box), dir: LEVEL, paper: levelPaper,
-		// Blank lines below the text, so the note scrolls and the paper under the stroke stays blank.
 		mount: { doc: "reading notes" + "\n".repeat(60) },
 		afterHold: async (page) => {
 			await call(page, "watchRepaints");
@@ -514,7 +433,6 @@ it("D3 note, a repaint while held: a highlighter held, the note scrolled 1 px, t
 		} },
 	(rec, brief) => {
 		expect(rec.after.scrolled.after - rec.after.scrolled.before, `premise: the note scrolled 1 px (${brief})`).toBe(1);
-		// The read must follow a repaint that drew the tip, or this cell is green with or without the cut there.
 		expect(rec.after.watched.headsInRepaint, `premise: a repaint drew a head (${brief})`).toBeGreaterThan(0);
 	});
 }, 120_000);
@@ -527,8 +445,6 @@ it("D3 note, prediction on: a highlighter held with the predicted line drawn pas
 	});
 }, 120_000);
 
-// The 400% of the zoom bar is the host's scale: the camera's zoom stays 1 there. The camera carries the font zoom, so
-// this cell sets the text to twice the size it mounted at, and the disc's radius takes hw x 2.
 it("D3 note, camera zoom: a highlighter held with the text at twice its size (camera zoom 2): the bound holds", async () => {
 	await heldCell({ name: "camera-zoom-held", path: (box) => levelPath(box), dir: LEVEL, paper: levelPaper, font: 32 },
 	(rec, brief) => {
@@ -544,12 +460,10 @@ it("D3 note, N1 device scale 1.5: the zoom cell", async () => {
 	await heldCell(zoomCell("dpr15-zoom-held", 1.5));
 }, 120_000);
 
-// The head cell once more at device scale 2, Orion's, read at device pixels.
 it("D3 note, device scale 2: the head cell", async () => {
 	await heldCell({ name: "dpr2-note-held", dpr: 2, path: (box) => levelPath(box), dir: LEVEL, paper: levelPaper });
 }, 120_000);
 
-/** Every screen pixel inside the contact width, 2 px in, around p: how many, and how many read as paper. */
 async function dotRead(page: Page, png: Png, p: Pt, rc: number) {
 	const pad = Math.ceil(rc) + 2, x0 = Math.floor(p.x) - pad, y0 = Math.floor(p.y) - pad, w = 2 * pad + 1;
 	const data = await page.evaluate(({ b64, x0, y0, w }) => (window as any).d3Head.region(b64, x0, y0, w, w) as Promise<number[]>,
@@ -590,7 +504,6 @@ async function dotGuard(name: string, nudge: number): Promise<void> {
 		expect(tapped.tailInk, `premise: the dot is painted on the tail canvas (${brief})`).toBeGreaterThan(0);
 		if (nudge) expect(tapped.pointCount, `premise: the nudge was under the builder's step, so the contact is still the whole stroke (${brief})`).toBe(1);
 		expect(dot.inside, `premise: pixels inside the dot (${brief})`).toBeGreaterThanOrEqual(50);
-		// GUARD: every pixel inside the contact width, 2 px in, shows the wash.
 		expect(dot.bare, `pixels inside the dot that read as paper (${brief})`).toBe(0);
 	} finally {
 		await page.close();
@@ -602,7 +515,6 @@ it("D3 guard, pen-down dot: a highlighter touched down and held still shows its 
 }, 120_000);
 
 it("D3 guard, resting tap: a highlighter touched down and nudged under the builder's step shows its whole dot", async () => {
-	// 0.1 css px: under the builder's 0.15 world px step at 100% (StrokeBuilder minDistWorld), so nothing is accepted.
 	await dotGuard("resting-tap-held", 0.1);
 }, 120_000);
 
@@ -642,7 +554,6 @@ it("D3 guard, pen: a pen stroke held at a slant keeps its tip: the head's round 
 		expect(p.hw, `premise: the pen is wide enough to read across (${brief})`).toBeGreaterThanOrEqual(3);
 		expect(gap(trail, white), `premise: the trail shows the pen ${trail}`).toBeGreaterThanOrEqual(100);
 		expect(px.length, `premise: pixels across the join (${brief})`).toBeGreaterThanOrEqual(20);
-		// GUARDS: the pen's head still starts with its round back end, and the join reads as the trail.
 		expect.soft(alphas.behindFrom!.tail, `the tail canvas half a width behind the head's start (${brief})`).toBeGreaterThan(0);
 		expect.soft(worst ? gap(worst.rgb, trail) : 0, `across the join against the pen trail ${trail} at ${JSON.stringify(record.worst)}`).toBeLessThanOrEqual(12);
 	} finally {

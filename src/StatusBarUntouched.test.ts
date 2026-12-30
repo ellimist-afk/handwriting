@@ -1,42 +1,3 @@
-/**
- * Obsidian's status bar is left alone BY DEFAULT, and hidden only on request.
- *
- * 1.4.19 hid it unconditionally: `body.handwriting-active-page .status-bar`
- * in styles.css, with main.ts stamping that body class whenever the ACTIVE note
- * was a Handwriting page. The bar vanished on every inked note, came back only
- * by disabling the plugin, and survived a restart because the class is
- * re-stamped at layout (Alan, 1.4.19, Windows 11). There was never a leak -
- * `onunload` removed the class correctly the whole time - the behaviour itself
- * was the defect, because the bar also carries word count, backlink and
- * property counts and OTHER plugins' items.
- *
- * The overlap it was written for is real, though: on a Handwriting page the bar
- * does sit over the lower edge of the writing surface and the horizontal
- * scrollbar. So the behaviour stays and the default flips - visible by default,
- * `hideStatusBarOnInkedNotes` for whoever wants the surface clear (Alan's
- * ruling). The file name still reads true of the default, which is the state
- * every vault is in until someone asks otherwise.
- *
- * TWO HALVES, AND NEITHER ONE ALONE IS THE GUARANTEE:
- *
- *   the stylesheet  one rule may hide the bar and it must be gated behind
- *                   `handwriting-active-page`. An ungated `.status-bar` rule -
- *                   or one gated behind some OTHER class - hides the bar no
- *                   matter what the setting says, which is the defect back.
- *   the stamping    `applyStatusBarVisibility` is the only thing that puts that
- *                   class on <body>, and with the setting off it must refuse to,
- *                   and must clear a class already there.
- *
- * The stylesheet half is read through `codeOnly` (src/CodeOnly.ts, the shared
- * stripper GuardStyle.test.ts uses) so the prose above can name the selector
- * without failing the file that documents it. A rule commented out is a rule
- * out of the cascade, so agreeing it is gone is agreeing correctly.
- *
- * `.status-bar-item` is deliberately not flagged: the recording badge
- * (`addStatusBarItem`, main.ts) is the plugin's own item, and styling it is
- * legitimate. Hiding the bar that hosts everyone's is the thing under guard.
- */
-
 import { afterEach, describe, expect, it } from "vitest";
 import HandwritingPlugin, { HandwritingSettingTab } from "./main";
 import css from "../styles.css?raw";
@@ -46,29 +7,21 @@ import onloadSrc from "./PluginOnload.ts?raw";
 import { codeOnly } from "./CodeOnly";
 import { inlineInk } from "./inline/InkOverlay";
 
-// onunload lives in PluginLifecycle.ts and the onload phases in PluginOnload.ts, both read here with main.ts.
 const mainSrc = [mainOnly, lifecycleSrc, onloadSrc].join("\n");
 
 const CLASS = "handwriting-active-page";
 const KEY = "hideStatusBarOnInkedNotes";
 
-/** `.status-bar` as the element itself, never `.status-bar-item`. */
 const STATUS_BAR = /\.status-bar(?![\w-])/;
 
-/** Every selector list in `src` that targets the status bar container. */
 function statusBarSelectors(src: string): string[] {
 	const found: string[] = [];
-	// A selector list is the run between the previous block boundary and the
-	// `{` opening this one. `@media` preludes match here too and simply never
-	// contain `.status-bar`; a rule nested in one is its own match.
 	for (const m of codeOnly(src).matchAll(/([^{}]*)\{/g)) {
 		const selector = (m[1] ?? "").trim().replace(/\s+/g, " ");
 		if (STATUS_BAR.test(selector)) found.push(selector);
 	}
 	return found;
 }
-
-// ---- the DOM half ----------------------------------------------------------
 
 type ClassList = {
 	seen: Set<string>;
@@ -108,7 +61,6 @@ afterEach(() => {
 	inlineInk.isHandwritingPage = realIsPage;
 });
 
-/** Install a body whose classList this test can read back. */
 function installBody(initial: readonly string[] = []): ClassList {
 	const classList = fakeClassList(initial);
 	g.document = { body: { classList } };
@@ -125,7 +77,6 @@ function pluginWith(opts: {
 }): Applier {
 	let presence: "ink" | "none" | "unknown" = opts.inked === true ? "ink" : opts.inked === false ? "none" : "unknown";
 	inlineInk.inkPresence = () => presence;
-	// Ids are permanent: the inked note keeps its page id whatever its strokes do.
 	inlineInk.isHandwritingPage = (p) => p === INKED.path;
 	inlineInk.ensureLoaded = () => {
 		presence = opts.afterLoad ?? presence;
@@ -143,8 +94,6 @@ const PLAIN = { path: "Notes/prose.md", extension: "md" };
 describe("the stylesheet can only hide the bar behind the opt-in class", () => {
 	it("has exactly the gated rule, and no ungated one", () => {
 		const selectors = statusBarSelectors(css);
-		// Anti-vacuity FIRST: a scanner that found nothing would pass the
-		// gating assertion below while proving the reverse of it.
 		expect(selectors.length).toBeGreaterThan(0);
 		for (const selector of selectors) expect(selector).toContain(CLASS);
 	});
@@ -176,8 +125,6 @@ describe("with the setting OFF - the default - nothing is ever stamped", () => {
 	});
 
 	it("CLEARS a class already on the body", () => {
-		// The half that makes turning the setting off put the bar back NOW
-		// rather than at the next leaf change.
 		const body = installBody([CLASS]);
 		pluginWith({ hide: false, active: INKED, inked: true }).applyStatusBarVisibility();
 		expect(body.contains(CLASS)).toBe(false);
@@ -231,7 +178,6 @@ describe("with the setting ON the bar follows the strokes, not the page id", () 
 	});
 
 	it("a sidecar that stays unreadable is read once per trigger, not again after every read", async () => {
-		// A damaged sidecar: every load resolves and presence stays unknown.
 		const body = installBody([CLASS]);
 		const plugin = pluginWith({ hide: true, active: INKED, inked: "unknown" }) as unknown as Record<string, unknown>;
 		plugin.unloaded = false;
@@ -247,15 +193,12 @@ describe("with the setting ON the bar follows the strokes, not the page id", () 
 		await flush();
 		expect(reads, "one read for the one trigger").toBe(1);
 		expect(body.contains(CLASS), "still unknown: the bar is left as it was").toBe(true);
-		// The next outside trigger (a leaf change, an ink event) may try once more.
 		(plugin as unknown as Applier).applyStatusBarVisibility();
 		await flush();
 		expect(reads, "one more read for the second trigger").toBe(2);
 	});
 
 	it("A to B to A while A's unreadable sidecar loads starts no read beyond the two triggers", async () => {
-		// Both A triggers share A's one pending load. When it resolves still
-		// unknown, both completions re-evaluate; neither may start another read.
 		installBody([CLASS]);
 		const A = { path: "Notes/a.md", extension: "md" };
 		const B = { path: "Notes/b.md", extension: "md" };
@@ -284,8 +227,6 @@ describe("with the setting ON the bar follows the strokes, not the page id", () 
 		active = A;
 		applier.applyStatusBarVisibility();
 		expect(loads.filter((p) => p === A.path), "A trigger 1 and trigger 3 each attach").toHaveLength(2);
-		// B's own read settles first, while A's is still pending: its finally must
-		// leave A's marker alone.
 		await flush();
 		active = A;
 		releaseA(false);
@@ -303,7 +244,6 @@ describe("with the setting ON the bar follows the strokes, not the page id", () 
 	});
 
 	it("an ink change on the active note re-decides the bar", () => {
-		// Delete all ink touches no metadata, so only the ink event can bring the bar back.
 		expect(codeOnly(mainSrc)).toMatch(/onInkChanged\(\(p\) => \{\s*if \(p === this\.app\.workspace\.getActiveFile\(\)\?\.path\) updateStatusBarClass\(\);/);
 	});
 });
@@ -316,7 +256,6 @@ describe("the default, and what an existing vault loads", () => {
 	async function loaded(raw: unknown): Promise<Record<string, unknown>> {
 		installBody();
 		const plugin = Object.create(HandwritingPlugin.prototype) as Record<string, unknown>;
-		// Obsidian reads a missing data.json as null; undefined means it could not be read.
 		plugin.loadData = (): Promise<unknown> => Promise.resolve(raw === undefined ? null : raw);
 		plugin.saveData = (): Promise<void> => Promise.resolve();
 		plugin.settingsTimer = null;
@@ -337,9 +276,6 @@ describe("the default, and what an existing vault loads", () => {
 	}
 
 	it("a vault that has never heard of the key loads OFF", async () => {
-		// EVERY vault that ran 1.4.19 is this one. `!== false` here instead of
-		// `=== true` would read absence as ON and re-ship the defect to exactly
-		// the users who reported it.
 		expect((await loaded({}))[KEY]).toBe(false);
 		expect((await loaded(undefined))[KEY]).toBe(false);
 		expect((await loaded({ inkSmoothing: true }))[KEY]).toBe(false);
@@ -355,8 +291,6 @@ describe("the settings tab drives it live", () => {
 		const plugin = Object.create(HandwritingPlugin.prototype) as Record<string, unknown>;
 		plugin.manifest = { version: "1.4.20" };
 		plugin.settings = { [KEY]: false };
-		// `getSettingDefinitions` asks the app whether gated commands can be
-		// removed, which is a different row's concern and not this one's.
 		plugin.app = { commands: { removeCommand: () => {} } };
 		const tab = Object.create(HandwritingSettingTab.prototype) as {
 			plugin: unknown;
@@ -393,9 +327,6 @@ describe("the settings tab drives it live", () => {
 
 describe("teardown hands the bar back whatever the setting says", () => {
 	it("onunload removes the class unconditionally", () => {
-		// Read as code so a sentence about the removal cannot stand in for it.
-		// Gating this line on the setting would strand the bar hidden for
-		// exactly the users who had turned the option on.
 		expect(codeOnly(mainSrc)).toContain(`document.body.classList.remove("${CLASS}")`);
 	});
 });

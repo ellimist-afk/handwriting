@@ -18,9 +18,6 @@ describe("PageData.fontRefPx (audit 46)", () => {
 		const page = emptyPage("p1");
 		page.fontRefPx = 20;
 		const json = JSON.parse(serializePage(page));
-		// Shape only. That a real 1.4.20 / 1.4.21 codec keeps the field through an
-		// edit and save is not tested here; it was measured with the exact
-		// historical codecs in the independent review of this change.
 		expect(json.fontRefPx).toBe(20);
 		expect(json.schemaVersion).toBe(SCHEMA_VERSION);
 		expect(SCHEMA_VERSION).toBe(1);

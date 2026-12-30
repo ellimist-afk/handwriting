@@ -1,45 +1,3 @@
-/**
- * AN ID MOVE LEFT PART DONE AT QUIT, AND THE NEXT LAUNCH.
- *
- * A note's page id is edited from P to N while a save of its Slides ink under P cannot land. Every timer round of the move stops
- * at the Slides step, so the note's record stays on P; after the last round no timer is left, and only a text edit would ask
- * again. The note keeps saving its inline ink under P. Obsidian quits with no text edit. On disk: N.json (the inline ink as the
- * last round moved it), P.json (the whole page, with ink drawn after the last round) and P.slides.json (the deck, never moved).
- *
- * The next launch indexes the note by the id its text carries, N, loads N.json and reads N's Slides file. Nothing reads, moves or
- * lists P.json or P.slides.json: the ink drawn after the last round and the whole deck are kept on disk and hidden.
- *
- * The cell: after a fresh plugin's launch the note shows the stroke drawn after the last round, the deck's file holds the deck's
- * saved stroke, and P.json and P.slides.json stay under their names. A second cell is the same with the note opened
- * before the launch's census runs, so its ink is already loaded from N.json when the census looks. The control is the same
- * session with the Slides save released after the first round, so the move completes before the quit: the same three checks
- * pass. That shows the checks can be met on this harness and read the move, not the rig.
- *
- * Real pieces: the census (buildPageIdIndex), the identity check, followEditedId and its timer rounds (PageIdentity), inline ink,
- * PageStore. Synthetic: FakeAdapter, note metadata from an in-memory text map, the Slides save, queued on the store under P
- * directly with its writes failing (not from an open presentation), and the deck's launch read, taken as the store load of the
- * Slides id the note's id names (the read a deck makes when it opens). The quit is this instance's unload of declaim timers, as
- * onunload does, then a second instance over a copy of the same files. Its settings are the real settingsFrom over the last data
- * the first instance's own persistOwners write handed to saveData, nothing else. At the launch a deck is open on the note before
- * the census: a stand-in registered as the live deck (setSlidesLiveDeck) that records what the id code tells it, not a real
- * presentation. Not device acceptance.
- *
- * A third cell opens the note and a real deck (mounted through the relaunched plugin's startSlidesInk on a fake presentation
- * DOM) before the census, draws one stroke on each and leaves both saves queued, then runs the census and the timers. Each
- * stroke, the late one, the deck's saved one and the two new ones, must be on screen and in the new id's live file after the
- * flush, or in a listed copy beside that file whose notice names it; no save may still be queued, and the old id's files stay under their names. The landed-save conflict notice is wired as onload wires it.
- *
- * A fourth cell has a deck's closing save (saveNow under the old Slides id, as its teardown flush makes it) asked for right after
- * the launch's move took the old Slides file, by a remove or a rename of it. Its stroke must reach the new id's live Slides file
- * within the same session (a copy beside it is not enough: nothing would ever bring it live), and the old id's files stay under
- * their names, the Slides file as the closing save left it.
- *
- * The launch's copy is followed for a later save under the old id only while no note names that id. Two owner cells: another
- * note (a sync conflict copy) carries the old id and saves under it, and the moved note's id is set back to the old one and it
- * saves. Each save must stay under the old id, the moved note's live file must stay as it was, and no round of the move may
- * run. Two more pin the late rounds: a round whose file does not parse keeps the move's last stamp, so the next late save still
- * becomes the live file; and a late save that fails and goes back to the queue starts no round until it lands.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HandwritingPlugin from "../main";
 import { inlineInk } from "../inline/InkOverlay";
@@ -56,7 +14,6 @@ import { setPenToolsMode, resetPenToolsForTest } from "../inline/PenToolsMode";
 import { type InkPoint, type InkStroke, computeBBox } from "../ink/Stroke";
 import { emptyPage, type PageData, parsePage, serializePage } from "../model/PageData";
 
-/** Every notice shown (blockNotice, or a Notice built directly), in order. */
 const notices = vi.hoisted(() => [] as string[]);
 vi.mock("obsidian", async (original) => ({
 	...(await original<typeof import("obsidian")>()),
@@ -72,15 +29,14 @@ vi.mock("../view/Notices", async (original) => ({
 }));
 
 const NOTE = "Deck.md";
-/** Another note, such as a sync conflict copy, that carries the old id after the launch's move. */
 const COPY = "Deck (conflicted copy).md";
 const OLD = "own-deck-id";
 const NEW = "edited-deck-id";
 const DECK_SOURCE = "slide 0\n\n---\n\nslide 1\n\n---\n\nslide 2";
 const sidecarPath = (id: string): string => `.handwriting/${id}.json`;
+const saveTmpPath = (id: string): string => `.handwriting/${id}+save-local.json.tmp`;
 const noteText = (id: string): string => `---\nhandwriting-page-id: ${id}\n---\n${DECK_SOURCE}\n`;
 
-/** The note the workspace reports as active (getActiveFile), for a deck mounted through startSlidesInk. */
 let activeNote: string | null = null;
 
 let createdAt = 1_757_700_000_000;
@@ -115,7 +71,6 @@ type Plugin = {
 	pageIds: PageIdIndex;
 };
 
-/** A minimal presentation DOM (src/UnloadFlushColdReopen.test.ts's recipe): a 960x700 deck drawn at half scale, inset 20/25 px. */
 let clock = 0;
 function presentation(sections = 3) {
 	const doc = new FakeDoc();
@@ -143,7 +98,6 @@ function presentation(sections = 3) {
 	});
 	return {
 		doc,
-		/** One whole pen stroke, screen px, with a pressure per sample. */
 		draw(points: Array<[number, number, number]>): void {
 			const [first, ...rest] = points;
 			reveal.dispatch(ev("pointerdown", first![0], first![1], first![2]));
@@ -156,7 +110,6 @@ function presentation(sections = 3) {
 function slideWord(x0: number, y0: number): Array<[number, number, number]> {
 	return Array.from({ length: 12 }, (_, i) => [x0 - i * 4, y0 - i * 3 + (i % 2) * 2, Math.round((0.137 + i * 0.061) * 1000) / 1000]);
 }
-/** The module's live deck, named by a spy on what slidesReloadCandidate asks it. */
 function liveDeck(): SlidesDeck {
 	let found: SlidesDeck | null = null;
 	const spy = vi.spyOn(SlidesDeck.prototype, "reloadCandidateSidecarId").mockImplementation(function (this: SlidesDeck) {
@@ -168,23 +121,16 @@ function liveDeck(): SlidesDeck {
 	if (!found) throw new Error("no live deck mounted: startSlidesInk found no presentation");
 	return found;
 }
-/** Stroke ids in the deck's committed per-slide lists (what the painter shows). */
 function deckShown(deck: SlidesDeck): string[] {
 	const map = (deck as unknown as { strokes: Map<number, InkStroke[]> }).strokes;
 	return [...map.values()].flat().map((s) => s.id).sort();
 }
-/** Every listed copy beside `id`'s live file (`<id>.conflict-<mtime>.json`), with the stroke ids it holds. */
 function copiesBeside(adapter: FakeAdapter, id: string): { path: string; ids: string[] }[] {
 	return [...adapter.files.keys()]
 		.filter((p) => p.startsWith(`.handwriting/${id}.conflict-`) && p.endsWith(".json"))
 		.map((p) => ({ path: p, ids: (parsePage(adapter.files.get(p)!, id).data.strokes ?? []).map((s) => s.id) }));
 }
 
-/**
- * A plugin instance over `adapter` and `store`, reading note text from `texts`, as onload leaves one for these routes. Its
- * settings are the real settingsFrom over `raw`, as loadSettings reads data.json. persistOwners is the real one; its flush hands
- * the settings to saveData, which keeps the last data it was given.
- */
 function instance(adapter: FakeAdapter, store: PageStore, texts: Map<string, string>, raw: unknown) {
 	const idOf = (p: string): string | undefined => {
 		const t = texts.get(p);
@@ -247,10 +193,6 @@ function instance(adapter: FakeAdapter, store: PageStore, texts: Map<string, str
 	return { plugin, saved };
 }
 
-/**
- * One note under OLD with inline ink {s1} and a deck holding d1, open in inline ink. A Slides save under OLD is queued and its
- * writes fail until `release`; the id is edited to NEW, and the first round of the move runs and stops at the Slides step.
- */
 async function sessionWithIdEdited() {
 	const adapter = new FakeAdapter();
 	adapter.dirs.add(".handwriting");
@@ -280,7 +222,7 @@ async function sessionWithIdEdited() {
 	let blocked = true;
 	const write = adapter.write.bind(adapter);
 	vi.spyOn(adapter, "write").mockImplementation(async (p: string, d: string) => {
-		if (blocked && p.startsWith(sidecarPath(slidesSidecarId(OLD)))) throw new Error("slides save held");
+		if (blocked && (p.startsWith(sidecarPath(slidesSidecarId(OLD))) || p === saveTmpPath(slidesSidecarId(OLD)))) throw new Error("slides save held");
 		await write(p, d);
 	});
 	store.schedule(slidesSidecarId(OLD), { ...slides, strokes: [...slides.strokes] });
@@ -295,26 +237,17 @@ async function sessionWithIdEdited() {
 	return {
 		adapter, store, plugin, saved, texts,
 		release: () => void (blocked = false),
-		/** Only timers run from here, with no text edit: every round the move has left. */
 		async timersRun(): Promise<void> {
 			for (let i = 0; i < 12; i++) {
 				await vi.advanceTimersByTimeAsync(5_000);
 				await drainMicrotasks();
 			}
 		},
-		/** A stroke drawn now, and the inline save that follows it. */
 		async drawAndSave(id: string): Promise<void> {
 			inlineInk.commit(NOTE, inlineStroke(id, 60, 60));
 			for (let i = 0; i < 2; i++) await vi.advanceTimersByTimeAsync(2_000);
 			await drainMicrotasks();
 		},
-		/**
-		 * Quit and launch again: this instance lets its declaim timers go as onunload does, then a fresh plugin over a copy of the
-		 * same files runs the census and opens the note (or, `openFirst`, opens the note and then runs the census), and its timers
-		 * run a while. A deck is open on the note from before the census. Returns the new adapter and store, the settings the new
-		 * plugin read at launch, before its census, the settings it holds after, the last data it handed to saveData, and what the
-		 * open deck was told.
-		 */
 		async quitAndLaunch(openFirst = false, beforeCensus?: (at: { plugin: Plugin; adapter: FakeAdapter; store: PageStore; texts: Map<string, string> }) => Promise<void>): Promise<{
 			adapter: FakeAdapter; store: PageStore; launched: Record<string, unknown>; after: Record<string, unknown>; savedAfter: unknown;
 			deckTold: { path: string; known?: string; keepHeld?: boolean }[];
@@ -332,7 +265,6 @@ async function sessionWithIdEdited() {
 			const relaunched = again.plugin;
 			const launched = JSON.parse(JSON.stringify(relaunched.settings)) as Record<string, unknown>;
 			const deckTold: { path: string; known?: string; keepHeld?: boolean }[] = [];
-			// A real deck mounted inside beforeCensus is the live deck; otherwise the stand-in.
 			if (!beforeCensus) {
 				setSlidesLiveDeck(() => ({
 					noteIdChanged: (path: string, _wasLocked: boolean, known?: string, keepHeld?: boolean) => void deckTold.push({ path, known, keepHeld }),
@@ -362,7 +294,6 @@ async function sessionWithIdEdited() {
 	};
 }
 
-/** The three checks after the launch: the late stroke on screen, the deck's saved stroke in the deck's file, the old files under their names. */
 async function expectWholeAfterLaunch(adapter: FakeAdapter, store: PageStore, late: string): Promise<void> {
 	const shown = inlineInk.strokes(NOTE).map((s) => s.id).sort();
 	const deck = await store.load(slidesSidecarId(inlineInk.pageIdOf(NOTE) ?? NEW));
@@ -373,10 +304,6 @@ async function expectWholeAfterLaunch(adapter: FakeAdapter, store: PageStore, la
 	expect(left, "an old id's file is not under its name after the launch").toEqual([sidecarPath(OLD), sidecarPath(slidesSidecarId(OLD))]);
 }
 
-/**
- * The launch closed the move: the deck open on the note was pointed at the new id, with the deck's strokes kept, and the part-done
- * entry is gone from the settings and from the data the launch handed to saveData, so a later launch does not run the move again.
- */
 function expectMoveClosedAtLaunch(next: Awaited<ReturnType<Awaited<ReturnType<typeof sessionWithIdEdited>>["quitAndLaunch"]>>): void {
 	expect(next.deckTold, "the deck open on the note was not pointed at the new id after the launch's move").toContainEqual({ path: NOTE, known: NEW, keepHeld: true });
 	const held = (next.after.partDoneFollows ?? {}) as Record<string, unknown>;
@@ -408,7 +335,6 @@ afterEach(async () => {
 });
 
 describe("an id move left part done at quit, then the next launch", () => {
-	/** Every round stopped at the held Slides save, then a late stroke s2 and a quit with no text edit. */
 	async function partDoneAtQuit() {
 		const v = await sessionWithIdEdited();
 		await v.timersRun();
@@ -425,7 +351,6 @@ describe("an id move left part done at quit, then the next launch", () => {
 		return v;
 	}
 
-	/** What the launch read from saveData's data: the follow left part done, under the note's path. */
 	function expectFollowCarried(launched: Record<string, unknown>): void {
 		const kept = (launched.partDoneFollows ?? {}) as Record<string, { held?: string; id?: string }>;
 		expect(kept[NOTE], `the launch's settings, read from saveData's data, carry no part-done follow (${JSON.stringify(kept)})`).toMatchObject({ held: OLD, id: NEW });
@@ -449,11 +374,6 @@ describe("an id move left part done at quit, then the next launch", () => {
 		expectMoveClosedAtLaunch(next);
 	});
 
-	/**
-	 * The launch finds the note not as the last round left it (its new id's file written since, or an edit since the launch):
-	 * the old page goes beside the new id's file. Ends: the screen as before the finish, the old page in one listed copy
-	 * beside that file, one notice naming the copy, and each stroke of the old page on screen or in that copy.
-	 */
 	function expectBeside(next: { adapter: FakeAdapter }, shownBefore: string[], oldPage: string[]): void {
 		const shown = inlineInk.strokes(NOTE).map((s) => s.id).sort();
 		const copies = copiesBeside(next.adapter, NEW);
@@ -476,7 +396,6 @@ describe("an id move left part done at quit, then the next launch", () => {
 		let shownBefore: string[] = [];
 		const next = await v.quitAndLaunch(false, async ({ store }) => {
 			setSlidesLiveDeck(() => ({ noteIdChanged: () => undefined }) as never);
-			// As onload wires it (PluginOnload.ts): a copy kept beside a page is announced, naming where it went.
 			store.onConflict = (pageId, keptAs) => void notices.push(`conflict ${pageId} kept as ${keptAs}`);
 			await inlineInk.ensureLoaded(NOTE);
 			await drainMicrotasks();
@@ -556,10 +475,9 @@ describe("an id move left part done at quit, then the next launch", () => {
 				const write = adapter.write.bind(adapter);
 				vi.spyOn(adapter, "write").mockImplementation(async (p: string, d: string) => {
 					if (p.includes("+from-")) copying = true;
-					else if (!fired && p === `${sidecarPath(NEW)}.tmp`) await out;
+					else if (!fired && p === saveTmpPath(NEW)) await out;
 					return write(p, d);
 				});
-				// The copy's first rename at the new id's file: the live file set aside, or the copy put beside it.
 				const rename = adapter.rename.bind(adapter);
 				vi.spyOn(adapter, "rename").mockImplementation(async (from: string, to: string) => {
 					if (copying && !fired && (from === sidecarPath(NEW) || from.includes("+from-"))) {
@@ -602,7 +520,6 @@ describe("an id move left part done at quit, then the next launch", () => {
 		let deckStore: PageStore | null = null;
 		const next = await v.quitAndLaunch(false, async ({ plugin, store }) => {
 			deckStore = store;
-			// As onload wires it (PluginOnload.ts): a copy kept on a landed save is announced, naming where it went.
 			store.onConflict = (pageId, keptAs) => void notices.push(`conflict ${pageId} kept as ${keptAs}`);
 			const show = presentation();
 			(globalThis as { document?: unknown }).document = show.doc;
@@ -631,7 +548,6 @@ describe("an id move left part done at quit, then the next launch", () => {
 		const deckCopies = copiesBeside(next.adapter, slidesSidecarId(NEW));
 		const named = (path: string): boolean => notices.some((n) => n.includes(path) || n.includes(path.slice(path.lastIndexOf("/") + 1)));
 		const state = JSON.stringify({ shown, onDeck, noteCopies, deckCopies, notices, files: [...next.adapter.files.keys()].sort() });
-		// On screen counts only with the same stroke in the new id's live file after the flush: the screen is not the disk.
 		const noteLive = onDisk(next.adapter, NEW) ?? [];
 		const deckLive = onDisk(next.adapter, slidesSidecarId(NEW)) ?? [];
 		const disk = JSON.stringify({ noteLive, deckLive });
@@ -650,9 +566,6 @@ describe("an id move left part done at quit, then the next launch", () => {
 		let flushed: Promise<void> | null = null;
 		const next = await v.quitAndLaunch(false, async ({ adapter, store }) => {
 			setSlidesLiveDeck(() => ({ noteIdChanged: () => undefined }) as never);
-			// The deck closing as the launch's follow copies its file: its teardown flush saves at once under the id it was opened
-			// with, the old one (saveSidecarNow), right after the follow has read the old Slides file to copy it and before the
-			// follow asks what was saved under the old ids meanwhile. The first read of the old Slides path fires it.
 			const closeOn = (from: string, bytes: string | undefined) => {
 				if (flushed !== null || from !== deckOld || bytes === undefined) return;
 				const page = parsePage(bytes, slidesSidecarId(OLD)).data;
@@ -681,12 +594,6 @@ describe("an id move left part done at quit, then the next launch", () => {
 		expect(left, `the old id's files are not under their names, the Slides file as the closing save left it: ${state}`).toEqual({ inline: true, slides: ["d1", "deck-closing"] });
 	});
 
-	/**
-	 * The join cell's launch, the deck's closing save fired as the follow reads the old Slides file to copy it, then a minute of
-	 * the session.
-	 * `late` counts the rounds a landed save under the old Slides id started (keepAsideUnder called from writePending, not from
-	 * the move itself).
-	 */
 	async function launchWithDeckClosing() {
 		const v = await partDoneAtQuit();
 		const deckOld = sidecarPath(slidesSidecarId(OLD));
@@ -715,7 +622,6 @@ describe("an id move left part done at quit, then the next launch", () => {
 				const page = parsePage(bytes, slidesSidecarId(OLD)).data;
 				flushed = store.saveNow(slidesSidecarId(OLD), { ...page, strokes: [...page.strokes, stroke("deck-closing", 400, 400, pageOfSlide(0))] });
 			};
-			// Taken off once fired, so a cell can spy the reads again.
 			const read = adapter.read.bind(adapter);
 			const reads = vi.spyOn(adapter, "read").mockImplementation(async (p: string) => {
 				const bytes = await read(p);
@@ -741,7 +647,6 @@ describe("an id move left part done at quit, then the next launch", () => {
 		await drainMicrotasks();
 	}
 
-	/** The deck's whole page as the new id's live Slides file holds it now, plus `extra`, saved under the old Slides id. */
 	async function lateDeckSave(next: { adapter: FakeAdapter; store: PageStore }, base: string, extra: string): Promise<void> {
 		const page = parsePage(base, slidesSidecarId(OLD)).data;
 		await next.store.saveNow(slidesSidecarId(OLD), { ...page, strokes: [...page.strokes, stroke(extra, 420, 420, pageOfSlide(0))] });
@@ -858,8 +763,6 @@ describe("an id move left part done at quit, then the next launch", () => {
 		const before = next.adapter.files.get(liveNew)!;
 		expect(late, "premise: the first late save ran exactly one more round").toHaveLength(1);
 		expect(onDisk(next.adapter, slidesSidecarId(NEW)), "premise: the first late save reached the new id's live Slides file").toContain("deck-closing");
-		// The round reads the old file's bytes in place to copy them: those bytes are spoiled there once, as the second late
-		// round starts, as a sync writing a broken revision would leave them.
 		const copyPrefix = `.handwriting/${slidesSidecarId(NEW)}.conflict-`;
 		let spoiled: string | null = null;
 		const read = next.adapter.read.bind(next.adapter);
@@ -894,7 +797,7 @@ describe("an id move left part done at quit, then the next launch", () => {
 		let failed = false;
 		const write = next.adapter.write.bind(next.adapter);
 		vi.spyOn(next.adapter, "write").mockImplementation(async (p: string, d: string) => {
-			if (blocked && p.startsWith(deckOld)) {
+			if (blocked && (p.startsWith(deckOld) || p === saveTmpPath(slidesSidecarId(OLD)))) {
 				failed = true;
 				throw new Error("save under the old Slides id held");
 			}

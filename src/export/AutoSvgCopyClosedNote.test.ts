@@ -1,11 +1,5 @@
-/**
- * Saves this device makes past the note's own host, on a note that is not open: Restore on the Recover ink list, a
- * fork pick, and New note on the Recover ink list. Setting on: the page is owed, and one copy is written after the data
- * save lands (at the note's opening, since a closed note's ink is not read). Setting off: nothing owed, no copy. Real
- * PageStore over the list's adapter, real InlineInkStore, the store wrapped as the plugin wraps it, the real copier
- * over a vault in memory.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TFile } from "obsidian";
 import { inlineInk } from "../inline/InkOverlay";
 import { claimMarkdown } from "../inline/InlineClaim";
 import type { InlineInkHost } from "../inline/InlineInkStore";
@@ -56,10 +50,8 @@ afterEach(() => {
 
 const idsIn = (text: string | undefined): string[] => (text === undefined ? [] : parsePage(text, ID).data.strokes.map((s) => s.id));
 
-/** The id line of a note made during the cell; null for any other path. */
 const madeNoteId = (d: ListingAdapter, p: string): string | null => (p.endsWith(".md") && d.files.has(p) ? idLineIn(d.files.get(p)!) : null);
 
-/** A closed note on page X, its live file as `live` holds, a store wrapped as the plugin wraps it, and the copier. */
 function rig(live: string[], on: boolean) {
 	const d = new ListingAdapter();
 	d.dirs.add(F);
@@ -82,7 +74,6 @@ function rig(live: string[], on: boolean) {
 	};
 	const host: AutoSvgCopyHost = {
 		enabled: () => on,
-		// A note made during the cell, as the plugin finds it: by its loaded record, and by its id line.
 		pathForPageId: (id) => (id === ID ? NOTE : inlineInk.pathForPageId(id)),
 		pageIdForPath: (p) => (p === NOTE ? ID : madeNoteId(d, p)),
 		noteExists: (p) => p === NOTE || madeNoteId(d, p) !== null,
@@ -112,14 +103,12 @@ async function run(ms = 0): Promise<void> {
 	for (let i = 0; i < 40; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** The note opened after the act: its ink read, then the copier told. */
 async function openNote(r: ReturnType<typeof rig>): Promise<void> {
 	await inlineInk.ensureLoaded(NOTE);
 	r.copier.opened(NOTE);
 	await run(1000);
 }
 
-/** The parts of the plugin the Recover ink list's Restore reads, with no note open. */
 function listPlugin(r: ReturnType<typeof rig>) {
 	return {
 		app: { vault: { adapter: r.d, getFileByPath: () => null, getMarkdownFiles: () => [{ path: NOTE }] }, loadLocalStorage: () => null },
@@ -135,7 +124,6 @@ function listPlugin(r: ReturnType<typeof rig>) {
 	};
 }
 
-/** Restore on the Recover ink list, onto the closed note, from its kept copy. */
 async function restoreFromList(r: ReturnType<typeof rig>): Promise<void> {
 	const look = lookups({ [ID]: [NOTE] });
 	const row = rowFor(await runFind(r.d, FOLDERS, look), KEPT);
@@ -146,7 +134,6 @@ async function restoreFromList(r: ReturnType<typeof rig>): Promise<void> {
 	expect(result, "precondition: Restore put the kept ink on the note").toMatchObject({ replaced: true, pageId: ID });
 }
 
-/** A fork pick on the closed note: "Take the other" puts the kept copy's ink on the page. */
 async function takeTheOther(r: ReturnType<typeof rig>): Promise<void> {
 	const fork = forkHostFor({ adapter: r.d, store: r.store, restoreOpen: async () => false });
 	const rec = (await scanForForks(fork, F)).find((x) => x.pageId === ID && x.incomingPath === KEPT);
@@ -235,27 +222,39 @@ describe("record: Restore or a fork pick to the ink the note already holds", () 
 	});
 });
 
-/** The host the list builds for New note, over the plugin's store; `idLags`: Obsidian has not read the new id line. */
 function newNoteHost(r: ReturnType<typeof rig>, look: ReturnType<typeof lookups>, idLags = { value: false }) {
 	const base = listPlugin(r);
 	const opened: string[] = [];
+	let created: { path: string; file: TFile } | undefined;
+	const createdFile = () => {
+		if (!created || created.file.path !== created.path || !r.d.files.has(created.path)) throw new Error("missing created file");
+		return created.file;
+	};
 	const plugin = {
 		...base,
 		app: {
 			...base.app,
 			vault: {
 				...base.app.vault,
-				getFileByPath: (p: string) => (r.d.files.has(p) ? { path: p } : null),
+				getFileByPath: (p: string) => r.d.files.has(p) ? (created?.path === p ? created.file : { path: p }) : null,
 				create: async (p: string, text: string) => {
+					if (created || r.d.files.has(p) || text !== "") throw new Error("expected a new empty file");
 					await r.d.write(p, text);
+					const file = Object.assign(Object.create(TFile.prototype) as TFile, { path: p });
+					created = { path: p, file };
+					return file;
 				},
 			},
 			fileManager: { getNewFileParent: () => ({ path: "/" }) },
 			workspace: {
 				getActiveFile: () => null,
 				getLeaf: () => ({
-					// As "file-open" does: the note's ink read, then the copier told.
-					openFile: async (file: { path: string }) => {
+					openFile: async (file: TFile) => {
+						if (file !== createdFile()) throw new Error("opened a different file");
+						console.info("SVG open", JSON.stringify({
+							path: file.path, number: opened.length + 1, original: file === created?.file, owed: r.copier.isOwed(NEW_ID),
+							copies: r.writes.map(w => w.path), saved: r.d.files.get(F + "/" + NEW_ID + ".json"),
+						}));
 						opened.push(file.path);
 						await inlineInk.ensureLoaded(file.path);
 						r.copier.opened(file.path);
@@ -266,18 +265,24 @@ function newNoteHost(r: ReturnType<typeof rig>, look: ReturnType<typeof lookups>
 		},
 		notePathFor: (id: string) => (id === ID ? NOTE : null),
 		notePageId: (p: string) => (p === NOTE ? ID : idLags.value ? null : madeNoteId(r.d, p)),
-		claimNotePageId: async (p: string, proposed: string) => {
-			const c = claimMarkdown(await r.d.read(p), proposed);
-			if (c.futureVersion === undefined && c.changed) await r.d.write(p, c.content);
-			return { pageId: c.pageId, ...(c.futureVersion !== undefined ? { futureVersion: c.futureVersion } : {}) };
+		claimNotePageId: async (p: string, proposed: string, guard: { file: TFile; markdown: string; current: () => boolean }) => {
+			const input = await r.d.read(p);
+			if (guard.file !== createdFile() || guard.file.path !== p || guard.markdown !== "" || input !== guard.markdown || !guard.current()) {
+				throw new Error("changed before claim");
+			}
+			const c = claimMarkdown(input, proposed);
+			const written = c.futureVersion === undefined && c.changed;
+			if (written) await r.d.write(p, c.content);
+			if (r.d.files.get(p) !== c.content) throw new Error("claim did not land");
+			console.info("SVG claim", JSON.stringify({ path: p, original: guard.file === created?.file, input, written, id: c.pageId, content: c.content }));
+			return { pageId: c.pageId, futureVersion: c.futureVersion, content: c.content, written };
 		},
 	};
 	const host = recoverHostFor(plugin as never, replaceHostFor(plugin as never, look));
 	host.newPageId = () => NEW_ID;
-	return { host, opened };
+	return { host: Object.assign(host, { createdFile }), opened };
 }
 
-/** The closed note's trash copy of ink it lost, an earlier copy beside the note, and the list's row for the trash copy. */
 async function lostInkRow(r: ReturnType<typeof rig>) {
 	r.d.dirs.add(TRASH);
 	r.d.externalWrite(TRASHED, pageText(ID, ["a", "b"], { surface: "inline" }));
@@ -289,7 +294,6 @@ async function lostInkRow(r: ReturnType<typeof rig>) {
 	return { look, row, kept };
 }
 
-/** The old note's copy, the row's file and the old note's ink file are as they were; the old page owes nothing. */
 function oldNoteUntouched(r: ReturnType<typeof rig>, kept: Awaited<ReturnType<typeof lostInkRow>>["kept"]): void {
 	expect(r.svgs.get(SVG), "the old note's copy byte-same").toBe(kept.svg);
 	expect(`${r.d.mtimes.get(TRASHED)} ${r.d.files.get(TRASHED)}`, "the row's file byte-same").toBe(kept.source);
@@ -341,12 +345,12 @@ describe("New note on the Recover ink list", () => {
 		expect(r.copier.isOwed(NEW_ID)).toBe(true);
 		expect(r.writes, "no copy while the new note is closed").toEqual([]);
 		idLags.value = false;
-		await host.openNote(NEW_NOTE);
+		await host.openNote(NEW_NOTE, host.createdFile());
 		await run(1000);
 		console.log(`[record] New note, id not read: copies at its first opening ${JSON.stringify(r.writes.map((w) => w.path))}`);
 		expect(r.writes.map((w) => w.path)).toEqual([NEW_SVG]);
 		expect(r.copier.isOwed(NEW_ID)).toBe(false);
-		await host.openNote(NEW_NOTE);
+		await host.openNote(NEW_NOTE, host.createdFile());
 		await run(1000);
 		expect(r.writes, "one copy, not one per opening").toHaveLength(1);
 		oldNoteUntouched(r, kept);

@@ -1,19 +1,3 @@
-/**
- * Closing the last pane on a PDF forgets its session record once the ink is on
- * disk, so reopening it reads the sidecar as it is then.
- *
- * The case this guards: a PDF is drawn on and closed, another device adds ink
- * and its sidecar syncs in, and the PDF is reopened in the same session. A
- * record kept from before the close showed none of the other device's ink, and
- * its next save either wrote over that ink or, with the write guard, set it
- * aside as a conflict copy. Forgotten, the reopen loads the synced sidecar: the
- * other ink is on screen and the next stroke is saved beside it.
- *
- * Production code driven: HandwritingPlugin.prototype.syncPdfControllers (its
- * sweep and releasePdfId) and resolvePdfId on an Object.create instance, over
- * the real PageStore and PdfInkStore wired as main.ts wires them. Fakes: an
- * in-memory adapter with a one-level list(), the leaves and the controllers.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => ({
@@ -89,7 +73,6 @@ function harness() {
 	const plugin = Object.create(HandwritingPlugin.prototype) as any;
 	Object.assign(plugin, { app, store, pdfStore, pdfInk: new Map(), pdfIds: new Map(), pdfFiles: new Map() });
 
-	/** A pane showing the PDF: the controller mount() would have built, then the real resolvePdfId. */
 	async function open() {
 		const root = { isConnected: true } as unknown as HTMLElement;
 		const controller = { refresh() {}, refreshStrip() {}, unmount() {}, forgetHistory() {}, idle: true };
@@ -99,7 +82,6 @@ function harness() {
 		await plugin.resolvePdfId({ view: { file: { path: PDF } } }, root, controller);
 		return { root, id: plugin.pdfIds.get(root) as string };
 	}
-	/** The pane closes: its leaf is gone and the next workspace sync runs the real sweep. */
 	function close(root: HTMLElement) {
 		leaves.splice(leaves.findIndex((l) => l.view.containerEl === root), 1);
 		(root as unknown as { isConnected: boolean }).isConnected = false;
@@ -117,11 +99,9 @@ describe("closing the last pane on a PDF forgets its record once saved; reopenin
 		const a = await h.open();
 		h.pdfStore.replaceAll(a.id, [stroke("desk1", 10)]);
 		h.close(a.root);
-		// The release waits for the write, then forgets the record.
 		await vi.waitFor(() => expect(h.pdfStore.generation(a.id), "record forgotten after its write landed").toBeNull());
 		expect(h.liveIds(a.id), "precondition: the desk stroke reached disk before the forget").toEqual(["desk1"]);
 
-		// Another device adds ink; its sidecar syncs in while the PDF is closed.
 		const synced = emptyPage(a.id);
 		synced.surface = "pdf";
 		synced.coordSpace = "page-css@1";

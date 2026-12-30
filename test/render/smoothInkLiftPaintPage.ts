@@ -1,7 +1,3 @@
-/**
- * Browser half of the smooth-ink paint cell: a pen line through the overlay's real penDown, penRaw and penUp, drawn
- * on a real wet canvas while the pen moves and settled onto a real committed canvas at the lift. Returns pixel counts.
- */
 import { DEFAULT_PEN } from "../../src/ink/PenStyle";
 import { StrokeBuilder } from "../../src/ink/StrokeBuilder";
 import { StrokeIndex } from "../../src/ink/StrokeIndex";
@@ -15,7 +11,6 @@ installObsidianDom();
 
 const W = 800, H = 600;
 const path = "smooth-ink-paint.md";
-/** A hand-like line: a slow wave with a 0.6 px tremor (the lift cells' line). */
 const WAVE: Array<[number, number]> = Array.from({ length: 60 }, (_, i) => [20 + i * 3, 100 + 10 * Math.sin(i / 10) + 0.6 * Math.sin(i * 2.7)]);
 
 let lastFinished: InkStroke[] | null = null;
@@ -37,7 +32,6 @@ function pixels(el: HTMLCanvasElement): Uint8ClampedArray {
 	return el.getContext("2d")!.getImageData(0, 0, el.width, el.height).data;
 }
 
-/** Pixels with any ink in them. */
 function inked(el: HTMLCanvasElement): number {
 	const d = pixels(el);
 	let n = 0;
@@ -45,7 +39,6 @@ function inked(el: HTMLCanvasElement): number {
 	return n;
 }
 
-/** Pixels that differ in any channel between two canvases of one size. */
 function differ(a: HTMLCanvasElement, b: HTMLCanvasElement): number {
 	const x = pixels(a), y = pixels(b);
 	let n = 0;
@@ -56,29 +49,20 @@ function differ(a: HTMLCanvasElement, b: HTMLCanvasElement): number {
 }
 
 export interface PaintResult {
-	/** Ink on the wet canvas just before the lift: the raw line was drawn there. */
 	wetBeforeLift: number;
-	/** Ink on the wet canvas after the lift. */
 	wetAfterLift: number;
-	/** Ink on the committed canvas after the lift. */
 	committedInk: number;
-	/** Committed pixels unlike the saved stroke drawn alone. */
 	vsSaved: number;
-	/** Committed pixels unlike the stroke as drawn, drawn alone. */
 	vsDrawn: number;
-	/** The saved stroke's points are not the drawn stroke's points. */
 	savedMoved: boolean;
 	ops: string[];
-	/** The camera zoom the line was drawn at. */
 	zoom: number;
 }
 
-/** Resolves after the next frame has run its callbacks, so a read sees what that frame painted. */
 function afterNextFrame(): Promise<void> {
 	return new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 }
 
-/** One pen line at `zoom`; the screen points are the same at every zoom, so the clear box must map through it. */
 async function run(zoom: number): Promise<PaintResult> {
 	setShapeSnap(false);
 	inlineInk.applyRemove(path, inlineInk.strokes(path).map((s) => s.id));
@@ -115,9 +99,7 @@ async function run(zoom: number): Promise<PaintResult> {
 	}
 	const wetBeforeLift = inked(wetCanvas);
 	v.penUp({ type: "pointerup", pointerType: "pen", pointerId: 7, buttons: 0, pressure: 0 });
-	// Read after the lift's frame has painted, not inside the lift's own task.
 	await afterNextFrame();
-	// Set by the patched finishReleaseFiltered during penUp; the cast stops the narrowing from the reset above.
 	const drawn = (lastFinished as InkStroke[] | null)?.[0];
 	const saved = inlineInk.strokes(path).at(-1);
 	if (!drawn || !saved) throw new Error(`the lift left no stroke (drawn ${!!drawn}, saved ${!!saved})`);

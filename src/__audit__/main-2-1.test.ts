@@ -1,19 +1,3 @@
-/**
- * AUDIT PROBE main-2-1 (read-only audit of 1.4.21, tag 1a05f62c).
- *
- * Claim: "Keep this device's ink" writes the sidecar through PageStore.saveNow
- * behind the live InlineInkStore record, so the screen keeps the other
- * device's ink and the next edit rewrites the live sidecar from that stale
- * record, undoing the restore.
- *
- * Production code driven: PageStore, InlineInkStore (host wired as main.ts
- * wires it), the real live-reload poll sliced out of main.ts, and
- * applyForkDecision (the modal's click handler body). The ForkHost is built
- * exactly as main.ts:2502-2510 builds it, and the probe asserts that line is
- * still the production source.
- *
- * Assertions state the CORRECT behaviour: green = no bug, red = bug.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("obsidian", () => ({
@@ -75,7 +59,6 @@ async function drain(): Promise<void> {
 	for (let i = 0; i < 60; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
-/** One device: PageStore + InlineInkStore, host wired as main.ts:2033-2046. */
 function device(): { store: PageStore; ink: InlineInkStore } {
 	const store = new PageStore({ vault: { adapter: fake } } as never, ".handwriting", () => 5_000_000);
 	const ink = new InlineInkStore();
@@ -93,7 +76,6 @@ function device(): { store: PageStore; ink: InlineInkStore } {
 	return { store, ink };
 }
 
-/** The real poll block from main.ts, one tick at a time. */
 function pollBridge(store: PageStore, ink: InlineInkStore): { tick: () => Promise<void>; painted: string[] } {
 	const painted: string[] = [];
 	let fire!: () => void;
@@ -151,14 +133,10 @@ afterEach(() => {
 
 describe("main-2-1: keep this device's ink after a fork", () => {
 	it("the kept ink reaches the screen and survives the next edit", async () => {
-		// Production wiring precondition: the command builds its host with
-		// forkHostFor and restores through the open note, as the probe does below.
-		// The command registrations live in commands/RegisterCommands.ts, read here with main.ts.
 		const main = [mainSource, commandsSource].join("\n").replace(/\r\n/g, "\n");
 		expect(main).toContain("const host: ForkHost = forkHostFor({");
 		expect(main).toContain("const path = await inlineInk.restoreRevision(pageId, data);");
 
-		// Device A: loaded, draws "local", settled on disk.
 		fake.files.set(LIVE, bytes(["a"]));
 		fake.mtimes.set(LIVE, ++fake.clock);
 		const { store, ink } = device();
@@ -168,19 +146,15 @@ describe("main-2-1: keep this device's ink after a fork", () => {
 		expect(liveIds()).toEqual(["a", "local"]);
 		expect(store.hasQueuedWrite(PAGE_ID)).toBe(false);
 
-		// Sync delivers the other device's revision, which lacks "local".
 		fake.externalWrite(LIVE, bytes(["a", "theirs"]));
 		const poll = pollBridge(store, ink);
 		await poll.tick();
 
-		// PRECONDITION: adopted, the screen shows theirs, and a fork is listed
-		// that needs a decision (this device holds "local", theirs does not).
 		expect(ink.strokes(PATH).map((s) => s.id)).toEqual(["a", "theirs"]);
 		const forks = listForks();
 		expect(forks).toHaveLength(1);
 		const rec = forks[0]!;
 
-		// The fork host main.ts builds (forkHostFor), with its open-note restore.
 		const host: ForkHost = forkHostFor({
 			adapter: { read: (p) => fake.read(p), stat: (p) => fake.stat(p), list: async () => ({ files: [...fake.files.keys()] }) },
 			store,
@@ -190,31 +164,24 @@ describe("main-2-1: keep this device's ink after a fork", () => {
 		expect(account.needsDecision).toBe(true);
 		expect(account.mineOnly).toBe(1);
 
-		// The user clicks "Keep this device's ink".
 		const out = await applyForkDecision(host, rec, "keep-mine");
 		expect(out).toMatchObject({ kind: "applied", wrote: true, stillListed: false });
-		// PRECONDITION: the restore reached disk.
 		expect(liveIds()).toEqual(["a", "local"]);
 		expect(listForks()).toHaveLength(0);
 
-		// Give the live-reload poll every chance: one tick inside the 5 s
-		// content-check window and one well past it.
 		await poll.tick();
 		await vi.advanceTimersByTimeAsync(6000);
 		await poll.tick();
 		const shownAfterPolls = ink.strokes(PATH).map((s) => s.id);
 		const diskAfterPolls = liveIds();
 
-		// The user draws one more stroke on the note.
 		ink.commit(PATH, stroke("next"));
 		await drain();
 		const diskAfterEdit = liveIds();
 
 		const report = { shownAfterPolls, diskAfterPolls, diskAfterEdit, painted: poll.painted.length };
 
-		// CORRECT BEHAVIOUR 1: the screen shows the ink the user chose to keep.
 		expect(shownAfterPolls, `screen after keep-mine ${JSON.stringify(report)}`).toContain("local");
-		// CORRECT BEHAVIOUR 2: the next edit does not undo the restore.
 		expect(diskAfterEdit, `live sidecar after next stroke ${JSON.stringify(report)}`).toContain("local");
 	});
 });

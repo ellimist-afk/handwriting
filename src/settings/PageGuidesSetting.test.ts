@@ -1,19 +1,3 @@
-/**
- * PAGE GUIDES SETTING, default off.
- *
- * The setting is the key `pageGuides`, read as `raw?.pageGuides === true`, so a vault that never stored it has no
- * guides, and a stored true or false is kept. Off puts the body class `handwriting-page-guides-off` on every window, and styles.css hides the guides'
- * box under it (the render half is test/render/PageGuidesSetting.test.ts). The class rides the paper class's roads:
- * load, a popout opening, a settings file synced in, the row's toggle; unload takes it off every window.
- *
- * WHAT RUNS FOR REAL: the plugin's onload, onunload, loadSettings, the settings tab's definitions and its
- * setControlValue, and onExternalSettingsChange. Harness from MainThreadProbeUnload.test.ts, with a real class list
- * on each body so a class that is set, left or never cleared shows. Cells:
- *   1. model: true reads on; a missing key, false, or a value that is not a boolean reads off.
- *   2. tab: the row sits after "Paper background" with its toggle and its description; off then on is saved, and the
- *      class follows on every window, a popout opened later and a synced file included.
- *   4. unload: no window keeps the class.
- */
 import { describe, expect, it } from "vitest";
 import { installFakeWindow } from "../../test/routerHarness";
 
@@ -21,7 +5,6 @@ installFakeWindow();
 
 const OFF = "handwriting-page-guides-off";
 
-/** A body class list that behaves like the real one, for the four calls the plugin makes. */
 class ClassSet {
 	readonly names = new Set<string>();
 	add(...n: string[]): void { for (const x of n) this.names.add(x); }
@@ -72,13 +55,9 @@ type Doc = ReturnType<typeof fakeDocument>;
 type Plugin = Record<string, any> & { onload(): Promise<void>; onunload(): void; settings: Record<string, unknown> };
 type Rig = {
 	plugin: Plugin;
-	/** The window-open handler the plugin registered. */
 	openWindow(doc: Doc): void;
-	/** A pane in an already-open popout, seen by iterateAllLeaves. */
 	addLeafIn(doc: Doc): void;
-	/** What data.json holds: the last object saveData was handed. */
 	saved(): Record<string, unknown> | null;
-	/** The file as another device would have synced it in. */
 	setDisk(raw: unknown): void;
 };
 
@@ -156,8 +135,6 @@ async function loadPlugin(raw: unknown): Promise<Rig> {
 	await plugin.onload();
 	return {
 		plugin,
-		// The popout's window: its document, and the listener pair the escape-key binding takes on it. A popout
-		// opens holding a pane (an empty one closes), so iterateAllLeaves sees it from then on.
 		openWindow: (doc) => {
 			if (!leafDocs.includes(doc)) leafDocs.push(doc);
 			handlers.get("window-open")?.({}, { document: doc, addEventListener: noop, removeEventListener: noop });
@@ -184,7 +161,6 @@ function tabFor(plugin: Plugin) {
 type Row = { name?: string; desc?: string; items?: Row[]; control?: { type: string; key: string } };
 const DESC = "Show faint lines where each page ends on Infinite canvas notes. Doesn't appear in exports. Default off.";
 
-/** Lets the settings write the toggle schedules land in saveData: the save chain is promises only, no timer. */
 async function flushSaves(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }

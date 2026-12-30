@@ -1,34 +1,3 @@
-/**
- * Audit probe InkOverlay-4-3 (1.4.21, tag 1a05f62c).
- *
- * Claim: under Infinite Canvas with Readable line length on, the column margin
- * falls from Obsidian's centring (~341 local px in a 1400 px pane) at 100% to 0
- * at 200%. The zoom buttons anchor about the pane centre with anchoredScroll,
- * which clamps at 0, and the only correction for the margin move is the
- * column-margin debt (InkOverlay.ts:7468-7498). The debt has no baseline on
- * the first commit (restingColumnMargin starts null, :7644) and is netted
- * AFTER the anchored target was clamped at 0, so "+" then "100%" leaves the
- * page scrolled right by the margin difference.
- *
- * Rig: the ZoomFloorLock.test.ts prototype rig. REAL: zoomNoteBy,
- * resetNoteZoom, zoomAroundCenter, anchoredScroll, commitCameraScale,
- * applyViewportBox (it writes the two CSS variables the sizer margin is
- * clamped from), restColumnAgainstCurrentGrant, appliedColumnMargin,
- * columnRestCentred, ownLinesPageBoxScrollLeft, columnMarginDebtScrollLeft,
- * columnFitsPane, setViewportScroll, reanchorPan, and the commit's follow-up
- * measure and microtask. STUBBED: measurement (prepareViewportLayout returns
- * the layout takeover measures on Obsidian's default theme: 1400 px pane,
- * 17 px scrollbar, 700 px line, column at 341.5), the extent/band/raster
- * sinks, and the browser's layout itself, modelled from styles.css:3062-3066:
- *   sizer margin = clamp(0, --handwriting-column-auto-left, --handwriting-column-margin-left)
- *   screen x of a column-relative local x c = (margin + c - scrollLeft) * k
- * The canvas grant is modelled as a fixed sideways range of one pane past the
- * content (ScrollExpansionDemand.reserve's first grant, SurfaceExtent.ts:108).
- *
- * Asserts the CORRECT behaviour: the text under the pane centre stays under
- * the pane centre through each zoom-button commit, and "+" then "100%" brings
- * the page back to scrollLeft 0 where it started.
- */
 import { describe, expect, it, vi } from "vitest";
 
 (globalThis as { window?: unknown }).window = globalThis;
@@ -38,12 +7,12 @@ import { MIN_PINCH_SCALE } from "../inline/PinchScale";
 
 type Fields = Record<string, any>;
 
-const PANE = 1400;       // pane width, screen px (external scale 1)
+const PANE = 1400;
 const HEIGHT = 900;
-const SCROLLBAR = 17;    // painted scrollbar, screen px
-const LINE = 700;        // --file-line-width
-const COLUMN_LOCAL = (PANE - SCROLLBAR - LINE) / 2; // 341.5: Obsidian's own centring at 100%
-const GRANT = PANE - SCROLLBAR; // canvas grant: one pane of sideways room past the content
+const SCROLLBAR = 17;
+const LINE = 700;
+const COLUMN_LOCAL = (PANE - SCROLLBAR - LINE) / 2;
+const GRANT = PANE - SCROLLBAR;
 
 function makeRig() {
 	const styles: Record<string, string> = {};
@@ -81,7 +50,6 @@ function makeRig() {
 
 	const overlay = Object.create(InkOverlayPlugin.prototype) as Fields;
 	const k = (): number => overlay.pinchScaleNow as number;
-	// The scroller, in host-local px (the units anchoredScroll and the debt use).
 	let scrollLeft = 0, scrollTop = 0;
 	const clientWidth = (): number => (PANE - SCROLLBAR) / k();
 	const scroller: Fields = {
@@ -111,15 +79,11 @@ function makeRig() {
 	overlay.panAnchorHold = null;
 	overlay.scrollExpansion = null;
 	overlay.hostZoomSupport = null;
-	// The class-field initial values (InkOverlay.ts:7644, :7651 and the rest-margin field above them):
-	// Object.create runs no initialisers, so they are set exactly as the class declares them.
 	overlay.columnRestMargin = null;
 	overlay.restingColumnMargin = null;
 	overlay.columnMarginDebt = 0;
 	overlay.viewportLayout = null;
 	overlay.getNoteViewportState = () => ({ zoom: overlay.pinchScaleNow, busy: false, fitAvailable: true });
-	// TAKEOVER'S MEASUREMENT on Obsidian's default theme, Readable line length on: a sizer column at
-	// its engine centring, the auto term's inputs as measureColumnAuto returns them.
 	overlay.prepareViewportLayout = () => {
 		if (!overlay.viewportLayout) overlay.viewportLayout = {
 			parent, paneWidth: PANE, paneHeight: HEIGHT, externalScale: 1, baseTransform: "none", baseZoom: 1,
@@ -137,19 +101,15 @@ function makeRig() {
 	overlay.syncBand = () => "none";
 	overlay.firstSettleConsumer = () => false;
 
-	/** The browser's layout: the sizer margin the stylesheet resolves from what production wrote. */
 	const margin = (): number => {
-		if (!classes.has("handwriting-note-viewport")) return COLUMN_LOCAL; // unowned: Obsidian's own centring
+		if (!classes.has("handwriting-note-viewport")) return COLUMN_LOCAL;
 		const auto = Number.parseFloat(styles["--handwriting-column-auto-left"] ?? "NaN");
 		const frozen = Number.parseFloat(styles["--handwriting-column-margin-left"] ?? "NaN");
 		return Math.max(0, Math.min(auto, frozen));
 	};
-	/** Screen x (from the scroller's left) of column-relative local x `c`. */
 	const screenX = (c: number): number => (margin() + c - scrollLeft) * k();
-	/** Column-relative local x under screen x `x`. */
 	const columnAt = (x: number): number => x / k() + scrollLeft - margin();
 
-	/** Run what CodeMirror would: the commit's measure (read, write), then the microtask follow-up. */
 	const flush = async (): Promise<void> => {
 		while (measures.length) { const m = measures.shift()!; m.write(m.read()); }
 		await Promise.resolve(); await Promise.resolve();
@@ -159,17 +119,16 @@ function makeRig() {
 	return { overlay, k, margin, screenX, columnAt, plus, reset, scroll: () => scrollLeft, room: () => scroller.scrollWidth - scroller.clientWidth };
 }
 
-const CENTRE = PANE / 2; // zoomAroundCenter anchors at rect.width / 2
+const CENTRE = PANE / 2;
 
 describe("InkOverlay-4-3: zoom buttons keep the page anchored across the column-margin change", () => {
 	it("fresh editor: '+' holds the text under the pane centre, and '+' then '100%' returns the page to where it started", async () => {
 		const rig = makeRig();
 		expect(rig.scroll()).toBe(0);
-		const c0 = rig.columnAt(CENTRE); // the text at the pane centre before any zoom
+		const c0 = rig.columnAt(CENTRE);
 		expect(c0).toBeCloseTo(CENTRE - COLUMN_LOCAL, 6);
 
 		expect(await rig.plus()).toBe(true);
-		// Precondition: the commit landed at 200%, and the margin really moved under it.
 		expect(rig.k()).toBe(2);
 		expect(rig.margin(), "precondition: at 200% the auto term wins and the margin drops to 0").toBe(0);
 		expect(COLUMN_LOCAL - rig.margin()).toBeGreaterThan(300);
@@ -181,7 +140,6 @@ describe("InkOverlay-4-3: zoom buttons keep the page anchored across the column-
 		const afterReset = rig.screenX(c0);
 		const endScroll = rig.scroll();
 
-		// Report every value before the assertions so a red names the whole round trip.
 		const report = `'+': text from the centre at ${afterPlus.toFixed(2)} (want ${CENTRE}); '100%': at ${afterReset.toFixed(2)} (want ${CENTRE}), scrollLeft ${endScroll.toFixed(2)} (want 0)`;
 		expect(afterPlus, `first '+' left the anchor: ${report}`).toBeCloseTo(CENTRE, 0);
 		expect(endScroll, `round trip left the page shifted: ${report}`).toBeCloseTo(0, 0);
@@ -191,7 +149,7 @@ describe("InkOverlay-4-3: zoom buttons keep the page anchored across the column-
 	it("with a baseline ('100%' pressed at 100% first): '+' is compensated, but '100%' nets the debt after anchoredScroll clamped to 0", async () => {
 		const rig = makeRig();
 		const c0 = rig.columnAt(CENTRE);
-		expect(await rig.reset()).toBe(true); // at 100% already: a same-scale commit, which records the resting margin
+		expect(await rig.reset()).toBe(true);
 		expect(rig.k()).toBe(1);
 		expect(rig.scroll()).toBeCloseTo(0, 6);
 		expect(rig.screenX(c0)).toBeCloseTo(CENTRE, 6);
@@ -199,10 +157,8 @@ describe("InkOverlay-4-3: zoom buttons keep the page anchored across the column-
 		expect(await rig.plus()).toBe(true);
 		expect(rig.k()).toBe(2);
 		expect(rig.margin()).toBe(0);
-		// Precondition that the debt mechanism is live: with a baseline, '+' IS anchored.
 		expect(rig.screenX(c0), "precondition: with a baseline the debt keeps '+' anchored").toBeCloseTo(CENTRE, 6);
 		const scrollAt200 = rig.scroll();
-		// Precondition for the clamp: the unclamped anchored target of the way back is negative.
 		expect(scrollAt200 + CENTRE * (1 / 2 - 1), "precondition: the true anchored target is below 0").toBeLessThan(-300);
 
 		expect(await rig.reset()).toBe(true);

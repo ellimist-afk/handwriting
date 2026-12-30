@@ -1,4 +1,3 @@
-/** "Bug report: send" carries the page store's flush counts, done and failed, through the real registration. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ captured: [] as Record<string, unknown>[] }));
@@ -23,7 +22,6 @@ import * as PageStoreWrite from "../persistence/PageStoreWrite";
 type Command = { id: string; name: string; callback?: () => unknown };
 type Counts = { done: number; failed: number };
 
-/** One flush done through a page store on a desktop adapter, over a stand-in for Node's fs whose sync succeeds. */
 async function flushOnce(): Promise<void> {
 	(globalThis as { require?: unknown }).require = (mod: string) =>
 		mod === "fs" ? { promises: { open: async () => ({ sync: async () => {}, close: async () => {} }) } } : undefined;
@@ -74,7 +72,6 @@ describe("the bug report carries the page flush numbers", () => {
 		const counts = (PageStoreWrite as { pageFlushCounts?: () => Counts }).pageFlushCounts;
 		expect(typeof counts, "the page store exports no flush counts").toBe("function");
 		const before = counts!();
-		// Move the numbers first.
 		await flushOnce();
 		const moved = counts!();
 		expect(moved, "premise: one flush counted done before the send").toEqual({ done: before.done + 1, failed: before.failed });

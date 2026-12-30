@@ -1,10 +1,3 @@
-/**
- * Delete and Backspace while lassoed ink is selected and the editor holds text the user is working on.
- *
- * The keys reach the overlay only from the editor's own keydown (a dom event handler on the editor), so the editor
- * has focus whenever these cells run. What decides the key is the editor's selection: a swept text range means the
- * user is editing text, and the key is theirs, as Ctrl+C and Ctrl+X already leave a text range to the editor.
- */
 import { describe, expect, it, vi } from "vitest";
 
 import { InkOverlayPlugin } from "./InkOverlay";
@@ -27,7 +20,6 @@ function range(from: number, to: number): Main {
 	return { empty: false, from, to, anchor: from, head: to };
 }
 
-/** A real overlay with one stroke lassoed; the editor's main selection is set by the cell. */
 function rig() {
 	const o = Object.create(InkOverlayPlugin.prototype) as Record<string, unknown>;
 	const state = { selection: { main: caret(4) } };
@@ -37,7 +29,6 @@ function rig() {
 	o.selection = selection;
 	const removed = vi.fn();
 	o.deleteSelectedInk = removed;
-	// The production wiring (InkOverlay.ts, the selectionDeleteKeys field), which Object.create skips.
 	o.selectionDeleteKeys = new InlineSelectionDeleteKeys(
 		() => !selection.isEmpty,
 		() => (o.deleteSelectedInk as () => void).call(o)
