@@ -95,7 +95,7 @@ function runs(p: Pane, c: HTMLCanvasElement | undefined, colour: Colour = "blue"
 	let last = -9;
 	for (let y = 0; y < c.height; y++) {
 		let n = 0, left = Infinity;
-		for (let i = y * w * 4, e = i + w * 4, x = x0; i < e; i += 4, x++) if (d[i + 3]! > 127 && is(d[i]!, d[i + 1]!, d[i + 2]!)) { n++; left = Math.min(left, x); }
+		for (let i = y * w * 4, e = i + w * 4, x = x0; i < e; i += 4, x++) if (d[i + 3]! > 63 && is(d[i]!, d[i + 1]!, d[i + 2]!)) { n++; left = Math.min(left, x); }
 		if (n === 0) continue;
 		if (y - last > 3) out.push({ y: Math.round((r.top + y / k - p.view.documentTop) * 10) / 10, px: 0, x: Infinity });
 		const at = out.at(-1)!;

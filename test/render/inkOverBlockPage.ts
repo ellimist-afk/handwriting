@@ -148,6 +148,15 @@ function rowsOf(words: string, width: number, font: number): number {
 	return rows;
 }
 
+function lettersDown(size: number): number {
+	const el = document.body.createDiv({ text: "The" }), range = document.createRange();
+	el.style.cssText = `position:absolute;font:${size}px/1.5 'Segoe UI',Arial`;
+	range.selectNodeContents(el);
+	const down = range.getBoundingClientRect().top - el.getBoundingClientRect().top;
+	el.remove();
+	return down;
+}
+
 function cutTo({ words, column, font, cut }: Note): string {
 	if (!cut) return words;
 	const el = document.body.createDiv(), long = (text: string): number => {
@@ -162,7 +171,7 @@ function cutTo({ words, column, font, cut }: Note): string {
 
 async function write(n: Note): Promise<void> {
 	const lines = ["---", `handwriting-page-id: ${ID}`, "---", "The first line of the note.", "", n.words, "", "", "", "", "The words under the block.", "", "The last words of the note."], text = lines.join("\n");
-	const ROW = 1.5 * n.ref, column = (n.column * n.ref) / n.font, words = 2 * ROW, rows = n.rows ?? (n.words.startsWith("#") ? 1.5 : rowsOf(n.words, n.column, n.font)), first = words + rows * ROW, at = lines.slice(0, 5).join("\n").length + 1, late = n.last ? n.words.lastIndexOf(" ") + 1 : 0;
+	const ROW = 1.5 * n.ref, column = (n.column * n.ref) / n.font, words = 2 * ROW, rows = n.rows ?? (n.words.startsWith("#") ? 1.5 : rowsOf(n.words, n.column, n.font)), first = words + rows * ROW, at = lines.slice(0, 5).join("\n").length + 1, down = (lettersDown(n.font * (n.words.startsWith("#") ? 1.5 : 1)) * n.ref) / n.font, late = n.last ? n.words.lastIndexOf(" ") + 1 : 0;
 	const laid = n.blocks.map((b) => blockLayout({ ...b.box, height: b.box.height - 0.02 }, column, ROW, 1, { room: column, infinite: true })!);
 	const top = first + n.blocks.reduce((h, b, k) => h + (b.down ? 0 : (b.held ?? laid[k]!.rows) * ROW), 0) + (n.gone ?? 0) * ROW;
 	for (const path of [...disk.files.keys()]) if (path.includes(".block")) disk.files.delete(path);
@@ -184,7 +193,7 @@ async function write(n: Note): Promise<void> {
 		const by = n.more ? Math.floor((back.strokes[k]!.bbox.y - first) / ROW) : 0, on = line + by, kind = n.more?.kind && s.id === "green" ? n.more.kind * ROW : 0;
 		return { ...s, lineAnchor: { line: on, top: own + by * ROW + kind, y: back.strokes[k]!.bbox.y, key: lineKey(lines[on - 1]!), width: n.width, fontPx: n.font, above: by ? aboveOf(newAboveRun(), on, (q) => lineKey(lines[q - 1]!)) : above } };
 	});
-	const together = n.more && !n.more.own && !n.more.under, attachments = (together ? drawn.slice(0, 1) : drawn).map((s) => ({ v: 1, id: `att-${s.id}`, strokeIds: together ? drawn.map((d) => d.id) : [s.id], target: targetAt(text, at + late, at + n.words.length, late ? "range" : "paragraph"), ref: { x: 0, y: words + (late ? rows - 1 : 0) * ROW + 0.04 * ROW }, layout: { width: n.width, font: n.font }, probe: { id: s.id, x: s.points[0]!.x, y: s.points[0]!.y }, ...(n.more?.under && s.id !== "red" ? { target: targetAt(text, text.indexOf(lines[10]!), text.indexOf(lines[10]!) + lines[10]!.length, "paragraph"), ref: { x: 0, y: first + 4.04 * ROW } } : {}) }));
+	const together = n.more && !n.more.own && !n.more.under, attachments = (together ? drawn.slice(0, 1) : drawn).map((s) => ({ v: 1, id: `att-${s.id}`, strokeIds: together ? drawn.map((d) => d.id) : [s.id], target: targetAt(text, at + late, at + n.words.length, late ? "range" : "paragraph"), ref: { x: 0, y: words + (late ? rows - 1 : 0) * ROW + down }, layout: { width: n.width, font: n.font }, probe: { id: s.id, x: s.points[0]!.x, y: s.points[0]!.y }, ...(n.more?.under && s.id !== "red" ? { target: targetAt(text, text.indexOf(lines[10]!), text.indexOf(lines[10]!) + lines[10]!.length, "paragraph"), ref: { x: 0, y: first + 4 * ROW + down } } : {}) }));
 	const blockPlaces = ids.map((pageId, k) => ({ pageId, from: at + n.words.length + 1 + (n.blocks[k]!.down ?? 0) }));
 	const page = { ...emptyPage(ID), surface: "inline", fontRefPx: n.ref, strokes, attachments, unknownTop: { blockPlaces } } as unknown as PageData;
 	disk.externalWrite(`.handwriting/${ID}.json`, serializePage(page));
@@ -292,6 +301,11 @@ const api = {
 	async asFile(): Promise<void> {
 		const { strokes } = parsePage(read(`.handwriting/${ID}.json`), ID).data;
 		for (const s of inlineInk.strokes(PATH)) Object.assign(s.lineAnchor!, strokes.find((f) => f.id === s.id)!.lineAnchor);
+		await settle(10);
+	},
+	async byWords(): Promise<void> {
+		const lines = read(PATH).split("\n"), line = lines.indexOf(shown.note.words) + 1, keyOf = (k: number): number => lineKey(lines[k - 1]!);
+		Object.assign(inlineInk.strokes(PATH).find((s) => s.id === "red")!.lineAnchor!, { line, top: 3 * shown.note.ref, key: keyOf(line), above: aboveOf(newAboveRun(), line, keyOf) });
 		await settle(10);
 	},
 	says: (event: string): void => heard.forEach(([name, tell]) => name === event && tell()),

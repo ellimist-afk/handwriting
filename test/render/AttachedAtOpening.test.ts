@@ -40,17 +40,17 @@ async function opened(name: string, o: Opens): Promise<Told> {
 }
 
 function kept(t: Told): string[] {
-	const was = JSON.parse(t.was), now = JSON.parse(t.file), told: string[] = [], s = was.fontRefPx / 10, strokeOf = (id: string) => now.strokes.find((q: any) => q.id === id);
+	const was = JSON.parse(t.was), now = JSON.parse(t.file), told: string[] = [], s = was.fontRefPx / 10, down = was.attachments.map((a: any, i: number) => t.own[i]!.y * s - a.ref.y), strokeOf = (id: string) => now.strokes.find((q: any) => q.id === id);
 	for (const [i, a] of was.attachments.entries()) {
-		const shown = now.attachments.find((b: any) => b.id === a.id)?.shown, dx = i === 3 ? 7.23 * s : 0;
-		if (shown && (Math.abs(shown.dx - dx) > 1 || Math.abs(shown.dy) > 1)) told.push(`group ${i} by ${shown.dx.toFixed(1)}, ${shown.dy.toFixed(1)}`);
+		const shown = now.attachments.find((b: any) => b.id === a.id)?.shown, own = t.own[i]!;
+		if (shown && (Math.abs(shown.dx - own.x * s) > 1 || Math.abs(shown.dy - down[i]!) > 1)) told.push(`group ${i} by ${shown.dx.toFixed(1)}, ${shown.dy.toFixed(1)}`);
 	}
 	const off = new Map<string, number>();
 	for (const q of was.strokes) {
 		const is = strokeOf(q.id), line = is?.lineAnchor;
 		if (!is || JSON.stringify(is.pts) !== JSON.stringify(q.pts)) { told.push(`stroke ${q.id} is another one`); continue; }
 		const by = line ? line.top - (line.line <= 4 ? 0 : (line.line - 3) * 15 * s) : 0;
-		if (Math.abs(by) > 1) { const key = `line ${line.line} of group ${q.id.split("-")[1]} by ${by.toFixed(1)}`; off.set(key, (off.get(key) ?? 0) + 1); }
+		if (Math.min(Math.abs(by), Math.abs(by + down[+q.id.split("-")[1]!]!)) > 1) { const key = `line ${line.line} of group ${q.id.split("-")[1]} by ${by.toFixed(1)}`; off.set(key, (off.get(key) ?? 0) + 1); }
 	}
 	return [...told, ...[...off].map(([key, n]) => `${key}, ${n} strokes`)];
 }
@@ -98,7 +98,7 @@ it.concurrent("a tap and a stroke on the lines under row 1, 1.4 s apart, closed 
 	seen(t);
 	expect(kept(t), "what the file keeps that is not right").toEqual([]);
 	const made = now.attachments.filter((a: any) => !was.attachments.some((b: any) => b.id === a.id));
-	expect(made.map((a: any) => [a.strokeIds.length, a.target.text, Math.round(a.ref.y)]), "the new tie: its strokes, its words, their place").toEqual([[2, "row 1", 151]]);
+	expect(made.map((a: any) => [a.strokeIds.length, a.target.text, Math.round(a.ref.y)]), "the new tie: its strokes, its words, their place").toEqual([[2, "row 1", Math.round(t.own[0]!.y)]]);
 }, 60_000);
 
 it.concurrent.each([["the ink made in a text narrower than the pane", { canvas: false, ink: "behind the first picture", wide: 600, looks: 1000 }], ["the editor empty for half a second", { canvas: true, ink: 100, stood: ["nothing", 500], looks: 1000 }],

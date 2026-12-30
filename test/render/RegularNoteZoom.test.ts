@@ -570,10 +570,24 @@ it("Z5a: a preview pan moves the edge with the text", async () => {
 	} finally { await p.close(); }
 }, 120_000);
 
+const onBlock = (() => { let got: Promise<{ had: number | null; line: number | null; moved: number; block: number }> | null = null; return () => (got ??= (async () => {
+	const p = await mounted(false, true);
+	try { await rz(p, "ink", .92); return await rz(p, "takesLine"); } finally { await p.close(); }
+})()); })();
+it("Z5a, the scene of the known limit: an old stroke on the place of a block above line 3 takes line 3", async () => {
+	const r = await onBlock();
+	expect([r.had, r.line, r.block], "its line before and after, and how high the block is").toEqual([null, 3, 120]);
+	expect([0, 120], "it stays, or goes down by the block as the known limit has it").toContain(Math.round(r.moved));
+}, 120_000);
+it.fails("Z5a, known limit: an old stroke on the place of a block above line 3 stays where it was written as it takes line 3", async () => {
+	expect(Math.abs((await onBlock()).moved), "note px from where it was written").toBeLessThanOrEqual(1);
+}, 120_000);
+
 it("Z5a: a padded old stroke keeps its painted location under pan and scroll", async () => {
 	const p = await mounted(false, true);
 	try {
-		const right = await rz(p, "ink", .92) as number;
+		const right = await rz(p, "ink", .92, 250) as number;
+		expect(await rz(p, "takesLine")).toMatchObject({ line: 6 });
 		const before = await rz(p, "inkBytes");
 		await rz(p, "scaleTo", .6);
 		let first: { x: number; text: number; edge: number } | undefined;

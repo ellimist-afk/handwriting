@@ -139,6 +139,8 @@ the keyboard button disables pen input so a tap can place the caret and open the
 
 only your pen writes. touch is blocked, so you can rest your hand on the screen. you can still scroll in the margins, or on the edge strips if Infinite canvas is on.
 
+so far this only works on notes and .canvas files
+
 ### pen side button
 
 you can change what the side button does. this is useful for android and S pen users but others might find it useful. android users will get a "click while hovering to toggle eraser" function while everybody else get "hold to erase OneNote style" when changing this setting. this is due to a quirk in android
@@ -232,7 +234,7 @@ tap insert space, press on a line and drag down. everything below the line follo
 
 run `Handwriting: Insert image`, or paste after drawing.
 
-to put a picture out in space, *draw something with your pen first*, then paste right after. it will land in the middle of your screen. lasso all the way around it (get all four corners), or click it with a mouse, and you can drag or resize it from there. if you tap, click or type before you paste, it goes inline like normal. i did this because i still don't feel comfortable taking over native Obsidian functions. `Handwriting: Insert image` on the other hand always puts it out into space.
+to put a picture out in space, *draw something with your pen first*, then paste right after. it will land where your mouse is or where you last touched the page with your pen. lasso all the way around it (get all four corners), or click it with a mouse, and you can drag or resize it from there. if you tap, click or type before you paste, it goes inline like normal. i did this because i still don't feel comfortable taking over native Obsidian functions. `Handwriting: Insert image` on the other hand always puts it out into space.
 
 out in space, Handwriting takes over image handling. which means nothing is written to your note, and now you can resize pictures and drag them from one end of a note to the other without worrying about modifying your note's text.
 
@@ -269,9 +271,11 @@ you can also use the native Obsidian Export to PDF command. the page is shrunk t
 
 ![a note exported with Export to PDF: the typed text, then the ink below it](docs/assets/export-pdf.gif)
 
-### link pdf ink to a note
+### link ink to a note
 
 lasso some ink on a pdf, tap the link button and pick a note. a small link icon will appear at the top left of the ink. tap the icon with your finger, or click it, and the note opens.
+
+on a note, lasso your handwriting and run `Handwriting: Lasso: link to a note`. pick the note you want to link to. Handwriting will put the link at the end of the line and attach your ink to it.
 
 ### ink works on slides too
 
@@ -361,9 +365,25 @@ when you attach ink to text, the plugin saves that text's position in the docume
 
 this method is extremely cheap: each move or redrawing costs the same, bc typing doesnt rewrite the strokes. it's O(n); type above twenty drawings and the plugin updates twenty numbers.
 
-the attach to ink feature is intended as a workaround to fix ink sync between devices; if your desktop with a large screen doesn't wrap a paragraph, and your phone with its smaller screen does, ink might end up next to different text on your different devices. on the other hand if you use the attach ink feature, attached ink will just stay at a constant distance from its attached text, whatever screen you are on. you still must manually lasso and attach, or turn on automatic ink attach mode.
+the attach to ink feature is intended as a workaround to fix ink sync between devices; if your desktop with a large screen doesn't wrap a paragraph, and your phone with its smaller screen does, ink might end up next to different text on your different devices. on the other hand if you use the attach ink feature, attached ink will just stay with its attached text, whatever screen you are on. you still must manually lasso and attach, or turn on automatic ink attach mode.
 
 the attachment info lives as JSON in your vault’s .handwriting folder with everything else
+
+### how images work
+
+i eventually want OneNote style behavior where you can place text, images, and ink anywhere you want.
+
+writing ink anywhere was the first major step towards that goal. the image module is the second.
+
+to put an image anywhere on the page, the position of the image must be written down somewhere.
+
+lots of image handling plugins write it directly into the note. i consider this an effective but slightly dirty solution. imagine a string, something like `<img src="bird.png" style="left:412px; top:96px; width:300px">` placed in the middle of your note just to record the position and dimensions of a picture.
+
+i did not want to insert strings. Handwriting promises to only write one line into your note's properties.
+
+the solution was obvious in hindsight: Handwriting already does math that saves the position and dimensions of every ink stroke. i reuse that calculation on the corner of each picture and store the data in the ink json file. now i have coordinates and dimensions for each picture.
+
+what this means practically is that i can now move an image on a .md note from one end to the other, without affecting any of the text.
 
 ### undo/redo
 
@@ -393,7 +413,7 @@ for those of you nervous about sending bug reports: the report holds pen strokes
 
 no data will leave your device unless you press the Upload button. still uncomfortable with telemetry? `Copy` and `Save to Vault` buttons are offline ways to do bug reports
 
-periodically Handwriting will check in with GitHub to see if there is a new update. you can turn this check off in Handwriting settings.
+once a week Handwriting reads a public file on its GitHub to see the newest version number. no data is sent. however GitHub can see your ip address, same as when you visit a website. you can turn this check off in Handwriting settings.
 
 ## coming soon
 

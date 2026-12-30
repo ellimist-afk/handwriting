@@ -224,7 +224,17 @@ describe("words on several rows in the editor, and a PDF whose text is wider", (
 		near(got);
 	}));
 	const words = "Some more words of a paragraph that goes on ".repeat(10);
-	beside("three rows, and the same yes in every view, however many rows they take there", "Minimal", { note: one(NARROW, { words, cut: 2.4 }), pane: 660, font: 17, readable: true });
+	const three: Mount = { note: one(NARROW, { words, cut: 2.4 }), pane: 660, font: 17, readable: true };
+	beside("three rows, and the same yes in every view, however many rows they take there", "Minimal", three);
+	it("three rows, held by the words over the block, the scene: it is right in the editor, and Reading view shows both lines", () => opened("Minimal", three, async ({ call, editor, view }) => {
+		await call("byWords");
+		expect(apart(await editor()), "editor").toBeLessThan(NEAR);
+		expect(apart(await view(...VIEWS["Reading view"])), "both are seen").toBeLessThan(Infinity);
+	}));
+	it.fails("three rows, held by the words over the block: it stands on the block's ink in Reading view too", () => opened("Minimal", three, async ({ call, view }) => {
+		await call("byWords");
+		expect(apart(await view(...VIEWS["Reading view"]))).toBeLessThan(NEAR);
+	}));
 	beside("words that only just reach their last row, the block there before the ink", "Minimal", { note: one(WIDE, { words: LONG.repeat(2), cut: 2.02 }), pane: 1461, font: 17, readable: true });
 	it("words that only just reach their last row, the block put in while the note is open", () => opened("Minimal", { note: one(WIDE, { words: LONG.repeat(2), cut: 2.02, blocks: [{ box: MADE, ink: 10, held: 0 }] }), pane: 1461, font: 17, readable: true }, async ({ call, view }) => {
 		await call("asFile");
@@ -251,7 +261,8 @@ describe("ink on a block's own ink stands on it in every view of the note", () =
 	beside("the same letters, a block wider than the paper", "Obsidian's own theme", { note: one({ width: 1385, column: 1385, font: 17, ref: 17 }, { blocks: [{ box: { width: 1010, height: 255 }, ink: 60 }] }), pane: 1461, font: 17 }, FEW);
 	for (const [name, note] of [["there before the ink", one(NARROW)], ["put in after the ink", one(NARROW, { blocks: [{ box: MADE, ink: 10, held: 0 }] })]] as const) beside(`on a phone, the block ${name}: Reading view and the phone's own export`, "Minimal", { ...minimal(note, 660), phone: true }, ["Reading view", "print"]);
 	beside("its editor in a second window", "Minimal", { ...minimal(one(WIDE), 1461), apart: true }, ["print", "a narrow embed"]);
-	it("not yet: letters larger than when the ink was saved, ink the editor holds by the words over the block stands off the block's ink by 11.4 units in a PDF and a narrow embed and by 16.8 in Reading view", () => opened("Minimal", minimal(one({ ...NARROW, font: 14 }, { blocks: [{ box: { width: 224.27, height: 150, strip: 24.27 }, ink: 100 }] }), 660), async ({ editor, view }) => {
+	it("not yet: letters larger than when the ink was saved, ink the editor holds by the words over the block stands off the block's ink by 11.4 units in a PDF and a narrow embed and by 16.8 in Reading view", () => opened("Minimal", minimal(one({ ...NARROW, font: 14 }, { blocks: [{ box: { width: 224.27, height: 150, strip: 24.27 }, ink: 100 }] }), 660), async ({ call, editor, view }) => {
+		await call("byWords");
 		const off = ({ red, blue }: Ink): number => (red === null || blue === null ? Infinity : red - blue);
 		expect.soft(Math.abs(off(await editor())), "editor").toBeLessThan(NEAR);
 		for (const [as, by] of [["print", 11.4], ["Reading view", -16.8], ["a narrow embed", 11.4]] as const) expect.soft(Math.abs(off(await view(...VIEWS[as])) - by), as).toBeLessThan(NEAR);
@@ -360,7 +371,8 @@ describe("ink the file or the editor can not vouch for goes with its line, as be
 		await withLine(tools, FEW);
 		expect(await tools.call("told")).toEqual([false, true]);
 	}));
-	it.each([60, 70])("a narrow pane, and a height at which the editor holds the ink by the words over the block, %s: it goes with them and stands off the block's ink", (ink) => opened("Minimal", mount(one(NARROW, { blocks: [{ box: MADE, ink }] }), 660), async ({ editor, view }) => {
+	it.each([60, 70])("a narrow pane, and a height at which the editor holds the ink by the words over the block, %s: it goes with them and stands off the block's ink", (ink) => opened("Minimal", mount(one(NARROW, { blocks: [{ box: MADE, ink }] }), 660), async ({ call, editor, view }) => {
+		await call("byWords");
 		expect(apart(await editor())).toBeLessThan(NEAR);
 		for (const as of FEW) expect.soft(apart(await view(...VIEWS[as])), as).toBeGreaterThan(5);
 	}));
@@ -388,7 +400,7 @@ describe("ink the file or the editor can not vouch for goes with its line, as be
 	}));
 });
 
-it("the same font under another name", () => opened("Minimal", { note: one(NARROW), pane: 660, font: 17, readable: true, css: ".markdown-preview-view p { font-family: 'No such font', 'Segoe UI' !important; }" }, async ({ view }) => {
+it("the same font under another name", () => opened("Minimal", { note: one(NARROW), pane: 660, font: 17, readable: true, css: ".markdown-preview-view p { font-family: 'No such font', 'Segoe UI', Arial !important; }" }, async ({ view }) => {
 	const got: Record<string, Ink> = {};
 	for (const as of FEW) got[as] = await view(...VIEWS[as]);
 	near(got);

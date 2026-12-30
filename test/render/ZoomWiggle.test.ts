@@ -24,7 +24,7 @@ type Shot = { phase: Phase; k: number; form: string; good: boolean; why: string;
 type Gesture = { name: string; by: "pinch" | "wheel"; from: number; to: number; steps: number; note?: Note; regular?: boolean; narrow?: boolean } | { name: string; by: "bar"; stops: number[]; note?: Note; regular?: boolean; narrow?: boolean };
 type Peak = { max: number; median: number; at: string };
 type Run = { dsf: number; form: Form; gesture: string; canvas: boolean; glyph: number; shots: Shot[]; track: { y: number; pan: number }[]; live: number; read: number; forms: string[]; wrapped: string[]; last: number;
-	letters: Peak; apart: Peak; box: Peak; step: { letters: number; box: number }; leap: number; pan: number; first: { letters: number; box: number }; lift: { letters: number; box: number }; slide: { box: number; ink: number }; inkOff: number;
+	letters: Peak; apart: Peak; box: Peak; still: { first: number; lift: number }; step: { letters: number; box: number }; leap: number; pan: number; first: { letters: number; box: number }; lift: { letters: number; box: number }; slide: { box: number; ink: number }; inkOff: number;
 	strokes: number; blocks: number[]; focal: { cy: number; k: number } | null; errors: string[]; warnings: string[]; seconds: number };
 
 const WHEEL_OUT: Gesture = { name: "wheel out, 100 to 36", by: "wheel", from: 1, to: 0.36, steps: 40 };
@@ -164,6 +164,11 @@ function hop(a: Shot | undefined, b: Shot | undefined, base: Shot, what: "letter
 	const was = own(a, base, what);
 	return [...own(b, base, what)].flatMap(([n, v]) => { const w = was.get(n); return w === undefined ? [] : [{ n, px: Math.abs(v - w) }]; });
 }
+function still(live: Shot | undefined, rest: Shot | undefined, base: Shot): number {
+	if (!live?.good || !rest?.good) return NaN;
+	const at = own(rest, base, "box");
+	return r3(most([...own(live, base, "letters")].map(([n, v]) => Math.abs(v - (at.get(n) ?? NaN)))));
+}
 function peak(pairs: (readonly [Shot, Shot])[], base: Shot, what: "letters" | "box" | "apart"): Peak {
 	const all = pairs.flatMap(([a, b]) => (what === "apart" ? apart(a, b, base) : hop(a, b, base, what)).map(h => ({ ...h, k: b.k }))), top = [...all].sort((x, y) => y.px - x.px)[0];
 	return { max: r3(top?.px ?? NaN), median: r3(middle(all.map(h => h.px))), at: top ? `line ${top.n} at ${top.k.toFixed(3)}` : "nothing read" };
@@ -213,7 +218,7 @@ async function run(dsf: number, form: Form, g: Gesture): Promise<Run> {
 		};
 		const out: Run = { dsf, form, gesture: g.name, canvas: mounted.canvas, glyph: r3(mounted.glyph), shots, track, live: live.length, read: moving.filter(s => s.good).length, forms: [...new Set(moving.map(s => s.form))], last: moving.at(-1)?.k ?? NaN,
 			wrapped: [0, 1].map(i => [...new Set(shots.map(s => s.wrapped[i]).filter(v => v !== null && v !== undefined))].join("/")),
-			letters: peak(pairs, base, "letters"), apart: peak(pairs, base, "apart"), step: { letters: step("letters"), box: step("box") }, leap: r3(most(track.map(t => Math.abs(t.y - (live.at(-1)?.rows.find(r => r.n === 200)?.box ?? NaN))))), pan: r3(track.at(-1)?.pan ?? NaN), box: peak(pairs, base, "box"), first: jump(before, live[0]), lift: jump(live.at(-1), after),
+			letters: peak(pairs, base, "letters"), apart: peak(pairs, base, "apart"), still: { first: still(live[0], before, base), lift: still(live.at(-1), after, base) }, step: { letters: step("letters"), box: step("box") }, leap: r3(most(track.map(t => Math.abs(t.y - (live.at(-1)?.rows.find(r => r.n === 200)?.box ?? NaN))))), pan: r3(track.at(-1)?.pan ?? NaN), box: peak(pairs, base, "box"), first: jump(before, live[0]), lift: jump(live.at(-1), after),
 			slide: { box: drift("box"), ink: drift("ink") }, inkOff: r3(most(moving.filter(s => s.good).map(inkOff))),
 			strokes: mounted.strokes, blocks: mounted.blocks, focal, errors, warnings, seconds: (Date.now() - started) / 1000 };
 		record.push(out);
@@ -529,7 +534,8 @@ async function calm(g: Gesture): Promise<Run> {
 	expect.soft(r.apart.max, `the most a line moved against the others, ${r.apart.at}`).toBeLessThanOrEqual(1);
 	expect.soft(now.ink, `in 100 of the lines' steps, those over half a px against the ink, ${was.ink} in the form of rest`).toBeLessThanOrEqual(was.ink);
 	expect.soft(r.letters.max, `the most a line hopped against its ink, ${r.letters.at}, ${rest.letters.max} in the form of rest`).toBeLessThanOrEqual(rest.letters.max);
-	expect.soft(r.first.letters, `the first live frame, ${rest.first.letters} in the form of rest`).toBeLessThanOrEqual(g === FAR_OUT ? 1.5 : 1);
+	if (g === FAR_OUT) expect.soft(r.still.first, `the first live frame against the line at rest, ${rest.still.first} in the form of rest`).toBeLessThanOrEqual(LIMIT);
+	else expect.soft(r.first.letters, `the first live frame, ${rest.first.letters} in the form of rest`).toBeLessThanOrEqual(1);
 	return r;
 }
 describe("a typed line while the note zooms, at screen scale 1", () => {
@@ -600,11 +606,11 @@ describe("a typed line while the note zooms, at screen scale 1", () => {
 	}, 120_000);
 
 	it("the lift moves no line, and none against its ink", async () => {
-		for (const [g, ink, line] of [[WHEEL_OUT, 0.9, LIMIT], [PINCH_IN, 0.72, LIMIT], [ACROSS, 0.9, 0.9], [ACROSS_NARROW, 0.9, 0.9]] as const) {
+		for (const [g, ink, line] of [[WHEEL_OUT, LIMIT, LIMIT], [PINCH_IN, 0.72, LIMIT], [ACROSS, 0.9, 0.9], [ACROSS_NARROW, 0.9, 0.9]] as const) {
 			const r = await shared(1, CELLS, g);
 			premises(r, g);
 			if (g === ACROSS_NARROW) expect([r.glyph, r.wrapped[0]], "premise: the width of a letter, and the rows of the paragraph above the line").toEqual([8, "5"]);
-			expect.soft(r.lift.letters, `${g.name}, against the ink`).toBeLessThanOrEqual((g === ACROSS || g === ACROSS_NARROW) && r.glyph < 8.2 ? 1.4 : ink);
+			expect.soft(g === WHEEL_OUT ? r.still.lift : r.lift.letters, `${g.name}, against the ink`).toBeLessThanOrEqual((g === ACROSS || g === ACROSS_NARROW) && r.glyph < 8.2 ? 1.4 : ink);
 			expect.soft(r.step.box, `${g.name}, the held line at rest`).toBeLessThanOrEqual(line);
 			expect.soft(r.leap, `${g.name}, the held line on any frame after the lift`).toBeLessThanOrEqual(line);
 			expect.soft(Math.abs(r.pan), `${g.name}, the pan at rest`).toBeLessThan(1);

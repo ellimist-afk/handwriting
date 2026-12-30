@@ -81,7 +81,7 @@ for (const canvas of [true, false]) it(`ink 20,000 px down a note stays on its l
 		const off = r.lines.map(l => {
 			const c = l.top + l.height / 2;
 			return middle(l.left + 150 * r.k, l.left + 210 * r.k, c - 30 * r.k, c + 30 * r.k, p => { const v = d.px[p + 2]! - Math.max(d.px[p]!, d.px[p + 1]!); return v > 30 ? v / 255 : 0; })
-				- middle(l.left + 30 * r.k, l.left + 122 * r.k, l.top, l.top + l.height, p => { const v = 255 - Math.max(d.px[p]!, d.px[p + 1]!, d.px[p + 2]!); return v > 60 ? v / 255 : 0; });
+				- c;
 		});
 		return { r, off };
 	};

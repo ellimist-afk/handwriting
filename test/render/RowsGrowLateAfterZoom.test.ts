@@ -112,6 +112,7 @@ it.each([
 		await h.ask("hundred");
 		await h.wait(STILL);
 		const still = await h.ask<Lines>("ties"), gone: Record<string, Gone> = {}, looks = [still];
+		await h.ask("soon", 2);
 		await h.ask("toTop");
 		for (const n of OLD) { gone[n] = await h.ask<Gone>("down", n, WITHIN); looks.push(await h.ask<Lines>("ties")); }
 		for (const look of looks) for (const [row, line] of Object.entries(look)) if (line !== null && line !== +row) wrong.push(`back at 100: row ${row} on line ${line}`);
@@ -172,8 +173,9 @@ it.each(WRITES)("from 27 percent to 10, the pen %s, and headings above get their
 
 type Panned = { t: number; up: number; steps: { t: number; asked: number; went: number }[]; ink?: Written["ink"]; on?: Written["on"]; x?: number; penUp?: number };
 type Grows = { step?: number[]; still?: number; gone?: "it glides" | "it rests" };
-const pans = (down: number, step: number, n: number, gap: number, stay: number, grows: Grows, after?: (h: Hand) => Promise<Partial<Panned>>): Leave => async (h): Promise<Panned> => {
-	await both(h); await h.wait(down);
+const pans = (down: number | "new rows", step: number, n: number, gap: number, stay: number, grows: Grows, after?: (h: Hand) => Promise<Partial<Panned>>): Leave => async (h): Promise<Panned> => {
+	await both(h);
+	if (down === "new rows") expect(await h.ask<number>("plain", 100), "premise: the rows of the smaller zoom are drawn, their headings without their look").toBeGreaterThan(100); else await h.wait(down);
 	let y = 480 - Math.sign(step) * 200;
 	await h.touch("touchStart", [finger(5, 300, y)]);
 	const t = await h.ask<number>("follow", y);
@@ -274,7 +276,7 @@ it("somebody else scrolls between two steps of the finger: it goes on from there
 }, 60_000);
 
 it.each([["the page's top, pulled down", 12, 8, true], ["the page's top, pulled down", 12, 8, false], ["the page's foot, pushed up", 2990, -8, true], ["the page's foot, pushed up", 2990, -8, false]] as const)("%s from row %d by %d px a step as the headings grow, Infinite canvas on: %s", async (name, row, step, canvas) => {
-	const s = await zoomOut(`${name}, canvas ${canvas}`, { row, canvas, high: step > 0 }, pans(100, step, 50, 12, 100, { step: [10] }, async h => { const up = await h.ask("ends"); await h.wait(700); return { ends: [up, await h.ask("ends")] } as object; })), d = s.did as Panned & { ends: Record<"top" | "foot", number | null>[] };
+	const s = await zoomOut(`${name}, canvas ${canvas}`, { row, canvas, high: step > 0 }, pans("new rows", step, 50, 12, 100, { step: [10] }, async h => { const up = await h.ask("ends"); await h.wait(700); return { ends: [up, await h.ask("ends")] } as object; })), d = s.did as Panned & { ends: Record<"top" | "foot", number | null>[] };
 	console.log(`ENDS ${name}, canvas ${canvas}: ${JSON.stringify(d.ends)}, went ${r1(d.steps.reduce((a, p) => a + p.went, 0))} of ${step * 50}, the overlay's own scrolls ${JSON.stringify(ours(s, d.t).map(w => [w.t, w.from, w.to]))}, grown ${JSON.stringify(s.grown)}, up at ${d.up}`);
 	const end = step > 0 ? "top" as const : "foot" as const, [left, rests] = d.ends.map(e => e[end] ?? 1e6) as [number, number];
 	expect(s.grown.some(g => g.headings > 100 && g.t > d.t && g.t < d.up), `premise: the headings grew with the finger down: ${told(s)}`).toBe(true);

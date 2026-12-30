@@ -63,7 +63,7 @@ async function hand(path: [number, number][]): Promise<void> {
 }
 const fileStroke = (id: string): any => JSON.parse(room.file!()).strokes.find((s: any) => s.id === id);
 function saved(id: string): Saved {
-	const f = fileStroke(id), y = (f.pts ? f.pts[1] : f.points[0].y) as number, px = (room.read!() as Read).px, tops = typed().map(([n, l]) => [n, (box(l).top - zero()) / px] as const), at = tops.filter(([, t]) => t <= y + .1).at(-1) ?? tops[0]!;
+	const f = fileStroke(id), y = (f.pts ? f.pts[1] : f.points[0].y) as number, px = (room.read!() as Read).px, tops = typed().map(([n, l]) => [n, (box(l).top - zero()) / px] as const), edge = byId(id).bbox.y, at = tops.filter(([, t]) => t <= edge + .1).at(-1) ?? tops[0]!;
 	return { id, y: r2(y), line: f.lineAnchor?.line ?? null, top: f.lineAnchor ? r2(f.lineAnchor.top) : null, painted: at[0], paintedTop: r2(at[1]) };
 }
 let writes: { by: string; to: number }[] = [], events: [number, number, number][] = [], reads: string[] = [], moved: MutationRecord[] = [], times: number[] = [], touched: string[] = [], seen: MutationObserver | null = null;

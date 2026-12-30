@@ -33,18 +33,15 @@ Two tools, pen and highlighter, each with a nib size slider and its own small
 palette of eight pen inks and five highlighter colors. Size and color apply to
 whichever tool is active, and persist across sessions.
 
-Hold the pen still for about a third of a second at the end of a stroke and it
-redraws as a line, triangle, rectangle, circle or ellipse. **Shape snap** is a
+hold the pen still for about a third of a second at the end of a stroke to snap it into a line, arrow, triangle, rectangle, pentagon, hexagon, octagon, star, circle or ellipse. **Shape snap** is a
 switch in Settings, on by default. With a mouse, pause at the end of a stroke
 and a Snap button appears; click it to snap.
 
-Press harder and the line thickens. Pressure is always on: the plugin
-learns the hardest press your pen has actually made and scales the width law
-to it, so a tablet that reports a narrow pressure range still gets the full
-range of widths. **Recalibrate pen pressure**, under Developer in Settings,
-forgets what it learned and starts again - worth doing if you change pens.
-What it learns is kept per device, not in the synced settings file, because
-one pen's range must not silence another's.
+## pressure sensitivity
+
+works only if your pen has pressure sensitivity levels. if not or if you prefer to write at a constant width, turn off **Pressure sensitivity** under Pen in Handwriting settings.
+
+if the pressure feels off try pressing **Recalibrate** right below it. this only recalibrates the pen on the device you're using.
 
 ## commands
 
@@ -70,6 +67,11 @@ one pen's range must not silence another's.
 | `Bug report: record` | |
 | `Bug report: send` | |
 | `Bug report: show as text` | |
+| `Insert image` | |
+| `Insert handwriting block` | |
+| `Lasso: link to a note` | |
+| `Ink recovery window (recover lost ink)` | |
+| `fix ink de-sync` | |
 
 enable Extra commands for hotkeys in Handwriting settings (under Commands) to add the extra commands to the command palette. each command can take its own hotkey. they are hidden by default because their sheer number makes the default Handwriting commands harder to find. disabling the setting removes them from the palette but will preserve hotkey assignments.
 
@@ -91,8 +93,9 @@ palette also carries `Pen preset 1` to `4`, the same for the highlighter, and
 a `Save current pen as preset N` for each slot, so a starred pen can live on
 a single key.
 
-Markdown reflows wherever it wants. Your ink stays where you put it. Only the
-insert space tool moves it, by design. Ink scrolls with the note and scales with
+Markdown reflows wherever it wants. Your ink stays where you put it, unless you
+attach it to text. Attached ink moves with its text, and the insert space tool
+moves ink, by design. Ink scrolls with the note and scales with
 Obsidian's zoom (Ctrl +/-, Ctrl-scroll quick font size, pinch). Ctrl+Z undoes
 ink and text edits in the order they happened.
 
@@ -190,21 +193,11 @@ that didn't fit drop down underneath, centred under the row above. Tapping
 outside, or picking any tool, puts them away again. On a desktop or a tablet
 the row fits and there is no More button.
 
-Buttons leave the first row in a set order: **Redo** first, then **Pan**,
-then **Keyboard**, **Paste**, **Copy**, and **Insert space** last. Only as
-many go as the width needs, so a row one button too wide loses two - the
-More button takes a button's width itself - and a small phone loses five.
-The second row reads the other way round, from the button that nearly stayed
-to the one that left first, so five moved buttons read Copy, Paste, Keyboard,
-Pan, Redo. Pen, Highlighter, Eraser, Lasso, Delete and Undo never leave the
-first row at all.
+you can rearrange the buttons on your toolbar under **Toolbar buttons** in Handwriting settings. drag a button to wherever or off the toolbar if you want.
 
-That order is yours to set, in Settings, Handwriting, Toolbar, under **Toolbar
-buttons**: drag a handle to set which buttons stay when the toolbar is small.
-The bottom of the list disappears first. The six that never leave are shown
-above the list, a dashed line marks where the split falls on this screen, and
-the preview underneath shows the toolbar at the width this device actually
-gives it. Changing the order re-arranges every open toolbar straight away.
+pen, highlighter, eraser and lasso always stay on the toolbar.
+
+**Reset to default** puts everything back in its original order.
 
 The small chevron at the other end collapses the whole strip to a single
 pen-shaped button, which is what most people leave it as while writing; it
@@ -220,7 +213,7 @@ E-ink pays for every redraw, and the Android webview on those devices hands
 over pen events late: the first NoteAir trace measured a median 58ms between
 the pen moving and the plugin hearing about it. Two things follow.
 
-Turn on **Boox mode**, under Developer in the plugin settings. It sizes ink prediction to that
+turn on **Boox mode** under Pen in Handwriting settings. It sizes ink prediction to that
 delay, turns off smoothing and the pen reticle, stops the toolbar animating,
 and makes the end of a stroke clear only the ink it drew instead of the whole
 screen, which on e-ink was a full refresh per stroke. Your own settings come
@@ -345,6 +338,26 @@ the room between your annotations that opens.
 To wipe a document, run `Delete all ink on this PDF`. It asks first and
 copies the ink to `.handwriting/trash/` before removing anything, the same
 bargain the note command makes.
+
+## images
+
+to put an image anywhere on your note run `Insert image`. you can also draw something with your pen and paste immediately after.
+
+to move the image just drag it with your mouse. with a pen lasso the whole image first (get all four corners) and drag it.
+
+to resize it click it with your mouse or lasso it, then drag a corner.
+
+## handwriting blocks
+
+put your cursor where you want to draw and run `Insert handwriting block`.
+
+the block grows as you draw and shrinks as you erase. if you type above it the whole drawing moves down with the rest of your text.
+
+## canvas boards
+
+open a .canvas file and write anywhere on it just like you would on a note.
+
+if you want your handwriting to move with a card, draw on the card then tap it with your finger. tap the link button that appears underneath it. now when you move the card your handwriting comes along.
 
 ## slides
 

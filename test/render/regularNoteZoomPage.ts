@@ -368,6 +368,13 @@ const pageInset = (o: any): number => (o.pinchScaleNow > 1 && o.regularPage ? -(
 		return { claimed, built, count: added.length, points: added.flatMap(s => s.points.map(p => p.x)), busy: !!o.builder || o.router.activePenId !== null };
 	},
 	inkBytes() { return JSON.stringify(inlineInk.strokes(PATH)); },
+	async takesLine() {
+		const o = overlay(), stroke = () => inlineInk.strokes(PATH)[0]!, had = stroke().lineAnchor?.line ?? null;
+		o.view.dispatch({ changes: { from: o.view.state.doc.line(9).from, insert: "x" } });
+		for (let i = 0; i < 300 && !stroke().lineAnchor; i++) await frame();
+		await (window as any).canvasMode.settle(3);
+		return { had, line: stroke().lineAnchor?.line ?? null, moved: o.lineAnchorDy(stroke()) as number, block: (o.view.contentDOM.querySelector(".hw-tear-text") as HTMLElement).offsetHeight };
+	},
 
 	panCheck() {
 		const o = overlay(), s = o.view.scrollDOM as HTMLElement;
@@ -421,8 +428,8 @@ const pageInset = (o: any): number => (o.pinchScaleNow > 1 && o.regularPage ? -(
 		for (let i = 0; i < n; i++) { await frame(); out.push((window as any).regularZoom.room()); }
 		return out;
 	},
-	ink(fraction: number): number {
-		const o = overlay(), x = (o.view.scrollDOM as HTMLElement).clientWidth * fraction, y = 160;
+	ink(fraction: number, y = 160): number {
+		const o = overlay(), x = (o.view.scrollDOM as HTMLElement).clientWidth * fraction;
 		const stroke = { id: `room-${x.toFixed(0)}`, tool: "pen", color: "#000000", width: 2, createdAt: 1,
 			points: [{ x, y, pressure: .5, t: 0 }, { x: x + 40, y: y + 30, pressure: .5, t: 10 }], bbox: { x, y, width: 40, height: 30 } } as InkStroke;
 		stroke.bbox = computeBBox(stroke.points, stroke.width * 2);

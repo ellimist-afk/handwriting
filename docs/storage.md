@@ -28,6 +28,8 @@ try using Compatibility with Obsidian Sync, iCloud and Dropbox in the settings a
 
 recommend starting first with the device with ink already on it. and do this on both devices.
 
+if you use a plugin that cleans up unused attachments and your ink is in the visible `handwriting/` folder, tell it to skip that folder. nothing in your notes links to those files, so it could think they are unused.
+
 Obsidian Sync also needs **Sync all other types** turned on (Settings > Sync > selective sync). as we covered earlier, your ink is saved as json files and Obsidian Sync skips those by default.
 
 if you quickly write on the same note on two separate, synced devices before they finish syncing (why are you doing this lol) you will end up with a sync conflict with two different versions of your ink. To resolve the sync conflict, open the command palette and run:

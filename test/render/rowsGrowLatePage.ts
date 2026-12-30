@@ -30,7 +30,8 @@ function each(v: EditorView, on: (number: number, from: number, text: string) =>
 function dress(v: EditorView): DecorationSet { const all: ReturnType<typeof HEAD.range>[] = []; each(v, (n, from, text) => { if (isHead(text) && read[n]) all.push(HEAD.range(from), HIDDEN.range(from, from + 3)); }); return Decoration.set(all, true); }
 let busy = false, waits = 0;
 const grown: { t: number; headings: number }[] = [];
-function readSoon(v: EditorView) { if (waits || words || holds) return; const when = late; waits = when.length; when.forEach((ms, i) => window.setTimeout(() => { waits--; readMarks(v, when.length - i); }, ms)); }
+let pictures = 0;
+function readSoon(v: EditorView) { if (waits || words || holds) return; if (pictures) { waits = 1; void frames(pictures).then(() => { waits--; readMarks(v, 1); }); return; } const when = late; waits = when.length; when.forEach((ms, i) => window.setTimeout(() => { waits--; readMarks(v, when.length - i); }, ms)); }
 function readMarks(v: EditorView, parts: number) {
 	let headings = 0, unread = 0;
 	each(v, (n, _from, text) => { if (!read[n] && unread++ % parts === 0) { read[n] = 1; if (isHead(text)) headings++; } });
@@ -132,6 +133,7 @@ function listen() {
 		const all = (put ? JSON.parse(file).strokes : inlineInk.strokes(PATH)) as { id: string; lineAnchor?: { line: number } }[];
 		return Object.fromEntries(all.map(s => [s.id.slice(4), s.lineAnchor?.line ?? null]));
 	},
+	soon(n: number) { pictures = n; },
 	async toTop() { const s = view.scrollDOM, p = pane(), text = view.contentDOM.getBoundingClientRect(); if (Math.min(text.right, p.right) - Math.max(text.left, p.left) < 100) s.scrollLeft += text.left - p.left; s.scrollTop = 0; await frames(40); },
 	async down(n: number, most: number): Promise<Gone> {
 		const o = O(), s = view.scrollDOM, stroke = () => inlineInk.strokes(PATH).find(q => q.id === `row-${n}`)!;
@@ -180,6 +182,7 @@ function listen() {
 	},
 	async given() { for (let i = 0; i < 600 && holds; i++) await frame(); if (words || holds) throw new Error("premise: the test has given its word for all of them, and the zoom has landed"); return given; },
 	fingers: () => down.size,
+	async plain(many: number) { for (let i = 0; i < 120 && bare() <= many; i++) await frame(); return bare(); },
 	jump(n: number) { view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(n).from, { y: "center" }) }); return since(); },
 	async shows(n: number) { await frames(6); const m = middleOf(n), p = pane(); return m !== null && m > p.top && m < p.bottom; },
 	straight(by: number) { view.dispatch({ effects: READ.of(null) }); view.scrollDOM.scrollTop += by; return since(); },

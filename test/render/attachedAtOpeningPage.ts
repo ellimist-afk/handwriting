@@ -63,6 +63,13 @@ function wordsAt(words: string): { left: number; top: number } | null {
 	return null;
 }
 
+function ownPlaces(): { x: number; y: number }[] {
+	const k = PANE.letter / 10, rows = [...view.contentDOM.querySelectorAll<HTMLElement>(".cm-line")];
+	return GROUPS.map((g) => {
+		const w = wordsAt(g.words)!, row = rows.find((el) => el.textContent!.includes(g.words))!.getBoundingClientRect();
+		return { x: (w.left - row.left) / k, y: Math.floor(g.y) + (w.top - row.top) / k };
+	});
+}
 function inkFile(letter: number, wide: number, wrong: boolean): string {
 	const s = letter / 10, strokes: object[] = [], attachments: object[] = [], texts = NOTE.split("\n"), keyOf = (line: number) => lineKey(texts[line - 1]!);
 	const topOf = (line: number, row: number) => (line <= 4 ? 0 : (line - 3) * row), lineAt = (y: number, row: number) => texts.reduce((is, _, i) => (i >= 3 && topOf(i + 1, row) <= y ? i + 1 : is), 4);
@@ -122,7 +129,7 @@ export interface Opens {
 	stood?: [what: "nothing" | "another note", ms: number];
 	looks: number;
 }
-export interface Told { pictures: number; wrong: string[]; right: number | null; last: string[]; there: number; taken: number[]; strokes: number; lift: number; was: string; file: string }
+export interface Told { pictures: number; wrong: string[]; right: number | null; last: string[]; there: number; taken: number[]; strokes: number; lift: number; was: string; file: string; own: { x: number; y: number }[] }
 
 (window as any).tied = {
 	async open(o: Opens): Promise<Told> {
@@ -177,6 +184,7 @@ export interface Told { pictures: number; wrong: string[]; right: number | null;
 		}
 		await rest(o.looks);
 		looking = false;
+		const own = ownPlaces();
 		const button = document.body.appendChild(document.createElement("button"));
 		button.style.cssText = `position:absolute;left:${PANE.wide + 25}px;top:0;width:20px;height:16px`;
 		for (const type of ["pointerdown", "pointerup"]) button.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerType: "mouse", pointerId: 1, isPrimary: true, clientX: PANE.wide + 30, clientY: 8, buttons: type === "pointerdown" ? 1 : 0 }));
@@ -185,6 +193,6 @@ export interface Told { pictures: number; wrong: string[]; right: number | null;
 		await (store as any).flush(); await rest(200);
 		const wrong = new Map<string, [number, number]>();
 		for (const p of seen) p.is.forEach((is, i) => { if (is && is !== "right") { const key = `${GROUPS[i]!.name}: ${is}`; wrong.set(key, [wrong.get(key)?.[0] ?? p.ms, p.ms]); } });
-		return { pictures: seen.length, wrong: [...wrong].map(([key, [a, b]]) => `${key}, ${a} to ${b} ms`), right: seen.find((p) => p.is.every((is) => is === "right"))?.ms ?? null, last: seen.at(-1)!.is, there: Math.round(there - zero), taken, strokes, lift, was, file: adapter.files.get(KEY)! };
+		return { pictures: seen.length, wrong: [...wrong].map(([key, [a, b]]) => `${key}, ${a} to ${b} ms`), right: seen.find((p) => p.is.every((is) => is === "right"))?.ms ?? null, last: seen.at(-1)!.is, there: Math.round(there - zero), taken, strokes, lift, was, file: adapter.files.get(KEY)!, own };
 	},
 };

@@ -683,17 +683,20 @@ for (const swap of swaps) it("bounce copy at rest is the paper " + swap.id, asyn
 		}
 		const paper = await shot();
 		const up: { up: boolean; ride: unknown } = await call("copy", true);
+		const stood = JSON.stringify(await call("paperCopy"));
 		const copy = await shot();
-		const again = (["x", "y"] as const).some(axis => copy.runs[axis].length !== paper.runs[axis].length) ? await shot() : null;
+		const again = (["x", "y"] as const).some(axis => copy.runs[axis].length !== paper.runs[axis].length) ? await shot() : null, judged = again ?? copy;
+		const untouched = JSON.stringify(await call("paperCopy")) === stood;
 		const missing = (seen: typeof copy, axis: "x" | "y") =>
 			paper.runs[axis].flatMap((r, i) => seen.runs[axis].some(c => Math.abs(c.at - r.at) <= 2) ? [] : [`${i + 1} at ${r.at} px`]).join(", ") || "none";
 		const lost = (axis: "x" | "y") => again ? `; the paper's rules missing from it: ${missing(copy, axis)}; from a second picture: ${missing(again, axis)};` : "";
 		const down: { up: boolean } = await call("copy", false);
 		const back = await shot();
-		const x = ruleGap(paper.runs.x, copy.runs.x), y = ruleGap(paper.runs.y, copy.runs.y);
-		const same = copy.png.x === paper.png.x && copy.png.y === paper.png.y, restored = back.png.x === paper.png.x && back.png.y === paper.png.y;
-		row = { ...row, up, same, restored, x, y };
+		const x = ruleGap(paper.runs.x, judged.runs.x), y = ruleGap(paper.runs.y, judged.runs.y);
+		const same = judged.png.x === paper.png.x && judged.png.y === paper.png.y, restored = back.png.x === paper.png.x && back.png.y === paper.png.y;
+		row = { ...row, up, same, restored, x, y, ...(again && { firstMissed: { x: missing(copy, "x"), y: missing(copy, "y") } }) };
 		expect(up.up, "the copy must be up").toBe(true);
+		expect(untouched, "the copy must stand untouched while its pictures are taken").toBe(true);
 		expect(down.up, "the copy must come down").toBe(false);
 		expect(restored, "the paper must come back as it was").toBe(true);
 		expect(y.rules, "the strip must show rules").toBeGreaterThan(4);

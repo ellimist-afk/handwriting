@@ -437,7 +437,7 @@ describe("C13: at 50 percent, Infinite canvas turned on while a contact is down 
 
 const EVERYWHERE: Box = { l: -1e6, r: 1e6, t: -1e6, b: 1e6, w: 2e6, h: 2e6 };
 const SECOND_ROW = "width and at";
-const LAST_WORDS = "wide one too";
+const LAST_WORDS = ["wide one too", "one too", "too"];
 const strokeAcross = (p: Page, b: Box) => {
 	const y = Math.round((b.t + b.b) / 2);
 	return zc<{ count: number; built: boolean }>(p, "pen", Array.from({ length: 9 }, (_, i) => [Math.round(b.l + 2 + (b.w - 4) * i / 8), y]));
@@ -446,7 +446,7 @@ const inkAgainst = (ink: Box, w: Box, k: number) => [(ink.l - w.l) / k, (ink.r -
 
 type OnRow = { o: Awaited<ReturnType<typeof open>>; line: number; text: string; words: Box; ink: Box; bytes: string };
 
-async function strokeOnLaterRow(mode: Mode, first: number, text: string): Promise<OnRow> {
+async function strokeOnLaterRow(mode: Mode, first: number, ...texts: string[]): Promise<OnRow> {
 	const o = await open({ ...mode, gutter: true, paneW: first });
 	await zc(o.page, "colour", "Blue", "#0000ff");
 	const lead = (await zc<Box | null>(o.page, "word", 4, "note to write"))!;
@@ -455,7 +455,8 @@ async function strokeOnLaterRow(mode: Mode, first: number, text: string): Promis
 	expect(blue.count, `premise: the stroke where the note opened: ${show({ lead, under, blue, m: o.m })}`).toBe(1);
 	if (first !== 600) await zc(o.page, "resize", 600);
 	await zc(o.page, "colour", "Red", "#ff0000");
-	const rows = (await zc<Box[] | null>(o.page, "spanRows", 2, text))!;
+	let text = "", rows: Box[] = [];
+	for (text of texts) if ((rows = (await zc<Box[] | null>(o.page, "spanRows", 2, text))!).length === 1) break;
 	const first2 = (await zc<Box | null>(o.page, "word", 2, "note to write"))!;
 	expect(rows.length === 1 && rows[0]!.t > first2.b - 1, `premise: the words on one row, below line 2's first: ${show({ rows, first2 })}`).toBe(true);
 	const underRed = await zc<string[]>(o.page, "hit", Math.round(rows[0]!.l + 2), Math.round((rows[0]!.t + rows[0]!.b) / 2));
@@ -517,7 +518,7 @@ describe("C15: below 100 percent each line breaks where it breaks at 100 percent
 	];
 	for (const [what, mode] of rows) for (const first of [600, 1400]) {
 		it(`C15 ${what}, ${first === 600 ? "opened at 600 px" : "opened at 1400 px and narrowed to 600 px"}`, async () => {
-			const s = await strokeOnLaterRow(mode, first, LAST_WORDS);
+			const s = await strokeOnLaterRow(mode, first, ...LAST_WORDS);
 			try {
 				const lines = [2, 3, 4, 5];
 				const at100 = await zc<number[][]>(s.o.page, "breaks", lines);

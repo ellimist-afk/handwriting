@@ -22,11 +22,11 @@ const ROADS: Road[] = [
 	{ name: "a start with the scroll that was kept", o: () => ({ camera: five.kept }) },
 	{ name: "a heading link to the last line", o: () => ({ jump: LAST }) },
 	{ name: "a split of a note that is open", o: () => ({}), split: { jump: LAST } },
-	{ name: "a narrower split, blocks wider than their text", o: () => ({ files: wide }), split: { jump: LAST, width: 620 }, left: { width: 620 } },
+	{ name: "a narrower split, blocks wider than their text", o: () => ({ files: wide }), split: { jump: LAST, width: 660 }, left: { width: 660 } },
 	{ name: "blocks wider than their text", o: () => ({ files: wide, jump: LAST }) },
 	{ name: "a tab opened off the screen and shown later", o: () => ({ jump: LAST, hidden: true }), then: (call) => call("show") },
 	{ name: "the text made larger at the end", o: () => ({ jump: LAST }), then: (call) => call("font", 20), left: { font: 20 } },
-	{ name: "the pane made narrower at the end, blocks wider than their text", o: () => ({ files: wide, jump: LAST }), then: (call) => call("width", 620), left: { width: 620 } },
+	{ name: "the pane made narrower at the end, blocks wider than their text", o: () => ({ files: wide, jump: LAST }), then: (call) => call("width", 660), left: { width: 660 } },
 	{ name: "Infinite canvas switched on at the end, blocks wider than their text", o: () => ({ files: wide, jump: LAST, width: 620 }), then: (call) => call("infinite", true), left: { width: 620, infinite: true } },
 ];
 
