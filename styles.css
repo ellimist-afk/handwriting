@@ -962,7 +962,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	height: 18px;
 	background-image: radial-gradient(circle at 50% 50%, var(--text-muted) 1.25px, transparent 1.35px);
 	background-size: 6px 6px;
-	background-position: center;
+	background-position: 0 0;
 	background-repeat: repeat;
 }
 
