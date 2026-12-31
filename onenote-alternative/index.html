@@ -1,0 +1,1762 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0f151c">
+<title>A OneNote alternative for handwritten notes in Obsidian</title>
+<meta name="description" content="Typing and drawing on the same Obsidian note, attaching handwriting to text and importing notes from OneNote.">
+<meta property="og:title" content="A OneNote alternative for handwritten notes in Obsidian">
+<meta property="og:description" content="Typing and drawing on the same Obsidian note, attaching handwriting to text and importing notes from OneNote.">
+<meta property="og:type" content="article">
+<link rel="canonical" href="https://handwriting.md/onenote-alternative/">
+<meta property="og:url" content="https://handwriting.md/onenote-alternative/">
+
+<meta property="og:image" content="https://handwriting.md/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<script>window.HANDWRITING_STATS = { umamiId: "1b78ca22-cb78-4a9e-a1e3-696e763ac660" };</script>
+
+
+
+<script>
+/* js: the script is on. moves: it is on and the reader has not asked for
+   reduced motion. If the page script never reports ready, motion comes off
+   again so nothing stays hidden. */
+(function (d) {
+  var h = d.documentElement;
+  h.classList.add("js");
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  h.classList.add("moves");
+  setTimeout(function () {
+    if (!window.HANDWRITING_READY) h.classList.remove("moves");
+  }, 3000);
+})(document);
+</script>
+<style>
+
+
+
+
+/* page colours: paper, ink, rubric, link */
+:root {
+  color-scheme: dark;
+  --paper: #0e1320;
+  --ink: #edf0f6;
+  --rubric: #f7c85f;
+  --lapis: #f7c85f;
+  --lapis-hover: #ffdb85;
+  --on-lapis: #1a1304;
+  /* text links on paper */
+  --link: #f7c85f;
+  --dim: #909bb0;
+  --line: #283247;
+  --plate: #070a12;
+  /* the wheel's band: ink ground, paper text */
+  --band: #070a12;
+  --band-ink: #edf0f6;
+  --band-dim: #909bb0;
+  /* the app's own colours, inside the attach diagrams only */
+  --pen: #f472a6;
+  --lasso: #7f9cf5;
+  --no: #ff5549;
+  --range: #2f6fed;
+  --serif: "Alegreya", Georgia, serif;
+  --sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  --side: clamp(20px, 4vw, 56px);
+  --gut: 24px;
+  --bar: 68px;
+  --sec-gap: clamp(88px, 11vw, 160px);
+  --glide: cubic-bezier(.2, .7, .2, 1);
+}
+/* night: the one token swap */
+html.night {
+  color-scheme: dark;
+  --paper: #0f1722;
+  --ink: #e9eef4;
+  --line: #2a3644;
+  --dim: #93a2b4;
+  /* night colours */
+  --link: #4d84f0;
+  --band: #eef2f6;
+  --band-ink: #0e1a2b;
+  --band-dim: #5a6a7d;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; color: var(--ink); background: var(--paper);
+  font: 18px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+img, video { display: block; max-width: 100%; }
+figure, blockquote { margin: 0; }
+h1, h2, h3, p { margin: 0; }
+ul, ol { margin: 0; padding: 0; list-style: none; }
+button { cursor: pointer; }
+::selection { background: var(--lapis); color: var(--on-lapis); }
+:focus-visible { outline: 2px solid var(--lapis); outline-offset: 2px; }
+:focus-visible { outline-color: var(--link); }
+code { font: .88em var(--mono); padding: 1px 6px;
+  border: 1px solid var(--line); border-radius: 4px; }
+main { overflow-x: clip; }
+main section[id], main header[id], main [id] { scroll-margin-top:
+  calc(var(--bar) + 20px); }
+.wrap { width: min(1600px, 100% - 2 * var(--side)); margin: 0 auto; }
+.jump { position: absolute; z-index: 30; left: var(--side); top: 0;
+  transform: translateY(-120%); padding: 10px 16px;
+  border-radius: 0 0 6px 6px; background: var(--ink);
+  color: var(--paper); font-weight: 600; text-decoration: none; }
+.jump:focus { transform: none; }
+
+/* type: Alegreya for headings and quotes, Instrument Sans for the rest */
+h1, h2, h3 { font-family: var(--serif); text-wrap: balance; }
+h1 { font-weight: 800; font-size: clamp(48px, 9.4vw, 136px);
+  line-height: .92; letter-spacing: -.02em; color: var(--rubric); }
+h2 { font-weight: 700; font-size: clamp(34px, 4.6vw, 72px);
+  line-height: 1; letter-spacing: -.01em; color: var(--rubric); }
+h3 { font-weight: 600; font-size: clamp(21px, 1.7vw, 25px);
+  line-height: 1.2; }
+.lead { font-size: clamp(19px, 1.6vw, 23px); line-height: 1.45;
+  max-width: 40ch; }
+.sec { padding-top: var(--sec-gap); }
+/* text block: columns 1 to 8; margin: columns 10 to 12 */
+.head-row, .begin, .reach-head { display: grid; gap: 14px;
+  margin-bottom: clamp(28px, 3.4vw, 48px);
+  max-width: calc(66.6667% - 8px); }
+
+/* buttons: rectangles. Blue downloads; the quiet one has an ink edge. */
+.btn { display: inline-flex; align-items: center; justify-content: center;
+  gap: 10px; min-height: 52px; padding: 0 22px;
+  border: 1px solid var(--ink); border-radius: 6px; white-space: nowrap;
+  font: 600 16px/1 var(--sans); text-decoration: none; color: var(--ink);
+  background: transparent; }
+.btn svg { width: 19px; height: 19px; flex-shrink: 0; }
+.btn.primary { color: var(--on-lapis); background: var(--lapis);
+  border-color: var(--lapis); }
+@media (hover: hover) {
+  .btn:hover { color: var(--paper); background: var(--ink); }
+  .btn.primary:hover { color: var(--on-lapis); background: var(--lapis-hover);
+    border-color: var(--lapis-hover); }
+}
+.ico { display: inline-grid; place-items: center; width: 52px;
+  height: 52px; padding: 0; border: 1px solid var(--ink);
+  border-radius: 6px; color: var(--ink); background: transparent; }
+.ico svg { width: 18px; height: 18px; }
+.ico[hidden] { display: none; }
+
+@media (min-width: 1100px) {
+  .opening > h1 { font-size: clamp(82px, 8.4vw, 136px); }
+}
+@media (min-width: 700px) and (max-width: 899px) {
+  .opening > h1 { font-size: 8.5vw; }
+}
+/* bar: paper, a hairline under it */
+nav.top { position: sticky; top: 0; z-index: 20; height: var(--bar);
+  background: var(--paper); border-bottom: 1px solid var(--line); }
+nav.top .wrap { display: flex; align-items: center; height: 100%;
+  gap: clamp(16px, 2.6vw, 36px); }
+.brand { font: 800 26px/1 var(--serif); letter-spacing: -.01em;
+  text-decoration: none; color: var(--ink); flex: none; }
+.links { display: flex; gap: clamp(14px, 2vw, 28px); margin-right: auto;
+  font-size: 15px; color: var(--dim); }
+.links a { text-decoration: none; white-space: nowrap; padding: 6px 0; }
+.links a, nav.top .brand { display: inline-flex; min-height: 44px;
+  min-width: 44px; align-items: center; }
+.links { font-size: 16px; }
+@media (min-width: 900px) and (max-width: 1020px) {
+  nav.top .wrap { gap: 12px; }
+  .links { gap: 12px; font-size: 15px; }
+  nav.top .btn { padding-inline: 12px; }
+}
+@media (max-width: 379px) {
+  nav.top .brand { font-size: 23px; }
+  nav.top .wrap { gap: 8px; }
+}
+.links a:hover { color: var(--ink); text-decoration: underline;
+  text-decoration-thickness: 1px; text-underline-offset: 5px; }
+nav.top .btn { margin-left: auto; flex: none; font-size: 15px; }
+
+/* hero: headline, line, buttons, facts and the film */
+.hero { position: relative; overflow: clip;
+  padding: clamp(40px, 5vw, 72px) 0 clamp(56px, 7vw, 104px); }
+.aurora, .penline { display: none; }
+.opening { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: var(--gut); align-items: start;
+  width: min(1600px, 100% - 2 * var(--side)); margin: 0 auto; }
+.opening > h1 { grid-column: 1 / 9; grid-row: 1; align-self: baseline; }
+.hero .sub { grid-column: 1 / 9; grid-row: 2;
+  margin-top: clamp(20px, 2.2vw, 32px); font-size: clamp(19px, 1.6vw, 23px);
+  line-height: 1.45; max-width: 30em; text-wrap: pretty; }
+.cta { grid-column: 1 / 9; grid-row: 3; display: flex; flex-wrap: wrap;
+  gap: 12px; margin-top: 28px; }
+.facts { grid-column: 1 / 9; grid-row: 4; display: flex; flex-wrap: wrap;
+  gap: 6px 0; margin-top: 22px; font-size: 15px; color: var(--dim); }
+.facts li { padding: 0 16px; }
+.facts li:first-child { padding-left: 0; }
+.facts li + li { border-left: 1px solid var(--line); }
+.facts b { color: var(--ink); font-weight: 600;
+  font-variant-numeric: tabular-nums; }
+.opening > .film { display: contents; }
+.facts { font-size: 16px; }
+.facts li:nth-child(2) { color: var(--ink); font-weight: 700; }
+@media (max-width: 699px) {
+  .hero { padding-top: 28px; }
+  .hero .facts { flex-flow: row wrap; gap: 4px 16px; margin-top: 16px; }
+  .hero .facts li { padding: 0; font-size: 15px; }
+  .hero .facts li:nth-child(2) { order: -1; }
+  .opening .cta { gap: 8px; margin-top: 18px; }
+  .opening .cta .btn { font-size: 15px; min-height: 48px; padding-inline: 9px; }
+  .opening .cta svg { display: none; }
+  .opening .screen { margin-top: 24px; }
+}
+/* the film whole: 16:9, contained, never cropped */
+.screen { grid-column: 1 / 10; grid-row: 5;
+  margin-top: clamp(36px, 4.4vw, 60px); overflow: hidden;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--plate); }
+.screen > :is(img, video) { width: 100%; height: auto;
+  aspect-ratio: 16 / 9; object-fit: contain; }
+#tower { cursor: pointer; }
+/* tablet: the film's frame tilts, leans toward the mouse and drifts */
+.screen { --rest: 8deg;
+  --depth: calc(min(1600px, 100vw - 2 * var(--side)) * 1.5 - 12px);
+  transform: perspective(var(--depth)) translateY(var(--iz, 0px))
+    rotateX(calc(var(--rest) + var(--tx, 0deg) + var(--ix, 0deg)))
+    rotateY(calc(var(--ty, 0deg) + var(--iy, 0deg)));
+  transform-origin: 50% 0;
+  animation: tablet-drift 9s ease-in-out infinite alternate; }
+@property --ix { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@property --iy { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@property --iz { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes tablet-drift {
+  0% { --ix: -1deg; --iy: -1.5deg; --iz: 0px; }
+  50% { --ix: 0.5deg; --iy: 0.3deg; --iz: -10px; }
+  100% { --ix: -0.3deg; --iy: 1.5deg; --iz: -4px; } }
+.film-bar { position: relative; }
+@media (max-width: 899px) {
+  .screen { --rest: 5deg; --depth: calc(200vw - 4 * var(--side));
+    transform: perspective(var(--depth))
+      rotateX(calc(var(--rest) + var(--tx, 0deg))) rotateY(var(--ty, 0deg));
+    animation: none; margin-bottom: 3%; }
+}
+@media (min-width: 1100px) {
+  .screen {
+    --depth: calc(min(1600px, 100vw - 2 * var(--side)) * 4 / 3 - 16px);
+    margin-bottom: calc(3% + 12px); }
+}
+/* tablet body: a dark edge and round corners about the film */
+.screen { padding: 1.1%; border-radius: 2.6% / 4.545%;
+  box-shadow: 0 48px 80px -28px var(--plate); }
+.screen > :is(img, video) { border-radius: 1.4315% / 2.545%; }
+.film-bar { grid-column: 10 / 13; grid-row: 5; align-self: start;
+  display: flex; flex-wrap: wrap; gap: 8px;
+  margin-top: clamp(36px, 4.4vw, 60px); }
+.film-bar[hidden] { display: none; }
+.film-bar .btn { font-size: 15px; font-weight: 600; }
+.film-bar .ico-play, .film-bar .held .ico-pause { display: none; }
+.film-bar .held .ico-play { display: block; }
+.film-bar [aria-pressed="true"] { color: var(--paper);
+  background: var(--ink); }
+
+/* plates: the clip, a hairline edge, a dark ground while it loads */
+.clipfig > :is(img, video), .frame > :is(img, video) { width: 100%;
+  height: auto; aspect-ratio: 16 / 9; object-fit: cover;
+  object-position: top center; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--plate); }
+.frame > :is(img, video) { object-position: top left; }
+.clipfig figcaption { padding-top: 14px; }
+.clipfig figcaption p { margin-top: 4px; color: var(--dim); font-size: 16px;
+  line-height: 1.5; max-width: 44ch; }
+
+/* the wheel: the one dark band, full bleed */
+.pull { --slide: clamp(280px, 62vw, 720px); --gap: clamp(20px, 4vw, 56px);
+  padding: clamp(56px, 7vw, 104px) 0; color: var(--band-ink);
+  background: var(--band); }
+.wheel { display: flex; gap: var(--gap); overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding-inline: calc((100% - var(--slide)) / 2);
+  scrollbar-color: var(--band-dim) var(--band); }
+.wheel > li { flex: none; width: var(--slide); align-self: center;
+  scroll-snap-align: center; }
+.wheel blockquote, .wheel .by { text-align: center; }
+.wheel blockquote p { font: 500 clamp(26px, 3vw, 46px)/1.25 var(--serif);
+  text-wrap: balance; }
+.pull .by { margin-top: 20px; color: var(--band-dim); }
+.pull .by b { color: var(--band-ink); }
+.pull :focus-visible { outline-color: var(--band-ink); }
+/* the wheel's name lines: links to the sources */
+.wheel .by a { text-decoration: none; }
+.wheel .by a:focus-visible b { text-decoration: underline;
+  text-decoration-thickness: 1px; text-underline-offset: 3px; }
+@media (hover: hover) {
+  html:not(.js) .wheel .by a:hover b, .js .wheel > li.on .by a:hover b {
+    text-decoration: underline; text-decoration-thickness: 1px;
+    text-underline-offset: 3px; }
+}
+/* with the script: the seven quotes share one spot */
+.js .wheel { display: grid; grid-template-columns: var(--slide);
+  justify-content: center; padding: 8px 0; margin: -8px 0;
+  overflow-x: clip; overflow-y: visible; touch-action: pan-y;
+  -webkit-user-select: none; user-select: none;
+  -webkit-tap-highlight-color: transparent; }
+.js .wheel > li { grid-area: 1 / 1; opacity: 0;
+  transform: translateX(calc(var(--k) * (var(--slide) + var(--gap))));
+  transition: transform .6s var(--glide), opacity .6s var(--glide); }
+.js .wheel > li.on { opacity: 1; }
+.js .wheel > li.jump { transition: none; }
+.js .wheel > li:nth-child(1) { --k: 0; }
+.js .wheel > li:nth-child(2) { --k: 1; }
+.js .wheel > li:nth-child(3) { --k: 2; }
+.js .wheel > li:nth-child(4) { --k: 3; }
+.js .wheel > li:nth-child(5) { --k: -3; }
+.js .wheel > li:nth-child(6) { --k: -2; }
+.js .wheel > li:nth-child(7) { --k: -1; }
+
+/* why: four lines in one column */
+.why { padding: clamp(64px, 8vw, 120px) 0 clamp(64px, 8vw, 116px); }
+.whys { max-width: calc(66.6667% - 8px); }
+.whys li { padding: 18px 0 20px;
+  font: 500 clamp(22px, 2.4vw, 34px)/1.3 var(--serif); text-wrap: pretty; }
+.whys li:first-child { padding-top: 4px; }
+.whys li + li { border-top: 1px solid var(--line); }
+
+/* PDFs: the clip plate and its four features */
+.lit { width: min(1600px, 100% - 2 * var(--side)); margin: 0 auto; }
+.player { display: grid; gap: 56px; }
+.pf { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: var(--gut); align-items: start; }
+.pf-shot { grid-column: 1 / 9; grid-row: 1; }
+.pf-words { grid-column: 10 / 13; grid-row: 1; }
+.pf-words p { margin-top: 6px; color: var(--dim); font-size: 16px;
+  line-height: 1.5; max-width: 30ch; }
+.pf-words button { all: unset; cursor: pointer; display: flex;
+  align-items: center; width: 100%; min-height: 44px; }
+.pf-words button:focus-visible { outline: 2px solid var(--lapis);
+  outline-offset: 2px; }
+.js .player { grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 6px var(--gut); align-items: start;
+  grid-template-rows: auto auto auto auto 1fr; }
+.js .pf { display: contents; }
+.js .pf-words { grid-column: 10 / 13; cursor: pointer;
+  padding: 6px 0 16px 18px; border-left: 2px solid transparent; }
+.js .pf:nth-child(1) .pf-words { grid-row: 1; }
+.js .pf:nth-child(2) .pf-words { grid-row: 2; }
+.js .pf:nth-child(3) .pf-words { grid-row: 3; }
+.js .pf:nth-child(4) .pf-words { grid-row: 4; }
+.js .pf-shot { grid-column: 1 / 9; grid-row: 1 / 6; visibility: hidden; }
+.js .pf.cur .pf-shot { visibility: visible; }
+.js .pf.cur .pf-words { border-left-color: var(--rubric); }
+@media (hover: hover) {
+  .js .pf:not(.cur) .pf-words:hover h3 { text-decoration: underline;
+    text-decoration-thickness: 1px; text-underline-offset: 4px; }
+}
+
+/* notes: the clips two by two, captions under them */
+.mosaic { --gap-y: clamp(40px, 4.4vw, 56px); display: grid;
+  gap: var(--gap-y) var(--gut); grid-auto-flow: dense;
+  grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
+  max-width: calc(66.6667% - 8px); }
+.mosaic > .more { grid-column: 1 / -1; margin-top: calc(20px - var(--gap-y)); }
+.mosaic > .more > summary { margin-left: calc(50% + var(--gut) / 2); }
+
+/* a row that opens: a rectangle with a plus that turns to a minus */
+.more { margin-top: clamp(36px, 5vw, 64px); }
+.more > summary { display: inline-flex; align-items: center; gap: 10px;
+  min-height: 52px; padding: 0 20px 0 14px; border: 1px solid var(--ink);
+  border-radius: 6px; cursor: pointer; list-style: none; font-weight: 600;
+  font-size: 16px; }
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary::before, .qa > summary::after { content: "+";
+  content: "+" / ""; flex: none; display: inline-grid; place-items: center;
+  width: 22px; font: 400 24px/1 var(--sans); }
+.more[open] > summary::before, .qa[open] > summary::after {
+  content: "\2212"; content: "\2212" / ""; }
+@media (hover: hover) {
+  .more > summary:hover { color: var(--paper); background: var(--ink); }
+}
+
+/* where ink attaches: five diagrams */
+.range { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 24px; padding-top: 28px; }
+.rp { grid-column: span 2; }
+.rp:nth-child(4) { grid-column: 1 / span 2; }
+.rp:nth-child(5) { grid-column: 3 / span 2; }
+.rp svg { width: 100%; height: auto; display: block;
+  border: 1px solid var(--line); border-radius: 8px; }
+.rp .row { fill: var(--line); }
+.rp .row.on { fill: var(--dim); }
+.rp .band { fill: var(--range); fill-opacity: .3; }
+.rp .ink { fill: none; stroke: var(--pen); stroke-width: 3.2;
+  stroke-linecap: round; stroke-linejoin: round; }
+.rp .no { fill: none; stroke: var(--no); stroke-width: 5;
+  stroke-linecap: round; }
+.rp .mid { fill: none; stroke: var(--dim); stroke-width: 1.5;
+  stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+.rp .lasso { fill: none; stroke: var(--lasso); stroke-width: 1.5;
+  stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.rp figcaption { margin-top: 12px; font-size: 16px; line-height: 1.5;
+  color: var(--dim); }
+.rp figcaption b { color: var(--ink); font-weight: 600; }
+@media (max-width: 1023px) {
+  .range { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .rp, .rp:nth-child(n) { grid-column: span 2; }
+  .rp:nth-child(5) { grid-column: 1 / span 2; }
+}
+@media (max-width: 599px) {
+  .range { grid-template-columns: minmax(0, 1fr); }
+  .rp, .rp:nth-child(n) { grid-column: auto; }
+  .rp { max-width: 420px; }
+}
+
+/* the clip strip: a sideways scroller, window edge to window edge */
+.clips { padding-top: clamp(56px, 7vw, 96px); }
+.strip-head { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: var(--gut); align-items: baseline; padding-bottom: 12px; }
+.strip-head h3 { grid-column: 1 / 9; font-weight: 600;
+  font-size: clamp(24px, 2.2vw, 32px); }
+.strip-head p { grid-column: 10 / 13; font-size: 15px; color: var(--dim); }
+.strip { overflow-x: auto; scroll-snap-type: x mandatory;
+  scrollbar-color: var(--line) var(--paper); }
+.strip.looping { scroll-snap-type: none; cursor: grab; touch-action: pan-y;
+  scrollbar-width: none; }
+.strip.dragging { cursor: grabbing; user-select: none; }
+.strip.dragging a { pointer-events: none; }
+.reel { display: flex; gap: 16px; width: max-content;
+  padding: 12px 0 20px; }
+.reel li { scroll-snap-align: start; width: clamp(240px, 24vw, 330px); }
+.reel a { display: block; text-decoration: none; }
+.reel :is(video, img) { width: 100%; height: auto; aspect-ratio: 16 / 9;
+  object-fit: cover; object-position: top center;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--plate); }
+.reel span { display: block; padding-top: 10px; font-size: 15px;
+  font-weight: 600; }
+.reel small { display: block; padding-top: 2px; font-size: 15px;
+  line-height: 1.45; color: var(--dim); }
+.reel a:hover span, .reel a:focus-visible span { color: var(--link);
+  text-decoration: underline; text-decoration-thickness: 1px;
+  text-underline-offset: 3px; }
+
+/* clip pop-out: a strip click opens the clip big on a paper sheet */
+.pop { border: 1px solid var(--line); border-radius: 8px; padding: 0;
+  color: var(--ink); background: var(--paper);
+  width: min(1120px, 94vw, 150vh); max-width: none; max-height: none; }
+.pop::backdrop { background: rgba(5, 7, 12, .88); }
+.pop figure { padding: 14px 14px 16px; }
+.pop :is(video, img) { width: 100%; height: auto; aspect-ratio: 16 / 9;
+  object-fit: cover; object-position: top center; border-radius: 6px;
+  background: var(--plate); }
+.pop [hidden] { display: none; }
+.pop .bar { display: flex; justify-content: space-between;
+  align-items: center; gap: 16px; padding: 12px 0 0; font-size: 15px; }
+
+/* how did you hear: a sheet over the page */
+.heard { width: min(520px, 100% - 24px); max-width: none;
+  max-height: calc(100% - 24px); max-height: calc(100dvh - 24px);
+  margin: auto; padding: clamp(20px, 2.8vw, 32px);
+  border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+  color: var(--ink); background: var(--paper); }
+.heard[open] { display: flex; flex-direction: column; }
+.heard:not([open]) { display: none; } /* also where <dialog> is unknown */
+.heard::backdrop { background: rgba(5, 7, 12, .62); }
+.heard > * { flex: none; }
+.heard-top { display: flex; align-items: center; gap: 12px;
+  justify-content: space-between; margin: -8px -8px 0 0; }
+.heard-note { display: flex; align-items: center; gap: 8px;
+  font-size: 15px; line-height: 1.4; color: var(--dim); }
+.heard-note svg { flex: none; width: 16px; height: 16px; color: var(--ink); }
+.heard-top .ico { flex: none; width: 44px; height: 44px;
+  border-color: var(--line); }
+.heard h2 { margin-top: 10px; font-size: clamp(28px, 3vw, 40px);
+  line-height: 1.05; }
+.heard h2:focus { outline: none; }
+.heard-sub { margin-top: 8px; font-size: 16px; line-height: 1.5;
+  color: var(--dim); }
+.heard .heard-chips { flex: 0 1 auto; min-height: 0; overflow-y: auto;
+  display: flex; flex-wrap: wrap; gap: 8px; margin: 17px -5px 0;
+  padding: 5px; }
+.heard-chips button { flex: 1 1 auto; min-height: 44px; padding: 0 18px;
+  border: 1px solid var(--line); border-radius: 6px; white-space: nowrap;
+  font: 500 15px/1.2 var(--sans); color: var(--ink);
+  background: transparent; }
+.heard-chips .on { color: var(--on-lapis); background: var(--lapis);
+  border-color: var(--lapis); }
+.heard-end { display: flex; justify-content: flex-end; margin-top: 14px; }
+.heard-skip { min-height: 44px; margin-right: -14px; padding: 0 14px;
+  border: 0; border-radius: 6px; background: none;
+  font: 600 15px/1 var(--sans); color: var(--dim); }
+@media (hover: hover) {
+  .heard-chips button:hover { border-color: var(--ink); }
+  .heard-chips .on:hover { border-color: var(--lapis); }
+  .heard-skip:hover { color: var(--ink); }
+}
+@media (max-width: 640px) {
+  .heard { width: calc(100% - 24px); margin: auto 12px 12px; }
+}
+
+/* files: the head, its line and two clips */
+.files { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 28px var(--gut); align-items: start; }
+.files .words { grid-column: 1 / 9; display: grid; gap: 18px; }
+.files .words p { font-size: clamp(18px, 1.4vw, 20px); max-width: 40ch; }
+.files > .frame { grid-column: 1 / 9; }
+.files + .files { margin-top: clamp(48px, 6vw, 80px); }
+.files.flip > .frame { grid-row: 1; }
+.files.flip .words { grid-column: 10 / 13; grid-row: 1; }
+.files.flip .words p { font-size: 16px; line-height: 1.55; }
+
+/* how to start: the four steps as rows */
+.steps { max-width: calc(66.6667% - 8px); border-top: 1px solid var(--line); }
+.step { display: grid; grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px 20px; align-items: baseline; padding: 22px 0;
+  border-bottom: 1px solid var(--line); }
+.step > * { grid-column: 2; }
+.step > .num { grid-column: 1; grid-row: 1;
+  font: 800 44px/1 var(--serif); }
+.step-t { font: 600 clamp(24px, 2.2vw, 32px)/1.15 var(--serif); }
+.step ol.sub { display: grid; gap: 2px; padding-left: 1.2em;
+  list-style: decimal; font-size: 15px; color: var(--dim); }
+.step-go { font-size: 16px; }
+.tlink { display: inline-flex; align-items: center; gap: 6px;
+  color: var(--link); font-weight: 600; text-decoration: underline;
+  text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.tlink svg { width: 14px; height: 14px; }
+.steps-end { display: flex; flex-wrap: wrap; align-items: center;
+  gap: 16px 28px; margin-top: 30px; }
+.runs { font-size: 15px; color: var(--dim); }
+
+/* switching: the export steps, then the posts */
+.switch .more { margin: 0 0 clamp(26px, 3.6vw, 44px); }
+.switch .more > .apps, .switch .more > .then {
+  max-width: calc(66.6667% - 8px); }
+.apps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding-top: 28px; }
+.app { padding: 0 24px; }
+.app:first-child { padding-left: 0; }
+.app:last-child { padding-right: 0; }
+.app + .app { border-left: 1px solid var(--line); }
+.app ol { margin-top: 12px; padding-left: 1.3em; list-style: decimal;
+  color: var(--dim); font-size: 16px; line-height: 1.5; display: grid; gap: 8px; }
+.app .src { margin-top: 12px; font-size: 15px; }
+.app .src a { color: var(--link); text-decoration-thickness: 1px;
+  text-underline-offset: 3px; }
+.then { display: grid; gap: 14px; margin-top: 36px; padding-top: 28px;
+  border-top: 1px solid var(--line); }
+.then p { max-width: 62ch; text-wrap: pretty; }
+.then p + p { margin-top: 12px; }
+.said { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--gut); max-width: calc(66.6667% - 8px); }
+.say { display: grid; border-top: 1px solid var(--line); }
+.say a { display: flex; flex-direction: column;
+  justify-content: space-between; padding: 20px 0 26px;
+  text-decoration: none; }
+.say blockquote p { font: 500 clamp(21px, 1.7vw, 25px)/1.4 var(--serif);
+  text-wrap: pretty; }
+.by { margin-top: 14px; font-size: 15px; color: var(--dim); }
+.by b { margin-right: 8px; font-weight: 600; color: var(--ink);
+  overflow-wrap: anywhere; }
+.by small { font-size: 15px; }
+@media (hover: hover) {
+  .say a:hover .by b { color: var(--link); text-decoration: underline;
+    text-decoration-thickness: 1px; text-underline-offset: 3px; }
+}
+
+/* questions: hairline rows in the block */
+.asks { display: grid; gap: 28px; }
+.asks-list { display: grid; max-width: calc(66.6667% - 8px);
+  border-bottom: 1px solid var(--line); }
+.qa { border-top: 1px solid var(--line); }
+.qa > summary { display: flex; align-items: center;
+  justify-content: space-between; gap: 20px; min-height: 64px;
+  padding: 14px 0; cursor: pointer; list-style: none; }
+.qa > summary::-webkit-details-marker { display: none; }
+.qa .q { font-weight: 600; font-size: clamp(19px, 1.6vw, 23px);
+  line-height: 1.3; }
+.qa .a { max-width: 62ch; text-wrap: pretty; }
+.qa .a + .a { margin-top: 12px; }
+.qa .a:last-child { padding-bottom: 24px; }
+.qa .clipfig { max-width: 760px; margin: 16px 0 24px; }
+
+/* contact and foot: the colophon. Plain, small, block width. */
+.reach { max-width: calc(66.6667% - 8px); font-size: 16px; line-height: 1.5; }
+.reach li { display: grid; gap: 4px 32px; padding: 16px 0;
+  grid-template-columns: minmax(0, 13em) minmax(0, 1fr);
+  border-top: 1px solid var(--line); }
+.reach li:last-child { border-bottom: 1px solid var(--line); }
+.reach b { font-weight: 600; }
+.reach span { color: var(--dim); max-width: 60ch; overflow-wrap: anywhere; }
+.reach a { color: var(--link); white-space: nowrap;
+  text-decoration: underline; text-decoration-thickness: 1px;
+  text-underline-offset: 3px; }
+
+/* email sign-up (hidden) */
+.signup-bar { display: grid; align-items: center; gap: 20px 48px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-top: clamp(38px, 5.4vw, 72px); padding: 28px 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  max-width: calc(66.6667% - 8px); }
+.signup h2 { font-size: clamp(28px, 3vw, 40px); }
+.signup p { margin-top: 8px; color: var(--dim); text-wrap: balance; }
+.signup form { display: flex; flex-wrap: wrap; gap: 8px; }
+.signup input { min-height: 52px; width: min(300px, 100%); padding: 0 16px;
+  border: 1px solid var(--ink); border-radius: 6px; font: inherit;
+  color: var(--ink); background: transparent; }
+.signup .fine { grid-column: 1 / -1; margin: 0; font-size: 15px; }
+
+footer { margin-top: var(--sec-gap);
+  padding: clamp(40px, 5vw, 64px) 0 clamp(36px, 4vw, 56px);
+  border-top: 1px solid var(--line); color: var(--dim); font-size: 15px; }
+.foot-row { display: flex; flex-wrap: wrap; align-items: baseline;
+  gap: 18px 44px; max-width: calc(66.6667% - 8px); }
+.foot-name { font: 800 26px/1 var(--serif); letter-spacing: -.01em;
+  color: var(--ink); }
+footer nav { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+footer nav a { text-decoration: none; display: inline-flex;
+  min-height: 44px; align-items: center; font-size: 16px; color: var(--ink); }
+@media (max-width: 699px) {
+  footer nav { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px;
+    width: 100%; }
+  footer nav a { border-top: 1px solid var(--line); }
+}
+footer nav a:hover { color: var(--ink); text-decoration: underline;
+  text-decoration-thickness: 1px; text-underline-offset: 3px; }
+footer .viewers { margin-top: 28px; font-size: 15px; }
+footer .viewers[hidden] { display: none; }
+footer .digits { display: inline-flex; gap: 2px; margin-left: 6px;
+  vertical-align: middle; }
+footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
+  border-radius: 2px; font: 600 15px/1 var(--mono); color: var(--ink); }
+
+/* one column under 900 px */
+@media (max-width: 899px) {
+  .links { display: none; }
+  .head-row, .begin, .reach-head, .whys, .mosaic, .said, .asks-list,
+  .reach, .steps, .signup-bar, .foot-row, .switch .more > .apps,
+  .switch .more > .then { max-width: none; }
+  .opening, .strip-head, .files, .pf, .js .player {
+    grid-template-columns: minmax(0, 1fr); }
+  .opening > h1, .hero .sub, .cta, .facts, .screen,
+  .film-bar { grid-column: 1; }
+  .opening > h1 { grid-row: 2; align-self: start; }
+  .hero .sub { grid-row: 3; }
+  .cta { grid-row: 4; }
+  .facts { grid-row: 5; }
+  .screen { grid-row: 6; }
+  .film-bar { grid-row: 7; margin-top: 12px; }
+  .strip-head h3, .strip-head p { grid-column: 1; }
+  .strip-head p { margin-top: 4px; }
+  .files .words, .files > .frame, .files.flip .words { grid-column: 1; }
+  .files.flip > .frame { grid-row: 1; }
+  .files.flip .words { grid-row: 2; }
+  .pf-shot, .pf-words { grid-column: 1; }
+  .pf-words { grid-row: 2; margin-top: 14px; }
+  .js .player { grid-template-rows: none; }
+  .js .pf .pf-shot { grid-column: 1; grid-row: 1; margin-bottom: 14px; }
+  .js .pf .pf-words { grid-column: 1; margin-top: 0; }
+  .js .pf:nth-child(1) .pf-words { grid-row: 2; }
+  .js .pf:nth-child(2) .pf-words { grid-row: 3; }
+  .js .pf:nth-child(3) .pf-words { grid-row: 4; }
+  .js .pf:nth-child(4) .pf-words { grid-row: 5; }
+  .apps { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .app, .app + .app { padding: 0; border-left: 0; }
+  .app + .app { padding-top: 24px; border-top: 1px solid var(--line); }
+  .signup-bar { grid-template-columns: minmax(0, 1fr); }
+  .reach li { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 699px) {
+  .said, .mosaic { grid-template-columns: minmax(0, 1fr); }
+  .mosaic > .more > summary { margin-left: 0; }
+  .cta .btn { flex: 1 1 auto; }
+  .facts { flex-direction: column; }
+  .facts li, .facts li:first-child { padding: 0; }
+  .facts li + li { border-left: 0; }
+  .step { grid-template-columns: 44px minmax(0, 1fr); }
+  .step > .num { font-size: 34px; }
+}
+@media (max-width: 420px) {
+  nav.top .btn { padding: 0 14px; font-size: 15px; }
+}
+
+/* 1100 px and up: the margin on the left, the block on the right */
+@media (min-width: 1100px) {
+  /* hero: the headline full width, the film in the block */
+  .opening { grid-template-rows: auto auto auto auto auto 1fr; }
+  .opening > h1 { grid-column: 1 / -1; grid-row: 2; align-self: start; }
+  .hero .sub { grid-column: 1 / 4; grid-row: 3; }
+  .cta { grid-column: 1 / 4; grid-row: 4; flex-direction: column; }
+  .facts { grid-column: 1 / 4; grid-row: 5; flex-direction: column;
+    gap: 0; margin-top: 28px; }
+  .facts li, .facts li:first-child { padding: 10px 0; }
+  .facts li, .facts li + li { border-left: 0;
+    border-top: 1px solid var(--line); }
+  .opening > .film { display: block; grid-column: 5 / 13; grid-row: 3 / 7;
+    margin-top: clamp(20px, 2.2vw, 32px); }
+  .screen { margin-top: 0; }
+  .film-bar { margin-top: 12px; }
+
+  /* every section: on the twelve column grid */
+  .why > .wrap, .lit, #features > .wrap, #files, #start > .wrap,
+  .switch > .wrap, .asks, #contact > .wrap {
+    display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 0 var(--gut); align-items: start; }
+  #files { width: min(1600px, 100% - 2 * var(--side)); margin: 0 auto; }
+  .head-row, .begin, .reach-head, #files > .wrap, #files .words {
+    display: contents; }
+  .head-row > h2, .begin > h2, .reach-head > h2, .asks > h2,
+  #files .words > h2 { grid-column: 1 / 4; grid-row: 1 / span 9;
+    align-self: start; position: sticky; top: calc(var(--bar) + 32px);
+    font-size: clamp(33px, 3.06vw, 44px); }
+  .head-row > .lead, .begin > .lead, .reach-head > .lead,
+  #files .files:not(.flip) .words > p { grid-column: 5 / 13;
+    margin-bottom: clamp(28px, 3.4vw, 48px); }
+  .why .whys, .lit > .player, #features > .wrap > .mosaic, #start .begin + div,
+  .switch > .wrap > .more, .switch > .wrap > .said, .asks > .asks-list,
+  #contact .reach { grid-column: 5 / 13; max-width: none; }
+  .steps, .switch .more > .apps, .switch .more > .then { max-width: none; }
+
+  /* Your notes stay plain Markdown: the line and two clips */
+  #files .files:not(.flip) .words > p { grid-row: 1; }
+  #files .files:not(.flip) > .frame { grid-column: 5 / 13; grid-row: 2; }
+  #files .flip > .frame { grid-column: 5 / 13; grid-row: 3;
+    margin-top: clamp(48px, 6vw, 80px); }
+  #files .flip .words > p { grid-column: 5 / 13; grid-row: 4;
+    margin-top: 16px; max-width: 40ch; }
+
+  /* Write on PDFs: the plate, the four glosses under it */
+  .pf { grid-template-columns: minmax(0, 1fr); }
+  .pf-shot, .pf-words { grid-column: 1; }
+  .pf-words { grid-row: 2; margin-top: 14px; }
+  .js .player { grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-rows: auto auto; gap: 0 var(--gut); }
+  .js .pf .pf-shot { grid-column: 1 / -1; grid-row: 1; margin-bottom: 18px; }
+  .js .pf .pf-words { margin-top: 0; padding: 14px 0 0; border-left: 0;
+    border-top: 2px solid transparent; }
+  .js .pf:nth-child(1) .pf-words { grid-column: 1; grid-row: 2; }
+  .js .pf:nth-child(2) .pf-words { grid-column: 2; grid-row: 2; }
+  .js .pf:nth-child(3) .pf-words { grid-column: 3; grid-row: 2; }
+  .js .pf:nth-child(4) .pf-words { grid-column: 4; grid-row: 2; }
+  .js .pf.cur .pf-words { border-top-color: var(--rubric); }
+
+  /* the strip head on the block's lines */
+  .strip-head h3 { grid-column: 5 / 13; grid-row: 1; }
+  .strip-head p { grid-column: 5 / 13; grid-row: 1; justify-self: end; }
+
+  /* sign-up and foot */
+  .signup > .wrap { display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gut); }
+  .signup-bar { grid-column: 5 / 13; max-width: none; }
+  .foot-row { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 18px var(--gut); max-width: none; }
+  .foot-name { grid-column: 1 / 4; }
+  footer nav { grid-column: 5 / 13; }
+  footer .viewers { margin-left: calc((100% - 11 * var(--gut)) / 3
+    + 4 * var(--gut)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* No motion anywhere. Every clip keeps its poster and gets its own
+     play control from the script. */
+  html, .strip { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important;
+    animation: none !important; }
+  .heard::backdrop { animation: none !important; }
+}
+/* Preserve the product frame and keep the artwork out of the keyboard order. */
+.hero {padding-block:clamp(34px,3.7vw,64px) clamp(42px,4vw,78px)}
+.hero .opening {grid-template-columns:minmax(0,46fr) minmax(0,54fr);grid-template-rows:auto auto auto auto auto;align-items:center;row-gap:0;column-gap:clamp(24px,3vw,62px)}
+.hero .opening>h1,.hero .opening>.sub,.hero .opening>.cta,.hero .opening>.facts {grid-column:1;min-width:0}
+.hero .opening>h1 {grid-row:1;align-self:end;line-height:.95;letter-spacing:-.045em;color:var(--ink);font-size:clamp(78px,6.85vw,131px)}
+.hero .opening>.sub {grid-row:2;max-width:27em;margin-top:24px;align-self:start}
+.hero .opening>.cta {grid-row:3;flex-direction:row;align-self:start;margin-top:24px}
+.hero .opening>.facts {grid-row:4;margin-top:22px;display:flex;flex-flow:row wrap;font-size:16px;gap:6px 18px;align-self:start}
+.hero .facts li,.hero .facts li+li {padding:0;border:0}
+.hero .opening>.art {grid-area:1/2/5/3;position:relative;pointer-events:none;aspect-ratio:1000/610;background:center/contain no-repeat url(/assets/landing/pen-point.svg);width:100%;justify-self:center}
+.hero .opening>.film {display:block;grid-area:5/1/6/3;width:min(100%,660px);justify-self:center;position:relative;margin:40px 0 0}
+.hero .screen {margin:0;padding:0;border-radius:8px;background:var(--plate);transform:none;animation:none;box-shadow:0 18px 52px -35px var(--ink)}
+.hero .screen video {border-radius:0}
+.hero .film-bar {position:absolute;left:calc(100% + 12px);margin:0;bottom:0}
+#playpause {width:46px;height:46px;border-radius:50%}
+.hero .facts li:nth-child(2) {color:var(--ink);font-weight:650}
+:root {--sec-gap:clamp(76px,9vw,138px)}
+.head-row>.lead,.reach-head>.lead,.begin>.lead {line-height:1.55}
+h2 {letter-spacing:-.033em}
+@media(min-width:1100px){.head-row>h2,.begin>h2,.reach-head>h2,.asks>h2,#files .files .words>h2 {font-size:clamp(34px,3.1vw,51px);line-height:1.04;overflow-wrap:anywhere}}
+@media(max-width:1099px){.hero .opening>h1 {font-size:clamp(65px,7.5vw,83px)}.hero .opening>.cta .btn {padding-inline:14px;font-size:15px}}
+@media(max-width:899px){
+ .hero .opening {width:min(100% - 2 * var(--side),660px);display:flex;flex-direction:column;align-items:stretch;text-align:center}
+ .hero .opening>h1,.hero .opening>.sub,.hero .opening>.facts,.hero .opening>.cta,.hero .opening>.art {align-self:center}
+ .hero .opening>h1 {font-size:clamp(54px,11.5vw,82px);line-height:.98}
+ .hero .opening>.sub {margin-top:15px;font-size:clamp(17px,3vw,21px)}
+ .hero .opening>.cta {justify-content:center;flex-wrap:wrap;width:100%;margin-top:18px;gap:8px}
+ .hero .opening>.cta .btn {flex:0 1 auto;min-height:46px;font-size:clamp(14px,3.7vw,16px);padding-inline:clamp(9px,2.7vw,16px);gap:6px}
+ .hero .opening>.cta svg {width:16px;height:16px}
+ .hero .opening>.facts {display:flex;justify-content:center;gap:3px 13px;font-size:15px;margin:16px 0 0}
+ .hero .opening>.art {order:1;width:min(100%,480px);margin:16px auto 0}
+ .hero .opening>.film {order:2;margin:18px 0 0}
+ .hero .film-bar {position:static;margin:10px auto 0;justify-content:center}
+}
+@media(max-width:419px){.hero .opening>.cta svg {display:none}}
+@media(prefers-reduced-motion:reduce){.screen {transform:none}}
+
+:root {--paper:#060911;--ink:#ecf6ff;--dim:#b1b9ce;--rubric:#cddfff;--lapis:#a2f1ff;--link:#a2e8fc;--lapis-hover:#d8f8ff;--on-lapis:#0b1224;--line:#263047;--plate:#101725;--band:#0c1020;--band-ink:#edeaff;--band-dim:#c1badb;--serif:var(--sans);--sec-gap:clamp(80px,10vw,164px)}
+html.night {--paper:#030306;--ink:#f7eeff;--dim:#bcb8cf;--rubric:#d5c9ff;--lapis:#d0bdff;--lapis-hover:#eee8ff;--link:#c6c8ff;--line:#302846;--plate:#0b0714;--band:#100e19;--band-ink:#e6ecff;--band-dim:#bcb9d6}
+.hero {background:radial-gradient(ellipse at 76% 32%,#1b327039,transparent 55%)}
+.hero .opening>h1 {font-weight:600;letter-spacing:-.028em;word-spacing:.05em}
+.hero .opening>.art {aspect-ratio:1000/600}
+.btn {border-radius:10px}
+h2,.brand {letter-spacing:-.055em;font-weight:600}
+@media(min-width:900px){
+ .hero .opening {grid-template-columns:minmax(0,47fr) minmax(0,53fr);position:relative}
+ .hero .opening>.art {position:absolute;grid-area:1/2/6/3;align-self:start;top:-3vw;left:-4%;width:calc(100% + (100vw - min(1600px,100vw - 2 * var(--side))) / 2 + 4%)}
+ .hero .opening>h1 {font-size:clamp(76px,6.35vw,121px)}
+ .hero .opening>.film {grid-area:5/1/6/2;justify-self:start;width:min(90%,615px);margin-top:36px}
+ .hero .opening>.facts {max-width:37em}
+ .hero .screen {border:1px solid var(--line);box-shadow:none}
+}
+@media(min-width:900px) and (max-width:1499px){.hero .opening>.art {top:calc(-1 * clamp(34px,3.7vw,64px))}}
+
+@media(min-width:1500px){.hero {padding-top:34px}}
+#feedback-form {min-width:0; font:400 16px/1.5 var(--sans);color:var(--ink)}
+#feedback-form .field {background:var(--plate);color:#a7b3c8;border:1px solid #48556b;border-radius:6px;padding:15px 17px;min-height:124px;overflow-wrap:anywhere}
+#feedback-form .send {display:flex;align-items:center;justify-content:space-between;gap:14px 22px;flex-wrap:wrap;margin-top:14px}
+#feedback-form .privacy {color:#acb7ca;font-size:15px;display:flex;align-items:center;gap:9px}
+#feedback-form .privacy svg {width:16px;height:18px;flex:none}
+#feedback-form .btn {min-height:46px;cursor:pointer;padding:0 19px}
+.feedback-heading p {margin:6px 0 10px; color:#b5bfd0; font:italic 18px/1.35 var(--sans); text-wrap:balance}
+#feedback-row[hidden]{display:none}
+#feedback-row{padding-block:23px 26px}
+#feedback-form .field{display:block;width:100%;font:inherit;resize:vertical;color:var(--ink)}
+#feedback-form .field::placeholder{color:#a7b3c8;opacity:1}
+#feedback-form button:disabled{opacity:.5;cursor:default}
+#feedback-status{font-size:15px;color:#acb7ca}
+#feedback-status:not(:empty){margin-top:10px}
+@media(max-width:699px){#feedback-form .field{min-height:118px}#feedback-form .send{align-items:stretch;flex-direction:column}#feedback-form .btn{width:100%}}
+
+/* comparison: the words, the table, the two pdf clips */
+.cmp-words { display: grid; gap: 18px; max-width: calc(66.6667% - 8px);
+  margin-bottom: clamp(28px, 3.4vw, 48px); }
+.cmp-words p, .cmp-pdf p, .cmp-demo figcaption {
+  font-size: clamp(18px, 1.4vw, 20px); max-width: 40ch; }
+.cmp a { color: var(--link); text-decoration-thickness: 1px;
+  text-underline-offset: 3px; }
+.cmp-scroll { overflow-x: auto; overscroll-behavior-x: contain;
+  border-top: 1px solid var(--line); }
+.cmp-scroll:focus-visible { outline-offset: 4px; }
+.cmp-table { width: 100%; border-collapse: separate; border-spacing: 0;
+  font-size: clamp(16px, 1.2vw, 18px); line-height: 1.45; }
+.cmp-table th, .cmp-table td { padding: 16px clamp(12px, 1.4vw, 22px);
+  border-bottom: 1px solid var(--line); vertical-align: middle; }
+.cmp-table thead th { font: 500 clamp(15px, 1.1vw, 17px)/1.3 var(--sans);
+  color: var(--ink); text-align: center; padding-block: 18px; }
+.cmp-table thead th.cmp-us { font-weight: 700; }
+.cmp-table tbody th { width: 44%; text-align: left; font-weight: 400; }
+.cmp-table td { text-align: center; white-space: nowrap; }
+.cmp-table tr > :first-child { position: sticky; left: 0; z-index: 1;
+  background: var(--paper); }
+.cmp-table tr.cmp-key > * { font-weight: 600;
+  background: rgba(162, 241, 255, .07);
+  background: color-mix(in srgb, var(--lapis) 7%, transparent); }
+.cmp-table tr.cmp-key > :first-child {
+  background: linear-gradient(rgba(162, 241, 255, .07),
+    rgba(162, 241, 255, .07)) var(--paper);
+  background: linear-gradient(color-mix(in srgb, var(--lapis) 7%, transparent),
+    color-mix(in srgb, var(--lapis) 7%, transparent)) var(--paper); }
+/* yes reads bright, no reads faint; the Handwriting column is lit */
+.cmp-table thead th:not(.cmp-us) { color: var(--dim); }
+.cmp-table td.y { color: var(--ink); }
+.cmp-table td.n { font-weight: 400; color: #7b8293;
+  color: color-mix(in srgb, var(--dim) 66%, var(--paper)); }
+.cmp-table thead th.cmp-us, .cmp-table tr > td:nth-child(2) {
+  background: rgba(162, 241, 255, .06);
+  background: color-mix(in srgb, var(--lapis) 6%, transparent); }
+.cmp-table tr.cmp-key > td:nth-child(2) {
+  background: rgba(162, 241, 255, .14);
+  background: color-mix(in srgb, var(--lapis) 14%, transparent); }
+.cmp-table tr.cmp-key > td.y:nth-child(2) { color: var(--lapis);
+  font-weight: 700; }
+.cmp-pdf { display: grid; gap: 18px; max-width: calc(66.6667% - 8px);
+  margin-top: clamp(56px, 7vw, 104px); }
+.cmp-demos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(20px, 2.4vw, 40px); margin-top: clamp(28px, 3.4vw, 48px); }
+.cmp-demo figcaption { margin-bottom: 12px; }
+.cmp-demo figcaption strong { font-weight: 600; }
+.cmp-demo > :is(img, .cmp-ph) { width: 100%; height: auto;
+  aspect-ratio: 16 / 9; object-fit: cover; object-position: top left;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--plate); }
+.cmp-ph { display: grid; place-items: center; color: var(--dim);
+  font: 14px var(--mono); }
+@media (max-width: 899px) {
+  .cmp-words, .cmp-pdf { max-width: none; }
+  .cmp-demos { grid-template-columns: minmax(0, 1fr); }
+}
+/* nav: seven links fit from 900 px */
+@media (min-width: 900px) and (max-width: 1099px) {
+  nav.top .wrap { gap: 12px; }
+  .links { gap: 12px; font-size: 15px; }
+  nav.top .btn { padding-inline: 12px; }
+}
+@media (min-width: 900px) and (max-width: 979px) {
+  nav.top .wrap { gap: 10px; }
+  .links { gap: 8px; }
+  nav.top .brand { font-size: 23px; }
+}
+@media (max-width: 699px) {
+  .cmp-table { min-width: 600px; font-size: 15px; }
+  .cmp-table thead th { font-size: 14px; }
+  .cmp-table th, .cmp-table td { padding: 14px 10px; }
+  .cmp-table tbody th { width: 172px; min-width: 172px; }
+  .cmp-table tr > :first-child { box-shadow: 1px 0 0 var(--line); }
+}
+@media (min-width: 1100px) {
+  .cmp-words, .cmp-pdf { max-width: none;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 18px var(--gut); align-items: start; }
+  .cmp-words > h2 { grid-column: 1 / 4; grid-row: 1 / span 5;
+    position: sticky; top: calc(var(--bar) + 32px);
+    font-size: clamp(34px, 3.1vw, 51px); line-height: 1.04;
+    overflow-wrap: anywhere; }
+  .cmp-pdf > h3 { grid-column: 1 / 4; grid-row: 1 / span 2;
+    position: sticky; top: calc(var(--bar) + 32px); }
+  .cmp-words > p, .cmp-pdf > p { grid-column: 5 / 13; }
+}
+</style>
+
+<style>
+/* the two guide pages */
+.page-top { padding-top: clamp(40px, 6vw, 96px); }
+.page-top h1 { font-size: clamp(44px, 6vw, 92px); line-height: .98;
+  letter-spacing: -.045em; font-weight: 600; max-width: 15ch; }
+.page-lead { font-size: clamp(18px, 1.45vw, 21px); line-height: 1.6;
+  max-width: 52ch; margin-top: 24px; text-wrap: pretty; }
+.story { padding-top: clamp(36px, 4.4vw, 64px); }
+.story > .wrap { display: grid; gap: 0 var(--gut);
+  grid-template-columns: minmax(0, 1fr); }
+.story h2 { font-size: clamp(30px, 3.4vw, 46px); line-height: 1.06;
+  margin-bottom: 22px; max-width: 18ch; }
+.story .body { display: grid; gap: 18px; max-width: 760px; }
+.story .body > p { font-size: clamp(18px, 1.45vw, 21px); line-height: 1.6;
+  max-width: 44ch; text-wrap: pretty; }
+.story .body > p a { color: var(--link); text-underline-offset: .2em; }
+.story .body > .frame, .story .body > .clipfig { margin: 14px 0 4px; }
+.story .frame > video, .story .clipfig > video { border-radius: 8px;
+  background: var(--plate); box-shadow: 0 18px 52px -35px var(--ink); }
+.story .tall > video { max-width: 640px; aspect-ratio: 1224 / 1030;
+  object-fit: contain; }
+.story .under { margin-top: -4px; }
+.story .tlinks { display: flex; flex-wrap: wrap; gap: 10px 26px;
+  font-size: 17px; }
+.story .tlinks a { color: var(--link); }
+.page-end { padding-top: var(--sec-gap); }
+.page-end .wrap { display: flex; flex-wrap: wrap; align-items: center;
+  gap: 18px 28px; }
+.page-end .tlink { color: var(--link); font-size: 18px; }
+@media (min-width: 1100px) {
+  .story > .wrap { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .story h2 { grid-column: 1 / 5; position: sticky;
+    top: calc(var(--bar) + 32px); align-self: start; }
+  .story .body { grid-column: 5 / 13; }
+  .page-end .wrap { padding-left: calc((100% - 11 * var(--gut)) / 12 * 4 + 4 * var(--gut)); }
+}
+</style>
+<link rel="stylesheet" href="/gold.css">
+<style>
+/* one column: text in the middle, clips wider than the text */
+main {--text:#dae2ef; --col:680px; --fit:calc(100vh - var(--bar,68px) - 150px)}
+.page-top .wrap,.story > .wrap {display:block;width:min(1240px,100% - 2 * var(--side))}
+.page-top .wrap > *,.story > .wrap > h2,.story .body > *,.story .clipfig figcaption {max-width:var(--col);margin-inline:auto}
+.page-top h1,.story h2 {font-family:var(--sans);font-weight:650;color:var(--ink);position:static;text-wrap:balance}
+.page-top h1 {font-size:clamp(38px,4.4vw,60px);line-height:1.05;letter-spacing:-.04em}
+.page-top .page-lead {color:var(--text)}
+.story {padding-top:clamp(64px,7.4vw,112px)}
+.story h2 {font-size:clamp(27px,2.5vw,36px);line-height:1.15;letter-spacing:-.03em;margin-bottom:0}
+.story .body {display:block;max-width:none}
+.story .body > p {margin-top:12px;max-width:var(--col);font-size:clamp(18px,1.35vw,20px);line-height:1.6;color:var(--text)}
+.story .body > .steps-end {margin-top:22px}
+.story .body > :is(.frame,.clipfig) {max-width:max(300px,calc(var(--fit) * 16 / 9));margin:clamp(22px,2.4vw,34px) auto clamp(16px,1.6vw,22px)}
+.story .body > :is(.frame,.clipfig) > video {display:block;width:100%;height:auto;border-radius:14px}
+</style>
+</head>
+<body>
+<a class="jump" href="#main">Skip to content</a>
+<nav class="top" aria-label="Main">
+  <div class="wrap">
+    <a class="brand" href="/">Handwriting</a>
+    <div class="links">
+      <a href="/handwrite-in-obsidian/">How to write</a>
+      <a href="/annotate-pdfs-in-obsidian/">PDFs</a>
+      <a href="/onenote-alternative/" aria-current="page">From OneNote</a>
+      <a href="/goodnotes-alternative/">From Goodnotes</a>
+      <a href="/#comparison">Comparison</a>
+      <a href="/#pdf-faq">Questions</a>
+      <a href="/#contact">Feedback</a>
+    </div>
+    <a class="btn primary"
+      href="https://community.obsidian.md/plugins/handwriting"
+      data-install="nav">Get it for Obsidian</a>
+    <details class="menu"><summary aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+    <div onclick="this.parentNode.open = false">
+      <a href="/handwrite-in-obsidian/">How to write</a>
+      <a href="/annotate-pdfs-in-obsidian/">PDFs</a>
+      <a href="/onenote-alternative/" aria-current="page">From OneNote</a>
+      <a href="/goodnotes-alternative/">From Goodnotes</a>
+      <a href="/#comparison">Comparison</a>
+      <a href="/#pdf-faq">Questions</a>
+      <a href="/#contact">Feedback</a>
+    </div></details>
+  </div>
+</nav>
+
+<main id="main">
+<header class="page-top"><div class="wrap"><h1>From OneNote to Obsidian</h1>
+<p class="page-lead">Your notes stay plain <code>.md</code> files.</p></div></header>
+<section class="story" id="same-page"><div class="wrap">
+<h2>Typing and drawing on the same page</h2><div class="body">
+<figure class="frame" data-wipe><video data-clip preload="none" controls muted loop playsinline data-hw-poster="/assets/landing/posters/attach-ink-tap.png" aria-label="Handwriting attached to a line of text on a chemistry note; the ink follows the text as the note is edited."><source src="/assets/landing/clips/attach-ink-tap.mp4" type="video/mp4"><img loading="lazy" src="/assets/landing/posters/attach-ink-tap.png" alt="Handwriting attached to a line of text on a chemistry note; the ink follows the text as the note is edited."></video></figure>
+<p>Handwriting stays where it was drawn.</p>
+<p>Tapping the link button attaches lasso’d handwriting to a line of text. The line will light up when ink is attached.</p>
+<p>In this example, enter is tapped twice to push the text down. “resonance” moves with it.</p>
+<p>Drag the pin to another line to move it.</p>
+<p>Automatic ink attach mode in the settings does this without the lasso.</p>
+</div></div></section>
+<section class="story" id="past-the-edge"><div class="wrap">
+<h2>Writing past the edge of the page</h2><div class="body">
+<p>OneNote does this too. Turn on Infinite canvas at the top right.</p>
+<figure class="clipfig" data-wipe><video data-clip preload="none" controls muted loop playsinline data-hw-poster="/assets/landing/posters/canvas-pan-v2.png" aria-label="Pulling back from a close-up to show a whole infinite canvas of colored diagrams."><source src="/assets/landing/clips/canvas-pan-v2.mp4" type="video/mp4"><img loading="lazy" src="/assets/landing/posters/canvas-pan-v2.png" alt="Pulling back from a close-up to show a whole infinite canvas of colored diagrams."></video><figcaption><p>All the diagrams are on one note. Fit zooms out to show them together.</p></figcaption></figure>
+</div></div></section>
+<section class="story" id="saved"><div class="wrap">
+<h2>Where the handwriting is saved</h2><div class="body">
+<p>Handwriting is saved in a separate file in the vault.</p>
+<p><a href="/#plugin-off">What the note looks like with Handwriting turned off</a></p>
+</div></div></section>
+<section class="story" id="old-notes"><div class="wrap">
+<h2>Bringing existing OneNote notes into Obsidian</h2><div class="body">
+<p><a href="https://obsidian.md/help/import/onenote">Obsidian’s OneNote importer</a> brings typed notes over.</p>
+<p>For handwritten pages, <a href="https://support.microsoft.com/en-us/onenote/onenote-help-and-learning/export-notes-from-onenote-as-a-pdf">export them from OneNote as PDFs</a> and put the PDFs in your vault.</p>
+<p>Handwriting from OneNote becomes part of the PDF. The eraser works only on ink added in Obsidian.</p>
+<p><a href="/annotate-pdfs-in-obsidian/">How to write on a PDF in Obsidian</a></p>
+</div></div></section>
+<section class="story" id="get"><div class="wrap"><h2>Get Handwriting</h2><div class="body">
+<p>Obsidian is a free note app. Handwriting is a free plugin for it. It runs on Windows, macOS, Linux, iPad, BOOX and Android.</p>
+<div class="steps-end">
+  <a class="btn primary" href="https://community.obsidian.md/plugins/handwriting" data-install="page">Get it for Obsidian</a>
+  <a class="tlink" href="/#start">How to start</a>
+</div>
+</div></div></section>
+<dialog class="heard" data-heard aria-labelledby="heard-title">
+  <div class="heard-top">
+    <p class="heard-note"><svg viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" stroke-width="2.4" stroke-linecap="round"
+      stroke-linejoin="round" aria-hidden="true"><path
+      d="M5 12.5l4.5 4.5L19 7.5"/></svg>The plugin page opened in a new tab</p>
+    <button class="ico" type="button" data-heard-skip aria-label="Close"><svg
+      viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+      stroke-linecap="round" aria-hidden="true"><path
+      d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <h2 id="heard-title" tabindex="-1">Where was <span style="color: var(--ink)">Handwriting</span> first seen?</h2>
+  <p class="heard-sub">This helps decide where to post updates.</p>
+  <div class="heard-chips">
+    <button type="button" data-source="reddit">Reddit</button>
+    <button type="button" data-source="discord">Discord</button>
+    <button type="button" data-source="youtube">YouTube</button>
+    <button type="button" data-source="forum">Obsidian forum</button>
+    <button type="button" data-source="plugin-list">Obsidian's plugin list</button>
+    <button type="button" data-source="github">GitHub</button>
+    <button type="button" data-source="x">X (Twitter)</button>
+    <button type="button" data-source="search">Search engine</button>
+    <button type="button" data-source="ai">AI assistant</button>
+    <button type="button" data-source="friend">A friend</button>
+    <button type="button" data-source="other">Other</button>
+  </div>
+  <p class="heard-end"><button class="heard-skip" type="button"
+    data-heard-skip>Skip</button></p>
+</dialog>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-row">
+      <p class="foot-name">Handwriting</p>
+      <nav aria-label="Footer">
+        <a href="https://github.com/ellimist-afk/handwriting">GitHub</a>
+        <a href="https://github.com/ellimist-afk/handwriting#readme">README</a>
+        <a href="/storage.md">How storage works</a>
+        <a href="https://github.com/ellimist-afk/handwriting/issues">Report a
+          bug</a>
+        <a href="https://youtu.be/XfuZS_YF0aE">Demo video</a>
+        <a href="https://ko-fi.com/ellimistafk">Support on Ko-fi</a>
+      </nav>
+    </div>
+    <p class="viewers" data-viewers hidden>Viewers <span class="digits" data-viewers-n role="img"></span></p>  </div>
+</footer>
+<dialog class="pop" data-pop-box aria-label="Clip">
+  <figure>
+    <video muted loop playsinline width="1200" height="674" hidden></video>
+    <img loading="lazy" alt="" width="1200" height="675" hidden>
+    <figcaption class="bar"><span data-pop-name></span>
+      <button class="btn" type="button" data-pop-close>Close</button></figcaption>
+  </figure>
+</dialog>
+<script>
+/* Keep autoplay behind the first page load. */
+window.addEventListener("load",function(){
+
+/* Page motion. Each part stands alone: one failing does not stop the rest.
+   Under reduced motion nothing plays by itself; clips keep their posters and
+   get the browser's own controls. */
+(function () {
+  var root = document.documentElement;
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var hasIO = "IntersectionObserver" in window;
+  function all(sel, el) {
+    return Array.prototype.slice.call((el || document).querySelectorAll(sel));
+  }
+  function play(v) {
+    var p = v.play();
+    if (p && p.catch) p.catch(function () {});
+  }
+  function part(fn) { try { fn(); } catch (e) { if (window.console) console.error(e); } }
+
+  /* Hero film: loops muted, with pause and sound controls and the song */
+  part(function () {
+    var film = document.getElementById("tower");
+    var ctl = document.getElementById("film-bar");
+    var pp = document.getElementById("playpause");
+    var snd = document.getElementById("sound");
+    if (!film || !ctl || !pp || !snd) return;
+    var held = still;
+    var seen = true;
+    var LAP = 91.8667, SONG = "/assets/landing/hero/she-break-straight-1.m4a";
+    var CAP = 0.359; /* song gain that brings it from -14.1 to -23 LUFS */
+    var song = null, dead = false, lap = 0, last = 0, tick = 0;
+    var stuck = false, sent = -1, prev = -1e9, jumped = false;
+    if (still) { film.removeAttribute("autoplay"); film.pause(); }
+    film.controls = false;
+    if (!hasIO && !still) play(film);
+    ctl.hidden = false;
+    function sync() {
+      var paused = film.paused;
+      pp.classList.toggle("held", paused);
+      pp.setAttribute("aria-label", paused ? "Play the film" : "Pause the film");
+    }
+    ["play", "playing", "pause"].forEach(function (t) {
+      film.addEventListener(t, sync);
+    });
+    function hush(fn) { try { fn(); } catch (e) {} }
+    function halt() { stuck = true; sent = -1; song.loop = true; }
+    function seek(want, start) {
+      var now = Date.now();
+      if (!start && !jumped && !film.seeking) {
+        if (now - prev < 3000) halt();
+        prev = now;
+      }
+      sent = want;
+      song.currentTime = want;
+    }
+    function step() {
+      if (!song || dead || film.muted) return;
+      var t = film.currentTime;
+      if (t < last - LAP / 2) lap = (lap + 1) % 3;
+      last = t;
+      hush(function () {
+        var want = lap * LAP + t;
+        if (!stuck && !song.seeking && Math.abs(song.currentTime - want) > 0.15)
+          seek(want, false);
+      });
+      if (!film.seeking) jumped = false;
+      hush(function () {
+        if (film.paused) { if (!song.paused) song.pause(); }
+        else if (song.paused && !song.ended) play(song);
+      });
+    }
+    ["play", "pause", "seeked"].forEach(function (t) {
+      film.addEventListener(t, step);
+    });
+    film.addEventListener("seeking", function () { jumped = true; });
+    var fade = 0;
+    function fadeIn() {
+      var t0 = Date.now();
+      if (fade) clearInterval(fade);
+      song.volume = 0;
+      fade = setInterval(function () {
+        var k = Math.min(1, (Date.now() - t0) / 150);
+        hush(function () { song.volume = k * CAP; });
+        if (k >= 1) { clearInterval(fade); fade = 0; }
+      }, 15);
+    }
+    function songOn() {
+      lap = 0;
+      last = film.currentTime;
+      stuck = false; sent = -1; prev = -1e9; jumped = false;
+      if (!song) hush(function () {
+        song = document.createElement("audio");
+        song.preload = "auto";
+        song.addEventListener("error", function () { dead = true; });
+        song.addEventListener("seeked", function () {
+          if (sent >= 0 && Math.abs(song.currentTime - sent) > 0.15) halt();
+          sent = -1;
+        });
+        song.src = SONG;
+      });
+      if (song && !dead) {
+        hush(function () { song.loop = false; seek(film.currentTime, true); });
+        hush(fadeIn);
+        hush(function () { play(song); });
+      }
+      if (!tick) tick = setInterval(step, 1000);
+    }
+    function songOff() {
+      if (tick) { clearInterval(tick); tick = 0; }
+      if (song) hush(function () { song.pause(); });
+    }
+    function toggle() {
+      if (film.paused) { held = false; play(film); }
+      else { held = true; film.pause(); }
+    }
+    pp.addEventListener("click", toggle);
+    film.addEventListener("click", function () {
+      if (film.muted) sound(); else toggle();
+    });
+    function sound() {
+      var on = film.muted;
+      film.muted = !on;
+      if (on) { held = false; play(film); songOn(); }
+      else { songOff(); if (!seen && !film.paused) film.pause(); }
+      snd.setAttribute("aria-pressed", on ? "true" : "false");
+      snd.textContent = on ? "Turn sound off" : "Turn sound on";
+    }
+    snd.addEventListener("click", sound);
+    if (hasIO) new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        seen = e.isIntersecting;
+        if (!seen) { if (film.muted && !film.paused) film.pause(); }
+        else if (!held && film.paused) play(film);
+      });
+    }, { threshold: 0.15 }).observe(film);
+    sync();
+  });
+
+  if (!still && hasIO) all("video[preload=none]").forEach(function (v) {
+    v.controls = false;
+  });
+
+  /* PDF screen: four features, one screen. Picking one shows its clip.
+     When a clip ends the next one starts, and the line under the picked
+     feature fills as its clip plays. */
+  part(function () {
+    all("[data-player]").forEach(function (player) {
+      var pfs = all(".pf", player);
+      if (pfs.length < 2) return;
+      var cur = 0, seen = !hasIO;
+      var vids = pfs.map(function (pf) { return pf.querySelector("video"); });
+      var btns = pfs.map(function (pf, i) {
+        var h = pf.querySelector("h3");
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = h.textContent;
+        h.textContent = "";
+        h.appendChild(b);
+        pf.querySelector(".pf-words").addEventListener("click", function () {
+          show(i, true);
+        });
+        return b;
+      });
+      function show(i, user) {
+        cur = i;
+        pfs.forEach(function (pf, j) {
+          var on = j === i, v = vids[j];
+          pf.classList.toggle("cur", on);
+          btns[j].setAttribute("aria-pressed", on ? "true" : "false");
+          pf.style.setProperty("--p", "0");
+          if (!v) return;
+          if (!on) { v.pause(); return; }
+          if (still) return;
+          try { v.currentTime = 0; } catch (e) {}
+          if (seen || user) play(v);
+        });
+      }
+      vids.forEach(function (v, j) {
+        if (!v) return;
+        v.removeAttribute("autoplay");
+        if (still) { v.pause(); v.controls = true; return; }
+        v.loop = false;
+        v.addEventListener("ended", function () {
+          if (j === cur) show((j + 1) % pfs.length, false);
+        });
+        v.addEventListener("timeupdate", function () {
+          if (j !== cur || !v.duration) return;
+          pfs[j].style.setProperty("--p",
+            Math.min(1, v.currentTime / v.duration).toFixed(3));
+        });
+      });
+      show(0, false);
+      if (hasIO && !still) new IntersectionObserver(function (es) {
+        seen = es[0].isIntersecting;
+        var v = vids[cur];
+        if (!v) return;
+        if (seen) play(v); else v.pause();
+      }, { threshold: 0.2 }).observe(player);
+    });
+  });
+
+  /* Film strip: loops its clips and drags with mouse, pen or finger. The
+     script adds a second copy of the set (aria-hidden); when the strip
+     passes one set's width it jumps back by exactly that width, so the same
+     frame is on screen and it never runs out. It drifts slowly unless
+     reduced motion is on, or the pointer, focus or a drag is on it. The
+     drift never cuts: it eases to a stop and eases back in. */
+  part(function () {
+    var strip = document.querySelector(".strip");
+    var reel = strip && strip.querySelector(".reel");
+    if (!reel || reel.children.length < 2) return;
+    all("li", reel).forEach(function (li) {
+      var c = li.cloneNode(true);
+      c.removeAttribute("id");
+      c.setAttribute("aria-hidden", "true");
+      all("a", c).forEach(function (a) { a.tabIndex = -1; });
+      reel.appendChild(c);
+    });
+    var items = reel.children;
+    var half = items.length / 2;
+    var drag = null, moved = false, hover = false, focus = false;
+    var seen = true, last = 0, acc = 0, speed = 0;
+    strip.classList.add("looping");
+
+    /* a: where the first clip starts in the reel (the left padding);
+       w: one set's width, first clip of the copies minus first clip. Any
+       scroll in [a, a + w) looks the same as that scroll plus w. */
+    function wrapped(left) {
+      var r0 = reel.getBoundingClientRect().left;
+      var i0 = items[0].getBoundingClientRect().left;
+      var w = items[half].getBoundingClientRect().left - i0;
+      var a = i0 - r0;
+      if (w <= 0) return left;
+      while (left >= a + w) left -= w;
+      /* Only at the very start does it jump forward a set. */
+      while (left < 1) left += w;
+      return left;
+    }
+    function wrap() {
+      if (drag) return;
+      var left = wrapped(strip.scrollLeft);
+      if (left !== strip.scrollLeft) strip.scrollLeft = left;
+    }
+    strip.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0) return;
+      drag = { id: e.pointerId, x: e.clientX, left: strip.scrollLeft };
+      moved = false;
+    });
+    strip.addEventListener("pointermove", function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var dx = e.clientX - drag.x;
+      if (!moved) {
+        if (Math.abs(dx) < 6) return;
+        moved = true;
+        strip.setPointerCapture(e.pointerId);
+        strip.classList.add("dragging");
+      }
+      var left = drag.left - dx;
+      var fixed = wrapped(left);
+      drag.left += fixed - left;
+      strip.scrollLeft = fixed;
+      e.preventDefault();
+    });
+    function end(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag = null;
+      strip.classList.remove("dragging");
+    }
+    strip.addEventListener("pointerup", end);
+    strip.addEventListener("pointercancel", end);
+    /* A drag is not a click on the clip under the pointer. */
+    strip.addEventListener("click", function (e) {
+      if (!moved) return;
+      e.preventDefault(); e.stopPropagation(); moved = false;
+    }, true);
+    strip.addEventListener("dragstart", function (e) { e.preventDefault(); });
+    strip.addEventListener("scroll", wrap, { passive: true });
+    strip.addEventListener("pointerenter", function (e) {
+      if (e.pointerType === "mouse") hover = true;
+    });
+    strip.addEventListener("pointerleave", function () { hover = false; });
+    strip.addEventListener("focusin", function () { focus = true; });
+    strip.addEventListener("focusout", function (e) {
+      focus = strip.contains(e.relatedTarget);
+    });
+    if (hasIO) new IntersectionObserver(function (entries) {
+      seen = entries[0].isIntersecting;
+    }).observe(strip);
+    function tick(t) {
+      var dt = last ? Math.min(t - last, 64) : 0;
+      last = t;
+      var go = !still && !drag && !hover && !focus;
+      /* 30 px a second at full drift; about a third of a second to ease */
+      speed += ((go ? 0.03 : 0) - speed) * Math.min(1, dt / 220);
+      if (!go && speed < 0.001) speed = 0;
+      if (speed && !drag && seen && !document.hidden) {
+        acc += dt * speed;
+        var whole = Math.floor(acc);
+        if (whole) {
+          acc -= whole;
+          strip.scrollLeft = wrapped(strip.scrollLeft + whole);
+        }
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  });
+
+  /* The pop-out: a strip click opens the clip or picture big over the
+     page. Falls back to the link itself when <dialog> is missing. */
+  part(function () {
+    var box = document.querySelector("[data-pop-box]");
+    if (!box || !box.showModal) return;
+    var vid = box.querySelector("video"), pic = box.querySelector("img");
+    var name = box.querySelector("[data-pop-name]");
+    function shut() { if (box.open) box.close(); }
+    document.addEventListener("click", function (e) {
+      var a = e.target.closest && e.target.closest("a[data-pop]");
+      if (!a || e.defaultPrevented) return;
+      var href = a.getAttribute("href") || "";
+      var media = a.querySelector("video, img");
+      var label = a.querySelector("span");
+      var isClip = /\.mp4$/.test(href);
+      var words = media ? (media.getAttribute("aria-label") ||
+        media.getAttribute("alt") || "") : "";
+      vid.hidden = !isClip; pic.hidden = isClip;
+      if (isClip) {
+        vid.poster = media ? media.getAttribute("poster") || "" : "";
+        vid.setAttribute("aria-label", words);
+        vid.controls = still;
+        vid.src = href;
+      } else {
+        pic.alt = words;
+        pic.src = href;
+      }
+      name.textContent = label ? label.textContent : "";
+      e.preventDefault();
+      box.showModal();
+      if (isClip && !still) play(vid);
+    });
+    box.querySelector("[data-pop-close]").addEventListener("click", shut);
+    box.addEventListener("click", function (e) {
+      if (e.target === box) shut();
+    });
+    box.addEventListener("close", function () {
+      vid.pause(); vid.removeAttribute("src"); vid.load();
+      pic.removeAttribute("src");
+    });
+  });
+
+  /* The wheel: seven quotes that turn by themselves or by hand */
+  part(function () {
+    var wheel = document.querySelector(".wheel");
+    var items = wheel ? all(":scope > li", wheel) : [];
+    var n = items.length, half = Math.floor(n / 2);
+    if (n < 2) return;
+    var WAIT = items.map(function (li) {
+      var q = li.querySelector("blockquote");
+      var w = ((q && q.textContent) || "").split(/\s+/).filter(function (s) {
+        return /[\p{L}\p{N}]/u.test(s);
+      }).length;
+      return Math.max(2500, 2050 + 200 * (w + 2));
+    });
+    var at = 0, hover = false, focus = false;
+    var seen = !hasIO, timer = 0, press = null, moved = false;
+    /* where quote i sits when quote c is in the middle: -half .. half */
+    function slot(i, c) { return ((i - c) % n + n + half) % n - half; }
+    /* A quote that moves more than one place (round the back, or a long
+       jump) moves at once, off the page, with no slide across it. */
+    function show(to) {
+      to = (to % n + n) % n;
+      if (to === at) return;
+      var from = at;
+      at = to;
+      items.forEach(function (li, i) {
+        var b = slot(i, to), jump = Math.abs(b - slot(i, from)) > 1;
+        if (jump) li.classList.add("jump");
+        li.style.setProperty("--k", b);
+        if (jump) { void li.offsetWidth; li.classList.remove("jump"); }
+        li.classList.toggle("on", i === to);
+      });
+      stops(to);
+    }
+    /* The one tab stop. */
+    function stop(li) { return li.querySelector(".by a") || li; }
+    function stops(c) {
+      items.forEach(function (li, i) {
+        var a = li.querySelector(".by a");
+        if (a) { li.tabIndex = -1; a.tabIndex = i === c ? 0 : -1; }
+        else li.tabIndex = i === c ? 0 : -1;
+      });
+    }
+    function free() {
+      return !still && !hover && !focus && seen && !document.hidden;
+    }
+    /* The wait before the next turn. */
+    function arm() {
+      var f = free();
+      if (f && !timer) timer = setTimeout(function () {
+        timer = 0; show(at + 1); arm();
+      }, WAIT[at]);
+      else if (!f && timer) { clearTimeout(timer); timer = 0; }
+    }
+    function turn(to) {
+      if (timer) { clearTimeout(timer); timer = 0; }
+      show(to); arm();
+    }
+    /* Focus a keyboard user can see. */
+    function shown(el) {
+      try { return el.matches(":focus-visible"); } catch (x) { return true; }
+    }
+    function indexOf(el) {
+      return items.indexOf(el && el.closest ? el.closest("li") : null);
+    }
+    items.forEach(function (li, i) {
+      li.style.setProperty("--k", slot(i, 0));
+    });
+    stops(0);
+    wheel.addEventListener("pointerenter", function (e) {
+      if (e.pointerType !== "touch") { hover = true; arm(); }
+    });
+    wheel.addEventListener("pointerleave", function () {
+      hover = false; arm();
+    });
+    /* A quote that takes focus from the keyboard comes to the middle; one
+       taken by a press waits for the click. */
+    wheel.addEventListener("focusin", function (e) {
+      focus = shown(e.target);
+      var i = indexOf(e.target);
+      if (!press && i >= 0 && i !== at) turn(i); else arm();
+    });
+    /* Focus moving inside the wheel keeps the hold. */
+    wheel.addEventListener("focusout", function (e) {
+      focus = focus && wheel.contains(e.relatedTarget); arm();
+    });
+    wheel.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0) return;
+      press = { id: e.pointerId, x: e.clientX, y: e.clientY, at: at,
+        done: false };
+      moved = false;
+    });
+    /* A sideways drag of 40 px turns it one place, once per drag. */
+    wheel.addEventListener("pointermove", function (e) {
+      if (!press || e.pointerId !== press.id) return;
+      var dx = e.clientX - press.x, dy = e.clientY - press.y;
+      if (!moved) {
+        if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(dy)) return;
+        moved = true;
+        try { wheel.setPointerCapture(e.pointerId); } catch (x) {}
+      }
+      if (!press.done && Math.abs(dx) >= 40) {
+        press.done = true; turn(at + (dx < 0 ? 1 : -1));
+      }
+      e.preventDefault();
+    });
+    function lift(e) {
+      var p = press;
+      if (!p || e.pointerId !== p.id) return;
+      setTimeout(function () { if (press === p) press = null; }, 400);
+    }
+    wheel.addEventListener("pointerup", lift);
+    wheel.addEventListener("pointercancel", lift);
+    wheel.addEventListener("dragstart", function (e) { e.preventDefault(); });
+    /* A drag is not a click. A click on a dim quote brings it to the
+       middle. */
+    wheel.addEventListener("click", function (e) {
+      var i = indexOf(e.target), was = press ? press.at : at;
+      press = null;
+      if (moved) { moved = false; e.preventDefault(); return; }
+      if (i >= 0 && i !== was) { e.preventDefault(); turn(i); }
+    });
+    /* A middle or right press takes no focus. */
+    wheel.addEventListener("mousedown", function (e) {
+      if (e.button !== 0) e.preventDefault();
+    });
+    wheel.addEventListener("auxclick", function (e) {
+      var i = indexOf(e.target);
+      if (i >= 0 && i !== at) e.preventDefault();
+    });
+    wheel.addEventListener("keydown", function (e) {
+      var d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (!d || e.altKey || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      turn(at + d);
+      stop(items[at]).focus({ preventScroll: true });
+    });
+    document.addEventListener("visibilitychange", arm);
+    if (hasIO) new IntersectionObserver(function (es) {
+      seen = es[es.length - 1].intersectionRatio >= 0.5; arm();
+    }, { threshold: [0, 0.5, 1] }).observe(wheel);
+    arm();
+  });
+
+  /* Clips play only while on screen. */
+  part(function () {
+    var clips = all("video[data-clip]");
+    if (still) {
+      clips.forEach(function (v) {
+        v.removeAttribute("autoplay"); v.pause(); v.controls = true;
+      });
+      return;
+    }
+    if (!hasIO) return;
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (e.isIntersecting) play(e.target); else e.target.pause();
+      });
+    }, { rootMargin: "80px" });
+    clips.forEach(function (v) { io.observe(v); });
+  });
+
+  /* Comparison pair: the two pdf clips wait for each other, start together,
+     stay in step and loop together, only while on screen. */
+  part(function () {
+    var pair = all(".cmp-demos video[data-pair]");
+    if (pair.length !== 2) return;
+    var lead = pair[0], other = pair[1];
+    var seen = !hasIO, waiting = false, ended = 0;
+    pair.forEach(function (v) {
+      v.removeAttribute("autoplay");
+      v.loop = false;
+      if (still) { v.pause(); v.controls = true; }
+    });
+    if (still) return;
+    function go() {
+      var slow = pair.filter(function (v) { return v.readyState < 3; });
+      if (!slow.length) {
+        pair.forEach(function (v) { if (!v.ended) play(v); });
+        return;
+      }
+      if (waiting) return;
+      waiting = true;
+      var left = slow.length;
+      slow.forEach(function (v) {
+        v.preload = "auto";
+        v.addEventListener("canplay", function () {
+          left -= 1;
+          if (left) return;
+          waiting = false;
+          if (seen) go();
+        }, { once: true });
+        if (v.readyState === 0) v.load();
+      });
+    }
+    pair.forEach(function (v) {
+      v.addEventListener("ended", function () {
+        ended += 1;
+        if (ended < 2) return;
+        ended = 0;
+        pair.forEach(function (w) { try { w.currentTime = 0; } catch (e) {} });
+        if (seen) go();
+      });
+    });
+    lead.addEventListener("timeupdate", function () {
+      if (lead.ended || other.ended || other.paused) return;
+      if (Math.abs(lead.currentTime - other.currentTime) > 0.12) {
+        try { other.currentTime = lead.currentTime; } catch (e) {}
+      }
+    });
+    if (!hasIO) { go(); return; }
+    new IntersectionObserver(function (es) {
+      seen = es[0].isIntersecting;
+      if (seen) go(); else pair.forEach(function (v) { v.pause(); });
+    }, { threshold: 0.3 }).observe(lead.closest(".cmp-demos"));
+  });
+
+  /* Reveals: each marked piece comes in once, the ones that arrive together
+     a beat apart. */
+  part(function () {
+    if (!root.classList.contains("moves")) return;
+    var marks = all("[data-fade], [data-wipe]");
+    if (!hasIO) { root.classList.remove("moves"); return; }
+    var io = new IntersectionObserver(function (es) {
+      var n = 0;
+      es.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        e.target.style.setProperty("--d", (n++ * 0.09).toFixed(2) + "s");
+        e.target.classList.add("seen");
+        io.unobserve(e.target);
+      });
+    }, { rootMargin: "0px 0px -10% 0px" });
+    marks.forEach(function (el) { io.observe(el); });
+    window.HANDWRITING_READY = true;
+  });
+
+})();
+
+},{once:true});
+</script>
+<script>
+/* Tablet lean: the hero film's frame follows the mouse */
+(function () {
+  var frame = document.querySelector(".opening .screen");
+  if (!frame) return;
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)");
+  var MAX = 4, EASE = 0.1;
+  var want = { x: 0, y: 0 }, have = { x: 0, y: 0 }, live = false;
+  window.addEventListener("pointermove", function (e) {
+    if (e.pointerType !== "mouse" || still.matches) return;
+    var r = frame.getBoundingClientRect();
+    var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    var dx = (e.clientX - cx) / (window.innerWidth / 2);
+    var dy = (e.clientY - cy) / (window.innerHeight / 2);
+    want.x = Math.max(-1, Math.min(1, dx)) * MAX;
+    want.y = Math.max(-1, Math.min(1, dy)) * MAX * -0.6;
+    if (!live) { live = true; requestAnimationFrame(step); }
+  }, { passive: true });
+  function step() {
+    have.x += (want.x - have.x) * EASE;
+    have.y += (want.y - have.y) * EASE;
+    frame.style.setProperty("--ty", have.x.toFixed(3) + "deg");
+    frame.style.setProperty("--tx", have.y.toFixed(3) + "deg");
+    if (Math.abs(want.x - have.x) + Math.abs(want.y - have.y) < 0.002) {
+      live = false; return; }
+    requestAnimationFrame(step);
+  }
+})();
+</script>
+
+<script src="/media.js"></script>
+<script>
+/* Viewers: after the page has loaded, the old-style counter at the foot of the
+   page shows the visit count. The first load in a tab counts one visit; later
+   loads in that tab only read it. With Do Not Track on, without session
+   storage, or on any failure, the counter stays hidden. */
+(function () {
+  var HOST = "https://abacus.jasoncameron.dev/";
+  var NAME = "izqchtz0v5aflebn/orsbbbtky05godoi", FLAG = "handwriting-viewer";
+  var box = document.querySelector("[data-viewers]");
+  var wrap = box && box.querySelector("[data-viewers-n]");
+  if (!wrap || !window.fetch) return;
+  function go() {
+    if (navigator.doNotTrack === "1" || window.doNotTrack === "1") return;
+    var path;
+    try {
+      var seen = sessionStorage.getItem(FLAG);
+      if (seen) path = "get/";
+      else { sessionStorage.setItem(FLAG, "1"); path = "hit/"; }
+    } catch (e) { return; }
+    fetch(HOST + path + NAME).then(function (r) {
+      if (r.status !== 200) throw 0; return r.json();
+    }).then(function (d) {
+      var n = d && d.value;
+      if (!Number.isSafeInteger(n) || n < 0) return;
+      var s = String(n);
+      while (s.length < 6) s = "0" + s;
+      for (var i = 0; i < s.length; i++) {
+        var c = document.createElement("span");
+        c.textContent = s.charAt(i);
+        wrap.appendChild(c);
+      }
+      wrap.setAttribute("aria-label", String(n));
+      box.hidden = false;
+    }).catch(function () {});
+  }
+  if (document.readyState === "complete") go();
+  else window.addEventListener("load", go);
+})();
+</script>
+<script src="/stats.js" defer></script>
+</body>
+</html>

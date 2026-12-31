@@ -10,15 +10,18 @@ is right.
 
 Your words stay in the Markdown file. Handwriting never puts ink in it.
 
-Ink and layout live in a sidecar: one JSON file per note, under
-`.handwriting/` at the vault root, named by the note's page id.
+Ink and layout live in a sidecar: one main JSON file per note, under
+`.handwriting/` at the vault root, named by the note's page id. A note's
+handwriting blocks and its slides each have a file of their own beside it
+(`<id>.block1.json`, `<id>.slides.json`), and each picture placed on a note
+is a `.hwi` file there too.
 
 ```
 <vault>/
   Some note.md                     your text, plus one frontmatter property
   .handwriting/
     3f2a....json                   the ink for that note
-    3f2a....json.tmp               only while a save is in flight
+    3f2a...+save-<device>.json.tmp only while a save is in flight
     trash/
       3f2a...-1755881041234.json   a copy kept from a delete
 ```
@@ -80,8 +83,8 @@ it, differ in length, and that difference reaches the hash.
 Three things follow from keying on content:
 
 - Renaming or moving a PDF costs nothing. The ink follows the bytes.
-- Two machines syncing the same file agree on the id by construction, with no
-  coordination. This is the only reason ink drawn on a tablet appears on a
+- Two machines syncing the same file agree on the family id by construction,
+  with no coordination. This is why ink drawn on a tablet appears on a
   desktop.
 - Two copies of the same PDF in one vault are separate INSTANCES: each vault
   file gets its own sidecar, so a fresh copy of a document you already
@@ -116,20 +119,24 @@ page it was drawn on - which must never be read as note-surface geometry.
 
 ## the sidecar format
 
-JSON, one object, with `schemaVersion` first. This build writes version 1
+JSON, one object. This build writes version 1
 and reads up to version 2.
 
 Stable fields, safe to depend on:
 
 - `schemaVersion` (number)
 - `pageId` (string, matches the note's `handwriting-page-id`)
-- `surface` (`"inline"` for editor ink, `"pdf"` for ink on a PDF; absent in
-  sidecars written by the canvas page view, which the plugin no longer has)
+- `surface` (`"inline"` for editor ink, `"pdf"` for ink on a PDF, `"block"`,
+  `"slides"` and `"canvas-board"` for those; absent in sidecars written by
+  the canvas page view, which the plugin no longer has)
 - `strokes` (array; each has `id`, `tool`, `color`, `width`, `createdAt`, and
   points)
-- `textBoxes` and `images` (`id`, position, size, `z`) - written only by the
-  canvas page view, which the plugin no longer has. The format still reads
-  and writes both keys
+- `images` (`id`, position, size, `z`): the pictures placed on a note. Each
+  picture's own bytes are a file beside the sidecar, named
+  `<page id>+<image id>.hwi`
+- `textBoxes` (`id`, position, size, `z`) - written only by the canvas page
+  view, which the plugin no longer has. The format still reads and writes
+  the key
 - `noteCanvas` (boolean, optional) and `notePaper` (`"none"`, `"lines"`,
   `"grid"` or `"dots"`, optional): the note's own Infinite Canvas and paper
   background choices. Absent means the note follows the global setting. A
@@ -161,7 +168,9 @@ becomes one write and each pause of that length commits what came before it.
 
 A run of changes with no pause cannot defer a save forever. The first change
 of a batch starts a **five-second** clock that later changes do not reset.
-Whichever expires first writes the current state.
+Whichever expires first writes the current state. A save that comes due
+while the pen is down waits for the pen to lift, and for at most five more
+seconds.
 
 Nothing is written on the pen path. The eraser, which fires at input rate,
 persists once per gesture at pen-up.
@@ -171,16 +180,19 @@ page id must be written into the Markdown before any sidecar keyed to it can
 exist, so that write is awaited, and the first sidecar write follows
 immediately rather than waiting another 700 ms.
 
-A quit before a pending write lands loses what that write was carrying.
-Handwriting flushes on unload, but Obsidian does not wait for the flush, so
-treat it as best effort.
+On desktop, closing Obsidian waits up to three seconds for unsaved ink to be
+written. A quit that still beats a pending write loses what that write was
+carrying. Handwriting also flushes on unload, but Obsidian does not wait for
+that flush, so treat it as best effort. Ink that comes in from another device just as you quit Obsidian or
+switch to another app can be written over too, if a leftover safety file of
+this device can't be moved away and the file that comes in is exactly as big.
 
 ## how a write happens
 
-Every save writes to `<id>.json.tmp` and renames it over `<id>.json`. A
+Every save writes the whole page to a temporary file,
+`<id>+save-<device>.json.tmp`, and renames it into place as `<id>.json`. A
 rename is atomic on the filesystems Obsidian runs on, so an interrupted save
-leaves either the old complete file or the new complete file, never a
-half-written one.
+leaves a complete file on disk, never a half-written one.
 
 Writes for one page are serialized, so two saves cannot interleave their
 rename dance. A failed write keeps its state queued and retries up to three
@@ -188,8 +200,8 @@ times, 1.5 seconds apart, before telling you once.
 
 ## recovery
 
-**Interrupted save.** If `<id>.json` is missing but `<id>.json.tmp` is there,
-the temporary file is loaded and you are told it was recovered.
+**Interrupted save.** If `<id>.json` is missing but a save's temporary file
+is there, the temporary file is loaded and you are told it was recovered.
 
 **Corrupt main file with a good temporary file.** If `<id>.json` cannot be
 parsed and its own `.tmp` is a complete, readable-schema page (version 1 or 2) for the same id,
@@ -200,7 +212,7 @@ file moves, so a file that changed while the recovery was queued is left
 alone. If the temporary file is missing, corrupt, for another page, or a
 newer schema, nothing moves and the read-only behaviour below applies.
 
-Handwriting never chooses between two readable files.
+When it opens a note, Handwriting does not choose between two readable files.
 
 **Corrupt sidecar with nothing to recover from.** The note opens read-only
 for ink. The file is not overwritten, so a backup or sync copy can still
@@ -220,7 +232,12 @@ frontmatter, so both copies would read and write the same sidecar.
 
 Handwriting checks for that once Obsidian's metadata index is complete after
 startup, and again whenever a note's frontmatter changes. The copy gets a
-fresh id and its own copy of the ink; the original is never written.
+fresh id and its own copy of the ink; the original is never written. If the
+original's ink file cannot be read, the copy gets the fresh id without the
+ink, and you are told. A copy that a sync tool made of a note counts as a
+copy too. On a copied note, ink you pasted can be gone after a sync, if
+another device erased a part out of the middle of the line you copied it from
+and moved one of the two pieces.
 
 If Handwriting cannot tell which note is the original, it stops saving on
 both and tells you how to resolve it: delete the `handwriting-page-id` line
@@ -230,6 +247,9 @@ from the copy, and its next stroke mints a new one.
 
 When Obsidian reports that a note was deleted while Handwriting is loaded,
 its sidecar is **moved** into `.handwriting/trash/` rather than deleted.
+The move comes about ten seconds later, once Handwriting has checked that
+the note is really gone: a sync can show a rename as a delete followed by a
+create. Ink that another note still carries stays where it is.
 That covers deletion inside Obsidian and deletions Obsidian notices on disk
 while running. A file removed while Obsidian was closed is never reported, so
 nothing moves and the sidecar stays in `.handwriting/`, unreferenced.
@@ -238,11 +258,13 @@ nothing moves and the sidecar stays in `.handwriting/`, unreferenced.
 refuses to wipe if that copy cannot be written.
 
 Trash files are named `<id>-<timestamp>.json`, with a counter appended if two
-land in the same millisecond. Nothing in `.handwriting/trash/` is ever
+land in the same millisecond. The copy `Delete all ink on this note` makes is
+named `<id>-<timestamp>-wipe.json`. Nothing in `.handwriting/trash/` is ever
 overwritten, so repeated deletions keep every generation. A sidecar that is
 provably empty is deleted rather than adding a useless generation.
 
-**Handwriting never empties that folder.** It only grows. You can clear out
+**Handwriting never empties that folder.** A file leaves it only when its
+ink is put back on its note. You can clear out
 that folder to get the space back. However, delete those files and your ink
 will be gone. So don't do it unless you know what you're doing.
 
@@ -253,6 +275,10 @@ will be gone. So don't do it unless you know what you're doing.
 `.handwriting/` is hidden, and not every sync or backup tool includes hidden
 folders by default. Check yours. If it skips them, the backup is missing
 every sidecar.
+
+try using Compatibility with Obsidian Sync, iCloud and Dropbox in the settings and hit Turn on. this will move ink into a visible handwriting/ folder so sync services will pick it up. you can Turn off to move it back to being hidden.
+
+if you use a plugin that cleans up unused attachments and your ink is in the visible `handwriting/` folder, tell it to skip that folder. nothing in your notes links to those files, so it could think they are unused.
 
 Plugin settings live in `.obsidian/plugins/handwriting/data.json`: per-note
 camera positions, the selected nib size and color, and the page-id ownership

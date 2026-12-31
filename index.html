@@ -5,18 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0f151c">
-<title>Handwriting for Obsidian: write on your notes and PDFs with a pen</title>
-<meta name="description" content="Handwrite, draw, highlight, and erase directly on your notes and PDFs. Your notes stay Markdown.">
+<title>Handwriting for Obsidian | Pen support for notes and PDFs</title>
+<meta name="description" content="Handwrite, draw, highlight, and erase directly on notes and PDFs. Notes stay in Markdown.">
 <meta property="og:title" content="Handwriting for Obsidian">
-<meta property="og:description" content="Handwrite, draw, highlight, and erase directly on your notes and PDFs. Your notes stay Markdown.">
+<meta property="og:description" content="Handwrite, draw, highlight, and erase directly on notes and PDFs. Notes stay in Markdown.">
 <meta property="og:type" content="website">
+<link rel="canonical" href="https://handwriting.md/">
 <meta property="og:url" content="https://handwriting.md/">
 <meta property="og:image" content="https://handwriting.md/card.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="preload" href="fonts/alegreya.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="preload" href="fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
 <script>window.HANDWRITING_STATS = { umamiId: "1b78ca22-cb78-4a9e-a1e3-696e763ac660" };</script>
 <script>window.HANDWRITING_SIGNUP = { kitFormUrl: "https://app.kit.com/forms/10172647/subscriptions" };</script>
+
+
+
 <script>
 /* js: the script is on. moves: it is on and the reader has not asked for
    reduced motion. If the page script never reports ready, motion comes off
@@ -32,15 +34,9 @@
 })(document);
 </script>
 <style>
-@font-face { font-family: "Alegreya"; font-style: normal;
-  font-weight: 400 900; font-display: swap;
-  src: url(fonts/alegreya.ttf) format("truetype"); }
-@font-face { font-family: "Alegreya"; font-style: italic;
-  font-weight: 400 900; font-display: swap;
-  src: url(fonts/alegreya-italic.ttf) format("truetype"); }
-@font-face { font-family: "Instrument Sans"; font-style: normal;
-  font-weight: 400 700; font-display: swap;
-  src: url(fonts/instrument-sans.woff2) format("woff2"); }
+
+
+
 
 /* page colours: paper, ink, rubric, link */
 :root {
@@ -316,15 +312,13 @@ nav.top .btn { margin-left: auto; flex: none; font-size: 15px; }
 .js .wheel > li:nth-child(6) { --k: -2; }
 .js .wheel > li:nth-child(7) { --k: -1; }
 
-/* why: four lines in one column, each led by a paragraph mark */
+/* why: four lines in one column */
 .why { padding: clamp(64px, 8vw, 120px) 0 clamp(64px, 8vw, 116px); }
 .whys { max-width: calc(66.6667% - 8px); }
 .whys li { padding: 18px 0 20px;
   font: 500 clamp(22px, 2.4vw, 34px)/1.3 var(--serif); text-wrap: pretty; }
 .whys li:first-child { padding-top: 4px; }
 .whys li + li { border-top: 1px solid var(--line); }
-.whys li::before { content: "\00B6"; content: "\00B6" / "";
-  margin-right: .35em; color: var(--rubric); }
 
 /* PDFs: the clip plate and its four features */
 .lit { width: min(1600px, 100% - 2 * var(--side)); margin: 0 auto; }
@@ -580,7 +574,7 @@ nav.top .btn { margin-left: auto; flex: none; font-size: 15px; }
   line-height: 1.3; }
 .qa .a { max-width: 62ch; text-wrap: pretty; }
 .qa .a + .a { margin-top: 12px; }
-.qa .a:last-child { padding-bottom: 24px; }
+.qa .a:last-child { padding-bottom: 24px; } .qa .a.how { margin-left: 20px; padding-left: 16px; border-left: 1px solid var(--line); } .qa .a.how + .a.how { margin-top: 0; padding-top: 12px; } .qa .a.how:last-child { padding-bottom: 0; margin-bottom: 24px; }
 .qa .clipfig { max-width: 760px; margin: 16px 0 24px; }
 
 /* contact and foot: the colophon. Plain, small, block width. */
@@ -827,7 +821,7 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
 #feedback-form .privacy {color:#acb7ca;font-size:15px;display:flex;align-items:center;gap:9px}
 #feedback-form .privacy svg {width:16px;height:18px;flex:none}
 #feedback-form .btn {min-height:46px;cursor:pointer;padding:0 19px}
-.feedback-heading p {margin:6px 0 10px; color:#b5bfd0; font:italic 18px/1.35 "Alegreya", Georgia, serif; text-wrap:balance}
+.feedback-heading p {margin:6px 0 10px; color:#b5bfd0; font:italic 18px/1.35 var(--sans); text-wrap:balance}
 #feedback-row[hidden]{display:none}
 #feedback-row{padding-block:23px 26px}
 #feedback-form .field{display:block;width:100%;font:inherit;resize:vertical;color:var(--ink)}
@@ -836,6 +830,223 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
 #feedback-status{font-size:15px;color:#acb7ca}
 #feedback-status:not(:empty){margin-top:10px}
 @media(max-width:699px){#feedback-form .field{min-height:118px}#feedback-form .send{align-items:stretch;flex-direction:column}#feedback-form .btn{width:100%}}
+
+/* comparison: the words, the table, the two pdf clips */
+.cmp-words { display: grid; gap: 18px; max-width: calc(66.6667% - 8px);
+  margin-bottom: clamp(28px, 3.4vw, 48px); }
+.cmp-words p, .cmp-pdf p, .cmp-demo figcaption {
+  font-size: clamp(18px, 1.4vw, 20px); max-width: 40ch; }
+.cmp a { color: var(--link); text-decoration-thickness: 1px;
+  text-underline-offset: 3px; }
+.cmp-scroll { overflow-x: auto; overscroll-behavior-x: contain;
+  border-top: 1px solid var(--line); }
+.cmp-scroll:focus-visible { outline-offset: 4px; }
+.cmp-table { width: 100%; border-collapse: separate; border-spacing: 0;
+  font-size: clamp(16px, 1.2vw, 18px); line-height: 1.45; }
+.cmp-table th, .cmp-table td { padding: 16px clamp(12px, 1.4vw, 22px);
+  border-bottom: 1px solid var(--line); vertical-align: middle; }
+.cmp-table thead th { font: 500 clamp(15px, 1.1vw, 17px)/1.3 var(--sans);
+  color: var(--ink); text-align: center; padding-block: 18px; }
+.cmp-table thead th.cmp-us { font-weight: 700; }
+.cmp-table tbody th { width: 44%; text-align: left; font-weight: 400; }
+.cmp-table td { text-align: center; white-space: nowrap; }
+.cmp-table tr > :first-child { position: sticky; left: 0; z-index: 1;
+  background: var(--paper); }
+.cmp-table tr.cmp-key > * { font-weight: 600;
+  background: rgba(162, 241, 255, .07);
+  background: color-mix(in srgb, var(--lapis) 7%, transparent); }
+.cmp-table tr.cmp-key > :first-child {
+  background: linear-gradient(rgba(162, 241, 255, .07),
+    rgba(162, 241, 255, .07)) var(--paper);
+  background: linear-gradient(color-mix(in srgb, var(--lapis) 7%, transparent),
+    color-mix(in srgb, var(--lapis) 7%, transparent)) var(--paper); }
+/* yes reads bright, no reads faint; the Handwriting column is lit */
+.cmp-table thead th:not(.cmp-us) { color: var(--dim); }
+.cmp-table td.y { color: var(--ink); }
+.cmp-table td.n { font-weight: 400; color: #7b8293;
+  color: color-mix(in srgb, var(--dim) 66%, var(--paper)); }
+.cmp-table thead th.cmp-us, .cmp-table tr > td:nth-child(2) {
+  background: rgba(162, 241, 255, .06);
+  background: color-mix(in srgb, var(--lapis) 6%, transparent); }
+.cmp-table tr.cmp-key > td:nth-child(2) {
+  background: rgba(162, 241, 255, .14);
+  background: color-mix(in srgb, var(--lapis) 14%, transparent); }
+.cmp-table tr.cmp-key > td.y:nth-child(2) { color: var(--lapis);
+  font-weight: 700; }
+.cmp-pdf { display: grid; gap: 18px; max-width: calc(66.6667% - 8px);
+  margin-top: clamp(56px, 7vw, 104px); }
+.cmp-demos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(20px, 2.4vw, 40px); margin-top: clamp(28px, 3.4vw, 48px); }
+.cmp-demo figcaption { margin-bottom: 12px; }
+.cmp-demo figcaption strong { font-weight: 600; }
+.cmp-demo > :is(img, .cmp-ph) { width: 100%; height: auto;
+  aspect-ratio: 16 / 9; object-fit: cover; object-position: top left;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--plate); }
+.cmp-ph { display: grid; place-items: center; color: var(--dim);
+  font: 14px var(--mono); }
+@media (max-width: 899px) {
+  .cmp-words, .cmp-pdf { max-width: none; }
+  .cmp-demos { grid-template-columns: minmax(0, 1fr); }
+}
+/* nav: seven links fit from 900 px */
+@media (min-width: 900px) and (max-width: 1099px) {
+  nav.top .wrap { gap: 12px; }
+  .links { gap: 12px; font-size: 15px; }
+  nav.top .btn { padding-inline: 12px; }
+}
+@media (min-width: 900px) and (max-width: 979px) {
+  nav.top .wrap { gap: 10px; }
+  .links { gap: 8px; }
+  nav.top .brand { font-size: 23px; }
+}
+@media (max-width: 699px) {
+  .cmp-table { min-width: 600px; font-size: 15px; }
+  .cmp-table thead th { font-size: 14px; }
+  .cmp-table th, .cmp-table td { padding: 14px 10px; }
+  .cmp-table tbody th { width: 172px; min-width: 172px; }
+  .cmp-table tr > :first-child { box-shadow: 1px 0 0 var(--line); }
+}
+@media (min-width: 1100px) {
+  .cmp-words, .cmp-pdf { max-width: none;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 18px var(--gut); align-items: start; }
+  .cmp-words > h2 { grid-column: 1 / 4; grid-row: 1 / span 5;
+    position: sticky; top: calc(var(--bar) + 32px);
+    font-size: clamp(34px, 3.1vw, 51px); line-height: 1.04;
+    overflow-wrap: anywhere; }
+  .cmp-pdf > h3 { grid-column: 1 / 4; grid-row: 1 / span 2;
+    position: sticky; top: calc(var(--bar) + 32px); }
+  .cmp-words > p, .cmp-pdf > p { grid-column: 5 / 13; }
+}
+/* Demo vault and ink recovery */
+.demo-entry { margin-top: 16px; font-size: 17px; }
+#demo-vault { margin-top: 36px; padding-top: 22px; border-top: 1px solid var(--line); }
+#demo-vault p { max-width: 58ch; margin-top: 10px; }
+#demo-vault a { color: var(--link); text-underline-offset: 3px; }
+#demo-vault .vault-setup { margin-top: 12px; font-size: 17px; }
+#demo-vault summary { cursor: pointer; font-weight: 600; }
+#demo-vault .vault-status { color: var(--dim); font-size: 16px; }
+#ink-recovery .wrap { display: grid; gap: 20px var(--gut); }
+#ink-recovery .recovery-body { min-width: 0; }
+#ink-recovery .lead { max-width: 52ch; }
+#ink-recovery .recovery-body > p + p { margin-top: 10px; max-width: 58ch; }
+#ink-recovery .recovery-examples { display: grid; gap: 20px var(--gut); margin-top: 24px; }
+#ink-recovery .recovery-examples > div { min-width: 0; }
+#ink-recovery .recovery-examples p { font-size: 17px; line-height: 1.5; margin-top: 7px; max-width: 46ch; }
+#ink-recovery .recovery-sync { margin-top: 36px; }
+#ink-recovery .recovery-sync p, #ink-recovery .recovery-sync li { font-size: 17px; line-height: 1.5; max-width: 58ch; }
+#ink-recovery .recovery-sync p { margin-top: 7px; }
+#ink-recovery .recovery-sync ol { margin: 10px 0 0; padding-left: 1.3em; list-style: decimal; }
+#ink-recovery .recovery-sync li + li { margin-top: 8px; }
+#ink-recovery details { margin-top: 12px; }
+#ink-recovery summary { cursor: pointer; color: var(--link); font-weight: 600; font-size: 16px; padding: 5px 0; }
+#ink-recovery img { margin-top: 12px; width: 100%; height: auto; border-radius: 6px; }
+@media (min-width: 700px) {
+  #ink-recovery .recovery-examples { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (min-width: 900px) { .hero .film-bar { bottom: 42px; } }
+@media (min-width: 1100px) {
+  #ink-recovery .wrap { grid-template-columns: repeat(12,minmax(0,1fr)); }
+  #ink-recovery h2 { grid-column: 1 / 4; font-size: clamp(34px,3.1vw,51px); line-height: 1.04; }
+  #ink-recovery .recovery-body { grid-column: 5 / 13; }
+  #files .files:not(.flip) .words > p:first-of-type { margin-bottom: 12px; }
+  #files .files:not(.flip) .words > p + p { grid-row: 2; }
+  #files .files:not(.flip) > .frame { grid-row: 3; }
+  #files .flip > .frame { grid-row: 4; }
+  #files .flip .words > p { grid-row: 5; }
+}
+</style>
+<link rel="stylesheet" href="gold.css?v=72">
+<link rel="stylesheet" href="layers.css?v=3">
+<style>
+/* comparison table: marks in place of words, the row name is the link */
+#comparison .cmp-scroll {border:1px solid var(--line);border-radius:16px;background:#0c1422;overflow:hidden}
+#comparison .cmp2 {width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:clamp(16px,1.3vw,19px);line-height:1.35}
+.cmp2 col.f {width:46%}
+.cmp2 th,.cmp2 td {padding:18px 8px;border-bottom:1px solid var(--line);text-align:center;vertical-align:middle}
+.cmp2 tbody tr:last-child > * {border-bottom:0}
+.cmp2 thead th {padding-block:20px 16px;font:550 clamp(14px,1.15vw,17px)/1.3 var(--sans);color:var(--dim);vertical-align:bottom}
+.cmp2 thead th.us {color:var(--link);font-weight:700;background:#193344}
+.cmp2 .version {display:block;font:450 13px/1.5 var(--sans);color:var(--dim);font-variant-numeric:tabular-nums}
+.cmp2 tbody th {text-align:left;font-weight:500;color:var(--ink);padding-left:clamp(16px,1.85vw,28px);text-wrap:balance}
+.cmp2 tbody th a {color:inherit;text-decoration:underline;text-decoration-color:#5a6b85;text-decoration-thickness:1px;text-underline-offset:4px}
+.cmp2 tbody th a:is(:hover,:focus-visible) {color:var(--link);text-decoration-color:currentColor}
+.cmp2 td.us {background:#102a3a}
+.cmp2 svg {display:inline-block;width:24px;height:24px;vertical-align:middle}
+.cmp2 td.y {color:var(--link)}
+.cmp2 td.n {color:#5d6c84}
+.cmp2 .sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.cmp2 th:target {outline:2px solid var(--link);outline-offset:-3px}
+/* Obsidian Canvas: its own section, same grid as Writing on notes */
+@media(min-width:1100px){
+ #boards > .wrap {display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:0 var(--gut);align-items:start}
+ #boards > .wrap > .clipfig {grid-column:5 / 13}
+}
+@media(max-width:640px){
+ #comparison .cmp-scroll {border-radius:12px}
+ #comparison .cmp2 {font-size:15px}
+ .cmp2 col.f {width:54%}
+ .cmp2 th,.cmp2 td {padding:14px 2px}
+ .cmp2 tbody th {padding-left:12px}
+ .cmp2 thead th {padding-block:14px 12px;font-size:13px}
+ .cmp2 thead .name {display:inline-block;writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap}
+ .cmp2 .version {display:none}
+ .cmp2 svg {width:20px;height:20px}
+}
+#comparison .cmp-words > h2 {margin-bottom:0}
+#comparison .cmp-others {margin-top:clamp(36px,4vw,56px);max-width:62ch}
+#comparison .cmp-others h3 {font:400 clamp(24px,2.2vw,30px)/1.15 var(--serif);color:var(--ink);margin-bottom:12px}
+#comparison .cmp-others p {font-size:18px;line-height:1.55;color:var(--dim)}
+#comparison .cmp-others p + p {margin-top:10px}
+#comparison .cmp-after {margin-top:22px;font-size:18px}
+#comparison .cmp-after .tlink {color:var(--link)}
+</style>
+<style>#features{padding-top:0}#pdfs{padding-top:var(--sec-gap)}@media(min-width:1100px){#voices>.wrap>.said{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr))}}</style><style>
+/* Writing on notes as a stage (1100 px and wider): the film, the seven names under it, the words of the one playing */
+@media (min-width: 1100px) {
+  #features > .wrap > .player.many { grid-column: 5 / 13; max-width: none;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-rows: auto auto minmax(3.3em, auto) minmax(3.3em, auto); gap: 0 14px; }
+  .js .player.many .pf-shot { grid-column: 1 / -1; grid-row: 1; margin: 0 0 18px; }
+  .js .player.many .pf-words { display: contents; }
+  .js .player.many .pf-words h3 { grid-row: 2; align-self: stretch; position: relative; padding: 12px 0 0;
+    border-top: 2px solid var(--line); font-size: 15px; line-height: 1.25; font-weight: 600;
+    color: var(--dim); cursor: pointer; }
+  .js .player.many .pf-words h3 button { align-items: flex-start; }
+  .js .player.many .pf:nth-child(1) .pf-words h3 { grid-column: 1; }
+  .js .player.many .pf:nth-child(2) .pf-words h3 { grid-column: 2; }
+  .js .player.many .pf:nth-child(3) .pf-words h3 { grid-column: 3; }
+  .js .player.many .pf:nth-child(4) .pf-words h3 { grid-column: 4; }
+  .js .player.many .pf:nth-child(5) .pf-words h3 { grid-column: 5; }
+  .js .player.many .pf:nth-child(6) .pf-words h3 { grid-column: 6; }
+  .js .player.many .pf:nth-child(7) .pf-words h3 { grid-column: 7; }
+  .js .player.many .pf.cur .pf-words h3 { color: var(--ink); }
+  .js .player.many .pf.cur .pf-words h3::before { content: ""; position: absolute; left: 0; top: -2px;
+    height: 2px; width: calc(var(--p, 0) * 100%); background: var(--lapis); }
+  .js .player.many .pf-words p { display: none; grid-column: 1 / -1; grid-row: 3; margin: 18px 0 0;
+    max-width: 62ch; font-size: 17px; line-height: 1.5; color: var(--ink); }
+  .js .player.many .pf-words p + p { grid-row: 4; margin-top: 6px; color: var(--dim); }
+  .js .player.many .pf.cur .pf-words p { display: block; }
+  #features > .wrap > .more.after-player { grid-column: 5 / 13; margin-top: 8px; }
+}
+@media (min-width: 1100px) and (hover: hover) {
+  .js .player.many .pf:not(.cur) .pf-words h3:hover { color: var(--ink); }
+}
+</style>
+<style>
+/* Write on PDFs: a fifth row */
+.js #pdfs .pf:nth-child(5) .pf-words { grid-row: 5; }
+@media (min-width: 900px) and (max-width: 1099px) {
+  .js #pdfs .player { grid-template-rows: auto auto auto auto auto 1fr; }
+  .js #pdfs .pf-shot { grid-row: 1 / 7; }
+}
+@media (max-width: 899px) { .js #pdfs .pf:nth-child(5) .pf-words { grid-row: 6; } }
+@media (max-width: 1099px) { .js #pdfs .pf-shot { position: sticky; top: 68px; z-index: 2; } }
+@media (min-width: 1100px) {
+  .js #pdfs .player { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .js #pdfs .pf:nth-child(5) .pf-words { grid-column: 5; grid-row: 2; }
+}
 </style>
 </head>
 <body>
@@ -844,16 +1055,27 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
   <div class="wrap">
     <a class="brand" href="#">Handwriting</a>
     <div class="links">
-      <a href="#pdfs">PDFs</a>
-      <a href="#features">Features</a>
-      <a href="#start">How to start</a>
-      <a href="#switch">Switching</a>
+      <a href="/handwrite-in-obsidian/">How to write</a>
+      <a href="/annotate-pdfs-in-obsidian/">PDFs</a>
+      <a href="/onenote-alternative/">From OneNote</a>
+      <a href="/goodnotes-alternative/">From Goodnotes</a>
+      <a href="#comparison">Comparison</a>
       <a href="#pdf-faq">Questions</a>
-      <a href="#contact">Contact</a>
+      <a href="#contact">Feedback</a>
     </div>
     <a class="btn primary"
       href="https://community.obsidian.md/plugins/handwriting"
       data-install="nav">Get it for Obsidian</a>
+    <details class="menu"><summary aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+    <div onclick="this.parentNode.open = false">
+      <a href="/handwrite-in-obsidian/">How to write</a>
+      <a href="/annotate-pdfs-in-obsidian/">PDFs</a>
+      <a href="/onenote-alternative/">From OneNote</a>
+      <a href="/goodnotes-alternative/">From Goodnotes</a>
+      <a href="#comparison">Comparison</a>
+      <a href="#pdf-faq">Questions</a>
+      <a href="#contact">Feedback</a>
+    </div></details>
   </div>
 </nav>
 
@@ -862,9 +1084,8 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
   <div class="aurora" aria-hidden="true"></div>
   <div class="opening">
     <div class="art" aria-hidden="true"></div>
-    <h1>Write on your notes</h1>
-    <p class="sub">Handwrite, draw, highlight, and erase directly on your
-      notes and PDFs.</p>
+    <h1>Handwriting <em>for Obsidian</em></h1>
+    <p class="sub">Handwrite, draw, highlight, and erase directly on your notes and PDFs.</p>
     <div class="cta">
         <a class="btn primary"
           href="https://community.obsidian.md/plugins/handwriting"
@@ -879,9 +1100,6 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
     </div>
     <ul class="facts">
       <li><b data-downloads>15,000+</b> downloads in Obsidian</li>
-      <li>Free</li>
-      <li>Works with any pen</li>
-      <li>iPad, Android, Windows and Mac</li>
     </ul>
     <div class="film">
       <figure class="screen">
@@ -890,8 +1108,8 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
           aria-label="The Handwriting demo: writing, highlighting, erasing,
           lasso, attaching ink to text, shapes, insert space, canvas,
           PDFs, snip and flatten, one after another on Obsidian notes."><source
-          src="assets/landing/hero/short-2026-11-24-pen.mp4"
-          type="video/mp4"><img
+          src="assets/landing/hero/short-2026-11-24-pen-3.mp4"
+          type="video/mp4"><img loading="lazy"
           src="assets/landing/hero/short-2026-11-07-8-17PM.png" width="1280"
           height="720" alt="Handwriting on an Obsidian note, the first frame
           of the demo film."></video>
@@ -911,144 +1129,30 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
   </div>
 </header>
 
-<div class="pull">
-  <ul class="wheel">
-    <li class="on" tabindex="0">
-      <blockquote><p>a quality plugin... really head and shoulders above everyone else who's tried something like this. it's really great.</p></blockquote>
-      <p class="by"><a href="https://www.reddit.com/r/ObsidianMD/comments/1xszbri/comment/19sngu9ufswp0/"><b>starkruzr</b><small>Reddit</small></a></p>
-    </li>
-    <li tabindex="0">
-      <blockquote><p>… It's absolutely the plugin in Obsidian with the best handwriting feel, even comparable to dedicated handwriting note-taking apps on the iPad.</p></blockquote>
-      <p class="by"><a href="https://www.youtube.com/watch?v=TUeniA9BZcc&amp;lc=UgxBfIaOqjF8KpKUgD94AaABAg"><b>@gatsbyleonardo1330</b><small>YouTube</small></a></p>
-    </li>
-    <li tabindex="0">
-      <blockquote><p>THIS! THIS IS WHAT I NEEDED!!! AMAZING WORK!</p></blockquote>
-      <p class="by"><a href="https://www.reddit.com/r/ObsidianMD/comments/1xszbri/comment/19sg7k8qfovb6/"><b>ExtensionPea4869</b><small>Reddit</small></a></p>
-    </li>
-    <li tabindex="0">
-      <blockquote><p>… the flatten command pops out a nice clean pdf with my handwritten notes exactly as I drew them. This is super impressive...</p></blockquote>
-      <p class="by"><a href="https://www.reddit.com/r/ObsidianMD/comments/1xszbri/comment/19sjdjp2zhtoi/"><b>Droux</b><small>Reddit</small></a></p>
-    </li>
-    <li tabindex="0">
-      <blockquote><p>Thank YOU!!! This plugin changed the way I take notes at school, you are the goat.</p></blockquote>
-      <p class="by"><a href="https://github.com/ellimist-afk/handwriting/issues/22#issuecomment-5755289332"><b>ZoeGR14</b><small>GitHub</small></a></p>
-    </li>
-    <li tabindex="0">
-      <blockquote><p>… being able to write/draw in the same default Obsidian canvas while keeping regular .md files is huge.</p></blockquote>
-      <p class="by"><a href="https://github.com/ellimist-afk/handwriting/issues/32#issuecomment-5838113363"><b>Unopened5-Pajamas2-W</b><small>GitHub</small></a></p>
-    </li>
-    <li tabindex="0">
-      <blockquote><p>This is literally THE feature i was hoping to see in obsidian for learning coz i draw my notes - thank you!</p></blockquote>
-      <p class="by"><a href="https://www.reddit.com/r/ObsidianMD/comments/1xszbri/comment/19sg2l3vi2cud/"><b>just-a-growing-tree</b><small>Reddit</small></a></p>
-    </li>
-  </ul>
-</div>
-
-<section id="why" class="why" data-section="why">
+<section id="features" class="sec" data-section="notes"><span id="why" aria-hidden="true"></span>
   <div class="wrap">
     <div class="head-row">
-      <h2 data-fade>Why <span class="inked" style="color: var(--ink)">Handwriting<svg class="penline"
-        viewBox="0 0 400 12" preserveAspectRatio="none" aria-hidden="true"><path
-        d="M3 8C52 3 96 10 148 6s104-4 152 0 68 3 97-1"/></svg></span>?</h2>
-    </div>
-    <ul class="whys" data-fade>
-      <li>Open any note you already have and start writing on it.</li>
-      <li>Write on your PDFs too, with the same pen and toolbar.</li>
-      <li>OneNote style ink: ink will behave the way you already know.</li>
-      <li>Runs on iPad, Android, BOOX, Windows, Mac and Linux.</li>
-    </ul>
-  </div>
-</section>
-
-<section id="pdfs" class="pdfs" data-section="pdfs">
-  <div class="lit">
-    <div class="head-row">
-      <h2 data-fade>Write on PDFs</h2>
-      <p class="lead" data-fade>Same toolbar, same tools.</p>
-    </div>
-    <div class="player" data-player data-wipe>
-      <article class="pf cur" id="pdf">
-        <div class="pf-words"><h3>Write on a PDF</h3><p>Highlight and write
-          on the PDF itself.</p></div>
-        <figure class="clipfig pf-shot">
-          <video preload="none" controls muted loop playsinline width="1200" height="674"
-            poster="assets/landing/posters/pdf-hand-2.png"
-            aria-label="Writing “clouds need dust to form” by hand in the notes column of a PDF, then switching to the highlighter and highlighting a line."><source
-            src="assets/landing/clips/pdf-hand-2.mp4" type="video/mp4"><img
-            src="assets/landing/posters/pdf-hand-2.png" width="1200" height="674"
-            alt="Writing “clouds need dust to form” by hand in the notes column of a PDF, then switching to the highlighter and highlighting a line."></video>
-        </figure>
-      </article>
-      <article class="pf" id="export">
-        <div class="pf-words"><h3>Export the PDF with your ink</h3><p>Flatten
-          to a copy with your ink drawn in so you can open it in any PDF app.</p></div>
-        <figure class="clipfig pf-shot">
-          <video preload="none" controls muted loop playsinline width="1200" height="674"
-            poster="assets/landing/posters/flatten-hand.png"
-            aria-label="Flattening a PDF into a copy with the highlight and handwriting drawn in."><source
-            src="assets/landing/clips/flatten-hand.mp4" type="video/mp4"><img
-            src="assets/landing/posters/flatten-hand.png" width="1200" height="674"
-            alt="Flattening a PDF into a copy with the highlight and handwriting drawn in."></video>
-        </figure>
-      </article>
-      <article class="pf" id="snip">
-        <div class="pf-words"><h3>Snip a PDF into a note</h3><p>Snip part of
-          the page and paste it into a note. The snip links back to the PDF
-          page.</p></div>
-        <figure class="clipfig pf-shot">
-          <video preload="none" controls muted loop playsinline width="1200" height="674"
-            poster="assets/landing/posters/snip-clouds.png"
-            aria-label="Lassoing a handwritten line and the typed lines beside it on a PDF page, snipping it, and pasting the image with its link back into a note."><source
-            src="assets/landing/clips/snip-clouds.mp4" type="video/mp4"><img
-            src="assets/landing/posters/snip-clouds.png" width="1200" height="674"
-            alt="Lassoing a handwritten line and the typed lines beside it on a PDF page, snipping it, and pasting the image with its link back into a note."></video>
-        </figure>
-      </article>
-      <article class="pf" id="note-pdf">
-        <div class="pf-words"><h3>Export a note to PDF</h3><p>Use Obsidian's
-          own Export to PDF. Your ink comes out on the page with your text.</p></div>
-        <figure class="clipfig pf-shot">
-          <video preload="none" controls muted loop playsinline width="1200" height="674"
-            poster="assets/landing/posters/note-export.png"
-            aria-label="Exporting a note with handwriting on it using Obsidian's own Export to PDF. The ink is on the page with the text."><source
-            src="assets/landing/clips/note-export.mp4" type="video/mp4"><img
-            src="assets/landing/posters/note-export.png" width="1200" height="674"
-            alt="Exporting a note with handwriting on it using Obsidian's own Export to PDF. The ink is on the page with the text."></video>
-        </figure>
-      </article>
-    </div>
-  </div>
-</section>
-
-<section id="features" class="sec" data-section="notes">
-  <div class="wrap">
-    <div class="head-row">
-      <h2 data-fade>On notes</h2>
-      <p class="lead" data-fade>Write and type on the same note.</p>
+      <h2 data-fade>Writing on notes</h2>
     </div>
     <div class="mosaic" id="notes">
       <figure class="clipfig" data-wipe>
         <video data-clip preload="none" controls muted loop playsinline width="1200"
-          height="674" poster="assets/landing/posters/write.png"
+          height="674" data-hw-poster="assets/landing/posters/write.png"
           aria-label="Writing a line of notes under typed text on a note, then highlighting a phrase."><source
-          src="assets/landing/clips/write.mp4" type="video/mp4"><img
+          src="assets/landing/clips/write.mp4" type="video/mp4"><img loading="lazy"
           src="assets/landing/posters/write.png" width="1200" height="674"
           alt="Writing a line of notes under typed text on a note, then highlighting a phrase."></video>
-        <figcaption><h3>Write and highlight</h3><p>Write with your pen under the
-          text you typed. Then highlight a phrase. You write and type on the same
-          note.</p></figcaption>
+        <figcaption><h3>Write and highlight</h3><p>The pen works between lines and directly over typed text.</p></figcaption>
       </figure>
       <figure class="clipfig" id="attach" data-wipe data-section="attach">
         <video data-clip preload="none" controls muted loop playsinline width="1200"
-          height="674" poster="assets/landing/posters/attach-ink-tap.png"
+          height="674" data-hw-poster="assets/landing/posters/attach-ink-tap.png"
           aria-label="Handwriting attached to a line of text; the ink follows the text as the note is edited."><source
-          src="assets/landing/clips/attach-ink-tap.mp4" type="video/mp4"><img
+          src="assets/landing/clips/attach-ink-tap.mp4" type="video/mp4"><img loading="lazy"
           src="assets/landing/posters/attach-ink-tap.png" width="1200"
           height="674"
           alt="Handwriting attached to a line of text; the ink follows the text as the note is edited."></video>
-        <figcaption><h3>Attach ink to text</h3><p>Lasso ink next to a line of
-          text. Tap the link button. The ink now moves with that text when
-          you type above it.</p></figcaption>
+        <figcaption><h3>Attach ink to text</h3><p>Handwriting stays where it was drawn. Lasso it, tap the link button, and it moves with the text.</p></figcaption>
       </figure>
       <details class="more">
         <summary>Where ink attaches</summary>
@@ -1058,82 +1162,80 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
               <title id="rp-word">On a line. Circle a word and the ink sticks to it.</title>
               <rect class="row" x="30" y="50" width="200" height="10" rx="5"/><rect class="row" x="30" y="80" width="54" height="10" rx="5"/><rect class="row on" x="104" y="80" width="56" height="10" rx="5"/><rect class="row" x="180" y="80" width="80" height="10" rx="5"/><rect class="row" x="30" y="110" width="160" height="10" rx="5"/><path class="lasso" d="M129.3 62.5 C159.2 62.5 177.5 70.2 177.5 82.8 C177.5 97.6 160.8 107.5 135.6 107.5 C104.7 107.5 86.5 100.2 86.5 87.7 C86.5 72.3 103.2 62.5 129.3 62.5 Z"/><path class="ink" d="M122 69 C104 69 94 76 94 85 C94 95 108 102 132 102 C156 102 170 95 170 85 C170 75 156 68 136 68 C130 68 125 68.5 122 69 Z"/>
             </svg>
-            <figcaption><b>On a line.</b> Circle a word and the ink sticks to it.</figcaption>
+            <figcaption><b>On a line.</b> A circle stays with the word inside it.</figcaption>
           </figure>
           <figure class="rp">
             <svg viewBox="0 0 280 170" role="img" aria-labelledby="rp-under">
-              <title id="rp-under">Under a line. Underlines work too. The blue band shows attach range.</title>
+              <title id="rp-under">Under a line. An underline works too. It has to be within the blue band.</title>
               <rect class="row" x="30" y="35" width="200" height="10" rx="5"/><rect class="row on" x="30" y="65" width="160" height="10" rx="5"/><rect class="band" x="30" y="75" width="160" height="60"/><path class="lasso" d="M103.8 78.5 C160.4 78.5 187 81.4 187 87.6 C187 99.7 163.4 106 117.7 106 C58.4 106 33 102.7 33 95 C33 84.1 57.1 78.5 103.8 78.5 Z"/><path class="ink" d="M44 95 C64.8 73.8 85.7 108.2 106.5 91 C127.4 73.8 149.9 108.2 176 87"/>
             </svg>
-            <figcaption><b>Under a line.</b> Underlines work too. The blue band shows attach range.</figcaption>
+            <figcaption><b>Under a line.</b> An underline can attach anywhere inside the blue band.</figcaption>
           </figure>
           <figure class="rp">
             <svg viewBox="0 0 280 170" role="img" aria-labelledby="rp-block">
-              <title id="rp-block">Over a few lines. Ink taller than a line and a half sticks to the line its middle lands on (the dashed line).</title>
+              <title id="rp-block">Over a few lines. If your drawing is taller than a line and a half it attaches to the line through the middle of the drawing (dashed).</title>
               <rect class="row" x="70" y="50" width="140" height="10" rx="5"/><rect class="row on" x="70" y="80" width="140" height="10" rx="5"/><rect class="row" x="70" y="110" width="110" height="10" rx="5"/><path class="mid" d="M12 85 H62"/><path class="mid" d="M218 85 H268"/><path class="lasso" d="M135.8 23 C236.3 23 245 27.7 245 81.3 C245 141.7 237.1 147 146.3 147 C43.9 147 35 142.3 35 88.7 C35 28.3 43.1 23 135.8 23 Z"/><path class="ink" d="M60 35 C110 33 180 35 222 35 C232 36 234 48 234 85 C234 122 232 134 222 135 C170 137 104 136 60 135 C49 134 46 122 46 85 C46 48 49 36 60 35 Z"/>
             </svg>
-            <figcaption><b>Over a few lines.</b> Ink taller than a line and a half sticks to the line its middle lands on (the dashed line).</figcaption>
+            <figcaption><b>Over a few lines.</b> A drawing taller than a line and a half attaches to the line of text at its midpoint.</figcaption>
           </figure>
           <figure class="rp">
             <svg viewBox="0 0 280 170" role="img" aria-labelledby="rp-margin">
-              <title id="rp-margin">In the margin. Ink beside a paragraph will stick to the middle line (the dashed line).</title>
+              <title id="rp-margin">In the margin. The dashed line shows which line of text your drawing attaches to.</title>
               <rect class="row" x="30" y="50" width="120" height="10" rx="5"/><rect class="row on" x="30" y="80" width="120" height="10" rx="5"/><rect class="row" x="30" y="110" width="90" height="10" rx="5"/><path class="mid" d="M158 85 H192"/><path class="lasso" d="M224.6 52 C253.7 52 261 57.8 261 81.2 C261 110.6 255.1 117 228.1 117 C198.4 117 191 111.3 191 88.4 C191 58.6 197 52 224.6 52 Z"/><path class="ink" d="M200 66 C214 58 232 72 252 63 M200 87 C214 79 232 93 252 84 M200 106 C212 100 228 112 244 105"/>
             </svg>
-            <figcaption><b>In the margin.</b> Ink beside a paragraph will stick to the middle line (the dashed line).</figcaption>
+            <figcaption><b>In the margin.</b> The dashed line marks the line of text the drawing follows.</figcaption>
           </figure>
           <figure class="rp">
             <svg viewBox="0 0 280 170" role="img" aria-labelledby="rp-gap">
-              <title id="rp-gap">Too far down. Ink won't attach if it's too far away. The blue band shows attach range.</title>
+              <title id="rp-gap">Too far down. This one's outside the blue band so it won't attach.</title>
               <rect class="row" x="30" y="12" width="200" height="10" rx="5"/><rect class="row" x="30" y="42" width="150" height="10" rx="5"/><rect class="band" x="30" y="52" width="150" height="60"/><path class="lasso" d="M130 135 C170.8 135 198 139.6 198 146.4 C198 154.9 174.2 161 141.3 161 C98.3 161 72 156.8 72 149.8 C72 141.2 96.3 135 130 135 Z"/><path class="ink" d="M80 151 C98 139 114 157 134 147 C154 137 170 155 190 145"/><path class="no" d="M42 25 L238 145 M238 25 L42 145"/>
             </svg>
-            <figcaption><b>Too far down.</b> Ink won't attach if it's too far away. The blue band shows attach range.</figcaption>
+            <figcaption><b>Too far down.</b> Ink outside the blue band won't attach.</figcaption>
           </figure>
         </div>
       </details>
       <figure class="clipfig" id="lasso" data-wipe>
         <video data-clip preload="none" controls muted loop playsinline width="1200"
-          height="674" poster="assets/landing/posters/lasso.png"
+          height="674" data-hw-poster="assets/landing/posters/lasso.png"
           aria-label="Lassoing a small orange note, dragging it to a clear spot, turning it level and pulling it big enough to read."><source
-          src="assets/landing/clips/lasso.mp4" type="video/mp4"><img
+          src="assets/landing/clips/lasso.mp4" type="video/mp4"><img loading="lazy"
           src="assets/landing/posters/lasso.png" width="1200" height="674"
           alt="Lassoing a small orange note, dragging it to a clear spot, turning it level and pulling it big enough to read."></video>
-        <figcaption><h3>Lasso and move it</h3><p>Lasso ink to move it, resize
-          or rotate it, delete it, or paste it into another
-          note.</p></figcaption>
+        <figcaption><h3>Lasso</h3><p>Lasso ink to move, resize, rotate or delete it, or copy it to another note.</p></figcaption>
       </figure>
       <figure class="clipfig" id="snap" data-wipe>
         <video data-clip preload="none" controls muted loop playsinline width="1200"
-          height="674" poster="assets/landing/posters/snap.png"
+          height="674" data-hw-poster="assets/landing/posters/snap.png"
           aria-label="A rough hand-drawn box snapping to a clean rectangle, then dragged level and snug around the note."><source
-          src="assets/landing/clips/snap.mp4" type="video/mp4"><img
+          src="assets/landing/clips/snap.mp4" type="video/mp4"><img loading="lazy"
           src="assets/landing/posters/snap.png" width="1200" height="674"
           alt="A rough hand-drawn box snapping to a clean rectangle, then dragged level and snug around the note."></video>
-        <figcaption><h3>Shapes that snap</h3><p>Hold the pen still at the end
-          of a stroke and it'll snap into a line, arrow, circle, rectangle,
-          star or other shape. Keep the pen down and move it to resize and
-          rotate it.</p></figcaption>
+        <figcaption><h3>Shapes that snap</h3><p>Hold the pen still at the end of a stroke and a rough box snaps into a rectangle. Keep the pen down to resize and rotate it.</p>
+<p>Lines, arrows, circles and stars work the same way.</p></figcaption>
       </figure>
-      <figure class="clipfig" id="space" data-wipe>
-        <video data-clip preload="none" controls muted loop playsinline width="1200"
-          height="674" poster="assets/landing/posters/insert-space.png"
-          aria-label="Dragging down from a line on an exam page to open a gap; everything below slides down with the pen."><source
-          src="assets/landing/clips/insert-space.mp4" type="video/mp4"><img
-          src="assets/landing/posters/insert-space.png" width="1200"
-          height="674"
-          alt="Dragging down from a line on an exam page to open a gap; everything below slides down with the pen."></video>
-        <figcaption><h3>Insert space</h3><p>Press on a line and drag down.
-          Everything below moves with your pen.</p></figcaption>
+      <figure class="clipfig" id="images" data-wipe>
+        <video data-clip preload="none" controls muted loop playsinline width="1408"
+          height="768" data-hw-poster="assets/landing/posters/bird-moves.png"
+          aria-label="Circling a bird picture on a note, then dragging the picture to the side. The circle moves with it."><source
+          src="assets/landing/clips/bird-moves.mp4" type="video/mp4"><img loading="lazy"
+          src="assets/landing/posters/bird-moves.png" width="1408" height="768"
+          alt="Circling a bird picture on a note, then dragging the picture to the side. The circle moves with it."></video>
+        <figcaption><h3>Draw on images</h3><p>Put an image anywhere on a note and draw on it.</p>
+<p>With automatic ink attach mode on, the drawing moves with the image.</p></figcaption>
       </figure>
       <figure class="clipfig" id="canvas" data-wipe>
         <video data-clip preload="none" controls muted loop playsinline width="1200"
-          height="674" poster="assets/landing/posters/canvas-pan-v2.png"
+          height="674" data-hw-poster="assets/landing/posters/canvas-pan-v2.png"
           aria-label="Pulling back from a close-up to show a whole infinite canvas of colored diagrams."><source
-          src="assets/landing/clips/canvas-pan-v2.mp4" type="video/mp4"><img
+          src="assets/landing/clips/canvas-pan-v2.mp4" type="video/mp4"><img loading="lazy"
           src="assets/landing/posters/canvas-pan-v2.png" width="1200"
           height="674"
           alt="Pulling back from a close-up to show a whole infinite canvas of colored diagrams."></video>
-        <figcaption><h3>Infinite canvas</h3><p>Zoom out and keep writing past
-          the edge. Fit brings all your ink back on screen.</p></figcaption>
+        <figcaption><h3>Infinite canvas</h3><p>Zoom out and keep writing past the edge of the note. Fit brings all the handwriting back into view.</p></figcaption>
+      </figure>
+      <figure class="clipfig" id="handwriting-blocks" data-wipe>
+        <video data-clip data-first-frame preload="none" controls muted loop playsinline width="1408" height="820" aria-label="Putting a handwriting block into a note, drawing in it, and typing above it."><source src="assets/landing/clips/block-grows.mp4#t=0.1" type="video/mp4"></video>
+        <figcaption><h3>Handwriting blocks</h3><p>A handwriting block makes room for a drawing between two paragraphs. It grows with the drawing.</p></figcaption>
       </figure>
     </div>
   </div>
@@ -1149,9 +1251,9 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
       <ol class="reel">
         <li><a href="assets/landing/clips/highlighter.mp4" data-pop><video
           data-clip preload="none" muted loop playsinline width="1200" height="674"
-          poster="assets/landing/posters/highlighter.png"
+          data-hw-poster="assets/landing/posters/highlighter.png"
           aria-label="Switching to the highlighter and highlighting the first two lines of a paragraph."><source
-          src="assets/landing/clips/highlighter.mp4" type="video/mp4"><img
+          src="assets/landing/clips/highlighter.mp4" type="video/mp4"><img loading="lazy"
           src="assets/landing/posters/highlighter.png" width="1200"
           height="674"
           alt="Switching to the highlighter and highlighting the first two lines of a paragraph."></video><span
@@ -1159,23 +1261,29 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
           slider.</small></a></li>
         <li><a href="assets/landing/clips/erase.mp4" data-pop><video
           data-clip preload="none" muted loop playsinline width="1200" height="674"
-          poster="assets/landing/posters/erase.png"
+          data-hw-poster="assets/landing/posters/erase.png"
           aria-label="Erasing part of a stroke, then a whole stroke, on a page of handwritten notes."><source
-          src="assets/landing/clips/erase.mp4" type="video/mp4"><img
+          src="assets/landing/clips/erase.mp4" type="video/mp4"><img loading="lazy"
           src="assets/landing/posters/erase.png" width="1200" height="674"
           alt="Erasing part of a stroke, then a whole stroke, on a page of handwritten notes."></video><span
-          >Erase a whole stroke or part of one</span><small>Use the eraser
-          end of your pen, or the side button.</small></a></li>
+          >Erase a whole stroke or part of one</span><small>The eraser also works with the back of the pen or its side button.</small></a></li>
         <li><a href="assets/landing/clips/undo-retake.mp4" data-pop><video
           data-clip preload="none" muted loop playsinline width="1200" height="674"
-          poster="assets/landing/posters/undo-retake.png"
+          data-hw-poster="assets/landing/posters/undo-retake.png"
           aria-label="Writing two words, a stray line landing on them, then undo, redo and undo again."><source
-          src="assets/landing/clips/undo-retake.mp4" type="video/mp4"><img
+          src="assets/landing/clips/undo-retake.mp4" type="video/mp4"><img loading="lazy"
           src="assets/landing/posters/undo-retake.png" width="1200"
           height="674"
           alt="Writing two words, a stray line landing on them, then undo, redo and undo again."></video><span
-          >Undo and redo</span><small>Undo takes back ink and typing in the
-          order you did them.</small></a></li>
+          >Undo and redo</span><small>Undo reverses the most recent edit, whether typed or handwritten.</small></a></li>
+        <li id="space"><a href="assets/landing/clips/insert-space.mp4" data-pop><video
+          data-clip preload="none" muted loop playsinline width="1200" height="674"
+          data-hw-poster="assets/landing/posters/insert-space.png"
+          aria-label="Dragging down on a page of handwritten notes to open a gap, then writing in it."><source
+          src="assets/landing/clips/insert-space.mp4" type="video/mp4"><img loading="lazy"
+          src="assets/landing/posters/insert-space.png" width="1200" height="674"
+          alt="Dragging down on a page of handwritten notes to open a gap, then writing in it."></video><span
+          >Insert space</span><small>Press on a line and drag down. Everything below it follows the pen.</small></a></li>
         <li id="paper"><a href="assets/landing/paper-lines.png" data-pop><img
           loading="lazy" src="assets/landing/paper-lines.png" width="1200"
           height="675" alt="The paper background picker over a note: global,
@@ -1184,201 +1292,171 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
           for each note.</small></a></li>
         <li><a href="assets/landing/clips/size-color.mp4" data-pop><video
           data-clip preload="none" muted loop playsinline width="1200" height="674"
-          poster="assets/landing/posters/size-color.png"
+          data-hw-poster="assets/landing/posters/size-color.png"
           aria-label="Opening the pen palette, dragging the size slider up and writing a big word in the new color."><source
-          src="assets/landing/clips/size-color.mp4" type="video/mp4"><img
+          src="assets/landing/clips/size-color.mp4" type="video/mp4"><img loading="lazy"
           src="assets/landing/posters/size-color.png" width="1200"
           height="674"
           alt="Opening the pen palette, dragging the size slider up and writing a big word in the new color."></video><span
-          >Pen size and color</span><small>Tap the pen again for the size
-          slider and eight colors.</small></a></li>
+          >Pen size and color</span><small>A second tap on the pen opens the size slider and eight colors.</small></a></li>
         <li><a href="assets/landing/clips/pressure.mp4" data-pop><video
           data-clip preload="none" muted loop playsinline width="1200" height="674"
-          poster="assets/landing/posters/pressure.png"
+          data-hw-poster="assets/landing/posters/pressure.png"
           aria-label="Writing “why?” lightly, then again pressing hard below it; the line width follows the pen."><source
-          src="assets/landing/clips/pressure.mp4" type="video/mp4"><img
+          src="assets/landing/clips/pressure.mp4" type="video/mp4"><img loading="lazy"
           src="assets/landing/posters/pressure.png" width="1200" height="674"
           alt="Writing “why?” lightly, then again pressing hard below it; the line width follows the pen."></video><span
-          >Pressure Sensitivity</span><small>Press harder and the line gets
-          thicker.</small></a></li>
+          >Pressure sensitivity</span><small>More pressure makes a thicker line.</small></a></li>
         <li id="toolbar"><a href="assets/landing/toolbar-spots.png"
           data-pop><img loading="lazy" src="assets/landing/toolbar-spots.png"
           width="1200" height="675" alt="Nine small pages, the toolbar in a
-          different spot on each; the middle one mid-drag"><span>Toolbar
-          where you want it</span><small>Drag it to any of nine spots, or
-          collapse it.</small></a></li>
-        <li><a href="assets/landing/clips/zoom.mp4" data-pop><video
+          different spot on each; the middle one mid-drag"><span>Movable toolbar</span><small>Drag it to any of nine spots, or stand it up along a side in the settings. Tap the arrow to collapse it.</small></a></li>
+        <li><a href="assets/landing/clips/toolbar-edit.mp4" data-pop><video
           data-clip preload="none" muted loop playsinline width="1200" height="674"
-          poster="assets/landing/posters/zoom.png"
-          aria-label="Zooming in on the word “chlorophyll” in a highlighted note; the word stays under the cursor."><source
-          src="assets/landing/clips/zoom.mp4" type="video/mp4"><img
-          src="assets/landing/posters/zoom.png" width="1200" height="674"
-          alt="Zooming in on the word “chlorophyll” in a highlighted note; the word stays under the cursor."></video><span
-          >Pinch to zoom</span><small>Your ink scales with the page when you
-          zoom.</small></a></li>
+          data-hw-poster="assets/landing/posters/toolbar-edit.png"
+          aria-label="Dragging toolbar buttons into another order, off the toolbar and onto it in the settings, then moving the toolbar to the right side."><source
+          src="assets/landing/clips/toolbar-edit.mp4" type="video/mp4"><img loading="lazy"
+          src="assets/landing/posters/toolbar-edit.png" width="1200" height="674"
+          alt="Dragging toolbar buttons into another order, off the toolbar and onto it in the settings, then moving the toolbar to the right side."></video><span
+          >Pick your toolbar buttons</span><small>Customize your toolbar by dragging buttons on or off the bar.</small></a></li>
+        <li><a href="assets/landing/clips/zoom-notes.mp4" data-pop><video
+          data-clip preload="none" muted loop playsinline width="1200" height="674"
+          data-hw-poster="assets/landing/posters/zoom-notes.png"
+          aria-label="Turning on Zoom on regular notes in the settings, then zooming out and in on a page of handwritten notes about heapsort."><source
+          src="assets/landing/clips/zoom-notes.mp4" type="video/mp4"><img loading="lazy"
+          src="assets/landing/posters/zoom-notes.png" width="1200" height="674"
+          alt="Turning on Zoom on regular notes in the settings, then zooming out and in on a page of handwritten notes about heapsort."></video><span
+          >Pinch to zoom</span><small>Ink scales with the page. Turn on Zoom on regular notes in the settings or Infinite canvas.</small></a></li>
         <li><a href="assets/landing/clips/copy-ink.mp4" data-pop><video
           data-clip preload="none" muted loop playsinline width="1200" height="674"
-          poster="assets/landing/posters/copy-ink.png"
+          data-hw-poster="assets/landing/posters/copy-ink.png"
           aria-label="Lassoing a circle and a line, copying them, and pasting them into another note."><source
-          src="assets/landing/clips/copy-ink.mp4" type="video/mp4"><img
+          src="assets/landing/clips/copy-ink.mp4" type="video/mp4"><img loading="lazy"
           src="assets/landing/posters/copy-ink.png" width="1200" height="674"
           alt="Lassoing a circle and a line, copying them, and pasting them into another note."></video><span
-          >Copy ink to another note</span><small>Lasso some ink, copy it,
-          then paste it in another note.</small></a></li>
-        <li><a href="assets/landing/slides-ink.png" data-pop><img
+          >Copy ink to another note</span><small>Lasso it, copy it and paste it into the other note.</small></a></li>
+        <li id="obsidian-slides"><a href="assets/landing/slides-ink.png" data-pop><img
           loading="lazy" src="assets/landing/slides-ink.png" width="1200"
           height="675" alt="Handwriting on a Lewis structures slide while
-          presenting"><span>Ink on slides</span><small>Draw on your slides
-          while you present.</small></a></li>
+          presenting"><span>Ink on slides</span><small>The pen works on Obsidian slides during a presentation.</small></a></li>
         <li><a href="assets/landing/posters/embed.png" data-pop><img
           loading="lazy" src="assets/landing/posters/embed.png" width="1200"
           height="674" alt="A note that embeds a second handwritten note; the ink inside the embed shows."><span
-          >Ink works in embeds</span><small>Embed a note and its ink shows
-          up too.</small></a></li>
+          >Ink works in embeds</span><small>Embedded notes show their handwriting too.</small></a></li>
         <li><a href="assets/landing/clips/mouse.mp4" data-pop><video
           data-clip preload="none" muted loop playsinline width="1200" height="674"
-          poster="assets/landing/posters/mouse.png"
+          data-hw-poster="assets/landing/posters/mouse.png"
           aria-label="Turning on mouse drawing from the command palette, then drawing a line with the mouse."><source
-          src="assets/landing/clips/mouse.mp4" type="video/mp4"><img
+          src="assets/landing/clips/mouse.mp4" type="video/mp4"><img loading="lazy"
           src="assets/landing/posters/mouse.png" width="1200" height="674"
           alt="Turning on mouse drawing from the command palette, then drawing a line with the mouse."></video><span
-          >Draw with the mouse</span><small>Turn it on with the command
-          Mouse on / off.</small></a></li>
+          >Draw with the mouse</span><small>Run Handwriting: Mouse on / off and draw.</small></a></li>
       </ol>
     </div>
   </div>
 </section>
 
-<section id="files" class="sec" data-section="files">
-  <div class="wrap files">
-    <div class="words">
-      <h2 data-fade>Your notes stay plain Markdown</h2>
-      <p data-fade>Ink is never stored in the note. Your ink lives as a JSON
-        file in a <code>.handwriting</code> folder in your vault.</p>
+<section id="pdfs" class="pdfs" data-section="pdfs">
+  <div class="lit">
+    <div class="head-row">
+      <h2 data-fade>Annotate PDFs in Obsidian</h2>
+      <p class="lead" data-fade><a href="/annotate-pdfs-in-obsidian/#send-a-copy">How to share a PDF with handwritten notes</a></p>
     </div>
-    <figure class="frame" data-clip="explorer" data-wipe><video data-clip
-      preload="none" controls muted loop playsinline width="1200" height="674"
-      poster="assets/landing/clips/explorer-poster.png"
-      aria-label="The .handwriting folder in File Explorer, the JSON file
-      with the same id boxed"><source
-      src="assets/landing/clips/explorer.mp4" type="video/mp4"><img
-      src="assets/landing/clips/explorer-poster.png" width="1200"
-      height="674" alt="The .handwriting folder in File Explorer, the JSON
-      file with the same id boxed"></video></figure>
-  </div>
-  <div class="wrap files flip">
-    <div class="words">
-      <p data-fade>The note gets one hidden property: the id of that file.
-        Rename or move the note and the ink follows. Turn the plugin off and
-        the note reads like any other Markdown.</p>
-    </div>
-    <figure class="frame" data-clip="plugin-off" data-wipe><video data-clip
-      preload="none" controls muted loop playsinline width="1200" height="674"
-      poster="assets/landing/clips/plugin-off-poster.png"
-      aria-label="Turning the plugin off: the ink disappears and the note's
-      source shows one handwriting-page-id line."><source
-      src="assets/landing/clips/plugin-off.mp4" type="video/mp4"><img
-      src="assets/landing/clips/plugin-off-poster.png" width="1200"
-      height="674" alt="Turning the plugin off: the ink disappears and the
-      note's source shows one handwriting-page-id line."></video></figure>
-  </div>
-</section>
-
-<section id="start" class="sec" data-section="start">
-  <div class="wrap">
-    <div class="begin">
-      <h2 data-fade>How to start</h2>
-      <p class="lead" data-fade>Open a note and write. Handwriting is
-        free.</p>
-    </div>
-    <div>
-      <ol class="steps" data-fade>
-        <li class="step"><span class="num" aria-hidden="true">1</span>
-          <span class="step-t">Get Obsidian</span>
-          <p class="step-go"><a class="tlink"
-            href="https://obsidian.md/download">obsidian.md/download<svg
-            viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
-            aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></a></p></li>
-        <li class="step" id="install"><span class="num"
-          aria-hidden="true">2</span>
-          <span class="step-t">Install Handwriting</span>
-          <ol class="sub">
-            <li>Settings</li>
-            <li>Community plugins</li>
-            <li>Browse</li>
-            <li>Search Handwriting</li>
-            <li>Install and enable</li>
-          </ol></li>
-        <li class="step"><span class="num" aria-hidden="true">3</span>
-          <span class="step-t">Open a note</span></li>
-        <li class="step"><span class="num" aria-hidden="true">4</span>
-          <span class="step-t">Write</span></li>
-      </ol>
-      <div class="steps-end" data-fade>
-        <a class="btn primary"
-          href="https://community.obsidian.md/plugins/handwriting"
-          data-install="footer">Get it for Obsidian</a>
-        <p class="runs">Runs on Windows, macOS, Linux, iPad, BOOX and
-          Android.</p>
-      </div>
+    <div class="player" data-player data-wipe>
+      <article class="pf cur" id="pdf">
+        <div class="pf-words"><h3>Write on a PDF</h3><p>The pen and highlighter work in Obsidian's own PDF viewer.</p></div>
+        <figure class="clipfig pf-shot">
+          <video preload="none" controls muted loop playsinline width="1200" height="674"
+            data-hw-poster="assets/landing/posters/neuron-scroll.png"
+            aria-label="Labeling dendrite, nucleus, myelin and axon by hand on a lecture slide of a neuron in a PDF, then scrolling to the next slide."><source
+            src="assets/landing/clips/neuron-scroll.mp4" type="video/mp4"><img loading="lazy"
+            src="assets/landing/posters/neuron-scroll.png" width="1200" height="674"
+            alt="Labeling dendrite, nucleus, myelin and axon by hand on a lecture slide of a neuron in a PDF, then scrolling to the next slide."></video>
+        </figure>
+      </article>
+      <article class="pf" id="export">
+        <div class="pf-words"><h3>Export an annotated PDF</h3><p>The exported copy shows the handwriting in any PDF viewer.</p></div>
+        <figure class="clipfig pf-shot">
+          <video preload="none" controls muted loop playsinline width="1200" height="674"
+            data-hw-poster="assets/landing/posters/pdf-flattened.png"
+            aria-label="A floor plan in a PDF with a table and chairs drawn on it. Running Flatten ink into a copy of this PDF, then opening the copy outside Obsidian. The table and chairs are on the page."><source
+            src="assets/landing/clips/pdf-flattened.mp4" type="video/mp4"><img loading="lazy"
+            src="assets/landing/posters/pdf-flattened.png" width="1200" height="674"
+            alt="A floor plan in a PDF with a table and chairs drawn on it. Running Flatten ink into a copy of this PDF, then opening the copy outside Obsidian. The table and chairs are on the page."></video>
+        </figure>
+      </article>
+      <article class="pf" id="snip">
+        <div class="pf-words"><h3>Copy part of a PDF into a note</h3><p>Snip it and paste it into a note.</p>
+<p>Handwriting adds a link under the picture. Click it to get back to the page you copied it from.</p></div>
+        <figure class="clipfig pf-shot">
+          <video preload="none" controls muted loop playsinline width="1200" height="674"
+            data-hw-poster="assets/landing/posters/pdf-birds.png"
+            aria-label="Circling a cardinal on a PDF page, lassoing it, snipping it, pasting the image into a note, and clicking the link back to the page."><source
+            src="assets/landing/clips/pdf-birds.mp4" type="video/mp4"><img loading="lazy"
+            src="assets/landing/posters/pdf-birds.png" width="1200" height="674"
+            alt="Circling a cardinal on a PDF page, lassoing it, snipping it, pasting the image into a note, and clicking the link back to the page."></video>
+        </figure>
+      </article>
+      <article class="pf" id="link-ink">
+        <div class="pf-words"><h3>Link handwriting to a note</h3><p>Lasso it, tap the link button and pick a note. Tap the small link icon to open that note.</p></div>
+        <figure class="clipfig pf-shot">
+          <video preload="none" controls muted loop playsinline width="1200" height="674"
+            data-hw-poster="assets/landing/posters/link.png"
+            aria-label="Lassoing the word tornado on a radar slide in a PDF, linking it to the note Weather, then opening that note from the link icon."><source
+            src="assets/landing/clips/link.mp4" type="video/mp4"><img loading="lazy"
+            src="assets/landing/posters/link.png" width="1200" height="674"
+            alt="Lassoing the word tornado on a radar slide in a PDF, linking it to the note Weather, then opening that note from the link icon."></video>
+        </figure>
+      </article>
+      <article class="pf" id="note-pdf">
+        <div class="pf-words"><h3>Export a note to PDF</h3><p>Obsidian's Export to PDF includes both typed text and handwriting.</p></div>
+        <figure class="clipfig pf-shot">
+          <video preload="none" controls muted loop playsinline width="1200" height="674"
+            data-hw-poster="assets/landing/posters/note-export.png"
+            aria-label="Exporting a note with handwriting on it using Obsidian's own Export to PDF. The ink is on the page with the text."><source
+            src="assets/landing/clips/note-export.mp4" type="video/mp4"><img loading="lazy"
+            src="assets/landing/posters/note-export.png" width="1200" height="674"
+            alt="Exporting a note with handwriting on it using Obsidian's own Export to PDF. The ink is on the page with the text."></video>
+        </figure>
+      </article>
     </div>
   </div>
 </section>
 
-<section id="switch" class="sec switch" data-section="switch">
+<section id="boards" class="sec" data-section="canvas-boards">
   <div class="wrap">
     <div class="head-row">
-      <h2 data-fade>Switching from another app</h2>
-      <p class="lead" data-fade>Export your notes as PDFs, put them in your
-        vault, and keep writing on them.</p>
+      <h2 data-fade>Writing on Obsidian Canvas</h2>
+      <p class="lead" data-fade>Write across the board and over existing cards.</p>
     </div>
-    <details class="more">
-      <summary>How to export from Goodnotes, Notability and OneNote</summary>
-      <div class="apps">
-        <article class="app">
-          <h3>Goodnotes</h3>
-          <ol>
-            <li>Open the notebook. Tap Share, then Export All.</li>
-            <li>Pick PDF. Leave Include Annotation on so your handwriting comes with it.</li>
-          </ol>
-          <p class="src"><a href="https://support.goodnotes.com/hc/en-us/articles/7353742824975-Export-documents-or-pages">Goodnotes help: export</a></p>
-        </article>
-        <article class="app">
-          <h3>Notability</h3>
-          <ol>
-            <li>Open the note. Tap the options icon, then Export Options.</li>
-            <li>Pick PDF.</li>
-          </ol>
-          <p class="src"><a href="https://support.gingerlabs.com/en-us/articles/16300163-sharing-notes">Notability help: sharing notes</a></p>
-        </article>
-        <article class="app">
-          <h3>OneNote</h3>
-          <ol>
-            <li>In OneNote on Windows, go to File, then Export.</li>
-            <li>Under Export Current, choose what you want to export.</li>
-            <li>Pick PDF (*.pdf), then Export.</li>
-          </ol>
-          <p class="src"><a href="https://support.microsoft.com/en-us/onenote/onenote-help-and-learning/export-notes-from-onenote-as-a-pdf">Microsoft help: export as PDF</a></p>
-        </article>
-      </div>
-      <div class="then">
-        <h3>Then, in Obsidian</h3>
-        <div class="then-words">
-        <p>Then put the PDF in your vault and open it in Obsidian. Write
-          on it with the same toolbar you use on notes. Highlight, erase and lasso
-          work there too.</p>
-        <p>Your old handwriting comes in as part of the PDF page. You can write
-          over it and next to it. The eraser won't erase imported ink, for now.</p>
-        <p>New ink is saved in the <code>.handwriting</code> folder in your vault.
-          To send a PDF back out with your ink on it, run “Handwriting: Flatten
-          ink into a copy of this PDF”.</p>
-        </div>
-      </div>
-    </details>
+    <figure class="clipfig" id="canvas-boards" data-wipe>
+      <video data-clip data-first-frame preload="none" controls muted loop playsinline width="1408" height="732" aria-label="Writing on a card and drawing an arrow across a canvas board about why it rains."><source src="assets/landing/clips/why-does-it-rain.mp4#t=0.1" type="video/mp4"></video>
+    </figure>
+  </div>
+</section>
 
+<section id="voices" class="sec switch">
+  <div class="wrap">
     <ul class="said" id="quotes" data-section="quotes"
       aria-label="What people say">
+      <li class="say" data-fade>
+        <a href="https://www.youtube.com/watch?v=TUeniA9BZcc&amp;lc=UgxBfIaOqjF8KpKUgD94AaABAg">
+          <blockquote><p>… It's absolutely the plugin in Obsidian with the best handwriting feel, even comparable to dedicated handwriting note-taking apps on the iPad.</p></blockquote>
+          <p class="by"><b>@gatsbyleonardo1330</b><small>YouTube</small></p>
+        </a>
+      </li>
+      <li class="say" data-fade>
+        <a href="https://github.com/ellimist-afk/handwriting/issues/22#issuecomment-5755289332">
+          <blockquote><p>Thank YOU!!! This plugin changed the way I take notes at school, you are the goat.</p></blockquote>
+          <p class="by"><b>ZoeGR14</b><small>GitHub</small></p>
+        </a>
+      </li>
+      <li class="say" data-fade>
+        <a href="https://www.reddit.com/r/ObsidianMD/comments/1xszbri/comment/19sngu9ufswp0/">
+          <blockquote><p>a quality plugin... really head and shoulders above everyone else who's tried something like this. it's really great.</p></blockquote>
+          <p class="by"><b>starkruzr</b><small>Reddit</small></p>
+        </a>
+      </li>
       <li class="say" data-fade>
         <a href="https://www.reddit.com/r/ObsidianMD/comments/1w0cf3j/comment/p72cxze/">
           <blockquote><p>This is amazing... I wanted to switch to obsidian and tried excalidraw in class and just was not it. I downloaded this, touched my pen to my screen and instanly ink.</p></blockquote>
@@ -1455,14 +1533,160 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
   </div>
 </section>
 
+<section id="start" class="sec" data-section="start">
+  <div class="wrap">
+    <div class="begin">
+      <h2 data-fade>How to start</h2>
+      <p class="lead" data-fade>Handwriting is free.</p>
+    </div>
+    <div>
+      <ol class="steps" data-fade>
+        <li class="step"><span class="num" aria-hidden="true">1</span>
+          <span class="step-t">Get Obsidian</span>
+          <p class="step-go"><a class="tlink"
+            href="https://obsidian.md/download">obsidian.md/download<svg
+            viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+            aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></a></p></li>
+        <li class="step" id="install"><span class="num"
+          aria-hidden="true">2</span>
+          <span class="step-t">Install Handwriting</span>
+          <ol class="sub">
+            <li>Settings</li>
+            <li>Community plugins</li>
+            <li>Browse</li>
+            <li>Search Handwriting</li>
+            <li>Install and enable</li>
+          </ol></li>
+      </ol>
+      <div class="steps-end" data-fade>
+        <a class="btn primary"
+          href="https://community.obsidian.md/plugins/handwriting"
+          data-install="footer">Get it for Obsidian</a>
+        <p class="runs">Runs on Windows, macOS, Linux, iPad, BOOX and
+          Android.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="files" class="sec ly-host" data-section="files">
+  <div class="layers"><div class="ly-track"><div class="ly-pin"><div class="ly-grid">
+    <div class="ly-words">
+      <h2>How Handwriting is designed</h2>
+      <p class="ly-say">Your ink never goes into the note. It is saved in a separate file in the vault.</p>
+      <p class="ly-say">Handwriting adds a single line to the note's properties: an id. The ink file has the same id. <span class="ly-key">This is what connects the ink layer with the note.</span></p>
+    </div>
+    <div class="ly-stage" aria-hidden="true"><div class="ly-scene"><div class="ly-note"><p class="ly-line"><i>---</i><i>handwriting-page-id: <span class="ly-id">8d4085c4-10e1-45a0-9b7c-2f6d13c8e5a4</span></i><i>---</i></p><b class="t1">Kinetics</b>
+<div class="ly-room" data-w="top"></div>
+<p>Phosphofructokinase (PFK-1) is a key enzyme in glycolysis</p>
+<p class="li">If there is AMP in the cell, that means PFK-1 is reversed</p>
+<p class="li"><span class="nw" data-w="amp">If AMP is present</span>, there's less ATP</p>
+<p class="li">If there's less ATP, there's less energy</p>
+<p>Tense - typically means that enzyme activity is reduced</p>
+<p>Relaxed - high affinity at enzyme-substrate reaction sites for substrates to bind</p>
+<div class="ly-room" data-w="low"></div>
+<span class="ly-tag ly-mdtag">Kinetics.md</span></div><div class="ly-ink"><canvas></canvas><canvas class="ly-small"></canvas><span class="ly-tag ly-inktag">.handwriting/<wbr><span class="ly-id">8d4085c4-10e1-45a0-9b7c-2f6d13c8e5a4</span>.json</span></div></div></div>
+  </div></div></div></div>
+  <div class="wrap files flip" id="plugin-off">
+    <div class="words">
+      <p data-fade>Uninstalling the plugin leaves notes untouched. Installing it again brings the ink back.</p>
+    </div>
+    <figure class="frame" data-clip="plugin-off" data-wipe><video data-clip
+      preload="none" controls muted loop playsinline width="1200" height="674"
+      data-hw-poster="assets/landing/clips/plugin-off-poster.png"
+      aria-label="Turning Handwriting off in Obsidian's settings: the ink
+      disappears and the typed text stays."><source
+      src="assets/landing/clips/plugin-off.mp4" type="video/mp4"><img loading="lazy"
+      src="assets/landing/clips/plugin-off-poster.png" width="1200"
+      height="674" alt="Turning Handwriting off in Obsidian's settings: the ink
+      disappears and the typed text stays."></video></figure>
+  </div>
+</section>
+
+<section id="comparison" class="sec cmp" data-section="comparison"
+  aria-labelledby="comparison-title">
+  <div class="wrap">
+    <div class="cmp-words">
+      <h2 id="comparison-title" data-fade>Handwriting vs Goodnotes vs Ink vs Excalidraw</h2>
+      
+    </div>
+    <div class="cmp-scroll" role="region" aria-labelledby="comparison-title"
+       data-fade>
+      <table class="cmp2" aria-labelledby="comparison-title">
+        <colgroup><col class="f"><col><col><col><col></colgroup>
+        <thead><tr><th scope="col"><span class="sr">Feature</span></th><th scope="col" id="product-1" class="us"><span class="name">Handwriting</span> <span class="version">1.6.0</span></th><th scope="col" id="product-2"><span class="name">Goodnotes</span> <span class="version">7.2.4</span></th><th scope="col" id="product-3"><span class="name">Ink</span> <span class="version">0.6.2</span></th><th scope="col" id="product-4"><span class="name">Excalidraw</span> <span class="version">2.30.2</span></th></tr></thead>
+        <tbody>
+          <tr><th scope="row" id="feature-1"><a href="#notes">Write directly on top of existing notes</a></th><td class="y us" headers="feature-1 product-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="sr">Yes</span></td><td class="n" headers="feature-1 product-2"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td><td class="n" headers="feature-1 product-3"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td><td class="n" headers="feature-1 product-4"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td></tr>
+          <tr><th scope="row" id="feature-2"><a href="#attach">Keep handwriting attached to a word as the text moves</a></th><td class="y us" headers="feature-2 product-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="sr">Yes</span></td><td class="n" headers="feature-2 product-2"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td><td class="n" headers="feature-2 product-3"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td><td class="n" headers="feature-2 product-4"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td></tr>
+          <tr><th scope="row" id="feature-5"><a href="/annotate-pdfs-in-obsidian/#write">Write on PDFs in Obsidian's own PDF viewer</a></th><td class="y us" headers="feature-5 product-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="sr">Yes</span></td><td class="n" headers="feature-5 product-2"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td><td class="n" headers="feature-5 product-3"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td><td class="n" headers="feature-5 product-4"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td></tr>
+          <tr><th scope="row" id="feature-8"><a href="#canvas-boards">Write across Obsidian Canvas boards</a></th><td class="y us" headers="feature-8 product-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="sr">Yes</span></td><td class="n" headers="feature-8 product-2"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td><td class="n" headers="feature-8 product-3"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td><td class="n" headers="feature-8 product-4"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td></tr>
+          <tr><th scope="row" id="feature-9"><a href="#obsidian-slides">Write on Obsidian's slides</a></th><td class="y us" headers="feature-9 product-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="sr">Yes</span></td><td class="n" headers="feature-9 product-2"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td><td class="n" headers="feature-9 product-3"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td><td class="n" headers="feature-9 product-4"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td></tr>
+          <tr><th scope="row" id="feature-10"><a href="#handwriting-blocks">Draw in a block between two paragraphs</a></th><td class="y us" headers="feature-10 product-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="sr">Yes</span></td><td class="n" headers="feature-10 product-2"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td><td class="y" headers="feature-10 product-3"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="sr">Yes</span></td><td class="n" headers="feature-10 product-4"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 12h8"/></svg><span class="sr">No</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="cmp-others" id="other-plugins" data-fade>
+      <h3>Other handwriting plugins for Obsidian</h3>
+      <p>Some are built like Goodnotes. You create a whole new notebook inside Obsidian. Others are like Excalidraw. You draw in a separate program.</p>
+      <p>Handwriting is built like OneNote, but for Obsidian. Your pen will write on the note itself, right over the typed text.</p>
+    </div>
+    <p class="cmp-after" data-fade><a class="tlink" href="/handwrite-in-obsidian/">How to handwrite in Obsidian</a></p>
+  </div>
+</section>
+
+<section id="switch" class="sec switch" data-section="switch">
+  <div class="wrap">
+    <div class="head-row">
+      <h2 data-fade>Switching from another app</h2>
+      <p class="lead" data-fade>Export your notes as PDFs, put them in your vault and write on them.</p>
+    </div>
+    <details class="more">
+      <summary>How to export from Goodnotes, Notability and OneNote</summary>
+      <div class="apps">
+        <article class="app">
+          <h3>Goodnotes</h3>
+          <ol>
+            <li>Open the notebook. Tap Share, then Export All.</li>
+            <li>Pick PDF and turn on Include Annotation.</li>
+          </ol>
+          <p class="src"><a href="https://support.goodnotes.com/hc/en-us/articles/7353742824975-Export-documents-or-pages">Goodnotes help: export</a></p>
+        </article>
+        <article class="app">
+          <h3>Notability</h3>
+          <ol>
+            <li>Open the note. Tap the options icon, then Export Options.</li>
+            <li>Pick PDF.</li>
+          </ol>
+          <p class="src"><a href="https://support.gingerlabs.com/en-us/articles/16300163-sharing-notes">Notability help: sharing notes</a></p>
+        </article>
+        <article class="app">
+          <h3>OneNote</h3>
+          <ol>
+            <li>In OneNote on Windows, go to File, then Export.</li>
+            <li>Export Current sets which notes to export.</li>
+            <li>Pick PDF (*.pdf), then Export.</li>
+          </ol>
+          <p class="src"><a href="https://support.microsoft.com/en-us/onenote/onenote-help-and-learning/export-notes-from-onenote-as-a-pdf">Microsoft help: export as PDF</a></p>
+          <p class="src"><a href="/onenote-alternative/#old-notes">Can imported handwriting be erased?</a></p>
+        </article>
+      </div>
+      <div class="then">
+        <h3>Then, in Obsidian</h3>
+        <div class="then-words">
+        <p>The eraser works on new ink. Handwriting from the other app is part of the PDF.</p>
+        <p>New ink is saved in the vault's <code>.handwriting</code> folder.</p>
+<p>The command “Handwriting: Flatten ink into a copy of this PDF” creates a PDF with the new ink included.</p>
+        </div>
+      </div>
+    </details>
+  </div>
+</section>
+
 <section id="pdf-faq" class="sec" data-section="pdf-faq">
   <div class="wrap asks">
     <h2 data-fade>Questions</h2>
     <div class="asks-list">
-      <details class="qa item">
-        <summary><h3 class="q">So can I draw directly on my notes?</h3></summary>
-        <p class="a">Yes.</p>
-      </details>
       <details class="qa item">
         <summary><h3 class="q">Is it free?</h3></summary>
         <p class="a">Yes.</p>
@@ -1473,106 +1697,124 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
       </details>
       <details class="qa item">
         <summary><h3 class="q">Does it work with Apple Pencil?</h3></summary>
-        <p class="a">Yes. On iPad, turn Scribble off first: iPad Settings > Apple Pencil >
-          Scribble > Off.</p>
+        <p class="a">Yes. On iPad, Scribble must be off under Settings > Apple Pencil > Scribble.</p>
       </details>
       <details class="qa item">
-        <summary><h3 class="q">Do I need a pen?</h3></summary>
-        <p class="a">No. Run the command “Handwriting: Mouse on / off” and draw with the
-          mouse.</p>
+        <summary><h3 class="q">Is a pen required?</h3></summary>
+        <p class="a">No. Run “Handwriting: Mouse on / off” and draw with the mouse.</p>
       </details>
       <details class="qa item">
-        <summary><h3 class="q">What happens to my notes if I uninstall or disable it?</h3></summary>
-        <p class="a">Disable the plugin and your text stays exactly the same; the ink just
-          stops rendering. Your notes stay .md. The only thing ever written into
-          one is a single handwriting-page-id line in the properties.</p>
+        <summary><h3 class="q">What happens to notes when Handwriting is disabled or uninstalled?</h3></summary>
+        <p class="a">Your notes stay as they are. Installing or re-enabling Handwriting brings the ink back.</p>
       </details>
       <details class="qa item">
-        <summary><h3 class="q">Is there a risk of corruption?</h3></summary>
-        <p class="a">A note you never inked on is never modified. A note you have inked on
-          gets one line in its properties: handwriting-page-id. Nothing else.
-          This is the same method Excalidraw and several other ink plugins use; they mark
-          their notes with a property line the same way.
-          Your ink lives in its own file in .handwriting/ at your vault root.</p>
+        <summary><h3 class="q">What changes in the Markdown file?</h3></summary>
+        <p class="a">Handwriting adds a property called handwriting-page-id to link a note to its ink file.</p>
+<p class="a">Writing directly on the page leaves the typed text alone.</p>
+        <p class="a">Insert space can add or remove blank lines. A handwriting block adds no text to the note.</p>
       </details>
       <details class="qa item">
-        <summary><h3 class="q">Can I use different devices to view the same note?</h3></summary>
-        <p class="a">Yes. Your ink lives in a file inside your vault, so it syncs along with your notes.</p>
-        <p class="a">If you use Obsidian Sync, iCloud, or Dropbox to sync your notes, you may have to Turn on a compatibility option in Handwriting settings as those services do not sync hidden folders by default.</p>
-        <p class="a">Obsidian Sync also needs Sync all other types turned on (Settings > Sync > selective sync). Your ink is saved as json files and Obsidian Sync skips those by default.</p>
+        <summary><h3 class="q">Can I open the same note on my other devices?</h3></summary>
+        <p class="a">Yes, once your ink syncs. A few sync services skip hidden folders.</p>
+        <p class="a"><a href="#ink-sync">Two settings fix that.</a></p>
       </details>
       <details class="qa item">
-        <summary><h3 class="q">Can I write on PDFs in Obsidian like Notability?</h3></summary>
-        <p class="a">Yes. Open the PDF in Obsidian and write on it with the same toolbar
-          you use on notes. Highlight, erase and lasso work there too.</p>
-      </details>
-      <details class="qa item">
-        <summary><h3 class="q">Can I export a note to PDF with my ink on it?</h3></summary>
-        <p class="a">Yes. Use Obsidian's own Export to PDF. Your ink comes out on the
-          page with your text.</p>
+        <summary><h3 class="q">Does a note exported to PDF include handwriting?</h3></summary>
+        <p class="a">Yes. Obsidian's Export to PDF includes handwriting alongside the typed text.</p>
         <figure class="clipfig">
           <video data-clip preload="none" controls muted loop playsinline width="1200"
-            height="674" poster="assets/landing/posters/note-export.png"
+            height="674" data-hw-poster="assets/landing/posters/note-export.png"
             aria-label="Exporting a note with handwriting on it using Obsidian's own Export to PDF. The ink is on the page with the text."><source
-            src="assets/landing/clips/note-export.mp4" type="video/mp4"><img
+            src="assets/landing/clips/note-export.mp4" type="video/mp4"><img loading="lazy"
             src="assets/landing/posters/note-export.png" width="1200" height="674"
             alt="Exporting a note with handwriting on it using Obsidian's own Export to PDF. The ink is on the page with the text."></video>
         </figure>
       </details>
       <details class="qa item">
-        <summary><h3 class="q">Can I send someone the PDF with my ink on it?</h3></summary>
-        <p class="a">Yes. Run the command “Handwriting: Flatten ink into a copy of
-          this PDF”. It draws your ink into a copy that opens in any PDF
-          app.</p>
+        <summary><h3 class="q">How do I send someone a PDF with my handwriting on it?</h3></summary>
+        <p class="a">Run “Handwriting: Flatten ink into a copy of this PDF” and send the copy. Anyone can open it.</p>
+<p class="a">The original PDF stays unchanged.</p>
       </details>
       <details class="qa item">
-        <summary><h3 class="q">Can I pull part of a PDF into a note?</h3></summary>
-        <p class="a">Yes. Snip part of the page and paste it into a note. The snip links
-          back to the PDF page.</p>
+        <summary><h3 class="q">Can I copy part of a PDF into a note?</h3></summary>
+        <p class="a">Yes. Circle it, lasso the circle and run “Handwriting: Snip the selection to an image”. Paste it into a note.</p>
+<p class="a">Handwriting adds a link under the picture. Click it to get back to the page you copied it from.</p>
       </details>
       <details class="qa item">
-        <summary><h3 class="q">Will it look the same on both devices?</h3></summary>
-        <p class="a">I have tried very hard to make it look the same. A phone will wrap a paragraph into more lines than the desktop screen does, meaning the text will wrap. Ink you drew will always stay at its spot on the page. Do you see the problem?</p>
-        <p class="a">The solution to this in the short term is the lasso and attach ink to text feature; ink attached to text will then be spatially positioned according to that text.</p>
-        <p class="a">To attach ink: lasso the ink next to the text; tap the link button on the selection. You may also select attached ink with your finger.</p>
+        <summary><h3 class="q">Will handwriting line up with text on different screens?</h3></summary>
+        <p class="a">Not always. If your desktop with a large screen doesn't wrap a paragraph, and your phone with its smaller screen does, ink might end up next to different text on your different devices.</p>
+        <p class="a">Use lasso + attach ink to solve this. Attached ink stays with its attached text, whatever screen you are on.</p>
+        <p class="a how">Lasso the ink and tap the link button, or turn on automatic ink attach mode.</p>
+        <p class="a">You might also use a handwriting block. A handwriting block stays between the same two paragraphs even when the text wraps differently.</p>
+        <p class="a how">Insert a handwriting block by hitting Ctrl + P and running the command “Handwriting: Insert handwriting block”.</p>
+        <p class="a how">Or you can use the “Insert handwriting block” button in the toolbar (not on the toolbar by default; you must put the button there in settings first).</p>
       </details>
     </div>
   </div>
 </section>
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
-{"@type":"Question","name":"So can I draw directly on my notes?","acceptedAnswer":{"@type":"Answer","text":"Yes."}},
 {"@type":"Question","name":"Is it free?","acceptedAnswer":{"@type":"Answer","text":"Yes."}},
 {"@type":"Question","name":"What does it run on?","acceptedAnswer":{"@type":"Answer","text":"iPad, Android, BOOX, Windows, Mac and Linux."}},
-{"@type":"Question","name":"Does it work with Apple Pencil?","acceptedAnswer":{"@type":"Answer","text":"Yes. On iPad, turn Scribble off first: iPad Settings > Apple Pencil > Scribble > Off."}},
-{"@type":"Question","name":"Do I need a pen?","acceptedAnswer":{"@type":"Answer","text":"No. Run the command “Handwriting: Mouse on / off” and draw with the mouse."}},
-{"@type":"Question","name":"What happens to my notes if I uninstall or disable it?","acceptedAnswer":{"@type":"Answer","text":"Disable the plugin and your text stays exactly the same; the ink just stops rendering. Your notes stay .md. The only thing ever written into one is a single handwriting-page-id line in the properties."}},
-{"@type":"Question","name":"Is there a risk of corruption?","acceptedAnswer":{"@type":"Answer","text":"A note you never inked on is never modified. A note you have inked on gets one line in its properties: handwriting-page-id. Nothing else. This is the same method Excalidraw and several other ink plugins use; they mark their notes with a property line the same way. Your ink lives in its own file in .handwriting/ at your vault root."}},
-{"@type":"Question","name":"Can I use different devices to view the same note?","acceptedAnswer":{"@type":"Answer","text":"Yes. Your ink lives in a file inside your vault, so it syncs along with your notes. If you use Obsidian Sync, iCloud, or Dropbox to sync your notes, you may have to Turn on a compatibility option in Handwriting settings as those services do not sync hidden folders by default. Obsidian Sync also needs Sync all other types turned on (Settings > Sync > selective sync). Your ink is saved as json files and Obsidian Sync skips those by default."}},
-{"@type":"Question","name":"Can I write on PDFs in Obsidian like Notability?","acceptedAnswer":{"@type":"Answer","text":"Yes. Open the PDF in Obsidian and write on it with the same toolbar you use on notes. Highlight, erase and lasso work there too."}},
-{"@type":"Question","name":"Can I export a note to PDF with my ink on it?","acceptedAnswer":{"@type":"Answer","text":"Yes. Use Obsidian's own Export to PDF. Your ink comes out on the page with your text."}},
-{"@type":"Question","name":"Can I send someone the PDF with my ink on it?","acceptedAnswer":{"@type":"Answer","text":"Yes. Run the command “Handwriting: Flatten ink into a copy of this PDF”. It draws your ink into a copy that opens in any PDF app."}},
-{"@type":"Question","name":"Can I pull part of a PDF into a note?","acceptedAnswer":{"@type":"Answer","text":"Yes. Snip part of the page and paste it into a note. The snip links back to the PDF page."}},
-{"@type":"Question","name":"Will it look the same on both devices?","acceptedAnswer":{"@type":"Answer","text":"I have tried very hard to make it look the same. A phone will wrap a paragraph into more lines than the desktop screen does, meaning the text will wrap. Ink you drew will always stay at its spot on the page. Do you see the problem? The solution to this in the short term is the lasso and attach ink to text feature; ink attached to text will then be spatially positioned according to that text. To attach ink: lasso the ink next to the text; tap the link button on the selection. You may also select attached ink with your finger."}}
-]}
+{"@type":"Question","name":"Does it work with Apple Pencil?","acceptedAnswer":{"@type":"Answer","text":"Yes. On iPad, Scribble must be off under Settings > Apple Pencil > Scribble."}},
+{"@type":"Question","name":"Is a pen required?","acceptedAnswer":{"@type":"Answer","text":"No. Run “Handwriting: Mouse on / off” and draw with the mouse."}},
+{"@type":"Question","name":"What happens to notes when Handwriting is disabled or uninstalled?","acceptedAnswer":{"@type":"Answer","text":"Your notes stay as they are. Installing or re-enabling Handwriting brings the ink back."}},
+{"@type":"Question","name":"What changes in the Markdown file?","acceptedAnswer":{"@type":"Answer","text":"Handwriting adds a property called handwriting-page-id to link a note to its ink file. Writing directly on the page leaves the typed text alone. Insert space can add or remove blank lines. A handwriting block adds no text to the note."}},
+{"@type":"Question","name":"Can I open the same note on my other devices?","acceptedAnswer":{"@type":"Answer","text":"Yes, once your ink syncs. A few sync services skip hidden folders. Two settings fix that."}},
+{"@type":"Question","name":"Does a note exported to PDF include handwriting?","acceptedAnswer":{"@type":"Answer","text":"Yes. Obsidian's Export to PDF includes handwriting alongside the typed text."}},
+{"@type":"Question","name":"How do I send someone a PDF with my handwriting on it?","acceptedAnswer":{"@type":"Answer","text":"Run “Handwriting: Flatten ink into a copy of this PDF” and send the copy. Anyone can open it. The original PDF stays unchanged."}},
+{"@type":"Question","name":"Can I copy part of a PDF into a note?","acceptedAnswer":{"@type":"Answer","text":"Yes. Circle it, lasso the circle and run “Handwriting: Snip the selection to an image”. Paste it into a note. Handwriting adds a link under the picture. Click it to get back to the page you copied it from."}},
+{"@type":"Question","name":"Will handwriting line up with text on different screens?","acceptedAnswer":{"@type":"Answer","text":"Not always. If your desktop with a large screen doesn't wrap a paragraph, and your phone with its smaller screen does, ink might end up next to different text on your different devices. Use lasso + attach ink to solve this. Attached ink stays with its attached text, whatever screen you are on. Lasso the ink and tap the link button, or turn on automatic ink attach mode. You might also use a handwriting block. A handwriting block stays between the same two paragraphs even when the text wraps differently. Insert a handwriting block by hitting Ctrl + P and running the command “Handwriting: Insert handwriting block”. Or you can use the “Insert handwriting block” button in the toolbar (not on the toolbar by default; you must put the button there in settings first)."}}]}
 </script>
+
+<section id="ink-recovery" class="sec" aria-labelledby="ink-recovery-heading">
+  <div class="wrap">
+    <h2 id="ink-recovery-heading">Missing your ink?</h2>
+    <div class="recovery-body">
+      <p class="lead">Open the command palette and search for <strong>recover lost ink</strong>.</p>
+      <p>The recovery window lists handwriting that's still in the vault but no longer shows up on a note or PDF.</p>
+      <div class="recovery-examples">
+        <div>
+          <h3>Restore</h3>
+          <p>Puts the handwriting back on the note or PDF. If there's already ink on the page, Restore won't appear.</p>
+          <details>
+            <summary aria-label="Watch the Restore demo">Watch the demo</summary>
+            <img loading="lazy" width="800" height="450" src="assets/recover.gif" alt="Restoring the missing water cycle drawing to the original note.">
+          </details>
+        </div>
+        <div>
+          <h3>New note</h3>
+          <p>Opens the recovered ink in a new note. Anything written on the original stays there.</p>
+          <details>
+            <summary aria-label="Watch the New note demo">Watch the demo</summary>
+            <img loading="lazy" width="800" height="450" src="assets/recover-new-note.gif" alt="Opening the water cycle drawing in a new note and keeping the green ink on the original.">
+          </details>
+        </div>
+      </div>
+      <div class="recovery-sync" id="ink-sync">
+        <h3>Ink not syncing between your tablet and your computer?</h3>
+        <p>A few sync services skip hidden folders.</p>
+        <ol>
+          <li>Turn on <strong>Compatibility with Obsidian Sync, iCloud and Dropbox</strong> in Handwriting settings on both devices. Start with the one that has your ink. This moves it from <code>.handwriting/</code> to <code>handwriting/</code> (no period).</li>
+          <li>If you use Obsidian Sync, turn on <strong>Sync all other types</strong> under Settings > Sync > Selective sync on both devices.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</section>
 
 <section id="contact" class="sec" data-section="contact">
   <div class="wrap">
     <div class="reach-head">
-      <h2 data-fade>Contact <span style="color: var(--ink)">Alan</span></h2>
-      <p class="lead" data-fade>Thank you for using my plugin.</p>
+      <h2 data-fade>Contact <span style="color: var(--ink)">Alan</span></h2> <p class="lead" data-fade>Thank you for using my plugin.</p>
     </div>
     <ul class="reach" data-fade>
       <li id="feedback-row" hidden><div class="feedback-heading"><b><label for="feedback-message">Feedback</label></b><p>I read everything you write -alan :)</p></div><form id="feedback-form" class="message" autocomplete="off"><input type="text" tabindex="-1" hidden aria-hidden="true" autocomplete="off"><textarea class="field" id="feedback-message" maxlength="10000" rows="4" aria-describedby="feedback-privacy feedback-status" placeholder="Comments, concerns, complaints, ideas, or anything else..."></textarea><div class="send"><div class="privacy" id="feedback-privacy"><svg aria-hidden="true" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="8" width="14" height="10" rx="2"/><path d="M5 8V6a4 4 0 0 1 8 0v2M9 12v3"/></svg>No name or email needed.</div><button type="submit" disabled class="btn primary">Send</button></div><p id="feedback-status" role="status" aria-live="polite"></p></form></li>
       <li><b>Found a bug?</b><span><a
-        href="https://github.com/ellimist-afk/handwriting/issues">Open an
-        issue on GitHub.</a> Say which device and pen you use.</span></li>
-      <li><b>Source code</b><span>Handwriting is free. Source code is
-        available here: <a
+        href="https://github.com/ellimist-afk/handwriting/issues">Open an issue on GitHub.</a> Say which device and pen you use.</span></li>
+      <li><b>Source code</b><span>Handwriting is free. Source code is available here: <a
         href="https://github.com/ellimist-afk/handwriting">github.com/ellimist-afk/handwriting</a></span></li>
-      <li data-section="support"><b>Support Handwriting</b><span>I still
-        work on it almost every night. If you want to buy me a coffee: <a
+      <li data-section="support"><b>Support Handwriting</b><span>I still work on it almost every night. If you want to buy me a coffee: <a
         href="https://ko-fi.com/ellimistafk"
         data-support="kofi">ko-fi.com/ellimistafk</a></span></li>
     </ul>
@@ -1606,8 +1848,8 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
       stroke-linecap="round" aria-hidden="true"><path
       d="M6 6l12 12M18 6 6 18"/></svg></button>
   </div>
-  <h2 id="heard-title" tabindex="-1">How did you hear about <span style="color: var(--ink)">Handwriting</span>?</h2>
-  <p class="heard-sub">This helps me know where to post</p>
+  <h2 id="heard-title" tabindex="-1">Where was <span style="color: var(--ink)">Handwriting</span> first seen?</h2>
+  <p class="heard-sub">This helps decide where to post updates.</p>
   <div class="heard-chips">
     <button type="button" data-source="reddit">Reddit</button>
     <button type="button" data-source="discord">Discord</button>
@@ -1632,8 +1874,8 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
       <p class="foot-name">Handwriting</p>
       <nav aria-label="Footer">
         <a href="https://github.com/ellimist-afk/handwriting">GitHub</a>
-        <a href="https://github.com/ellimist-afk/handwriting#readme">Readme</a>
-        <a href="storage.md">Where ink is stored</a>
+        <a href="https://github.com/ellimist-afk/handwriting#readme">README</a>
+        <a href="storage.md">How storage works</a>
         <a href="https://github.com/ellimist-afk/handwriting/issues">Report a
           bug</a>
         <a href="https://youtu.be/XfuZS_YF0aE">Demo video</a>
@@ -1645,12 +1887,68 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
 <dialog class="pop" data-pop-box aria-label="Clip">
   <figure>
     <video muted loop playsinline width="1200" height="674" hidden></video>
-    <img alt="" width="1200" height="675" hidden>
+    <img loading="lazy" alt="" width="1200" height="675" hidden>
     <figcaption class="bar"><span data-pop-name></span>
       <button class="btn" type="button" data-pop-close>Close</button></figcaption>
   </figure>
 </dialog>
 <script>
+/* Writing on notes as a stage: at 1100 px and wider the grid of films becomes the same player as the PDF part. */
+(function () {
+  if (!window.matchMedia || !matchMedia("(min-width: 1100px)").matches) return;
+  var grid = document.getElementById("notes");
+  if (!grid || !grid.classList.contains("mosaic")) return;
+  var figs = [].filter.call(grid.children, function (c) { return c.tagName === "FIGURE"; });
+  if (figs.length < 2) return;
+  var more = null;
+  [].forEach.call(grid.children, function (c) { if (c.tagName === "DETAILS") more = c; });
+  var player = document.createElement("div");
+  player.className = "player many";
+  player.id = "notes";
+  player.setAttribute("data-player", "");
+  player.setAttribute("data-wipe", "");
+  figs.forEach(function (f, i) {
+    var a = document.createElement("article");
+    a.className = i ? "pf" : "pf cur";
+    if (f.id) { a.id = f.id; f.removeAttribute("id"); }
+    var ds = f.getAttribute("data-section");
+    if (ds) { a.setAttribute("data-section", ds); f.removeAttribute("data-section"); }
+    var words = document.createElement("div");
+    words.className = "pf-words";
+    var cap = f.querySelector("figcaption");
+    while (cap && cap.firstChild) words.appendChild(cap.firstChild);
+    if (cap) cap.parentNode.removeChild(cap);
+    f.classList.add("pf-shot");
+    f.removeAttribute("data-wipe");
+    var v = f.querySelector("video");
+    if (v) v.removeAttribute("data-clip");
+    a.appendChild(words);
+    a.appendChild(f);
+    player.appendChild(a);
+  });
+  grid.parentNode.replaceChild(player, grid);
+  if (more) {
+    more.classList.add("after-player");
+    player.parentNode.insertBefore(more, player.nextSibling);
+  }
+  /* A link to one feature (#lasso) picks it on the stage and brings the stage into view. */
+  function pick() {
+    var id = location.hash.slice(1);
+    var a = id && document.getElementById(id);
+    if (!a || !a.classList.contains("pf") || !player.contains(a)) return;
+    var w = a.querySelector(".pf-words");
+    if (w) w.click();
+    player.scrollIntoView({ block: "center" });
+  }
+  /* after the page's own script has set the player up and shown its first film */
+  window.addEventListener("load", function () { setTimeout(pick, 400); });
+  window.addEventListener("hashchange", pick);
+})();
+</script>
+<script>
+/* Keep autoplay behind the first page load. */
+window.addEventListener("load",function(){
+
 /* Page motion. Each part stands alone: one failing does not stop the rest.
    Under reduced motion nothing plays by itself; clips keep their posters and
    get the browser's own controls. */
@@ -1676,8 +1974,8 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
     if (!film || !ctl || !pp || !snd) return;
     var held = still;
     var seen = true;
-    var LAP = 91.8667, SONG = "assets/landing/hero/she-break-straight-1.m4a";
-    var CAP = 0.359; /* song gain that brings it from -14.1 to -23 LUFS */
+    var LAP = 91.8667, SONG = "assets/landing/hero/she-break-straight-3.m4a";
+    var CAP = 1; /* the file itself is -38.6 LUFS: iPads ignore the volume set here */
     var song = null, dead = false, lap = 0, last = 0, tick = 0;
     var stuck = false, sent = -1, prev = -1e9, jumped = false;
     if (still) { film.removeAttribute("autoplay"); film.pause(); }
@@ -2159,6 +2457,61 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
     clips.forEach(function (v) { io.observe(v); });
   });
 
+  /* Comparison pair: the two pdf clips wait for each other, start together,
+     stay in step and loop together, only while on screen. */
+  part(function () {
+    var pair = all(".cmp-demos video[data-pair]");
+    if (pair.length !== 2) return;
+    var lead = pair[0], other = pair[1];
+    var seen = !hasIO, waiting = false, ended = 0;
+    pair.forEach(function (v) {
+      v.removeAttribute("autoplay");
+      v.loop = false;
+      if (still) { v.pause(); v.controls = true; }
+    });
+    if (still) return;
+    function go() {
+      var slow = pair.filter(function (v) { return v.readyState < 3; });
+      if (!slow.length) {
+        pair.forEach(function (v) { if (!v.ended) play(v); });
+        return;
+      }
+      if (waiting) return;
+      waiting = true;
+      var left = slow.length;
+      slow.forEach(function (v) {
+        v.preload = "auto";
+        v.addEventListener("canplay", function () {
+          left -= 1;
+          if (left) return;
+          waiting = false;
+          if (seen) go();
+        }, { once: true });
+        if (v.readyState === 0) v.load();
+      });
+    }
+    pair.forEach(function (v) {
+      v.addEventListener("ended", function () {
+        ended += 1;
+        if (ended < 2) return;
+        ended = 0;
+        pair.forEach(function (w) { try { w.currentTime = 0; } catch (e) {} });
+        if (seen) go();
+      });
+    });
+    lead.addEventListener("timeupdate", function () {
+      if (lead.ended || other.ended || other.paused) return;
+      if (Math.abs(lead.currentTime - other.currentTime) > 0.12) {
+        try { other.currentTime = lead.currentTime; } catch (e) {}
+      }
+    });
+    if (!hasIO) { go(); return; }
+    new IntersectionObserver(function (es) {
+      seen = es[0].isIntersecting;
+      if (seen) go(); else pair.forEach(function (v) { v.pause(); });
+    }, { threshold: 0.3 }).observe(lead.closest(".cmp-demos"));
+  });
+
   /* Reveals: each marked piece comes in once, the ones that arrive together
      a beat apart. */
   part(function () {
@@ -2179,6 +2532,8 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
   });
 
 })();
+
+},{once:true});
 </script>
 <script>
 /* Tablet lean: the hero film's frame follows the mouse */
@@ -2209,6 +2564,10 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
   }
 })();
 </script>
+
+<script src="media.js"></script>
+<script src="layers-ink.js?v=1"></script>
+<script src="layers.js?v=3"></script>
 <script>
 /* Downloads: after the page has loaded, the number in the join line and the
    join bar becomes the live count from Obsidian's community stats file, kept
